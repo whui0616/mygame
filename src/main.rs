@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod fx;
 mod mats;
 
 use eframe::{egui, wgpu};
@@ -69,6 +70,7 @@ impl App {
                 }
             }
             Sel::Tool(name) => {
+                if name == "bolt" { fx::bolt(&mut self.eng, at.x, at.y); return; }
                 let code = match name.as_str() { "heat" => 1, "cool" => 2, "pin" => 4, "unpin" => 5, "zap" => 8, "fire" => 9, "attract" => 11, "repel" => 12, "vortex" => 13, "mix" => 14, "weld" => 15, _ => 0 };
                 self.eng.op.tool = code; self.eng.op.tp = [at.x, at.y]; self.eng.op.tr = r; self.eng.op.tf = 5.0;
                 if name == "boom" { self.eng.booms.push(engine::Boom { x: at.x, y: at.y, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
@@ -137,7 +139,7 @@ impl eframe::App for App {
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
-            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
+            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
         });
 
         egui::Panel::top("top").show(ui, |ui| {
@@ -148,7 +150,7 @@ impl eframe::App for App {
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
                 if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); self.spawn_log.clear(); }
                 ui.separator();
-                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
+                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
                 ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
             });
@@ -187,6 +189,15 @@ impl eframe::App for App {
             ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
             ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
             ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+            ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
+            let laser = self.eng.db.id("LASER");
+            if self.sel == Sel::Mat(laser) || self.sel_r == Sel::Mat(laser) {
+                ui.horizontal(|ui| {
+                    ui.label("레이저 방향");
+                    for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut self.eng.fx.laser_dir, d, n); }
+                });
+                ui.add(egui::Slider::new(&mut self.eng.fx.laser_nm, 400.0..=700.0).text("레이저 파장 nm"));
+            }
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -285,6 +296,7 @@ fn probe() {
 
 fn main() -> eframe::Result {
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
+    if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
         c.device_descriptor = Arc::new(|adapter| {

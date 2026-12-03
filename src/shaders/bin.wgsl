@@ -7,7 +7,8 @@
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= cnt.x) { return; }
   let i = gid.x;
-  if (cur[i * 8u + 1u].x < 0.5) { return; }
+  let mt = cur[i * 8u + 1u].x;
+  if (mt < 0.5 || ri(mt) == M_PHOTON) { return; } // 빛 입자는 칸을 차지하지 않는다
   let p = cur[i * 8u].xy;
   let c = clamp(vec2<i32>(floor(p)), vec2<i32>(0), vec2<i32>(W - 1, H - 1));
   let cell = u32(c.y * W + c.x) * 4u;

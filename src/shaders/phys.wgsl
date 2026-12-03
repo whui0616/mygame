@@ -56,6 +56,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var mat = ri(Q.x);
   let Z = vec4<f32>(0.0);
   if (mat == 0) { writeAll(i, P, Z, R, Z, Z, Z, Z, Z); return; }
+  if (mat == M_PHOTON) { imp[i] = 0.0; writeAll(i, P, Q, R, Z, Z, Z, Z, ld(i, 7)); return; } // 빛 입자는 불·빛 계산(fx.wgsl)이 움직인다
   let S = ld(i, 7); var resetS = false;
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
