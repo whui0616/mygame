@@ -58,6 +58,7 @@ pub fn stats(e: &mut Engine, k: usize) {
         mt += m * q[1] as f64; ke += 0.5 * m * (p[2] as f64 * p[2] as f64 + p[3] as f64 * p[3] as f64);
         if let Some((hx, hy, r)) = hot { if ((p[0] - hx).powi(2) + (p[1] - hy).powi(2)).sqrt() > r && q[1] > 30.0 { far_n += 1; far_t = far_t.max(q[1]); *far_mats.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; } }
     }
+    let tt = e.totals(); println!("{k}: 열 heat_j {:.0} J · 운동 ke_j {:.1} J", tt.heat_j, tt.ke_j);
     println!("{k}: 합계 질량×온도 {mt:.0} · 운동에너지 {ke:.3}{}", if hot.is_some() { format!(" · 먼 곳 30°C 넘는 입자 {far_n}개 (최고 {far_t:.0}°C) {far_mats:?}") } else { String::new() });
     if let Some(bx) = std::env::var("PROBE_BEYOND").ok().and_then(|v| v.parse::<f32>().ok()) {
         let mut beyond: std::collections::BTreeMap<String, i32> = Default::default();
