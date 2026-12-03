@@ -48,5 +48,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
   var nv = mix(P.zw, vr, a); let sp = length(nv); if (sp > 0.5) { nv *= 0.5 / sp; }
-  nxt[o] = vec4<f32>(P.xy + dev * a, nv + dev * a * u.velK);
+  // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
+  let vk = select(0.0, u.velK, s2b.w > 0.5);
+  nxt[o] = vec4<f32>(P.xy + dev * a, nv + dev * a * vk);
 }

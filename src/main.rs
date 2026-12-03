@@ -290,6 +290,17 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "rod" {
+        let steel = e.db.id(&std::env::var("PROBE_A").unwrap_or("STEEL".into())); let wood = e.db.id(&std::env::var("PROBE_B").unwrap_or("WOOD".into())); let g = e.new_group();
+        let flip = std::env::var("PROBE_FLIP").is_ok();
+        for x in 0..30 { for y in 0..3 { let heavy = if flip { x < 6 } else { x >= 24 }; e.spawn(100.0 + x as f32 + 0.5, 60.0 + y as f32 + 0.5, if heavy { steel } else { wood }, SpawnOpt { group: g, flags: engine::F_PIN, ..Default::default() }); } }
+        e.frame(true, false);
+        e.launch = Some(engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [0.3, 0.0] });
+        for k in 0..30 { for (kk, v) in std::env::var("PROBE_SET").unwrap_or_default().split(',').filter_map(|s| s.split_once('=')) { let v: f32 = v.parse().unwrap(); match kk { "velk" => e.phys.velk = v, "sleep" => e.phys.sleep = v, _ => {} } } if std::env::var("PROBE_NORIGID").is_ok() { e.rigid = false; } e.frame(true, false); e.read_sync();
+            let (mut mx, mut mvx, mut mm, mut ys) = (0.0f32, 0.0f32, 0.0f32, (1e9f32, -1e9f32));
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let qm = q[0] as usize; if qm != steel && qm != wood { continue; } let m = e.db.table_mass(qm); let p = e.rb.data[s * 8]; mx += m * p[0]; mvx += m * p[2]; mm += m; ys.0 = ys.0.min(p[1]); ys.1 = ys.1.max(p[1]); }
+            println!("{k}: x{:.1} vx{:.4} y {:.1}..{:.1}", mx / mm, mvx / mm, ys.0, ys.1); }
+        return;
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
