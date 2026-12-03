@@ -1,0 +1,9 @@
+[package]
+name = "shardlab"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+pollster = "1.0.3"
