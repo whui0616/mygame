@@ -41,7 +41,7 @@ struct App {
     scene: scene_ui::SceneUi,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
-    /// 아래 띠를 펼쳤는지 (B로 접기)
+    /// 오른쪽 패널을 펼쳤는지 (B로 접기)
     dock_open: bool,
 }
 
@@ -61,21 +61,14 @@ impl App {
     }
 }
 
-/// 아래 띠: 맨 윗줄은 실행·저장·장면·보기, 그 아래는 재질 | 도구 | 설정 세 칸.
-/// 띠 높이는 창 크기에서 정한다: 시뮬레이션 그림(격자 W×H 비율)이 창 너비를 꽉 채울 때 남는 높이를 띠가 쓰므로
-/// 보통의 가로로 긴 모니터에서는 검은 여백이 없다. 남는 높이가 너무 작거나 크면 MIN..MAX 안으로 맞추고, 그만큼 그림이 가운데로 줄어든다.
-const DOCK_MIN: f32 = 170.0;
-const DOCK_BAR: f32 = 38.0;
+/// 위 막대(실행·저장·장면·보기) + 오른쪽 패널(재질, 도구, 설정). B로 오른쪽 패널을 접으면 시뮬레이션 화면이 넓어진다.
 impl App {
     fn dock(&mut self, ui: &mut egui::Ui, scene_to_load: &mut Option<usize>) {
-        let win = ui.max_rect();
-        let fit = win.height() - win.width() * self.eng.h as f32 / self.eng.w as f32;
-        let h = if self.dock_open { fit.min(win.height() * 0.45).max(DOCK_MIN) } else { DOCK_BAR };
-        egui::Panel::bottom("dock").exact_size(h).resizable(false).show(ui, |ui| {
+        egui::Panel::top("top").show(ui, |ui| {
             egui::ScrollArea::horizontal().id_salt("bar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let fold = if self.dock_open { "▼ 띠 접기 (B)" } else { "▲ 띠 펼치기 (B)" };
-                    if ui.button(fold).on_hover_text("아래 띠를 접어 시뮬레이션 화면을 더 크게").clicked() { self.dock_open = !self.dock_open; }
+                    let fold = if self.dock_open { "패널 접기 ▶ (B)" } else { "◀ 패널 펼치기 (B)" };
+                    if ui.button(fold).on_hover_text("오른쪽 패널을 접어 시뮬레이션 화면을 더 크게").clicked() { self.dock_open = !self.dock_open; }
                     let fs = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
                     if ui.button(if fs { "창 모드 (F11)" } else { "전체 화면 (F11)" }).clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs)); }
                     ui.separator();
@@ -93,25 +86,17 @@ impl App {
                     ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
                 });
             });
-            if !self.dock_open { return; }
+        });
+        if !self.dock_open { return; }
+        // 오른쪽 패널: 되도록 좁게 (끌어서 넓힐 수 있음)
+        egui::Panel::right("side").default_size(270.0).min_size(220.0).max_size(460.0).resizable(true).show(ui, |ui| {
+            let h = ui.available_height();
+            ui.allocate_ui(egui::vec2(ui.available_width(), h * 0.45), |ui| self.materials(ui));
             ui.separator();
-            let full = ui.available_size();
-            let tools_w = (full.x * 0.27).clamp(240.0, 380.0);
-            let set_w = (full.x * 0.23).clamp(220.0, 340.0);
-            let mat_w = (full.x - tools_w - set_w - 24.0).max(200.0);
-            let col = |ui: &mut egui::Ui, w: f32, f: &mut dyn FnMut(&mut egui::Ui)| {
-                ui.allocate_ui_with_layout(egui::vec2(w, full.y), egui::Layout::top_down(egui::Align::Min), |ui| { ui.set_width(w); f(ui); });
-            };
-            ui.horizontal_top(|ui| {
-                col(ui, mat_w, &mut |ui| self.materials(ui));
+            egui::ScrollArea::vertical().id_salt("opts").auto_shrink([false, false]).show(ui, |ui| {
+                self.tools.panel(ui, &mut self.eng);
                 ui.separator();
-                col(ui, tools_w, &mut |ui| {
-                    egui::ScrollArea::vertical().id_salt("tools").auto_shrink([false, false]).show(ui, |ui| self.tools.panel(ui, &mut self.eng));
-                });
-                ui.separator();
-                col(ui, set_w, &mut |ui| {
-                    egui::ScrollArea::vertical().id_salt("opts").auto_shrink([false, false]).show(ui, |ui| self.settings(ui));
-                });
+                self.settings(ui);
             });
         });
     }
@@ -122,7 +107,7 @@ impl App {
             for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
         });
         ui.separator();
-        egui::ScrollArea::vertical().id_salt("items").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("items").auto_shrink([false, true]).show(ui, |ui| {
             let cat = self.eng.db.cats[self.cat].clone();
             ui.horizontal_wrapped(|ui| {
                 for it in &cat.items {
