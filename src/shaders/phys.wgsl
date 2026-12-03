@@ -220,7 +220,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 접촉
           // 장갑 관통 중인 탄 머리는 표적과의 접촉을 armor.wgsl이 테이트 식으로 대신 푼다
           // 파고드는 탄(F_PEN)은 구멍 속 녹은 물질·증기와도 서로 밀지 않는다 (초고속 구멍의 분출물이 탄을 세우지 않게)
-          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5);
+          // 고정된 입자(벽·고정 판)와 건너뛰는 건 파고드는 탄 몸통·분류뿐이다: 파편·녹은 물질·증기는 고정 입자에 언제나 부딪친다
+          let projI = (grp > 0.5 && !broken) || (fl0 & F_JET) != 0;
+          let projJ = (Rj.x > 0.5 && (flj & F_BROKEN) == 0) || (flj & F_JET) != 0;
+          // 부서지지 않는 고정 재질(벽)이나 무한 질량과는 탄 몸통도 언제나 부딪친다
+          let unbrkJ = n0.z > 1e5 || MT(mj, 7).y > 0.5;
+          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)
+            && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite;
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }

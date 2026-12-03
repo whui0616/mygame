@@ -1,5 +1,6 @@
 // 공기 막힘: 고체가 공기 격자(4칸 단위)의 압력·바람·산소를 막게 한다.
-// 1) mark: 입자마다 자기 자리 화소(2x2)에 막힘 등급을 남긴다. 3 고체, 2 액체, 1 가루.
+// 1) mark: 입자마다 자기 자리 화소(2x2)에 막힘 비트를 남긴다. 4 고체, 2 액체, 1 가루 (공기 면에 씀).
+//    입자 중심 화소 하나에는 8 고체, 16 가루를 더 남긴다 (gaswall.wgsl: 불·연기 입자 막기)
 // 2) faces: 공기 칸마다 오른쪽·아래 이웃 칸과의 사이 면이 얼마나 열려 있는지(0~1)를 구한다.
 //    칸 중심에서 이웃 칸 중심까지 화소 줄 4개를 따라가며 화소 투과율을 곱하고, 4줄의 평균을 낸다.
 //    칸 중심 사이 선분은 평면을 빈틈없이 덮으므로 1화소 두께의 얇은 벽도 반드시 어떤 면을 끊는다.
@@ -23,17 +24,19 @@ fn mark(@builtin(global_invocation_id) gid: vec3<u32>) {
   let Q = cur[o + 1]; let mat = ri(Q.x); if (mat <= 0 || mat >= NM) { return; }
   let fl = ri(cur[o + 2].y); if ((fl & F_DET) != 0) { return; }
   let kind = ri(MT(mat, 0).x);
-  var lv = 0u;
-  if (kind == 1) { lv = 3u; } else if (kind == 3) { lv = 2u; } else if (kind == 2) { lv = 1u; }
+  var lv = 0u; var cb = 0u;
+  if (kind == 1) { lv = 4u; cb = 8u; } else if (kind == 3) { lv = 2u; } else if (kind == 2) { lv = 1u; cb = 16u; }
   if (lv == 0u) { return; }
   // 폭약은 막지 않는다 (덩어리 속에서 먼저 터진 입자의 가스가 아직 안 터진 이웃에 갇히지 않게)
   if (MT(mat, 3).y > 0.0) { return; }
+  let pc = vec2<i32>(floor(cur[o].xy));
+  if (cb != 0u && pc.x >= 0 && pc.y >= 0 && pc.x < W && pc.y < H) { atomicOr(&mask[pc.y * W + pc.x], cb); }
   let p0 = vec2<i32>(floor(cur[o].xy - 0.5));
   for (var dy = 0; dy < 2; dy++) {
     for (var dx = 0; dx < 2; dx++) {
       let q = p0 + vec2<i32>(dx, dy);
       if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { continue; }
-      atomicMax(&mask[q.y * W + q.x], lv);
+      atomicOr(&mask[q.y * W + q.x], lv);
     }
   }
 }
@@ -41,9 +44,9 @@ fn mark(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn tr(x: i32, y: i32) -> f32 {
   if (x < 0 || y < 0 || x >= W || y >= H) { return 1.0; }
   let lv = atomicLoad(&mask[y * W + x]);
-  if (lv >= 3u) { return 0.0; }
-  if (lv == 2u) { return 0.5; }
-  if (lv == 1u) { return 0.75; }
+  if ((lv & 4u) != 0u) { return 0.0; }
+  if ((lv & 2u) != 0u) { return 0.5; }
+  if ((lv & 1u) != 0u) { return 0.75; }
   return 1.0;
 }
 // 구역 벽 (circuit.wgsl의 막힘 규칙 중 기체를 막는 것)

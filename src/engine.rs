@@ -316,7 +316,7 @@ impl Engine {
         });
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
-        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah);
+        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid);
         let n = NP as usize;
         let mut e = Engine {
@@ -459,6 +459,8 @@ impl Engine {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;
             let freeze = !run;
+            // 고체·가루 막힘 화소 (airwall.rs: 공기 면, 불·연기 막기, 폭발 가스)
+            self.airwall.mark(&self.queue, &mut enc, &self.air_bufs, nv, self.circuit.any_walls());
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
@@ -511,7 +513,7 @@ impl Engine {
                 {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(wg, 1, 1);
-                    if !freeze { self.armor.dispatch(&mut cp, s, wg); }
+                    if !freeze { self.airwall.gas_save(&mut cp, wg); self.armor.dispatch(&mut cp, s, wg); }
                     cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 if !freeze && self.rigid {
@@ -528,6 +530,8 @@ impl Engine {
                     // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
+                    if !freeze { self.airwall.gas_block(&mut cp, wg); }
                 }
                 self.world.step(&mut enc, s, nv);
                 self.fx.substep(&mut enc, s, nv);
@@ -556,7 +560,7 @@ impl Engine {
             rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[2], &[]); rp.draw(0..6, 0..nv);
         }
         // 고체가 막는 면을 다시 구한다 (공기 1·2와 산소가 읽는다)
-        self.airwall.encode(&self.queue, enc, &self.air_bufs, nv, self.circuit.any_walls());
+        self.airwall.encode(&self.queue, enc, &self.air_bufs);
         {
             let mut rp = begin(enc, &[&self.air[1].view], true);
             rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);

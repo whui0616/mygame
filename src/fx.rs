@@ -12,6 +12,8 @@ pub const MAX_SUB: usize = crate::engine::MAX_SUB;
 const MAX_SEG: usize = 512;
 /// 빛의 빠르기 (칸 / 세부 단계)
 pub const LIGHT_C: f32 = 1.0;
+/// 타는 입자 하나가 연료를 다 태우는 동안 내는 불꽃 입자 수 (불꽃은 연소 기체: 연료 질량을 넘지 않게 1 이하)
+pub const FLAMES_PER_FUEL: f32 = 1.0;
 
 // ---- 재질 추가 (네이티브 전용, 웹판 재질 표 뒤에 붙인다)
 struct Row { kind: u32, mass: f32, hp: f32, cond: f32, grav: f32, drag: f32, t0: f32, c: [u8; 3], v: f32, elec: bool, pin: bool, re: f32, fr: f32 }
@@ -121,6 +123,10 @@ pub struct Fx {
     segs: Vec<([f32; 4], f32, f32)>, // 선분, 세기, 폭
     emitters: Vec<(f32, f32, i32, f32)>,
     last_rb: u64,
+    /// 지난 읽기 때 타던 입자: 칸 → (재질, 남은 연료)
+    burn_prev: std::collections::HashMap<u32, (u32, f32)>,
+    /// 검사용 누계: 탄 연료(입자 개수 단위)와 그 연료로 만든 불꽃 입자 수
+    pub fuel_burned: f64, pub flames_made: u64,
     rng: u64,
     bolt_cool: u32,
     nbolt_now: i32,
@@ -210,7 +216,7 @@ impl Fx {
             p_bloom, g_bloom, p_trail, g_trail, p_copy, g_copy, p_o2v, g_o2v,
             bloom_a, bloom_b, trail, trail_cur: 0, trail_fresh: true, o2_cur: 0,
             bloom: true, laser_dir: 0, laser_nm: 650.0, flash: 0.0,
-            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
+            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), fuel_burned: 0.0, flames_made: 0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
         };
         fx.reset();
         fx
@@ -228,7 +234,7 @@ impl Fx {
         self.queue.write_buffer(&self.cons, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.occ, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.energy, 0, bytemuck::cast_slice(&vec![0u32; (self.w * self.h) as usize]));
-        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX;
+        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear();
     }
 
     /// 한 프레임의 세부 단계 균일값을 미리 쓴다 (엔진 frame 안에서, 세부 단계 계산 전에)
@@ -353,7 +359,7 @@ pub fn tick(e: &mut Engine) {
             let k = e.db.mats[t].kind;
             if (1..=3).contains(&k) { occ[y * w + x] = if t == laser { 2 } else { 1 }; }
             if t == laser { lasers.push((x, y, q[3])); }
-            if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { burning.push((p[0], p[1])); }
+            if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { burning.push((s, t, p[0], p[1], q[3])); }
         }
         e.fx.emitters.clear();
         for (x, y, aux) in lasers {
@@ -364,20 +370,36 @@ pub fn tick(e: &mut Engine) {
             if occ[fy as usize * w + fx as usize] == 2 { continue; }
             if e.fx.emitters.len() < 1024 { e.fx.emitters.push((x as f32 + 0.5 + dx * 0.8, y as f32 + 0.5 + dy * 0.8, d, nm)); }
         }
-        // 타는 면 위로 불꽃이 피어오른다 (위가 비어 있는 타는 입자만). 산소가 모자라면 GPU 쪽에서 바로 연기가 된다.
+        // 타는 면 위로 불꽃이 피어오른다. 불꽃은 연료가 탄 만큼만 나온다:
+        // GPU에서 타는 입자의 연료(aux, 남은 세부단계)는 산소가 많을수록 빨리 줄고 모자라면 거의 안 준다.
+        // 지난 읽기 이후 줄어든 연료 ÷ 처음 연료(burnT초) × FLAMES_PER_FUEL 만큼만 불꽃을 낸다(확률 반올림).
+        // 그래서 한 프레임의 불꽃 수는 연소 속도(산소)에 묶이고, 연료가 다 타면 더 안 나온다.
+        // 탈 수 없는 재질(연소 시간 0)은 '타는 중' 표시가 남아 있어도 불꽃을 내지 않는다.
         let sub = e.db.sub as f32;
+        let mtw = e.db.mtw;
         let mut made = 0;
-        for (x, y) in burning {
-            if made > 5000 { break; }
+        let mut seen = std::collections::HashMap::with_capacity(burning.len());
+        for (s, t, x, y, aux) in burning {
+            let row = (t * mtw + 2) * 4;
+            let (ign, burn_t) = (e.db.table[row + 2], e.db.table[row + 3]);
+            if ign <= 0.0 || burn_t <= 0.0 || e.db.mats[t].kind > 3 { continue; }
+            seen.insert(s as u32, (t as u32, aux));
+            let Some(&(pt, pa)) = e.fx.burn_prev.get(&(s as u32)) else { continue };
+            if pt != t as u32 || pa <= aux { continue; }
+            let burned = (pa - aux) / (burn_t * 60.0 * sub);
+            e.fx.fuel_burned += burned as f64;
+            let want = burned * FLAMES_PER_FUEL;
+            let n = want.floor() as i32 + (e.fx.rand() < want.fract()) as i32;
+            if n <= 0 || made > 3000 { continue; }
             let (cx, cy) = (x as usize, y as isize - 1);
             if cy < 0 || occ[cy as usize * w + cx] != 0 { continue; }
-            for _ in 0..2 {
-                if e.fx.rand() > 0.5 { continue; }
-                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((4.0 + e.fx.rand() * 7.0) * sub), ..Default::default() };
+            for _ in 0..n {
+                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((3.0 + e.fx.rand() * 4.0) * sub), ..Default::default() };
                 let (jx, jy) = (e.fx.rand() - 0.5, e.fx.rand() * 0.8);
-                if e.spawn(x + jx, y - 1.0 - jy, fire, o).is_some() { made += 1; }
+                if e.spawn(x + jx, y - 1.0 - jy, fire, o).is_some() { made += 1; e.fx.flames_made += 1; }
             }
         }
+        e.fx.burn_prev = seen;
     }
     // 레이저: 프레임마다 발사구 하나에 빛 하나 (빛은 한 프레임에 세부 단계 수만큼 나아가니 줄기가 이어진다)
     let photon = e.db.id("PHOTON");
@@ -572,5 +594,60 @@ pub fn shot(scene: &str) {
             for s in 0..e.rb.n { let t = e.rb.data[s * 8 + 1][0].round() as usize; if t > 0 { *c.entry(e.db.mats[t].name.clone()).or_insert(0) += 1; } }
             println!("f{f} {:.1}s {:?}", t0.elapsed().as_secs_f32(), c);
         }
+    }
+}
+
+/// 관통 뒤 불난리 시험: 강철판 관통(armor::probe)을 돌린 뒤 더 돌리며 불꽃·연기·불티·플라스마와 '타는 중' 표시가 붙은 입자를 재질별로 센다.
+/// 실행: FIRECHECK=120 PROBE_NF=40 shardlab  (PROBE_CASE, PROBE_PLATE 등은 armor::probe와 같다)
+pub fn firecheck(e: &mut Engine, more: usize) {
+    if std::env::var("FIRECHECK_SCENE").as_deref() == Ok("ember") {
+        // 불씨 하나가 식는 시간과 통과 여부: 공중에 20개, 돌판 위로 떨어지는 20개
+        let (em, stone) = (e.db.id("EMBER"), e.db.id("STONE")); let g = e.new_group();
+        for x in 200..260 { for y in 150..154 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { group: g, flags: 1, ..Default::default() }); } }
+        for k in 0..20 { e.spawn(60.5 + k as f32 * 4.0, 60.5, em, SpawnOpt { temp: Some(1050.0), ..Default::default() }); }
+        for k in 0..20 { e.spawn(205.5 + k as f32 * 2.5, 140.5, em, SpawnOpt { temp: Some(1050.0), vy: 0.3, ..Default::default() }); }
+        let coal = e.db.id("COAL");
+        for f in 0..=180 {
+            e.frame(true, false);
+            if f % 15 != 0 { continue; }
+            e.read_sync();
+            let (mut n, mut t, mut c, mut below) = (0, 0.0, 0, 0);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize; let p = e.rb.data[s * 8];
+                if m == em { n += 1; t += q[1]; } if m == coal { c += 1; }
+                if (m == em || m == coal) && p[0] > 200.0 && p[0] < 260.0 && p[1] > 154.0 { below += 1; } }
+            println!("불씨 {f}프레임: 불씨 {n}개 평균 {:.0}°C, 숯 조각 {c}개, 돌판을 뚫고 아래로 간 것 {below}개", t / n.max(1) as f32);
+        }
+        return;
+    }
+    if let Ok(key) = std::env::var("FIRECHECK_SCENE") {
+        // 관통 시험장: 왼쪽 선반의 탄(PROBE_BULLET, 기본 STEEL)을 오른쪽으로 쏜다
+        let sk = crate::scenes::build(&e.db, &key).expect("장면");
+        crate::scenes::commit(e, &sk);
+        for _ in 0..3 { e.frame(true, false); } e.read_sync();
+        let bm = e.db.id(&std::env::var("PROBE_BULLET").unwrap_or("STEEL".into()));
+        let mut g = 0.0; let mut ys = 0.0;
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if q[0].round() as usize == bm && p[0] < e.w as f32 * 0.15 { g = e.rb.data[s * 8 + 2][0]; ys = p[1]; break; } }
+        let v = std::env::var("PROBE_V").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32) * crate::armor::V_REF;
+        println!("장면 {key}: 탄 덩어리 {g} y {ys:.0} 속도 {v}");
+        e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, -0.01] });
+        let nf = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+        for _ in 0..nf { e.frame(true, false); e.read_sync(); }
+    } else { crate::armor::probe(e); }
+    let names = ["FIRE", "SMOKE", "EMBER", "PLASMA"];
+    for f in 0..=more {
+        if f > 0 { e.frame(true, false); }
+        e.read_sync(); // 창 모드처럼 매 프레임 읽는다 (불꽃 생성은 읽을 때마다 일어난다)
+        if f % 20 != 0 { continue; }
+        let ids: Vec<usize> = names.iter().map(|k| e.db.id(k)).collect();
+        let mut cnt = [0usize; 4]; let mut burn: std::collections::BTreeMap<String, usize> = Default::default();
+        for s in 0..e.rb.n {
+            let t = e.rb.data[s * 8 + 1][0].round() as usize; if t == 0 { continue; }
+            if let Some(k) = ids.iter().position(|&i| i == t) { cnt[k] += 1; }
+            if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { *burn.entry(e.db.mats[t].name.clone()).or_default() += 1; }
+        }
+        println!("관통 뒤 {f}프레임: 불꽃 {} 연기 {} 불티 {} 플라스마 {} | 타는 중 {burn:?}", cnt[0], cnt[1], cnt[2], cnt[3]);
+        println!("   누계: 탄 연료 {:.1}입자분, 연료로 만든 불꽃 {}개", e.fx.fuel_burned, e.fx.flames_made);
+        // 불꽃 수는 탄 연료를 넘지 않아야 한다 (확률 반올림 여유 3σ)
+        let lim = e.fx.fuel_burned * FLAMES_PER_FUEL as f64; assert!((e.fx.flames_made as f64) <= lim + 3.0 * lim.sqrt() + 3.0, "불꽃이 탄 연료보다 많다");
     }
 }
