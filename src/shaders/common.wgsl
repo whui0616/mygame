@@ -19,3 +19,20 @@ fn gIdx(g: f32) -> i32 { return ri(g) % (GSW * GSW); }
 // 실제 척도: 칸 = 0.0109 m (중력 9.81 m/s²가 원래 g0와 맞는 크기), dt=1 세부단계 = 1/(60·sub) 초 (engine.rs CELL_M, FRAME_S)
 const VCAP: f32 = 170.0;
 const CELL_M: f32 = 0.0109;
+
+// 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,
+// [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
+const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
+const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
+const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
+const DEPS: f32 = 0.01;    // 조용해지기 시작한 자리에서 이만큼(0.1 mm) 안에 머물면 멈춘 것 (닿은 채 제자리에서 떨리는 것도 멈춘 것으로, 천천히 밀려가면 깨어남)
+const VSLP: f32 = 0.02;    // 이보다 빠르면(약 60 cm/s) 잠들지 않는다
+const QUIET_N: u32 = 16u;   // 이만큼 연속으로 조용해야 잠든다
+const WAKE_W: u32 = 24u;    // 둘레 구역에 이 단계 안에 움직임·변화가 있었으면 깨어 있는다
+fn blk(p: vec2<f32>) -> i32 { let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1)); return c.y * BW + c.x; }
+// 잠들 수 있는 재질: 고체·가루 가운데 생물·복제·세포·방사성·핵분열성·물과 반응하는 것·소금(물에 녹음)은 빼고, 액체는 물·기름만
+fn sleepableMat(mat: i32, kind: i32, m9: vec4<f32>, wrE: f32) -> bool {
+  if (kind == 3) { return mat == M_WATER || mat == M_OIL; }
+  return (kind == 1 || kind == 2) && !(mat >= M_SKIN && mat <= M_BRAIN) && mat != M_CLONE && mat != M_CELL && mat != M_SALT && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
+}
+const QUIET_LIQ: u32 = 144u;   // 액체는 세 프레임 내내 0.01칸 안에 머물러야 잠든다 (천천히 수평을 맞추는 흐름을 멈추지 않게)

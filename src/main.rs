@@ -352,6 +352,7 @@ fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: 
         if x < x0 || x >= x1 || y < y0 || y >= y1 { continue; } let c = ((y - y0) / sy).min(h - 1) * w + ((x - x0) / sx).min(w - 1); g[c].0 += 1; if g[c].1 == 0 { g[c].1 = q[0] as usize; } }
     for y in 0..h { let line: String = (0..w).map(|x| { let (n, m) = g[y * w + x]; if n == 0 { ' ' } else { let nm = &e.db.mats[m].name; nm.chars().next().unwrap_or('?') } }).collect(); println!("|{line}|"); }
 }
+thread_local! { static SHOT0: std::cell::RefCell<Vec<[f32; 2]>> = Default::default(); }
 fn probe_scene(e: &mut Engine, sc: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
@@ -428,13 +429,29 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let t0 = std::time::Instant::now();
     for k in 0..n {
         capture::tick(e, k);
+        // PROBE_SHOT=프레임: 그 프레임에 왼쪽에서 텅스텐 막대(1,500 m/s)를 쏘고, 20프레임 뒤 1칸 넘게 움직인 표적 입자 수를 센다 (잠든 장면이 깨어나는지)
+        if let Some(f) = std::env::var("PROBE_SHOT").ok().and_then(|v| v.parse::<usize>().ok()) {
+            if k == f { e.read_sync(); SHOT0.with(|s0| { *s0.borrow_mut() = (0..e.rb.n).map(|s| [e.rb.data[s * 8][0], e.rb.data[s * 8][1]]).collect(); });
+                let w = e.db.id("TUNG"); let g = e.new_group(); let v = engine::ms_to_cells(1500.0, e.db.sub as u32); let y0: f32 = std::env::var("PROBE_SHOT_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(e.h as f32 * 0.5);
+                for x in 0..12 { for y in 0..2 { e.spawn(20.5 + x as f32, y0 + y as f32, w, SpawnOpt { vx: v, group: g, ..Default::default() }); } } }
+            if k == f + 20 { e.read_sync(); let wt = e.db.id("TUNG") as f32; let moved = SHOT0.with(|s0| { let s0 = s0.borrow(); (0..s0.len().min(e.rb.n)).filter(|&s| { let q = e.rb.data[s * 8 + 1]; q[0] > 0.5 && (q[0] - wt).abs() > 0.5 && { let p = e.rb.data[s * 8]; (p[0] - s0[s][0]).hypot(p[1] - s0[s][1]) > 1.0 } }).count() });
+                println!("발사 20프레임 뒤 1칸 넘게 움직인 표적 입자 {moved}"); }
+        }
         let tf = std::time::Instant::now();
         e.frame(true, false);
+        if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
+        if std::env::var("PROBE_FAST").is_ok() { e.read_sync(); let mut best = (0.0f32, 0usize);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = p[2].hypot(p[3]); if v > best.0 { best = (v, s); } }
+            if best.0 > 0.45 { let s = best.1; let (p, q, r) = (e.rb.data[s * 8], e.rb.data[s * 8 + 1], e.rb.data[s * 8 + 2]);
+                println!("빠름 f{k}: #{s} {} v {:.2} ({:.2},{:.2}) at ({:.1},{:.1}) T {:.0} aux {:.1} grp {} fl {} split {}", e.db.mats[q[0] as usize].name, best.0, p[2], p[3], p[0], p[1], q[1], q[3], r[0], r[1], e.split); } }
         if std::env::var("PROBE_PERF").is_ok() { e.read_sync(); let ms = tf.elapsed().as_secs_f32() * 1000.0;
             if k % 10 == 0 { let mut top: std::collections::BTreeMap<String, f32> = Default::default();
                 for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); let a = top.entry(e.db.mats[q[0] as usize].name.clone()).or_insert(0.0); *a = a.max(v); }
                 let mut tv: Vec<_> = top.into_iter().collect(); tv.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-                println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
+                let zz = e.awake_count();
+                if std::env::var("PROBE_AWAKE").is_ok() { let l = e.awake_list(); let mut c: std::collections::BTreeMap<String, (usize, f32, f32)> = Default::default();
+                    for &s in &l { let s = s as usize; let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let a = c.entry(format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & 1 != 0 { "(고정)" } else { "" })).or_insert((0, 0.0, 0.0)); a.0 += 1; a.1 = a.1.max((q[1] - e.db.amb).abs()); a.2 = a.2.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
+                    println!("  깨어 있음: {}", c.iter().map(|(k, v)| format!("{k} {}개 |ΔT|{:.1} v{:.4}", v.0, v.1, v.2)).collect::<Vec<_>>().join(", ")); } println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} 깨어 있음 {}{} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, zz, if e.idle { " (모두 잠듦: 건너뜀)" } else { "" }, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
@@ -445,9 +462,11 @@ fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
     { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
-    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let mut want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    if std::env::var("PROBE_PROF").is_ok() { want |= wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS; }
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
+    if std::env::var("PROBE_PROF").is_ok() { e.prof = engine::prof::Prof::new(&dev); println!("GPU 단계 시간: {}", if e.prof.is_some() { "켬" } else { "이 장치는 지원 안 함" }); }
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     if let Some(nf) = std::env::var("PROBE_DEMO_AIR").ok().and_then(|v| v.parse::<usize>().ok()) {
         // 시작 장면(demo)에서 공기 기압 장부: 원천 없이 기압이 생기는지
