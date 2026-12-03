@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airtemp;
 mod airwall;
 mod armor;
 mod capture;
