@@ -14,7 +14,7 @@ struct PU {
   heatK: f32, dmgK: f32, blastK: f32, impD: f32,
   f0: f32, fdmg: f32, restV: f32, cdb: f32,
   magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
-  actK: f32, count: u32, p0: u32, p1: u32,
+  actK: f32, count: u32, dt: f32, p1: u32,   // dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -70,6 +70,7 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let i = i32(gid.x); let fi = f32(i);
+  let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
   let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
   var mat = ri(Q.x);
   let Z = vec4<f32>(0.0);
@@ -410,11 +411,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
-    vel += acc;
+    vel += acc * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
-    pos += vel;
+    pos += vel * dt;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       if (u.edge == 1) { die = true; }
@@ -425,7 +426,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응
-  T += dT;
+  T += dT * dt;
   if (m5.y > -9000.0) { T = m5.y; }
   T = clamp(T, -273.0, 9000.0);
   var burning = (fl & F_BURN) != 0;
@@ -443,15 +444,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (burnT > 0.0) { burning = true; fl |= F_BURN; aux = burnT * 60.0 * u.sub * (0.6 + h1(fi + 31.0) * 0.8); }
     }
     if (burning && !defl) {
-      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear);
+      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear) * dt;
       if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
       if (aux <= 0.0) {
         newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
         aux = select((40.0 + h1(fi) * 80.0) * u.sub, (8.0 + h1(fi) * 16.0) * u.sub, newMat == M_FIRE); fl &= ~F_BURN;
       }
     }
-    if (mat == M_FIRE) { T = max(T, 700.0); aux -= 1.0; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
-    else if (mat == M_SMOKE) { aux -= 1.0; if (aux <= 0.0) { die = true; } }
+    if (mat == M_FIRE) { T = max(T, 700.0); aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
+    else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }
     else if (mat == M_WATER) { if (T < 0.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
     else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
     else if (mat == M_ICE) { if (T > 0.0) { newMat = M_WATER; } }
@@ -505,7 +506,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else { elec = 0.0; }
     // 손상
     if (!infinite) {
-      hp -= dmg;
+      hp -= dmg * dt;
       if (hp <= 0.0) {
         if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0)) { detonate = true; }
         else if (kind == 1 && !broken) {
