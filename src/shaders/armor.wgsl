@@ -1,0 +1,199 @@
+// 장갑 관통 (세부 단계마다, 격자 다음·물리 앞에 A 버퍼를 제자리에서 고친다. 자기 입자만 쓴다).
+// 빠른 고체 입자(탄)가 다른 물체의 고체 입자(표적)에 들어가는 순간을 테이트(Tate) 침투 모델로 푼다:
+//   ½ρp(V−U)² + Yp = ½ρt U² + Rt      (V 충돌 속도, U 구멍이 파고드는 속도, Y 탄 강도, R 표적 저항)
+//   - 표적 입자는 세부 단계마다 U칸 비율로 깨져 구멍 밖으로 밀려난다 (뒷면이면 후면 파편으로 튄다)
+//   - 탄 머리 입자는 (V−U)칸 비율로 깎여 나간다 (녹은 조각이 옆·뒤로 흩어짐)
+//   - 아직 깎이지 않은 탄 입자는 자기 강도만큼 느려진다 (Yp/ρp: 테이트의 꼬리 감속)
+//   - 입사각이 임계각보다 크면 튕긴다: tan³θc = K ρp V² / Rt
+// 실제 단위: 속도 km/s (vmax = u.vreal), 밀도 g/cm³ (재질 표 질량), 강도 GPa → 압력이 GPa로 맞는다.
+struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32 };
+@group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> cur: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> grid: array<u32>;
+@group(0) @binding(3) var<storage, read> strT: array<vec4<f32>>; // 재질마다 (Y 탄 강도, R 표적 저항, 깨질 때 열 배율, _)
+@group(0) @binding(4) var<uniform> u: AU;
+fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 7u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
+
+// 테이트 식에서 U (0..V)
+fn tate(rp: f32, rt: f32, Y: f32, R: f32, V: f32) -> f32 {
+  let c = 0.5 * rp * V * V + Y - R;
+  if (c <= 0.0) { return 0.0; }                       // 표적이 너무 단단함: 탄만 깎인다 (머무름)
+  if (Y - R >= 0.5 * rt * V * V) { return V; }        // 탄이 너무 단단함: 깎이지 않고 그대로 뚫는다
+  let a = 0.5 * (rp - rt); let b = -rp * V;
+  if (abs(a) < 1e-4) { return clamp(c / (rp * V), 0.0, V); }
+  let D = max(b * b - 4.0 * a * c, 0.0);
+  return clamp((-b - sqrt(D)) / (2.0 * a), 0.0, V);
+}
+// 탄이 깎이지 않고 통째로 파고드는 경우 (속도가 느리고 탄이 단단할 때): 맞닿은 압력이 탄 강도의 몇 배 안쪽이면
+// 표적은 탄이 미는 만큼 밀려나고(공동 확장), 탄은 표적 저항 Rt로 느려진다. 그 밖이면 테이트 식(깎이며 뚫음).
+fn rigidP(Y: f32, rt: f32, R: f32, V: f32, krig: f32) -> bool { return 0.5 * rt * V * V + R < krig * Y; }
+// 탄 입자 a와 표적 입자 b가 맞닿은 한 번의 "만남": 양쪽이 같은 값을 계산해서 둘 중 하나만 물러나게 한다
+fn pairH(a: i32, b: i32, salt: u32) -> f32 { return f32(pcg(pcg(u32(a) * 2654435761u + salt) ^ pcg(u32(b) + 7u * salt) ^ (u32(u.step) * 362437u))) / 4294967296.0; }
+fn rot(v: vec2<f32>, a: f32) -> vec2<f32> { let c = cos(a); let s = sin(a); return vec2<f32>(c * v.x - s * v.y, s * v.x + c * v.y); }
+fn sameBody(ga: f32, gb: f32) -> bool { return ga > 0.5 && abs(ga - gb) < 0.5; }
+// 칸 (x, y)에 깨지지 않은 고체가 있나 (탄 덩어리 g는 빼고)
+fn solidAt(p: vec2<f32>, g: f32) -> bool {
+  let c = vec2<i32>(floor(p)); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { return false; }
+  let cell = (c.y * W + c.x) * GSTR; let cnt = min(grid[cell], GCAP);
+  for (var L = 0u; L < cnt; L++) {
+    let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0) { continue; }
+    let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
+    let Rj = cur[j * 8 + 2];
+    if (ri(MT(mj, 0).x) == 1 && (ri(Rj.y) & F_BROKEN) == 0 && !sameBody(Rj.x, g)) { return true; }
+  }
+  return false;
+}
+
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.count) { return; }
+  let i = i32(gid.x); let o = i * 8;
+  let Q = cur[o + 1]; let mat = ri(Q.x); if (mat == 0) { return; }
+  let m0 = MT(mat, 0); if (ri(m0.x) != 1) { return; }
+  let R = cur[o + 2]; var fl = ri(R.y); let grp = R.x;
+  let P = cur[o]; let pos = P.xy; var vel = P.zw; var T = Q.y;
+  let infinite = m0.z > 1e5 || MT(mat, 7).y > 0.5;
+  if (infinite) { return; }
+  let fl0 = fl;
+  // 성형 작약이 막 터져 생긴 구리 분류: 표시를 남겨 둔다 (F_DET는 한 단계만 남는다)
+  if (mat == M_COPPER && (fl & F_DET) != 0 && (fl & F_BROKEN) != 0) { fl |= F_JET; }
+  let isJet = (fl & F_JET) != 0;
+  let pinned = (fl & F_PIN) != 0;
+  let broken = (fl & F_BROKEN) != 0;
+  let sp = length(vel);
+  let st = strT[mat];
+  let rho = max(m0.y, 0.05);
+  let k2v = u.vreal / u.vmax;                         // 칸/세부단계 → km/s
+  let c = vec2<i32>(floor(pos));
+
+  // 이웃 훑기: 나를 때리는 탄(표적 역할), 내가 들어가는 표적(탄 역할)
+  var hitV = 0.0; var hitDir = vec2<f32>(0.0); var hitVc = 0.0; var hitRho = 1.0; var hitY = 0.0; var hitJet = false; var hitG = 0.0;
+  var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
+  var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
+  var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
+  fl &= ~F_PEN;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+      let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+      for (var L = 0u; L < cnt; L++) {
+        let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
+        let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
+        let n0 = MT(mj, 0); if (ri(n0.x) != 1) { continue; }
+        let Pj = cur[j * 8]; let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
+        let Rj = cur[j * 8 + 2]; let flj = ri(Rj.y);
+        if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2) { ahead = true; } continue; }
+        let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
+        let dn = d / r;
+        // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
+        let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5;
+        if (hard && r < 1.2) { wall = true; }
+        if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4) { sideT = true; }
+        if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
+        if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
+          let wt = dot(dn, vel / sp);
+          tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tV += Pj.zw * wt; tGot = true;
+          if (r < tRr) { tRr = r; tJ = j; }
+        }
+        // 표적 역할: j가 빠르게 나에게 온다
+        let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
+        if (!broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > u.vmin) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
+          if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
+          let jj = (flj & F_JET) != 0 || (mj == M_COPPER && (flj & (F_DET | F_BROKEN)) == (F_DET | F_BROKEN));
+          let Vj = spj * k2v * select(1.0, u.jet, jj);
+          if (r < hitR) { hitR = r; hitJ = j; hitWc = spj; }
+          if (Vj > hitV) { hitV = Vj; hitVc = spj; hitDir = wj / spj; hitRho = n0.y; hitY = strT[mj].x; hitJet = jj; hitG = Rj.x; }
+        }
+      }
+    }
+  }
+
+  // ── 표적 역할: 구멍이 U칸/단계로 파고든다
+  if (hitV > 0.0) {
+    // 내 겉면 방향 (같은 몸 이웃의 반대쪽) 으로 입사각을 잰다
+    var cosI = 1.0;
+    if (length(myBody) > 0.5) { let nOut = -normalize(myBody); cosI = max(dot(-hitDir, nOut), 0.0); }
+    let tanc = pow(u.kric * hitRho * hitV * hitV / max(st.y, 0.01), 1.0 / 3.0);
+    let ric = !hitJet && cosI < cos(atan(tanc));
+    let Vn = select(hitV, hitV * max(cosI, 0.2), ric);
+    let rig = !hitJet && rigidP(hitY, rho, st.y, Vn, u.krig);
+    var U = tate(hitRho, rho, hitY, st.y, Vn);
+    if (rig) { U = Vn; }
+    let uc = hitVc * U / max(hitV, 1e-4);              // 칸/단계
+    // 맞닿은 만남마다 표적이 물러날 확률 U/V (탄 머리가 깎일 확률은 나머지): 깎인 탄 길이 대비 구멍 깊이가 U/(V−U)가 된다
+    var give = false;
+    if (hitJ >= 0) { give = pairH(hitJ, i, 2u) < U / max(Vn, 1e-4); }
+    if (rig && overlap) { give = true; }
+    if (ric) { give = hq(i, 3) < uc * 0.15; }
+    if (U > 0.0 && give) {
+      fl |= F_BROKEN; fl &= ~F_PIN;
+      let q = 0.5 * hitRho * Vn * Vn;
+      T += min(900.0, st.z * 120.0 * q);
+      let side = vec2<f32>(-hitDir.y, hitDir.x);
+      let behind = pos + hitDir * 1.2;
+      if (!solidAt(behind, hitG) && !solidAt(behind + hitDir, hitG)) {
+        // 뒷면: 후면 파편. 탄 진행 방향으로 원뿔 모양 (±30°)
+        fl |= F_SPALL;
+        vel = rot(hitDir, (hq(i, 5) - 0.5) * 1.05) * hitVc * (0.45 + 0.5 * hq(i, 6)) + vel;
+      } else {
+        // 구멍 속: 대부분은 녹고 흩어져 사라지고 (입자 하나가 실제로는 큰 덩어리라 구멍이 막히지 않게), 나머지는 옆·입구 쪽으로 튄다
+        if (hq(i, 10) < u.vanish) { cur[o + 1] = vec4<f32>(0.0); cur[o + 2] = vec4<f32>(0.0); cur[o] = vec4<f32>(pos, 0.0, 0.0); return; }
+        var sgn = select(-1.0, 1.0, hq(i, 7) < 0.5);
+        if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
+        vel = vel + hitDir * uc * 0.6 + side * sgn * uc * (0.3 + 0.5 * hq(i, 8)) - hitDir * uc * 0.5 * hq(i, 9);
+      }
+      cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
+      return;
+    }
+  }
+
+  // ── 탄 역할
+  if (tGot && tgtW > 0.0) {
+    // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
+    var n = normalize(tgtN); if (length(allN) > 0.3) { n = normalize(allN); }
+    let rt = tRho / tgtW; let Rt = tR / tgtW; let vt = tV / tgtW;
+    let w = vel - vt; let wc = length(w); let wd = w / max(wc, 1e-5);
+    var V = wc * k2v; if (isJet) { V *= u.jet; }
+    let cosI = max(dot(wd, n), 0.0);
+    let tanc = pow(u.kric * rho * V * V / max(Rt, 0.01), 1.0 / 3.0);
+    if (!isJet && cosI < cos(atan(tanc))) {
+      // 도탄: 표적 쪽 속도 성분을 꺾는다 (조금만 되튐), 미끄러지는 쪽은 마찰로 약간 줄인다
+      let vn = dot(w, n);
+      if (vn > 0.0) { vel -= n * vn * 1.15; vel -= (w - n * vn) * 0.02; }
+      T += min(200.0, 20.0 * 0.5 * rho * V * V * cosI);
+    } else {
+      let rig = !isJet && rigidP(st.x, rt, Rt, V, u.krig);
+      var U = tate(rho, rt, st.x, Rt, V);
+      if (rig) { U = V; }
+      let ec = wc * (1.0 - U / max(V, 1e-4));          // 깎이는 속도 칸/단계
+      var erode = false;
+      if (!ahead && !rig && tJ >= 0) { erode = pairH(i, tJ, 2u) >= U / max(V, 1e-4) && (!isJet || hq(i, 11) < u.jetlen); }
+      _ = ec;
+      if (erode) {
+        // 탄 머리가 깎여 나간다: 대부분 녹아 흩어지고, 남은 조각은 구멍 벽을 따라 옆·뒤로
+        if (hq(i, 14) < u.vanish) { cur[o + 1] = vec4<f32>(0.0); cur[o + 2] = vec4<f32>(0.0); cur[o] = vec4<f32>(pos, 0.0, 0.0); return; }
+        fl |= F_BROKEN; fl &= ~(F_PIN | F_JET);
+        let side = vec2<f32>(-wd.y, wd.x);
+        var sgn = select(-1.0, 1.0, hq(i, 12) < 0.5);
+        if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
+        let uc = wc * U / max(V, 1e-4);
+        vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.3 + 0.4 * hq(i, 13));
+        T += min(900.0, st.z * 80.0 * 0.5 * rho * V * V);
+      } else {
+        if (!wall && U > 0.02 * V) { fl |= F_PEN; }
+      }
+      if ((fl & F_BROKEN) == 0 && grp > 0.5 && !ahead) {
+        // 감속: 깎이며 뚫을 땐 탄 강도 Yp (테이트 꼬리 감속), 통째로 파고들 땐 표적 저항 Rt가 몸 전체를 늦춘다.
+        // 머리 입자에만 걸면 강체 맞춤이 몸 전체로 나눈다 → 몸 감속 = 강도 / (밀도 × 길이)
+        let dv = min(u.kdec * select(st.x, Rt, rig) / rho, wc * 0.5);
+        vel -= wd * dv;
+      }
+    }
+    cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
+    return;
+  }
+  // 옆면만 구멍 벽에 닿은 탄 입자: 구멍 벽이 몸 전체를 붙잡지 않게 (실제 구멍은 탄보다 넓다)
+  if (sideT && !wall && grp > 0.5 && !broken) { fl |= F_PEN; }
+  if (fl != fl0) { cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w); }
+}

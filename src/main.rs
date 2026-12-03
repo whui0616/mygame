@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod armor;
 mod capture;
 mod circuit;
 mod engine;
@@ -242,10 +243,11 @@ impl eframe::App for App {
 
         self.save.window(&ctx);
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
-        // 속도(0~200%)만큼 세부 단계를 돌린다. 한 칸(F)은 보통 속도 한 프레임
+        // 속도(0.1~200%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히, 빠르면 단계를 더. 한 칸(F)은 지금 속도로 한 프레임
         let once = std::mem::take(&mut self.step_once);
-        let n = self.save.time.steps(self.eng.sub_steps, self.running) + if once { self.eng.sub_steps } else { 0 };
-        snapshot::run_steps(&mut self.eng, n);
+        let (mut n, mut dt) = self.save.time.steps(self.eng.sub_steps, self.running);
+        if once && n == 0 { n = self.eng.sub_steps; let sp = self.save.time.speed; dt = if sp > 0.0 && sp < 100.0 { sp / 100.0 } else { 1.0 }; }
+        self.save.time.run(&mut self.eng, n, dt);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
         if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }
@@ -305,8 +307,18 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
         for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
     } else if sc == "pour" {
-        // 물 웅덩이 위로 붓기처럼 매 프레임 조금씩 떨어뜨린다 (아래 반복에서)
         for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        let sand = e.db.id("SAND");
+        let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        for k in 0..n {
+            if k < 60 { for dx in -3i32..=3 { for dy in -3i32..=3 { if dx * dx + dy * dy > 9 { continue; } e.spawn(160.5 + dx as f32 + (k % 7) as f32 * 3.0, 100.5 + dy as f32, sand, SpawnOpt::default()); } } }
+            capture::tick(e, k);
+            e.frame(true, false);
+            if k % 20 == 19 { e.read_sync(); let (mut up, mut hi, mut vmax) = (0, 0, 0.0f32);
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m != sand && m != water { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); vmax = vmax.max(sp); if p[3] < -0.05 { up += 1; } if m == water && p[1] < (h - 60) as f32 { hi += 1; } }
+                println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
+        }
+        return;
     } else if let Some(key) = sc.strip_prefix("s:") {
         match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
     } else if sc == "edge" {
@@ -325,9 +337,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     }
     let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     let t0 = std::time::Instant::now();
-    let pour = e.db.id(&std::env::var("PROBE_POUR").unwrap_or("SAND".into()));
     for k in 0..n {
-        if sc == "pour" && k < 120 { for i in 0..6 { e.spawn(150.5 + i as f32 + (k % 3) as f32 * 0.3, (h - 90) as f32 + 0.5 + (k % 2) as f32, pour, SpawnOpt::default()); } }
         capture::tick(e, k);
         e.frame(true, false);
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
@@ -388,11 +398,21 @@ fn shoot_probe() {
     shoot::probe(&mut e);
 }
 
+fn armor_probe() {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    armor::probe(&mut e);
+}
+
 fn main() -> eframe::Result {
     if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
     if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
+    if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
         c.device_descriptor = Arc::new(|adapter| {

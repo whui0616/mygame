@@ -180,10 +180,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             acc -= (d / r) * Pj * w / max(mass, 0.3);
           }
           // 접촉
-          if (!bonded && r < 1.0) {
+          // 장갑 관통 중인 탄 머리는 표적과의 접촉을 armor.wgsl이 테이트 식으로 대신 푼다
+          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 2 && kind <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5);
+          if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
-            let delta = 1.0 - r; let mjm = n0.y; let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
+            var delta = 1.0 - r; let mjm = n0.y; let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
             let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
             let ei = select(mass, effM(grp, mass, pos, n), inBody); let ej = select(mjm, effM(Rj.x, mjm, Pj.xy, n), jBody);
@@ -196,11 +198,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (kind == 3 && kj == 3) { kc *= 0.7; }
             // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
             let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat;
+            if (fluidPair) { kc *= 0.5; }   // 유체와 알갱이는 서로 조금 물러서 깊이 겹쳐도 튀지 않게
             if (fluidPair && abs(mass - mjm) > 0.02 * max(mass, mjm)) {
               let gdir = sign(u.grav); let dyv = d.y * gdir;   // 중력 방향으로 j가 얼마나 아래에 있나
               let heavy = mass > mjm;
               if ((heavy && dyv > 0.2 * r) || (!heavy && dyv < -0.2 * r)) {
-                kc *= 0.02;
+                kc *= 0.04;
                 let dr = (mass - mjm) / (mass + mjm);
                 swapA.y += gdir * abs(u.grav) * 20.0 * dr;
                 swapA.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
@@ -209,6 +212,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
+            if (!inBody && !jBody) { delta = min(delta, 0.5); }   // 깊이 겹친 낱알이 한꺼번에 튕겨 나가지 않게
             let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
             acc -= n * fn_ * red;
             let vt = rv - vn * n; let vtl = length(vt);
@@ -230,7 +234,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (kj <= 2 && n0.z < 1e5 && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2) { dmg += Eu * share * u.dmgK; cdmg += Eu * share * u.dmgK; }
-                if (kind <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
+                if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -288,7 +292,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
   }
-  if (swapN > 0.0) { acc += swapA / swapN; }
+  if (swapN > 0.0) { let sl = length(swapA); let cap = abs(u.grav) * 40.0; acc += swapA * min(1.0, cap / max(sl, 1e-9)); }
   // 화면 가장자리 = 고정된 벽 입자와 똑같은 접촉. 강체는 충격량(dp)으로 받아 덩어리 전체가 함께 튕긴다
   // (예전에는 가장자리에 닿은 입자만 따로 멈춰서 덩어리가 반으로 갈라져 양쪽 구석으로 날아갔다)
   if (u.edge == 0 && !frozen && !pinned && !fixedMat) {
@@ -304,6 +308,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       acc -= n * fn_ * 1.3;
       let vt = -vel - vn * n; let vtl = length(vt); let muf = m1.w;
       if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * 1.3, vtl * 0.45); }
+      if (inBody && vn >= -u.restV) {
+        // 닿아서 쉬는 중: 접촉으로 세어 강체가 잠들 수 있게 하고, 미끄러지는 속도는 마찰로 줄인다
+        var dp = -n * 1e-6;
+        if (vtl > 1e-6) { dp += vt / vtl * min(vtl * 0.5, muf * max(fn_, 0.0)) * effM(grp, mass, pos, vt / vtl); }
+        dpSum += dp; dpN += 1.0;
+      }
       if (inBody && vn < -u.restV) {
         let mu = effM(grp, mass, pos, n);
         let dvn = (1.0 + select(e2, 0.0, vn > -0.02)) * (-vn);
