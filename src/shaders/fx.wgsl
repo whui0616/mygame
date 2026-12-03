@@ -179,6 +179,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // ---- 타는 고체·가루·액체
+  // 타는 중 표시가 탈 수 없는 재질에 남아 있으면 지운다 (타던 입자가 파편·녹은 것 등으로 바뀐 경우). 폭연 폭약은 이 표시로 불붙음을 센다
+  if ((fl & F_BURN) != 0 && MT(mat, 2).w <= 0.0 && MT(mat, 3).y <= 0.0) { fl &= ~F_BURN; }
   if ((fl & F_BURN) != 0) {
     atomicAdd(&cons[ac], 1u);
     aux += (1.0 - ox) * 0.9;                                   // 산소가 모자라면 연료가 천천히 줄고
@@ -217,7 +219,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel.y -= 0.00016 * clamp((T - 350.0) / 700.0, 0.0, 1.5);
     vel += curl(pos) * 0.0012;
     aux += 1.0;
-    if (T < 380.0 || aux > 10.0 * 60.0 * u.sub) { die = true; }
+    // 식으면(또는 10초 뒤) 사라지지 않고 숯 조각(석탄, 흩어진 조각)으로 남는다
+    if (T < 380.0 || aux > 10.0 * 60.0 * u.sub) { setMat(i, &Q, &R, M_COAL); mat = M_COAL; fl = ri(R.y) | F_BROKEN; aux = 0.0; }
   }
 
   // ---- 플라스마
