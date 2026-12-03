@@ -79,6 +79,8 @@
 - 회로 구역 벽 중 막는 벽·액체만·가루만·닫힌 전기 문은 그 칸의 네 면을 닫는다.
 - `field.wgsl` air1(압력 경사·발산·번짐·벽 쪽 흐름)과 air2(벽 너머 바람 실어 오기), `o2.wgsl`(산소 확산)이 `air_faces`를 읽는다. 모든 면이 열려 있으면 예전 식과 같다.
 - `splat.wgsl` 모드 1(폭발·기화 가스 압력)은 `air_mask`의 고체 화소가 가로막는 칸에는 놓지 않는다(벽 너머로 바로 새지 않게).
+- 막힘 화소(`air_mask`)는 프레임 시작(새 입자 넣은 뒤)에 다시 그린다. 비트: 1 가루·2 액체·4 고체(2x2, 공기 면용), 8 고체·16 가루(입자 중심 화소, 불·연기 막기용).
+- 불·연기 막기(`shaders/gaswall.wgsl`): 세부 단계마다 물리 앞 `gas_save`가 기체·불·불씨 입자 자리를 기억하고, shape 뒤 `gas_block`이 지나온 길이 고체 화소(대각선 틈 포함)를 지나면 막히기 직전 자리에 세우고 부딪힌 쪽 속도를 튕긴다. 가루 알갱이 화소도 막고(성긴 더미의 빈 틈으로는 지나감), 액체는 막지 않는다(기포처럼 떠오름은 물리 단계 몫). `engine.airwall.gas_on = false`면 끈다.
 - `engine.airwall.on = false`면 모든 면을 연다(예전 동작). 시험: `PROBE=1 PROBE_SCENE=airbox`, `cargo test --release airwall -- --nocapture`.
 
 ## 열전달과 상변화 (`phys.wgsl`, 시험 `src/phase.rs`)
@@ -86,3 +88,11 @@
 - 잠열은 `aux`에 모은다: 물·소금물·피는 끓는점 위 열을 모아 2257 J가 차야 증기가 되고(증기는 끓는점 근처 온도로 생긴다), 물은 0°C 아래 306 J를 잃어야 언다. 얼음은 306 J를 받아야 녹고, 증기는 2257 J를 잃어야 물이 된다. 다시 반대로 데워지거나 식으면 모은 열을 돌려준다.
 - 증기는 공기와 섞이며 식는다(세부 단계마다 `0.1/sub`). 이 열은 시뮬레이션 밖 공기로 간다.
 - 시험: `PROBE=1 PROBE_SCENE=scene:lava ./target/release/shardlab` (아무 장면 키나 `scene:<키>`, `PROBE_N`, `PROBE_EVERY`, `PROBE_ASCII=1`), `cargo test --release phase -- --nocapture`. 증기 생성 온도, 처음 용암이던 입자 높이, 총 열에너지(0°C 물 기준, 잠열 포함)를 본다. Rust 쪽 `phase::heat_c`는 셰이더 `heatC`와 같은 값을 써야 한다.
+
+## 공기 온도 (`src/airtemp.rs`, `shaders/airtemp.wgsl`, `src/engine/air_read.rs`)
+- 공기 칸마다 주변보다 더 가진 열 `E`(J, `air_e`)와 그로부터 구한 `(공기 온도 °C, 열용량 J/K)`(`air_tc`). 열용량은 실제 공기(1.204 kg/m³ × 1005 J/kg·K) × 칸 부피(4×4×1 입자 칸) × 입자가 차지하지 않은 비율.
+- `phys.wgsl` 대류: 입자가 그 자리 공기 칸과 h·A·(T − T공기)로 열을 주고받고, 준 만큼 `air_acc`(µJ 정수, atomic)에 더한다. 입자 쪽도 정수로 반올림한 그 값만큼만 바뀌어 양쪽 열량이 같다. 복사(εσT⁴)는 멀리 나가는 열이라 공기에 넣지 않는다. 기체·불도 공기와 주고받는다(불은 연소 열원).
+- 공기 단계(`air_step`)에서 면 열림 다음, air1 앞에 `airtemp.step`: acc를 받고, 바람에 실려 가고(칸 사이 면마다 같은 값을 양쪽이 계산하는 상류 방식), 섞이고, 고체에 막힌 면으로는 안 지나간다. 맨 위 줄은 하늘로 조금씩 빠진다.
+- `field.wgsl` air1: 더운 공기 부력 `AIR_BUOY`·(T − 주변)/T(K). 그리기 온도 보기(3)는 바탕에 공기 온도.
+- CPU: `Engine::air_at(x, y) -> AirAt { p, temp_c, vx, vy }` (read_start/read_poll이 같이 읽는다), `Totals::heat_j`에 공기 몫(`rb.air_heat_j`) 포함.
+- 시험: `cargo test --release airtemp -- --nocapture` (열 보존, 벽 밖 공기 그대로, 뜨거운 덩어리 위 대류).

@@ -9,6 +9,8 @@ struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire:
 @group(0) @binding(5) var<uniform> u: DU;
 @group(0) @binding(6) var tFire: texture_2d<f32>;
 @group(0) @binding(7) var<storage, read> imp: array<f32>;
+// 공기 온도 (airtemp.wgsl): (°C, 열용량)
+@group(0) @binding(8) var<storage, read> airTC: array<vec2<f32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn hh(a: f32) -> f32 { return fract(sin(a * 91.345) * 47453.5453); }
 
@@ -61,6 +63,12 @@ fn fs_bg(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   if (u.grid == 1) { let g = abs(fract(cell / 16.0) - 0.5); if (min(g.x, g.y) > 0.485) { c = vec3<f32>(0.06, 0.075, 0.095); } }
   let a = textureSampleLevel(tAir, sLin, w, 0.0);
   if (u.view == 2) { let pr = clamp(a.z / 6.0, -1.0, 1.0); c = mix(c, select(vec3<f32>(0.15, 0.3, 0.85), vec3<f32>(0.8, 0.2, 0.12), pr > 0.0), pow(abs(pr), 0.7)); }
+  if (u.view == 3) {
+    // 온도 보기: 공기 온도를 바탕에 옅게 (주변 온도는 거의 안 보이고, 차이가 클수록 진하게)
+    let ac = clamp(vec2<i32>(cell / 4.0), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+    let ta = airTC[ac.y * (W / 4) + ac.x].x;
+    c = mix(c, heatCol(ta), clamp(abs(ta - AMB) / 60.0, 0.0, 1.0) * 0.55);
+  }
   if (u.view == 5) { let s = clamp(length(a.xy) * 6.0, 0.0, 1.0); let an = atan2(a.y, a.x); c = mix(c, 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.1, 4.2) + an), s * 0.8); }
   if (u.view == 6) {
     let n = textureSampleLevel(tNuc, sLin, w, 0.0);
@@ -132,9 +140,9 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   let fl_ = hh(f32(i) * 1.7 + floor(u.time * 20.0));
   if (mat == M_FIRE) {
     // 불꽃: 그을음 알갱이의 흑체 빛(방사율 약 0.5) + 뜨거운 바닥의 파란 화학 발광
-    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.15;
+    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.22;
     if (Q.y > 1300.0) { g += vec3<f32>(0.03, 0.06, 0.25) * clamp((Q.y - 1300.0) / 1500.0, 0.0, 1.0); }
-    rad = 4.2; // 불꽃은 넓고 부드러운 빛 덩어리로 겹쳐 하나의 불길이 된다
+    rad = 2.2; // 불꽃 입자 하나는 작은 빛 덩어리. 여럿이 겹쳐야 불길이 된다 (예전 4.2는 입자 하나가 너무 크게 보였다)
   } else if ((fl & F_BURN) != 0) {
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {

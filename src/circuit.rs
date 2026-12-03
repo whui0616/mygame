@@ -475,4 +475,45 @@ mod tests {
         assert!(wb > wt && st > sb * 5, "액체만 통과 벽");
         assert!(stz > 300, "정지 벽");
     }
+
+    /// 전원이 없으면 전류는 0이어야 한다: 강철판에 5,000 m/s 탄을 쏜 뒤 (플라스마가 생겨도) 전기가 흐르는 입자가 없어야 함
+    #[test]
+    fn no_current_without_source() {
+        let Some(mut e) = engine() else { eprintln!("GPU 없음: 건너뜀"); return; };
+        e.sub_steps = 6;
+        floor(&mut e);
+        let steel = e.db.id("STEEL");
+        for x in 200..206 { for y in 60..180 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() }); } }
+        let g = e.new_group();
+        for x in 100..106 { for y in 116..122 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { group: g, ..Default::default() }); } }
+        // 충돌·번개로 생기는 플라스마를 강철판에 붙여 둔다
+        if let Some(pl) = e.db.ids.get("PLASMA").copied() {
+            for x in 206..212 { for y in 110..130 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, pl, SpawnOpt { temp: Some(9000.0), ..Default::default() }); } }
+            // 공중에 떠 있는 플라스마 덩어리 (금속과 떨어져 있음)
+            for x in 300..330 { for y in 40..60 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, pl, SpawnOpt { temp: Some(9000.0), ..Default::default() }); } }
+        }
+        e.frame(true, false);
+        let count = |e: &Engine| -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && e.rb.data[s * 8 + 2][2] > 0.5).count() };
+        e.read_sync();
+        let first = count(&e);
+        println!("  플라스마를 놓은 직후 전기 흐르는 입자 {first}개");
+        let v = crate::armor::ms_to_cells(5000.0);
+        e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
+        let plasma = e.db.ids.get("PLASMA").copied();
+        let (mut worst, mut pl) = (first, 0);
+        for f in 0..120 {
+            e.frame(true, false);
+            if f > 20 && f % 10 != 9 { continue; }
+            e.read_sync();
+            let (mut n, mut np) = (0, 0);
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+                if Some(q[0] as usize) == plasma { np += 1; }
+                if e.rb.data[s * 8 + 2][2] > 0.5 { n += 1; }
+            }
+            worst = worst.max(n); pl = pl.max(np);
+        }
+        println!("5,000 m/s 충돌: 플라스마 최대 {pl}개, 전기 흐르는 입자 최대 {worst}개");
+        assert_eq!(worst, 0, "전원 없이 전류가 생김");
+    }
 }

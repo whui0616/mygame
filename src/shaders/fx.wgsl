@@ -179,10 +179,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // ---- 타는 고체·가루·액체
+  // 타는 중 표시가 탈 수 없는 재질에 남아 있으면 지운다 (타던 입자가 파편·녹은 것 등으로 바뀐 경우). 폭연 폭약은 이 표시로 불붙음을 센다
+  if ((fl & F_BURN) != 0 && MT(mat, 2).w <= 0.0 && MT(mat, 3).y <= 0.0) { fl &= ~F_BURN; }
   if ((fl & F_BURN) != 0) {
     atomicAdd(&cons[ac], 1u);
-    aux += (1.0 - ox) * 0.9;                                   // 산소가 모자라면 연료가 천천히 줄고
-    T = u.amb + (T - u.amb) * (0.45 + 0.55 * ox);              // 덜 뜨겁게 탄다
+    // 산소가 모자라면 덜 탄다: phys가 이번 세부단계에 태운 연료 일부를 되돌리고, 그 연료가 낸 연소열(phys와 같은 8,800 K 분량)도 함께 거둔다
+    let back = (1.0 - ox) * 0.9;
+    aux += back;
+    T -= 8800.0 * back / max(MT(mat, 2).w * 60.0 * u.sub, 1.0);
     if (ox < 0.42 && rnd(i, 7u) < 0.02) { fl &= ~F_BURN; T = min(T, MT(mat, 2).z - 40.0); } // 숨 막혀 꺼짐 (불씨는 남는다)
   }
 
@@ -196,7 +200,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let young = smoothstep(0.0, 4.0 * u.sub, aux);
       let flick = 0.82 + 0.36 * vnoise(pos * 0.35 + vec2<f32>(0.0, f32(u.step) / u.sub * 0.5));
       let tgt = u.amb + (1100.0 + 400.0 * ox - u.amb) * young * flick;
-      T = max(tgt, u.amb + (T - u.amb) * 0.985);
+      // 불꽃은 연소 기체라 생길 때의 열만 가진다: 목표 온도로 끌어올리지 않고 식기만 한다 (깜박임은 그리기 쪽 몫)
+      T = min(max(tgt, u.amb), u.amb + (T - u.amb) * (1.0 - 1.0 / (15.0 * u.sub)));   // 식는 시간 약 15프레임(0.25초)
       vel += curl(pos) * 0.004;
       Q.z += 1.0;                                               // 나이 (불꽃의 내구 값은 쓰지 않으니 나이로 쓴다)
       let lift = smoothstep(0.5 * u.sub, 2.0 * u.sub, Q.z);     // 갓 생긴 불꽃은 잠시 연료에 붙어 달군 뒤 떠오른다
@@ -213,11 +218,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   } else if (mat == M_EMBER) {
     // 슈테판-볼츠만 복사 냉각: dT ∝ -(T⁴ - T₀⁴)
     let tk = T + 273.15; let ta = u.amb + 273.15;
-    T -= 4.5e-14 * (tk * tk * tk * tk - ta * ta * ta * ta) * 48.0 / u.sub;
+    // 불티는 1 mm 안팎이라 부피에 비해 겉면이 아주 넓다: 복사와 대류로 1초 안팎에 어두워진다
+    T -= 1.8e-13 * (tk * tk * tk * tk - ta * ta * ta * ta) * 48.0 / u.sub;
+    T = u.amb + (T - u.amb) * (1.0 - 0.025 / u.sub);
     vel.y -= 0.00016 * clamp((T - 350.0) / 700.0, 0.0, 1.5);
     vel += curl(pos) * 0.0012;
     aux += 1.0;
-    if (T < 380.0 || aux > 10.0 * 60.0 * u.sub) { die = true; }
+    // 식으면(또는 10초 뒤) 사라지지 않고 숯 조각(석탄, 흩어진 조각)으로 남는다
+    if (T < 380.0 || aux > 10.0 * 60.0 * u.sub) { setMat(i, &Q, &R, M_COAL); mat = M_COAL; fl = ri(R.y) | F_BROKEN; aux = 0.0; }
   }
 
   // ---- 플라스마
@@ -229,7 +237,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (mat == M_PLASMA) {
     T = u.amb + (T - u.amb) * (1.0 - 0.15 / u.sub);
     vel += curl(pos * 1.3) * 0.0012;
-    R.z = max(R.z, 17.0);
+    // 플라스마는 전도체일 뿐 전원이 아니다: 스스로 전기를 만들지 않는다 (전류는 전지·번개·전기 도구에서만)
     if (T < 3000.0) {
       let o = ri(aux);
       if (aux > 0.5 && o > 0 && o < NM && o != M_PLASMA) {
