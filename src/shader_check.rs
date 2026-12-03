@@ -12,7 +12,7 @@ mod tests {
             ("gsum", include_str!("shaders/gsum.wgsl")), ("splat", include_str!("shaders/splat.wgsl")), ("field", include_str!("shaders/field.wgsl")),
             ("nsplat", include_str!("shaders/nsplat.wgsl")), ("draw", include_str!("shaders/draw.wgsl")), ("spawn", include_str!("shaders/spawn.wgsl")),
             ("fx", include_str!("shaders/fx.wgsl")), ("o2", include_str!("shaders/o2.wgsl")), ("fxdraw", include_str!("shaders/fxdraw.wgsl")),
-            ("airwall", include_str!("shaders/airwall.wgsl")),
+            ("airwall", include_str!("shaders/airwall.wgsl")), ("gaswall", include_str!("shaders/gaswall.wgsl")),
         ] {
             let full = consts.clone() + src;
             let m = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));

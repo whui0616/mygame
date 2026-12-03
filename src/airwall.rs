@@ -1,6 +1,7 @@
 // 공기 막힘: 고체가 공기 격자의 압력·바람·산소를 막는다 (shaders/airwall.wgsl).
 // 공기 한 프레임(air_step) 앞에서 입자 막힘 화소(mask)를 다시 그리고, 공기 칸 사이 면의 열림(faces)을 구한다.
-// faces는 field.wgsl(air1·air2), o2.wgsl(산소 확산)이 읽고, mask는 splat.wgsl(폭발 가스 압력이 벽을 넘지 않게)이 읽는다.
+// faces는 field.wgsl(air1·air2), o2.wgsl(산소 확산)이 읽고, mask는 splat.wgsl(폭발 가스 압력이 벽을 넘지 않게)과
+// gaswall.wgsl(불·연기·증기 입자가 고체를 뚫고 지나가지 않게, 세부 단계마다)이 읽는다.
 use eframe::wgpu;
 
 #[repr(C)]
@@ -26,12 +27,16 @@ impl Bufs {
 
 pub struct AirWall {
     p_mark: wgpu::ComputePipeline, p_face: wgpu::ComputePipeline,
+    p_gsave: wgpu::ComputePipeline, p_gblock: wgpu::ComputePipeline, g_gas: wgpu::BindGroup, g_gsave: wgpu::BindGroup, _prev: wgpu::Buffer,
+    /// 불·연기 입자 막기 켜기 (끄면 예전처럼 접촉 힘만)
+    pub gas_on: bool,
     g: wgpu::BindGroup, g_face: wgpu::BindGroup, u_buf: wgpu::Buffer, aw: u32, ah: u32, nc: u32,
     pub on: bool,
 }
 
 impl AirWall {
-    pub fn new(d: &wgpu::Device, consts: &str, mats: &wgpu::Buffer, st_a: &wgpu::Buffer, b: &Bufs, walls: &wgpu::Buffer, aw: u32, ah: u32) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(d: &wgpu::Device, consts: &str, mats: &wgpu::Buffer, st_a: &wgpu::Buffer, b: &Bufs, walls: &wgpu::Buffer, aw: u32, ah: u32, np: u32, cnt_u: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("airwall"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/airwall.wgsl")).into()) });
         let cp = |e: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: None, module: &m, entry_point: Some(e), compilation_options: Default::default(), cache: None });
         let p_mark = cp("mark"); let p_face = cp("face");
@@ -45,16 +50,42 @@ impl AirWall {
         let gm = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("airwall_mark"), layout: &p_mark.get_bind_group_layout(0), entries: &[
             e(0, mats.as_entire_binding()), e(1, st_a.as_entire_binding()), e(2, b.mask.as_entire_binding()), e(5, u_buf.as_entire_binding()),
         ] });
-        AirWall { p_mark, p_face, g: gm, g_face: g, u_buf, aw, ah, nc: aw * ah, on: true }
+        let mg = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gaswall"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/gaswall.wgsl")).into()) });
+        let cpg = |e: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: None, module: &mg, entry_point: Some(e), compilation_options: Default::default(), cache: None });
+        let p_gsave = cpg("save"); let p_gblock = cpg("block");
+        let prev = d.create_buffer(&wgpu::BufferDescriptor { label: Some("gas_prev"), size: np as u64 * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let g_gas = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("gaswall"), layout: &p_gblock.get_bind_group_layout(0), entries: &[
+            e(0, mats.as_entire_binding()), e(1, st_a.as_entire_binding()), e(2, b.mask.as_entire_binding()), e(3, prev.as_entire_binding()), e(4, cnt_u.as_entire_binding()),
+        ] });
+        let g_gsave = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("gaswall_save"), layout: &p_gsave.get_bind_group_layout(0), entries: &[
+            e(0, mats.as_entire_binding()), e(1, st_a.as_entire_binding()), e(3, prev.as_entire_binding()), e(4, cnt_u.as_entire_binding()),
+        ] });
+        AirWall { p_mark, p_face, p_gsave, p_gblock, g_gas, g_gsave, _prev: prev, gas_on: true, g: gm, g_face: g, u_buf, aw, ah, nc: aw * ah, on: true }
     }
 
-    /// 공기 단계 바로 앞에서: 막힘 화소 → 면 열림 (끄면 모든 면을 연다: 예전 동작)
-    pub fn encode(&self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, b: &Bufs, count: u32, any_walls: bool) {
-        if !self.on { b.open_all(q, self.aw, self.ah); return; }
+    /// 세부 단계 시작(물리 앞, 같은 계산 패스 안): 기체·불 입자의 자리 기억
+    pub fn gas_save(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32) {
+        if !self.gas_on { return; }
+        cp.set_pipeline(&self.p_gsave); cp.set_bind_group(0, &self.g_gsave, &[]); cp.dispatch_workgroups(wg, 1, 1);
+    }
+    /// 세부 단계 끝(강체 맞춤 뒤): 고체 화소를 지나간 기체·불 입자를 막힌 자리에 세운다
+    pub fn gas_block(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32) {
+        if !self.gas_on { return; }
+        cp.set_pipeline(&self.p_gblock); cp.set_bind_group(0, &self.g_gas, &[]); cp.dispatch_workgroups(wg, 1, 1);
+    }
+
+    /// 프레임 시작(새 입자를 넣은 뒤, 세부 단계 앞): 막힘 화소를 다시 그린다. 불·연기 막기와 폭발 가스가 이 프레임 동안 쓴다
+    pub fn mark(&self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, b: &Bufs, count: u32, any_walls: bool) {
         q.write_buffer(&self.u_buf, 0, bytemuck::bytes_of(&WU { count, aw: self.aw as i32, ah: self.ah as i32, walls: any_walls as i32, nc: self.nc as i32, p0: 0, p1: 0, p2: 0 }));
         enc.clear_buffer(&b.mask, 0, None);
+        if count == 0 { return; }
         let mut cp = enc.begin_compute_pass(&Default::default());
-        if count > 0 { cp.set_pipeline(&self.p_mark); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(count.div_ceil(128), 1, 1); }
+        cp.set_pipeline(&self.p_mark); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(count.div_ceil(128), 1, 1);
+    }
+    /// 공기 단계 바로 앞에서: 막힘 화소 → 면 열림 (끄면 모든 면을 연다: 예전 동작)
+    pub fn encode(&self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, b: &Bufs) {
+        if !self.on { b.open_all(q, self.aw, self.ah); return; }
+        let mut cp = enc.begin_compute_pass(&Default::default());
         cp.set_pipeline(&self.p_face); cp.set_bind_group(0, &self.g_face, &[]); cp.dispatch_workgroups(self.aw.div_ceil(8), self.ah.div_ceil(8), 1);
     }
 }
@@ -122,8 +153,83 @@ pub fn boom_case(e: &mut crate::engine::Engine, on: bool, frames: usize) -> (f32
     (pin, pout)
 }
 
+/// 연기 상자 시험: 1입자 두께 벽 상자 안에서 나무에 불을 붙이고(또는 연기를 세게 쏘고)
+/// 기체·불 입자(불꽃, 연기, 증기, 불씨)가 상자 밖으로 나간 수를 센다.
+/// lid = 상자 위를 벽 대신 이 재질 3줄로 덮기(예: "SAND", 떨어지지 않게 고정), hole = 오른쪽 벽 구멍 높이.
+/// 돌려주는 값: (안에 있는 기체·불 입자 최대 수, 밖에서 본 기체·불 입자 최대 수)
+/// rows·sv = 세게 쏘는 연기 줄 수(최대 20)와 속도(칸/세부 단계).
+#[allow(clippy::too_many_arguments)]
+pub fn smoke_case(e: &mut crate::engine::Engine, lid: Option<&str>, hole: i32, gas: bool, rows: i32, sv: f32, frames: usize) -> (usize, usize) {
+    use crate::engine::SpawnOpt;
+    e.reset();
+    e.airwall.gas_on = gas;
+    let wall = e.db.id(&std::env::var("PROBE_WALLMAT").unwrap_or("WALL".into())); let wood = e.db.id("WOOD"); let fire = e.db.id("FIRE"); let smoke = e.db.id("SMOKE");
+    let (x0, x1, y0, y1): (i32, i32, i32, i32) = (100, 160, 60, 100);
+    let mid: i32 = (y0 + y1) / 2;
+    for x in x0..=x1 {
+        e.spawn(x as f32 + 0.5, y1 as f32 + 0.5, wall, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() });
+        match lid {
+            None => { e.spawn(x as f32 + 0.5, y0 as f32 + 0.5, wall, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() }); }
+            Some(k) => { let m = e.db.id(k); for dy in 0..3 { e.spawn(x as f32 + 0.5, (y0 + dy) as f32 + 0.5, m, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() }); } }
+        }
+    }
+    for y in y0..=y1 {
+        e.spawn(x0 as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() });
+        if hole == 0 || (y - mid).abs() * 2 >= hole { e.spawn(x1 as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() }); }
+    }
+    let g = e.new_group();
+    for x in 120..140 { for y in 92..100 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wood, SpawnOpt { group: g, ..Default::default() }); } }
+    for x in 120..140 { e.spawn(x as f32 + 0.5, 91.5, fire, SpawnOpt { temp: Some(1200.0), ..Default::default() }); }
+    // 세게 위로 쏘는 연기 (벽에 부딪혀 뚫고 나가는지)
+    let rows = rows.clamp(0, 20);
+    for x in 104..156 { for y in 84 - rows..84 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, smoke, SpawnOpt { vy: if y % 2 == 0 { -sv } else { sv }, vx: if x % 2 == 0 { sv } else { -sv }, temp: Some(400.0), ..Default::default() }); } }
+    let (mut inside_max, mut out_max) = (0usize, 0usize);
+    for _ in 0..frames {
+        e.frame(true, false); e.read_sync();
+        let (mut nin, mut nout) = (0usize, 0usize);
+        for s in 0..e.rb.n {
+            let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 || m >= e.db.mats.len() { continue; }
+            if e.db.mats[m].kind < 4 && m != e.db.id("EMBER") { continue; }
+            let p = e.rb.data[s * 8];
+            let inside = p[0] > x0 as f32 && p[0] < (x1 + 1) as f32 && p[1] > y0 as f32 && p[1] < (y1 + 1) as f32;
+            if inside { nin += 1; } else { nout += 1; }
+        }
+        inside_max = inside_max.max(nin); out_max = out_max.max(nout);
+    }
+    e.airwall.gas_on = true;
+    (inside_max, out_max)
+}
+
+/// 물속 연기 시험: 위가 열린 벽 그릇에 물을 채우고 바닥 가까이 연기를 넣는다. 돌려주는 값: (물 위로 올라온 연기 수, 처음 연기 수)
+pub fn bubble_case(e: &mut crate::engine::Engine, frames: usize) -> (usize, usize) {
+    use crate::engine::SpawnOpt;
+    e.reset();
+    let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let smoke = e.db.id("SMOKE");
+    let pin = SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() };
+    for x in 100..=160 { e.spawn(x as f32 + 0.5, 100.5, wall, pin); }
+    for y in 60..=100 { e.spawn(100.5, y as f32 + 0.5, wall, pin); e.spawn(160.5, y as f32 + 0.5, wall, pin); }
+    for x in 101..160 { for y in 80..100 { if y >= 96 && (120..140).contains(&x) { continue; } e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+    let mut n0 = 0;
+    for x in 120..140 { for y in 96..100 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, smoke, SpawnOpt { temp: Some(300.0), ..Default::default() }); n0 += 1; } }
+    for _ in 0..frames { e.frame(true, false); }
+    e.read_sync();
+    let mut up = 0;
+    for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != smoke { continue; } if e.rb.data[s * 8][1] < 79.0 { up += 1; } }
+    (up, n0)
+}
+
 /// PROBE=1 PROBE_SCENE=airbox: 닫힌 상자 / 구멍 난 상자 / 막힘 끈 상자
 pub fn probe(e: &mut crate::engine::Engine) {
+    let nf = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+    for (name, lid, hole, gas) in [("벽 상자 연기", None, 0, true), ("벽 상자 연기 (막기 끔, 예전)", None, 0, false), ("모래 뚜껑 상자 연기", Some("SAND"), 0, true), ("오른쪽 구멍 8칸 연기", None, 8, true)] {
+        let rows = std::env::var("PROBE_ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+        let sv = std::env::var("PROBE_SV").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5);
+        let (i, o) = smoke_case(e, lid, hole, gas, rows, sv, nf);
+        println!("{name}: 안 최대 {i}  밖 최대 {o}");
+    }
+    let (up, n0) = bubble_case(e, nf);
+    println!("물속 연기: {n0}개 중 {up}개가 물 위로 떠오름");
+    if std::env::var("PROBE_SMOKE_ONLY").is_ok() { return; }
     for (name, hole, on, off) in [("닫힌 상자", 0, true, 0), ("닫힌 상자(벽이 칸 가운데)", 0, true, 2), ("오른쪽 구멍 8칸", 8, true, 0), ("막힘 끔(예전)", 0, false, 0)] {
         let (i, o, r, l) = box_case(e, hole, on, off, 60);
         println!("{name}: 안 {i:.4}  밖 평균 {o:.5}  구멍 쪽 {r:.5}  반대쪽 {l:.5}  (밖/안 {:.3})", o / i.max(1e-6));
@@ -160,5 +266,22 @@ mod tests {
         assert!(o2 > 10.0 * o0.abs().max(1e-4), "막힘을 끄면 새야 함(시험이 의미 있는지)");
         assert!(r1 > 5.0 * l1.abs().max(1e-4) && r1 > 0.02 * i1, "구멍 쪽으로만 빠져나가야 함: {r1} vs {l1}");
         assert!(i1 < i0, "구멍 난 상자는 압력이 빠져야 함");
+    }
+    #[test]
+    fn airwall_smoke() {
+        let Some(mut e) = engine() else { eprintln!("GPU 없음: 건너뜀"); return; };
+        // 나무 불 + 빽빽하고 빠른 연기 1040개(세부 단계당 1.5칸)를 1입자 두께 벽 상자 안에
+        let (i0, o0) = super::smoke_case(&mut e, None, 0, true, 20, 1.5, 60);
+        let (_, o1) = super::smoke_case(&mut e, None, 0, false, 20, 1.5, 60);
+        let (i2, o2) = super::smoke_case(&mut e, Some("SAND"), 0, true, 20, 1.5, 60);
+        let (_, o3) = super::smoke_case(&mut e, None, 8, true, 20, 1.5, 60);
+        let (up, n0) = super::bubble_case(&mut e, 100);
+        println!("벽 상자: 안 {i0} 밖 {o0} / 막기 끔: 밖 {o1} / 고정 모래 뚜껑: 안 {i2} 밖 {o2} / 구멍: 밖 {o3} / 물속 연기 {up}/{n0} 떠오름");
+        assert!(i0 > 500, "상자 안에 연기가 있어야 함");
+        assert_eq!(o0, 0, "닫힌 벽 상자 밖으로 연기·불이 새면 안 됨");
+        assert!(o1 > 0, "막기를 끄면 새야 함(시험이 의미 있는지)");
+        assert_eq!(o2, 0, "가루 뚜껑도 연기를 막아야 함");
+        assert!(o3 > 0, "구멍으로는 빠져나가야 함");
+        assert!(up * 3 > n0, "물속 연기는 떠올라야 함");
     }
 }
