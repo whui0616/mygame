@@ -4,6 +4,8 @@ mod engine;
 mod mats;
 mod prop;
 mod tools;
+mod ptable;
+mod shader_check;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -23,6 +25,7 @@ struct App {
     fps: f32,
     hover: Option<(f32, f32)>,
     read_every: u32,
+    ptable: ptable::PTable,
 }
 
 impl App {
@@ -36,7 +39,7 @@ impl App {
         let now = std::time::Instant::now();
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0 }
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default() }
     }
 }
 
@@ -86,11 +89,13 @@ impl eframe::App for App {
         if dt > 0.0 { self.fps = self.fps * 0.9 + 0.1 / dt; }
         self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
-        ctx.input(|i| {
+        // 숫자 입력 칸에 글자를 칠 때는 단축키를 쓰지 않는다
+        if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
+            if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
             for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
-        });
+        }); }
         self.tools.keys(&ctx, &mut self.eng);
 
         egui::Panel::top("top").show(ui, |ui| {
@@ -128,6 +133,7 @@ impl eframe::App for App {
                         let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.tools.sel == sel);
                         let b = if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
                         let r = ui.add(b).on_hover_text(format!("{tip}\n왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정"));
+                        if sel == Sel::Tool("ptable".into()) { if r.clicked() || r.secondary_clicked() { self.ptable.toggle(); } continue; }
                         if r.clicked() { self.tools.sel = sel.clone(); }
                         if r.secondary_clicked() { self.tools.sel_r = sel; }
                     }
@@ -143,6 +149,13 @@ impl eframe::App for App {
             });
         });
 
+        let cur = |s: &Sel| if let Sel::Mat(m) = s { Some(*m) } else { None };
+        match self.ptable.show(&ctx, &self.eng.db, cur(&self.tools.sel), cur(&self.tools.sel_r)) {
+            Some(ptable::Pick::Left(t)) => self.tools.sel = Sel::Mat(t),
+            Some(ptable::Pick::Right(t)) => self.tools.sel_r = Sel::Mat(t),
+            None => {}
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             let running = self.running;
             self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
@@ -151,7 +164,9 @@ impl eframe::App for App {
                     let q = self.eng.rb.data[s * 8 + 1];
                     let m = &self.eng.db.mats[q[0] as usize];
                     egui::Area::new(egui::Id::new("hover")).fixed_pos(ui.min_rect().left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(format!("{} · {:.0}°C · 내구 {:.0} · ({:.0}, {:.0})", m.name, q[1], q[2], x.floor(), y.floor())).background_color(egui::Color32::from_black_alpha(180))).extend());
+                        // 웹판처럼 내구는 처음 대비 %로 (고체만, 부술 수 없는 재질은 빼고)
+                        let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
+                        ui.add(egui::Label::new(egui::RichText::new(format!("{} · {:.0}°C{} · ({:.0}, {:.0})", self.eng.db.state_name(q[0] as usize, q[3]), q[1], dur, x.floor(), y.floor())).background_color(egui::Color32::from_black_alpha(180))).extend());
                     });
                 }
             }
@@ -184,6 +199,33 @@ fn probe_drift(e: &mut Engine) {
         }
     }
 }
+fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: usize) {
+    let w = (x1 - x0) / sx; let h = (y1 - y0) / sy;
+    let mut g = vec![(0usize, 0usize); w * h];
+    for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let (x, y) = (p[0] as usize, p[1] as usize);
+        if x < x0 || x >= x1 || y < y0 || y >= y1 { continue; } let c = ((y - y0) / sy).min(h - 1) * w + ((x - x0) / sx).min(w - 1); g[c].0 += 1; if g[c].1 == 0 { g[c].1 = q[0] as usize; } }
+    for y in 0..h { let line: String = (0..w).map(|x| { let (n, m) = g[y * w + x]; if n == 0 { ' ' } else { let nm = &e.db.mats[m].name; nm.chars().next().unwrap_or('?') } }).collect(); println!("|{line}|"); }
+}
+fn probe_scene(e: &mut Engine, sc: &str) {
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
+    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    if sc == "dam" {
+        for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else {
+        let lava = e.db.id("STEEL");
+        for x in 102..220 { for y in h - 6..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, lava, SpawnOpt { temp: Some(900.0), flags: engine::F_PIN, ..Default::default() }); } }
+        for x in 120..200 { for y in h - 26..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt { temp: Some(95.0), ..Default::default() }); } }
+    }
+    let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    let t0 = std::time::Instant::now();
+    for k in 0..n {
+        e.frame(true, false);
+        if k % 100 == 99 || k == n - 1 { e.read_sync(); println!("== frame {k} ({:.0}s)", t0.elapsed().as_secs_f32()); ascii(e, 96, 232, 0, e.h as usize, 2, 4); }
+    }
+}
 fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
@@ -191,6 +233,7 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
     for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
