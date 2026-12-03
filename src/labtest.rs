@@ -323,5 +323,29 @@ pub fn run_all(which: &str) {
         o.check("열화 우라늄 관통 깊이가 텅스텐과 비슷함 (±25%)", dw > 3.0 && (dd - dw).abs() <= dw * 0.25, format!("텅스텐 {dw:.1}칸 · 열화 우라늄 {dd:.1}칸"));
         o.check("관통 중 깎인 열화 우라늄이 불붙은 조각이 됨", res[1].2 > 0, format!("조각·산화물 {}", res[1].2));
     }
+    if on("modcd") {
+        // 진단: 제어봉을 꽂은 원자로를 20프레임마다 들여다본다 (카드뮴 상태, 분열, 온도, 물·수증기)
+        e.reset(); floor(&mut e);
+        nr(&mut e, 130, 110, 133, 199, "CONCRETE", true); nr(&mut e, 287, 110, 290, 199, "CONCRETE", true);
+        nr(&mut e, 134, 118, 286, 199, "WATER", false);
+        for k in 0..6 { let x = 150 + k * 22; nr(&mut e, x, 140, x + 2, 199, "EL_U235", true); }
+        for k in 0..5 { let x = 160 + k * 22; nr(&mut e, x, 96, x + 2, 199, "EL_CD", true); }
+        let cd = id(&e, "EL_CD") as f32; let (mo, va) = (id(&e, "MOLTEN") as f32, id(&e, "VAPOR") as f32);
+        for f in 0..10 {
+            run(&mut e, 20);
+            let mut c = [0usize; 3]; let mut tcd = 0.0f32; let mut ylo = 0.0f32;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1];
+                if (q[0] - cd).abs() < 0.5 { c[0] += 1; tcd = tcd.max(q[1]); ylo = ylo.max(e.rb.data[s * 8][1]); }
+                else if (q[0] - mo).abs() < 0.5 && (q[3] - cd).abs() < 0.5 { c[1] += 1; }
+                else if (q[0] - va).abs() < 0.5 && (q[3] - cd).abs() < 0.5 { c[2] += 1; } }
+            let u5 = id(&e, "EL_U235") as f32; let mut uu = [0usize; 3]; let mut uy = 0.0f32;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1];
+                if (q[0] - u5).abs() < 0.5 { uu[0] += 1; } else if (q[0] - mo).abs() < 0.5 && (q[3] - u5).abs() < 0.5 { uu[1] += 1; uy = uy.max(e.rb.data[s * 8][1]); } else if (q[0] - va).abs() < 0.5 && (q[3] - u5).abs() < 0.5 { uu[2] += 1; } }
+            println!("    우라늄 고체 {} · 녹음 {} (가장 낮은 y {uy:.0}) · 기체 {}", uu[0], uu[1], uu[2]);
+            println!("  {}프레임: 분열 {}, 카드뮴 고체 {} (최고 {tcd:.0}°C) · 녹음 {} · 기체 {}, 물 {} · 수증기 {}, 최고 온도 {:.0}°C, 중성자 (빠름 {:.2}, 느림 {:.2})",
+                (f + 1) * 20, count(&e, "EL_BA", None) + count(&e, "EL_KR", None), c[0], c[1], c[2], count(&e, "WATER", None), count(&e, "STEAM", None), max_t(&e),
+                e.nuc_at(166.0, 170.0)[1], e.nuc_at(166.0, 170.0)[3]);
+        }
+    }
     println!("결과: 통과 {} · 실패 {}", o.ok, o.bad);
 }
