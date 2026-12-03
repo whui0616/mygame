@@ -234,8 +234,8 @@ fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: 
 fn probe_scene(e: &mut Engine, sc: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
-    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
-    for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    if sc != "drop" { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
+    if sc != "drop" { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
@@ -250,6 +250,13 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let qm = q[0] as usize; if qm != steel && qm != wood { continue; } let m = e.db.table_mass(qm); let p = e.rb.data[s * 8]; mx += m * p[0]; mvx += m * p[2]; mm += m; ys.0 = ys.0.min(p[1]); ys.1 = ys.1.max(p[1]); }
             println!("{k}: x{:.1} vx{:.4} y {:.1}..{:.1}", mx / mm, mvx / mm, ys.0, ys.1); }
         return;
+    } else if sc == "vine" {
+        for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        let vine = e.db.id("VINE"); let g = e.new_group();
+        for x in 150..170 { for y in h - 60..h - 30 { if y >= h - 40 { continue; } e.spawn(x as f32 + 0.5, y as f32 + 0.5, vine, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "drop" {
+        let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
+        for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
@@ -271,7 +278,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
-        if k % 100 == 99 || k == n - 1 { e.read_sync(); println!("== frame {k} ({:.0}s)", t0.elapsed().as_secs_f32()); ascii(e, 96, 232, 0, e.h as usize, 2, 4); }
+        if k % 100 == 99 || k == n - 1 { e.read_sync(); println!("== frame {k} ({:.0}s)", t0.elapsed().as_secs_f32()); if sc == "drop" { ascii(e, 160, 320, 140, e.h as usize, 2, 3); } else { ascii(e, 96, 232, 0, e.h as usize, 2, 4); } }
     }
 }
 fn probe() {
