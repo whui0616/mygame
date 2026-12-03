@@ -71,7 +71,7 @@ impl MatDb {
     pub fn id(&self, k: &str) -> usize { self.ids[k] }
     /// 셰이더 앞에 붙일 상수들
     pub fn wgsl_consts(&self, gsw: u32) -> String {
-        let mut s = format!("const W: i32 = {}; const H: i32 = {}; const GSW: i32 = {}; const NM: i32 = {};\n", self.w, self.h, gsw, self.mats.len());
+        let mut s = format!("const W: i32 = {}; const H: i32 = {}; const GSW: i32 = {}; const NM: i32 = {}; const AMB: f32 = {:.3};\n", self.w, self.h, gsw, self.mats.len(), self.amb);
         for (k, v) in &self.ids { s += &format!("const M_{k}: i32 = {v};\n"); }
         for (k, v) in &self.el { s += &format!("const M_EL_{k}: i32 = {v};\n"); }
         s

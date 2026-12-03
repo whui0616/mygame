@@ -261,6 +261,33 @@ fn probe_drift(e: &mut Engine) {
         }
     }
 }
+fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: usize) {
+    let w = (x1 - x0) / sx; let h = (y1 - y0) / sy;
+    let mut g = vec![(0usize, 0usize); w * h];
+    for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let (x, y) = (p[0] as usize, p[1] as usize);
+        if x < x0 || x >= x1 || y < y0 || y >= y1 { continue; } let c = ((y - y0) / sy).min(h - 1) * w + ((x - x0) / sx).min(w - 1); g[c].0 += 1; if g[c].1 == 0 { g[c].1 = q[0] as usize; } }
+    for y in 0..h { let line: String = (0..w).map(|x| { let (n, m) = g[y * w + x]; if n == 0 { ' ' } else { let nm = &e.db.mats[m].name; nm.chars().next().unwrap_or('?') } }).collect(); println!("|{line}|"); }
+}
+fn probe_scene(e: &mut Engine, sc: &str) {
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
+    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    if sc == "dam" {
+        for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else {
+        let lava = e.db.id("STEEL");
+        for x in 102..220 { for y in h - 6..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, lava, SpawnOpt { temp: Some(900.0), flags: engine::F_PIN, ..Default::default() }); } }
+        for x in 120..200 { for y in h - 26..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt { temp: Some(95.0), ..Default::default() }); } }
+    }
+    let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    let t0 = std::time::Instant::now();
+    for k in 0..n {
+        e.frame(true, false);
+        if k % 100 == 99 || k == n - 1 { e.read_sync(); println!("== frame {k} ({:.0}s)", t0.elapsed().as_secs_f32()); ascii(e, 96, 232, 0, e.h as usize, 2, 4); }
+    }
+}
 fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
@@ -268,6 +295,7 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
     for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
