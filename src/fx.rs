@@ -589,7 +589,7 @@ pub fn shot(scene: &str) {
             let (x0, y0, x1, y1) = (r[0] * w as f32, r[1] * h as f32, r[2] * w as f32, r[3] * h as f32);
             let mut acc: std::collections::BTreeMap<String, (usize, f32)> = Default::default(); let mut dead_hot = 0;
             for s in 0..e.rb.n { let p = e.rb.data[s * 8]; if p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1 { continue; } let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize;
-                if m == 0 { if q[1] > 100.0 { dead_hot += 1; } continue; } let en = acc.entry(e.db.mats[m].name.clone()).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); }
+                if m == 0 { if q[1] > 100.0 { dead_hot += 1; } continue; } let en = acc.entry(format!("{}#{m} aux{:.0} v{:.3} fl{}", e.db.mats[m].name, q[3], (p[2] * p[2] + p[3] * p[3]).sqrt().min(9.0) * 0.0 + p[3], e.rb.data[s * 8 + 2][1] as i32)).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); }
             println!("영역 {f}: {acc:?}, 빈 칸인데 뜨거운 것 {dead_hot}");
         }
         for &v in &views {

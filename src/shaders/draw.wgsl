@@ -1,6 +1,6 @@
 // 그리기: 배경(기압·흐름·방사선 보기), 입자, 열복사 빛과 불꽃(잔광 버퍼), 합성.
 // 보기: 1 평소, 2 기압, 3 온도, 4 충격 강도, 5 흐름, 6 방사선
-struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire: vec2<f32> };
+struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire: vec2<f32>, fade: f32, p0: f32, p1: f32, p2: f32 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var tAir: texture_2d<f32>;
@@ -158,7 +158,7 @@ fn fs_fade(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   s += textureSampleLevel(tFire, sLin, uv - vec2<f32>(px.x, 0.0), 0.0) * 0.15;
   s += textureSampleLevel(tFire, sLin, uv + vec2<f32>(0.0, px.y), 0.0) * 0.15;
   s += textureSampleLevel(tFire, sLin, uv - vec2<f32>(0.0, px.y), 0.0) * 0.15;
-  return vec4<f32>(s.rgb * 0.86, 0.0);
+  return vec4<f32>(s.rgb * u.fade, 0.0);
 }
 // 합성: 잔광 버퍼를 화면에 더한다 (너무 밝으면 부드럽게 눌러 흰색으로)
 @fragment
