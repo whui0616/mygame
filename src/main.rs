@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airtemp;
 mod airwall;
 mod armor;
 mod capture;
@@ -280,7 +281,7 @@ impl eframe::App for App {
             } }
             self.scene.overlay(&ctx, cv.rect);
             if let Some((x, y)) = self.hover {
-                // 커서 칸 정보: 입자가 있으면 재질·온도, 없으면 '공기'. 어디서나 기압과 방사선. 돋보기가 떠 있으면 그 아래에
+                // 커서 칸 정보: 입자가 있으면 재질·온도, 어디서나 그 칸의 공기 온도·기압과 방사선. 돋보기가 떠 있으면 그 아래에
                 let e = &self.eng;
                 let mut s = match e.particle_at(x, y) {
                     Some(p) => {
@@ -290,12 +291,16 @@ impl eframe::App for App {
                         let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
                         format!("{} · {:.0}°C{}", e.db.state_name(q[0] as usize, q[3]), q[1], dur)
                     }
-                    // 공기 격자에는 아직 온도 칸이 없어서 공기 온도는 그 칸이 들어오면 붙인다
-                    None => "공기".to_string(),
+                    None => String::new(),
                 };
-                let kpa = engine::cursor_air::p_to_kpa(e.cursor_air_p(x, y));
-                let dp = kpa - engine::cursor_air::ATM_KPA;
-                s += &format!(" · 기압 {:.1} kPa ({:.2} atm{})", kpa, kpa / engine::cursor_air::ATM_KPA, if dp.abs() >= 0.05 { format!(", {:+.1}", dp) } else { String::new() });
+                let air = e.air_at(x, y);
+                // 기압 눈금: 공기 격자 1 = 5 kPa (게이지압). 재질 '압력 파손' 문턱이 실제 파손 압력과 맞도록 골랐다
+                // (유리 1.17 → 5.8 kPa, 나무 15, 돌 25, 콘크리트 33 kPa)
+                const ATM_KPA: f32 = 101.325; const AIR_P_KPA: f32 = 5.0;
+                let kpa = (ATM_KPA + air.p * AIR_P_KPA).max(0.0);
+                let dp = kpa - ATM_KPA;
+                if !s.is_empty() { s += " · "; }
+                s += &format!("공기 {:.0}°C · 기압 {:.1} kPa ({:.2} atm{})", air.temp_c, kpa, kpa / ATM_KPA, if dp.abs() >= 0.05 { format!(", {:+.1}", dp) } else { String::new() });
                 s += &format!(" · ({:.0}, {:.0})", x.floor(), y.floor());
                 // 방사선·중성자 세기 (웹판과 같은 눈금)
                 let n = e.nuc_at(x, y);
@@ -357,6 +362,20 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "wallshot" {
+        // 빠른 낱알·녹은 물질·증기를 고정 벽(WALL 4칸)에 쏜다: 벽 뒤로 넘어간 수를 센다 (0이어야 함)
+        let wall = e.db.id("WALL"); let steel = e.db.id("STEEL"); let molten = e.db.id("MOLTEN"); let vapor = e.db.id("VAPOR");
+        let v: f32 = std::env::var("PROBE_V").ok().and_then(|v| v.parse().ok()).unwrap_or(57.0);
+        if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+        for x in 300..304 { for y in 20..(h as i32 - 4) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        for k in 0..300 { let (t, aux, fl) = match k % 3 { 0 => (steel, None, engine::F_BROKEN), 1 => (molten, Some(steel as f32), 0), _ => (vapor, Some(steel as f32), 0) };
+            let (x, y) = (100.0 + (k % 20) as f32 * 2.0 + 0.5, 60.0 + (k / 20) as f32 * 3.0 + 0.5);
+            e.spawn(x, y, t, SpawnOpt { vx: v, vy: 0.0, temp: Some(if t == steel { 300.0 } else { 2000.0 }), aux, flags: fl, ..Default::default() }); }
+        for f in 0..20 { e.frame(true, false); e.read_sync();
+            let mut by = [0; 3]; let mut tot = [0; 3];
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; let k = if m == steel { 0 } else if m == molten { 1 } else if m == vapor { 2 } else { continue }; tot[k] += 1; if e.rb.data[s * 8][0] > 304.0 { by[k] += 1; } }
+            println!("f{f} 벽 뒤: 조각 {}/{} 녹은 {}/{} 증기 {}/{} split={} ts={:.2}", by[0], tot[0], by[1], tot[1], by[2], tot[2], e.split, e.time_scale); }
+        return;
     } else if sc == "rod" {
         let steel = e.db.id(&std::env::var("PROBE_A").unwrap_or("STEEL".into())); let wood = e.db.id(&std::env::var("PROBE_B").unwrap_or("WOOD".into())); let g = e.new_group();
         let flip = std::env::var("PROBE_FLIP").is_ok();
@@ -449,8 +468,23 @@ fn probe() {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_PROF").is_ok() { e.prof = engine::prof::Prof::new(&dev); println!("GPU 단계 시간: {}", if e.prof.is_some() { "켬" } else { "이 장치는 지원 안 함" }); }
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if let Some(nf) = std::env::var("PROBE_DEMO_AIR").ok().and_then(|v| v.parse::<usize>().ok()) {
+        // 시작 장면(demo)에서 공기 기압 장부: 원천 없이 기압이 생기는지
+        demo(&mut e);
+        for f in 0..nf {
+            e.frame(true, false);
+            if (f + 1) % 10 == 0 {
+                let (aw, _, air) = e.read_air();
+                let (mut s, mut sa, mut mx, mut at) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+                for (k, v) in air.iter().enumerate() { s += v[2]; sa += v[2].abs(); if v[2].abs() > mx { mx = v[2].abs(); at = k; } }
+                let w = (air.iter().map(|v| v[0].abs() + v[1].abs()).sum::<f32>()) as f32;
+                println!("demo f{:4}: Σp {s:9.4} Σ|p| {sa:9.4} 최대 {mx:.4} @({},{}) 바람 Σ {w:.4}", f + 1, (at as u32 % aw) * 4, (at as u32 / aw) * 4);
+            }
+        }
+        return;
+    }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
@@ -484,6 +518,15 @@ fn probe() {
     }
 }
 
+fn shoot_drawn() -> bool {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    shoot::probe_drawn(&mut e)
+}
+
 fn shoot_probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
@@ -514,6 +557,7 @@ fn main() -> eframe::Result {
         let mut e = Engine::new(&dev, &q); fx::firecheck(&mut e, n.parse().unwrap_or(120)); return Ok(());
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
+    if std::env::var("SHOOT_DRAWN").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();

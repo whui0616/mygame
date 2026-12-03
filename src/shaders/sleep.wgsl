@@ -1,7 +1,7 @@
 // 잠자기 판정 (phys.wgsl 바로 앞, 세부단계마다): 깨어 있는 입자 번호만 목록(lst)에 모은다. phys는 이 목록만 계산하고,
 // 잠든 입자는 엔진이 A→B 버퍼 복사로 그대로 넘긴다. struct PU는 엔진이 phys.wgsl에서 떼어 앞에 붙인다.
 // 잠드는 조건: 고체·가루가 QUIET_N 단계 연속 변화가 없었고(phys가 센다), 멈춰 있고, 주변 온도이고, 전기가 없고,
-// 둘레 4×4칸 구역들(가로세로 12칸)에 WAKE_W 단계 안에 움직임·변화가 없고, 바람·폭풍·방사선·도구·발사·잡기가 닿지 않음.
+// 둘레 4×4칸 구역들(가로세로 12칸)에 WAKE_W 단계 안에 움직임·변화가 없고, 그 자리 공기 온도가 같고, 바람·폭풍·방사선·도구·발사·잡기가 닿지 않음.
 // 잠든 입자끼리는 힘도 열도 주고받지 않는 평형이라 건너뛰어도 같은 시간 흐름이다.
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -12,6 +12,8 @@
 @group(0) @binding(6) var<uniform> u: PU;
 @group(0) @binding(7) var<storage, read_write> slp: array<u32>;
 @group(0) @binding(8) var<storage, read_write> lst: array<atomic<u32>>;
+// 공기 온도 (airtemp.rs): 칸(4×4)마다 (온도 °C, 열용량). 공기가 입자와 온도가 다르면 열을 주고받으니 깨어 있어야 한다
+@group(0) @binding(9) var<storage, read> airTC: array<vec2<f32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
@@ -42,7 +44,9 @@ fn decide(i: i32) -> bool {
       && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && u.trectOn == 0) {
     let uv = P.xy / vec2<f32>(f32(W), f32(H));
     let bf = smp(tBlast, uv); let nu = smp(tNuc, uv); let ai = smp(tAir, uv);
-    if (dot(bf, bf) < 1e-12 && nu.x + nu.y + nu.w < 1e-6 && length(ai.xy) < 0.002 && abs(ai.z) < 0.05 && areaQuiet(P.xy)) { awake = false; }
+    let ac = clamp(vec2<i32>(floor(P.xy / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+    let Ta = airTC[ac.y * (W / 4) + ac.x].x;
+    if (abs(Ta - Q.y) <= 0.05 && dot(bf, bf) < 1e-12 && nu.x + nu.y + nu.w < 1e-6 && length(ai.xy) < 0.002 && abs(ai.z) < 0.05 && areaQuiet(P.xy)) { awake = false; }
   }
   // 깨어 있는 고체가 있는 덩어리만 이번 단계에 덩어리 합(gsum)을 낸다
   if (awake && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); }
