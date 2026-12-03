@@ -487,3 +487,43 @@ pub fn overlay(p: &eframe::egui::Painter, origin: eframe::egui::Pos2, scale: f32
         k += 1; if k > 300 { break; }
     }
 }
+
+/// 장면을 그대로 돌리며 재질별 최고 온도를 본다: PROBE=1 PROBE_SCENE=hot:range PROBE_N=60
+pub fn hot_probe(e: &mut Engine, key: &str) {
+    if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+    let s = crate::scenes::build(&e.db, key).expect("장면");
+    crate::scenes::commit(e, &s);
+    let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    // PROBE_FIRE=x,y,m/s: 발사 도구로 (x,y)의 물체를 오른쪽으로 쏜다
+    let fire: Option<Vec<f32>> = std::env::var("PROBE_FIRE").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+    for f in 0..n {
+        if f == 2 { if let Some(fv) = &fire { if fv.len() == 3 {
+            struct Sh { last: Option<f32> }
+            // PROBE_FIRE=x,y,m/s (x,y는 지금은 쓰지 않고 맨 왼쪽 유리 덩어리를 쏜다)
+            // 맨 왼쪽 유리 덩어리(선반 위 유리 탄)
+            let gl = e.db.id("GLASS");
+            let g = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == gl).min_by(|&a, &b| e.rb.data[a * 8][0].partial_cmp(&e.rb.data[b * 8][0]).unwrap()).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(0.0);
+            let _ = (fv[0], fv[1]);
+            { let mut m: HashMap<String, (usize, f32, f32)> = HashMap::new(); for s in 0..e.rb.n { if (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5 && e.rb.data[s * 8 + 1][0] > 0.5 { let p = e.rb.data[s * 8]; let en = m.entry(e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name.clone()).or_default(); en.0 += 1; en.1 = p[0]; en.2 = p[1]; } } println!("덩어리 {g}: {m:?}"); }
+            e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [ms_to_cells(fv[2]), 0.0] });
+            let sh = Sh { last: Some(g) };
+            e.frame(true, false); e.read_sync();
+            let gl = e.db.id("GLASS"); let mut vmax = 0.0f32; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize == gl { let p = e.rb.data[s * 8]; if p[0] < 90.0 { vmax = vmax.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } } }
+            println!("발사 {:?}, 선반 유리 최고 속도 {:.0} m/s", sh.last, cells_to_ms(vmax));
+        } } }
+        if f > 0 { e.frame(true, false); }
+        e.read_sync();
+        if f < 4 || f % 10 == 0 {
+            let mut hot: HashMap<String, (f32, usize, [f32; 2])> = HashMap::new();
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+                let name = e.db.mats[q[0] as usize].name.clone();
+                let en = hot.entry(name).or_insert((-999.0, 0, [0.0; 2]));
+                if q[1] > 100.0 { en.1 += 1; }
+                if q[1] > en.0 { en.0 = q[1]; let p = e.rb.data[s * 8]; en.2 = [p[0], p[1]]; }
+            }
+            let mut v: Vec<_> = hot.into_iter().filter(|x| x.1 .0 > 60.0).collect(); v.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap());
+            println!("f{f}: {}", v.iter().map(|(k, (t, c, p))| format!("{k} {t:.0}°C (100°C 넘음 {c}, ({:.0},{:.0}))", p[0], p[1])).collect::<Vec<_>>().join(" · "));
+        }
+    }
+}
