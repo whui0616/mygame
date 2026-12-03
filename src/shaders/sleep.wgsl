@@ -16,6 +16,8 @@
 @group(0) @binding(9) var<storage, read> airTC: array<vec2<f32>>;
 // 잠든(계산하지 않는) 입자는 여기서 A→B로 옮긴다. 깨어 있는 입자는 phys가 B에 쓴다
 @group(0) @binding(10) var<storage, read_write> nxt: array<vec4<f32>>;
+// 덩어리에 속한 입자 목록 (gsum 간접 그리기·shape 간접 실행): [0]=수(그리기 인자 [수,1,0,0]), [4]=shape 워크그룹 수([x,1,1]), [8..]=입자 번호
+@group(0) @binding(11) var<storage, read_write> glst: array<atomic<u32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
@@ -58,9 +60,11 @@ var<workgroup> wn: atomic<u32>;
 var<workgroup> wbase: u32;
 var<workgroup> wv: atomic<u32>;
 var<workgroup> wk: array<u32, 128>;
+var<workgroup> gn: atomic<u32>;
+var<workgroup> gbase: u32;
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-  if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wv, 0u); }
+  if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wv, 0u); atomicStore(&gn, 0u); }
   workgroupBarrier();
   var awake = false;
   if (gid.x < u.count) { awake = decide(i32(gid.x)); }
@@ -69,10 +73,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
   wk[li] = select(0u, 1u, awake || gid.x >= u.count);
   var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
+  var inG = false; if (gid.x < u.count) { let Qg = cur[gid.x * 8u + 1u]; inG = Qg.x > 0.5 && cur[gid.x * 8u + 2u].x > 0.5; }
+  var kg = 0u; if (inG) { kg = atomicAdd(&gn, 1u); }
   workgroupBarrier();
+  if (li == 0u) { let ng = atomicLoad(&gn); gbase = atomicAdd(&glst[0], ng); if (ng > 0u) { atomicMax(&glst[4], (gbase + ng + 127u) / 128u); } }
   if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); } }
   workgroupBarrier();
   if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
+  if (inG) { atomicStore(&glst[8u + gbase + kg], gid.x); }
   // 잠든 입자 A→B: 워크그룹 128개 입자(vec4 1024개)를 스레드들이 나란히 이어서 옮긴다 (한 스레드가 자기 입자 8개를 옮기면 메모리 접근이 흩어져 느림)
   let base = (gid.x - li) * 8u;
   for (var c = 0u; c < 8u; c++) { let idx = c * 128u + li; if (wk[idx / 8u] == 0u) { nxt[base + idx] = cur[base + idx]; } }

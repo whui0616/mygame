@@ -10,12 +10,13 @@ struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, vcap: f32,
 @group(0) @binding(7) var tGS4: texture_2d<f32>;
 @group(0) @binding(8) var<storage, read> relab: array<vec4<f32>>;
 @group(0) @binding(9) var<uniform> u: SU;
+@group(0) @binding(10) var<storage, read> glst: array<u32>;   // 덩어리에 속한 입자 목록 (sleep.wgsl): 그 입자들만 본다
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= u.count) { return; }
-  let i = i32(gid.x); let o = i * 8;
+  if (gid.x >= glst[0]) { return; }
+  let i = i32(glst[8u + gid.x]); let o = i * 8;
   // B→A 전체 복사는 엔진이 바로 앞에서 버퍼 복사로 한다(입자마다 반복문으로 옮기는 것보다 훨씬 빠름). 여기서는 바뀌는 칸만 쓴다
   let P = cur[o]; let Q = cur[o + 1]; let R = cur[o + 2]; let S = cur[o + 7];
   let mat = ri(Q.x); if (mat == 0) { return; }
