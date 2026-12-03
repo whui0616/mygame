@@ -83,6 +83,8 @@ pub struct Tools {
     mag_k: f32,
     /// 돋보기를 고정한 왼쪽 클릭이 아직 눌려 있음 (그리기·발사로 넘기지 않음)
     mag_eat: bool,
+    /// 이번 프레임에 그린 돋보기 창 자리 (커서 정보를 그 아래에 띄운다)
+    pub mag_rect: Option<egui::Rect>,
     mag_tex: egui::TextureId,
     prop: PropPass,
     msg: Option<(String, std::time::Instant)>,
@@ -117,7 +119,7 @@ impl Tools {
             stroke: None, release: 0.0, press: None, cv: CanvasInfo::default(), pan: None, erase_mat: -1, dv: [0.0; 2],
             occ: vec![0; w * h], spawn_log: Vec::new(),
             stamp_mode: None, clip: None, stamps: Vec::new(), stamp_seq: 0,
-            zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_tex,
+            zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_rect: None, mag_tex,
             prop: PropPass::new(eng), msg: None, w, h, full: false,
         }
     }
@@ -347,7 +349,7 @@ impl Tools {
     /// 획을 마치면 긋는 동안 고정해 둔 덩어리를 놓아 준다
     fn end_stroke(&mut self, eng: &mut Engine) {
         self.stroke = None;
-        if self.release > 0.0 { eng.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: self.release, new_group: 0.0, vel: [0.0, 0.0] }); self.release = 0.0; }
+        if self.release > 0.0 { eng.shoot.released.push(self.release); self.release = 0.0; } // 다음 단계 시작에 고정 풀기 (일시정지 중 여러 획도 모두)
     }
 
     // ───────────── 도장
@@ -776,6 +778,7 @@ impl Tools {
             Mag::Lock(m, k) => Some(self.mag_geo(rect, m, to_scr(m).x, k)),
             Mag::Off => None,
         };
+        self.mag_rect = geo.map(|g| g.r);
         if let Some(g) = geo {
             let (w, h) = (self.w as f32, self.h as f32);
             let MagGeo { r, sx, sy, zw, zh, k } = g;

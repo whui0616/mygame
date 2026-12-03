@@ -220,7 +220,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 접촉
           // 장갑 관통 중인 탄 머리는 표적과의 접촉을 armor.wgsl이 테이트 식으로 대신 푼다
           // 파고드는 탄(F_PEN)은 구멍 속 녹은 물질·증기와도 서로 밀지 않는다 (초고속 구멍의 분출물이 탄을 세우지 않게)
-          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5);
+          // 고정된 입자(벽·고정 판)와 건너뛰는 건 파고드는 탄 몸통·분류뿐이다: 파편·녹은 물질·증기는 고정 입자에 언제나 부딪친다
+          let projI = (grp > 0.5 && !broken) || (fl0 & F_JET) != 0;
+          let projJ = (Rj.x > 0.5 && (flj & F_BROKEN) == 0) || (flj & F_JET) != 0;
+          // 부서지지 않는 고정 재질(벽)이나 무한 질량과는 탄 몸통도 언제나 부딪친다
+          let unbrkJ = n0.z > 1e5 || MT(mj, 7).y > 0.5;
+          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)
+            && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite;
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
@@ -298,7 +304,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 열
           // 한 쌍이 주고받는 열 q = k·ΔT 가 양쪽에 같다: 내 온도 변화 = q / C_i. 같은 열용량이면 예전 식과 같다
           // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
-          let wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4);
+          // 서로 밀지 않고 스쳐 지나가는 쌍(파고드는 탄과 구멍 속 조각·분출물)은 열도 주고받지 않는다: 닿지 않았으니
+          let wq = select(min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4), 0.0, penI);
           var fq = 1.0;
           if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
           condT += wq * fq * (Qj.y - T); condK += wq * fq;
