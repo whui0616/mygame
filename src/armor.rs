@@ -141,6 +141,8 @@ pub fn probe(e: &mut Engine) {
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
         "lead" => cv.rect(e, 150, y0 - 3, 165, y0 + 2, "LEAD", true, None),
+        // 복합 탄: 따로 그린 강철 피갑과 텅스텐 심 (덩어리가 둘). 발사 도구로 누른 물체를 쏘면 하나로 묶여야 한다
+        "combo" => { cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", false, None); cv.rect(e, 152, y0 - 1, 167, y0, "TUNG", false, None) }
         "heat" => { let g = cv.rect(e, 150, y0 - 2, 163, y0 + 2, "STEEL", true, None); cv.rect(e, 164, y0 - 2, 166, y0 + 2, "HEATC", true, Some(g)); g }
         _ => cv.rect(e, 134, y0 - 1, 167, y0 + 1, "TUNG", true, None),
     };
@@ -157,8 +159,22 @@ pub fn probe(e: &mut Engine) {
         println!("tung groups {gs:?} g={g}");
     }
     let v = V_REF * vk;
+    let mut g = g;
+    if case == "combo" {
+        // 발사 도구를 그대로 쓴다: 피갑을 눌러 오른쪽으로 끌었다 놓기
+        let mut sh = crate::shoot::Shooter::default(); sh.speed_ms = cells_to_ms(v);
+        sh.after_read(e);
+        { let mut gs: HashMap<i64, (usize, String)> = HashMap::new(); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] > 0.5 { let p = e.rb.data[s * 8]; if p[0] > 140.0 && p[0] < 185.0 && (p[1] - y0 as f32).abs() < 6.0 { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name.clone(); } } } println!("쏘기 전 덩어리 {gs:?}"); }
+        sh.pointer(e, Some((157.5, y0 as f32 - 2.5)), true, "launch");
+        sh.pointer(e, Some((187.5, y0 as f32 - 2.5)), false, "launch");
+        e.frame(true, false); e.read_sync();
+        let gs: std::collections::BTreeSet<i64> = (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] > 140.0 && p[0] < 185.0 && (p[1] - y0 as f32).abs() < 6.0 }).map(|s| e.rb.data[s * 8 + 2][0] as i64).collect();
+        if let Some(&k) = gs.iter().next() { g = k as f32; }
+        println!("복합 탄: 덩어리 번호 {gs:?}, 쏜 덩어리 {g}, 마지막 발사 {:?}", sh.last);
+    } else {
     // 탄 입자에 속도를 준다: 다시 만들어 넣지 않고, 발사 요청(덩어리 통째로)을 쓴다
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
+    }
     let plate_n0 = count(e, plate);
     shot_start(e, g, [v, 0.0]);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
