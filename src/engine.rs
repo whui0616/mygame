@@ -328,6 +328,9 @@ impl Engine {
             let rest = self.spawn_recs.split_off(keep);
             self.queue.write_buffer(&self.spawn_buf, 0, bytemuck::cast_slice(&self.spawn_recs));
             self.spawn_recs = rest;
+            // 남은 입자는 다음 프레임에야 들어가니, 그 전에 읽은 결과에서 빈 칸으로 쳐서 잘라 내지 않게 한다
+            let later = self.frame_no + 2;
+            for r in self.spawn_recs.chunks(4) { self.spawned_at[r[0][0] as usize] = later; }
         } else {
             self.queue.write_buffer(&self.spawn_buf, 0, bytemuck::cast_slice(&self.spawn_recs));
             self.spawn_recs.clear();
