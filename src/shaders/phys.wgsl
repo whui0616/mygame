@@ -102,7 +102,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
   var newMat = -1;
-  var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0);
+  var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
   var nB0 = vec4<f32>(0.0); var nB1 = vec4<f32>(0.0); var nL0 = vec4<f32>(0.0); var nL1 = vec4<f32>(0.0);
   let soft = m5.w;
   // ---- 이미 있는 본드
@@ -164,7 +164,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let jj = f32(j + 1);
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
-          if (mj == mat) { sameOff += d; } else if (kj == 1) { tgtOff += d; }
+          if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
           // 액체 압력 (SPH): 빽빽하면 밀어내고 성기면 살짝 당긴다. 가벼운 액체일수록 많이 밀려서 뜬다
           if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
             let w = 1.0 - r / H_LIQ; if (kj == 3 || pinj0) { rhoNew += w * w; }
@@ -540,7 +540,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (k == 1) { newMat = M_STEEL; fl |= F_BROKEN; let dd = normalize(-so + vec2<f32>(h1(fi + 5.0) - 0.5, h1(fi + 6.0) - 0.5) * 0.9); vel = dd * u.vmax * select(0.9, clamp(ex1.x / 1900.0, 0.3, 1.0), ex1.x > 0.0); T = 400.0; }
     else if (k == 4) {
       newMat = M_COPPER; fl |= F_BROKEN;
-      var dir = -so; if (length(tgtOff) > 0.05) { dir = normalize(tgtOff); } if (length(vel) > 0.03) { dir = normalize(vel); }
+      // 분류 방향: 탄 몸통(같은 덩어리의 다른 재질) 반대쪽 = 탄 머리 쪽. 몸통이 안 보이면 닿은 표적 쪽, 그것도 없으면 같은 재질 반대쪽
+      var dir = -so; if (length(tgtOff) > 0.05) { dir = normalize(tgtOff); } if (length(bodyOff) > 0.05) { dir = -normalize(bodyOff); }
+      // 깔때기가 축으로 무너지며 가는 분류가 된다: 같은 재질이 있는 쪽(축 쪽)으로 조금 모인다
+      let lat = sameOff - dir * dot(sameOff, dir); if (length(lat) > 0.3) { dir = normalize(dir + normalize(lat) * 0.3); }
       vel = dir * u.vmax; T = 500.0; pinned = false; fl &= ~F_PIN;
     }
     else if (k == 2) { newMat = M_SMOKE; T = -220.0; vel += -so * 0.1; }
