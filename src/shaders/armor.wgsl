@@ -88,7 +88,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // 이웃 훑기: 나를 때리는 탄(표적 역할), 내가 들어가는 표적(탄 역할)
   var hitV = 0.0; var hitDir = vec2<f32>(0.0); var hitVc = 0.0; var hitRho = 1.0; var hitY = 0.0; var hitJet = false; var hitG = 0.0;
-  var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
+  var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tZ = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
   var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~F_PEN;
@@ -120,7 +120,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + 0.6 * n0.y * vk * vk; }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
-          tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tV += Pj.zw * wt; tGot = true;
+          tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
           if (r < tRr) { tRr = r; tJ = j; }
         }
         // 표적 역할: j가 빠르게 나에게 온다
@@ -168,19 +168,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let q = 0.5 * hitRho * Vn * Vn;
       // 충격 가열: 단위 질량당 에너지 e = ½U² + Rt/ρt (MJ/kg, 구멍 벽을 밀어내는 운동 에너지와 소성 일). 절반쯤이 열이 된다고 보고 비열 약 0.5 kJ/kg·K.
       // 이 온도로 물리 패스가 녹이거나 기화시킨다 (지우지 않는다)
-      T += min(6000.0, HEAT_ETA * (0.5 * U * U + st.y / rho) * HEAT_K);
+      // 무른 재질(h 작음)은 그 에너지가 대부분 조직을 밀어내는 움직임이 되어 열이 적다
+      T += min(6000.0, HEAT_ETA * st.z * (0.5 * U * U + st.y / rho) * HEAT_K);
       _ = q;
       let side = vec2<f32>(-hitDir.y, hitDir.x);
       let behind = pos + hitDir * 1.2;
       if (!solidAt(behind, hitG) && !solidAt(behind + hitDir, hitG)) {
         // 뒷면: 후면 파편. 탄 진행 방향으로 원뿔 모양 (±30°)
         fl |= F_SPALL;
-        vel = rot(hitDir, (hq(i, 5) - 0.5) * 1.05) * hitVc * (0.45 + 0.5 * hq(i, 6)) + vel;
+        vel = rot(hitDir, (hq(i, 5) - 0.5) * 1.05) * hitVc * (0.45 + 0.5 * hq(i, 6)) * st.z + vel;
       } else {
         // 구멍 속: 지우지 않고, 뜨거운 파편(녹으면 용융물, 더 뜨거우면 증기)으로 구멍 벽 바깥과 입구 쪽으로 튄다 (크레이터 분출)
         var sgn = select(-1.0, 1.0, hq(i, 7) < 0.5);
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
-        vel = vel + side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9));
+        // 무른 재질은 옆으로 조금 밀리고 탄을 따라 끌려갈 뿐 멀리 튀지 않는다 (좁은 통로)
+        vel = vel + (side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9))) * st.z + hitDir * uc * 0.3 * (1.0 - st.z);
         // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
         if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
       }
@@ -195,7 +197,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (tGot && tgtW > 0.0 && (!broken || isJet)) {
     // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
     var n = normalize(tgtN); if (length(allN) > 0.3) { n = normalize(allN); }
-    let rt = tRho / tgtW; let Rt = tR / tgtW; let vt = tV / tgtW;
+    let rt = tRho / tgtW; let Rt = tR / tgtW; let hz = tZ / tgtW; let vt = tV / tgtW;
     let w = vel - vt; let wc = length(w); let wd = w / max(wc, 1e-5);
     var V = wc * k2v; if (isJet) { V *= u.jet; }
     let cosI = max(dot(wd, n), 0.0);
@@ -244,7 +246,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 구멍 바닥은 단계마다 1.5·U·dt 칸 물러난다(표적 쪽 체력 깎기와 같은 양). 그 부피만큼:
           //   깎이며 뚫을 때는 데운 열 η(½U² + Rt/ρt)을, 통째로 파고들 때는 밀어낸 일 전부(Rt/ρt + 0.6V²: 저항과 조각을 밀어내는 관성)를 낸다
           if (tRr < 1.45) {
-            let es = select(HEAT_ETA * (0.5 * U * U + Rt / max(rt, 0.05)), Rt / max(rt, 0.05) + 0.6 * V * V, rig);
+            // 깎이며 뚫을 때 구멍 바닥에서 떨어진 조각에 준 운동 에너지도 낸다 (표적 쪽 튀는 속도와 같은 식, h = 튀는 몫)
+            let kick = 0.5 * ((0.9 * hz) * (0.9 * hz) + (0.3 * (1.0 - hz) - 0.65 * hz) * (0.3 * (1.0 - hz) - 0.65 * hz)) * U * U;
+            let es = select(HEAT_ETA * hz * (0.5 * U * U + Rt / max(rt, 0.05)) + kick, Rt / max(rt, 0.05) + 0.6 * V * V, rig);
             let E = rt * es * min(wc * U / max(V, 1e-4) * u.dt * 1.5, 1.0);
             let dvk = E / (max(rho, 0.05) * max(V, 1e-3));
             vel -= wd * min(dvk / k2v, wc * 0.5);

@@ -23,14 +23,18 @@ pub const F_SPALL: i32 = 512;
 pub const F_JET: i32 = 1024;
 
 // ───────────────────────── 재질 강도 ─────────────────────────
-/// (Y 탄으로서의 동적 강도, R 표적으로서의 침투 저항, 깨질 때 열 배율), GPa. 표에 없으면 내구에서 어림한다.
+/// (Y 탄으로서의 동적 강도, R 표적으로서의 침투 저항 (GPa), 깨질 때 열·튀는 속도 몫 h).
+/// h가 작은 무른 재질(조직·젤)은 밀려난 에너지가 거의 열이 아니라 조직의 움직임이 되고, 조각도 멀리 튀지 않고 탄 길에 좁은 통로만 남긴다. 표에 없으면 내구에서 어림한다.
 const STRENGTH: &[(&str, f32, f32, f32)] = &[
     ("STEEL", 1.8, 4.5, 1.0), ("TUNG", 2.0, 6.5, 1.0), ("TITAN", 1.0, 4.0, 1.2), ("CERAMIC", 4.0, 9.0, 0.6),
     ("CONCRETE", 0.04, 0.35, 0.3), ("STONE", 0.08, 0.6, 0.3), ("LEAD", 0.03, 0.15, 1.0), ("ALUM", 0.3, 1.3, 1.0),
     ("ARAMID", 0.6, 1.0, 0.4), ("COPPER", 0.3, 1.5, 1.0), ("ERA", 0.2, 0.8, 0.5), ("WOOD", 0.05, 0.12, 0.5),
     ("GLASS", 0.4, 1.8, 0.4), ("PLASTIC", 0.05, 0.15, 0.5), ("RUBBER", 0.02, 0.06, 0.3), ("ICE", 0.01, 0.05, 0.2),
     ("METAL", 0.5, 2.0, 1.0), ("HEATC", 0.03, 0.1, 0.3), ("TNT", 0.03, 0.1, 0.3), ("MAGNET", 0.6, 3.0, 1.0),
-    ("BONE", 0.1, 0.3, 0.3), ("GEL", 0.01, 0.02, 0.2),
+    ("BONE", 0.1, 0.3, 0.3), ("GEL", 0.002, 0.004, 0.15),
+    // 무른 생체 조직: 강도가 MPa 수준이라 권총탄 정도에서는 밀어내는 관성(½ρV²)이 거의 전부다
+    ("SKIN", 0.01, 0.02, 0.15), ("FAT", 0.001, 0.002, 0.15), ("MUSCLE", 0.002, 0.005, 0.15), ("CART", 0.01, 0.03, 0.3),
+    ("TENDON", 0.03, 0.06, 0.3), ("ORGAN", 0.001, 0.002, 0.15), ("BRAIN", 0.0005, 0.001, 0.15),
 ];
 fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     let mut t: Vec<[f32; 4]> = (0..db.mats.len()).map(|m| {
@@ -38,6 +42,8 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
         let r = hp * 0.02; [r * 0.25, r, 1.0, 0.0]
     }).collect();
     for (k, y, r, h) in STRENGTH { if let Some(&id) = db.ids.get(*k) { t[id] = [*y, *r, *h, 0.0]; } }
+    // 표에 없는 재질은 열·튀는 몫 1 (금속처럼)
+    for row in t.iter_mut() { if row[2] <= 0.0 { row[2] = 1.0; } }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.0]; }
     t
 }
@@ -158,10 +164,11 @@ pub fn probe(e: &mut Engine) {
     // PROBE_WALL=틈: 판 뒤에 고정된 강철 벽(두께 PROBE_WALLT)을 세워 파편이 벽을 넘어가는지 센다
     let wall_gap = env("PROBE_WALL", -1.0); let wall_t = env("PROBE_WALLT", 10.0);
     let wall_x0 = (px + th + wall_gap).round() as i32; let wall_x1 = wall_x0 + wall_t as i32 - 1;
-    if wall_gap >= 0.0 { cv.rect(e, wall_x0, y0 - 40, wall_x1, y0 + 40, "STEEL", true, None); }
+    let wall_mat = std::env::var("PROBE_WALLMAT").unwrap_or("STEEL".into());
+    if wall_gap >= 0.0 { cv.rect(e, wall_x0, 0, wall_x1, h - 5, &wall_mat, true, None); }
     cv.finish(e);
-    // 벽 입자 자리 (벽에서 떨어져 나온 조각은 세지 않는다)
-    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 && p[0] <= wall_x1 as f32 + 1.0 && (p[1] - y0 as f32).abs() <= 41.0 }).collect() } else { Default::default() };
+    // 벽 입자와 처음부터 벽 너머에 있던 입자(바닥) 자리는 세지 않는다
+    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 }).collect() } else { Default::default() };
     let mut wall_cross_max = 0usize;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
     // 탄은 잠깐 고정해 두고 (본드가 생기도록) 한 프레임 돌린다
@@ -232,7 +239,7 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
-        let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0;
+        let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0; let mut pmaxt = -300.0f32; let mut hot = 0;
         for s in 0..e.rb.n {
             let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let r = e.rb.data[s * 8 + 2]; if (r[0] - plate).abs() > 0.5 && r[0] > 0.5 { /* 다른 덩어리 */ }
@@ -244,6 +251,7 @@ pub fn probe(e: &mut Engine) {
             if (r[1] as i32 & 2048) != 0 && (r[0] - g).abs() < 0.5 { pen += 1; }
             if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
             if q[0] as usize == e.db.id("COPPER") { cu += 1; }
+            if (r[0] - g).abs() > 0.5 && q[0] as usize != e.db.id("WALL") { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
             if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
             if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
@@ -259,13 +267,13 @@ pub fn probe(e: &mut Engine) {
         }
         let depth = hole;
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
-        println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu}", (vx * vx + vy * vy).sqrt());
+        println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu} | 표적 최고 {pmaxt:.0}°C 60°C 넘음 {hot}", (vx * vx + vy * vy).sqrt());
         if wall_gap >= 0.0 {
             // 벽 뒷면을 넘어간 입자: 벽 조각과 탄 몸통은 빼고 센다 (넘어가면 안 된다)
             let mut cross = 0; let mut cross_tan = 0;
             for s in 0..e.rb.n {
                 let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || wall_slots.contains(&s) { continue; }
-                let p = e.rb.data[s * 8]; if p[0] <= wall_x1 as f32 + 1.5 || (p[1] - y0 as f32).abs() > 45.0 { continue; }
+                let p = e.rb.data[s * 8]; if p[0] <= wall_x1 as f32 + 1.5 { continue; }
                 let r = e.rb.data[s * 8 + 2];
                 if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
             }
