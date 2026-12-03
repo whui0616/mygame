@@ -472,8 +472,7 @@ impl Engine {
                 }
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
-            if run && self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); }
-            if run { self.fx.frame_end(&mut enc, subs); }
+            if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } self.fx.frame_end(&mut enc, subs); }
         }
         self.queue.submit([enc.finish()]);
         self.world.after_submit();
