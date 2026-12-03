@@ -406,14 +406,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     else if (mat == M_SAND) { if (T > 1600.0) { newMat = M_MOLTEN; aux = f32(M_GLASS); } }
     else if (mat == M_MOLTEN) {
       var o = ri(aux); if (o <= 0) { o = M_STONE; } let ok = ri(MT(o, 0).x); var mt = MT(o, 2).x; let bp = MT(o, 10).x;
-      if (ok == 4) { if (T > bp + 2.0) { newMat = o; } }
+      // 액화 기체: 끓는점 위면 다시 기체, 녹는점(표 2번 칸 x) 아래면 언다
+      if (ok == 4) { if (T > bp + 2.0) { newMat = o; } else if (mt != 0.0 && T < mt - 1.0) { newMat = M_FROZEN; aux = f32(o); } }
       else if (bp != 0.0 && T > bp) { newMat = M_VAPOR; aux = f32(o); }
       else if (ok == 3) { newMat = o; }
-      else { if (mt < 1.0) { mt = 1100.0; } if (T < mt - 60.0) { newMat = o; if (ok == 1) { fl |= F_FUSE; grp = 0.0; } } }
+      // 굳는 온도는 녹는점보다 조금 아래(녹는점에 비례, 최대 60°C): 갈륨·세슘처럼 녹는점 낮은 금속이 상온에서 액체로 남지 않게
+      else { if (mt < 1.0) { mt = 1100.0; } if (T < mt - min(60.0, 4.0 + abs(mt) * 0.03)) { newMat = o; if (ok == 1) { fl |= F_FUSE; grp = 0.0; } } }
     }
     else if (mat == M_VAPOR) {
       let o = ri(aux);
-      if (o <= 0) { die = true; } else { let bp = MT(o, 10).x; if (T < bp - 20.0) { if (ri(MT(o, 0).x) == 3) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } } }
+      if (o <= 0) { die = true; } else {
+        let bp = MT(o, 10).x; let ok = ri(MT(o, 0).x);
+        // 승화 물질(녹는점 없음: 흑연, 다이아몬드, 비소)은 액체를 거치지 않고 바로 고체로
+        if (T < bp - 20.0) { if (ok == 3 || (ok <= 2 && MT(o, 2).x <= 0.0)) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } }
+      }
+    }
+    else if (mat == M_FROZEN) {
+      // 언 액체·기체: 녹는점을 넘으면 액체로 (기체였던 것은 액화 상태로)
+      let o = ri(aux);
+      if (o <= 0) { die = true; } else if (T > MT(o, 2).x + 1.0) { if (ri(MT(o, 0).x) == 3) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } }
     }
     if (newMat < 0 && m10.w > 0.0 && mat != M_MOLTEN && mat != M_VAPOR && aux > 6.0) { die = true; }
     if (newMat < 0 && m10.x != 0.0) {
@@ -421,10 +432,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (kind == 4 && mat != M_VAPOR && T < m10.x - 2.0) { newMat = M_MOLTEN; aux = f32(mat); }
       else if (kind <= 2 && m2.x <= 0.0 && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
     }
+    // 액체 원소(수은, 브로민)는 녹는점 아래에서 언다
+    if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
     if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
     T += m8.z;
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
-    if (newMat < 0 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
+    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
     if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }
     if (m3.w > 0.5) {
       if (elec >= 16.5) { T += m4.x; }
@@ -461,7 +474,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // ---- 쓰기
   if (newMat >= 0 && newMat != mat) {
-    if (newMat != M_MOLTEN && newMat != M_VAPOR && (fl & F_DET) == 0) { if (!(newMat == M_FIRE || newMat == M_SMOKE)) { aux = 0.0; } }
+    if (newMat != M_MOLTEN && newMat != M_VAPOR && newMat != M_FROZEN && (fl & F_DET) == 0) { if (!(newMat == M_FIRE || newMat == M_SMOKE)) { aux = 0.0; } }
     hp = MT(newMat, 0).z;
     let nk = ri(MT(newMat, 0).x);
     if (nk != 1) { fl &= ~(F_PIN | F_BROKEN); }
