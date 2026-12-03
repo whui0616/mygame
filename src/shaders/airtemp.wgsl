@@ -3,7 +3,7 @@
 // - 입자가 대류로 내준(받은) 열은 phys.wgsl이 acc(µJ, 정수)에 더하고 빼며, 여기서 E에 넣는다 (양쪽 열량이 같다)
 // - 바람에 실려 감: 칸 사이 면마다 같은 흐름을 양쪽이 똑같이 계산하는 상류 방식이라 열이 생기거나 사라지지 않는다
 // - 섞임(난류 확산): 면을 통해 온도 차에 비례. 고체에 막힌 면(airwall faces)으로는 실려 가지도 섞이지도 않는다
-// - 맨 위 줄은 하늘로 열려 있어 조금씩 주변 온도로 돌아간다 (그만큼은 세계 밖으로 나간 열)
+// - 맨 위 줄은 하늘로 열려 있어 조금씩 주변 온도로 돌아간다. 모든 칸이 판 앞뒤로도 아주 조금씩 식는다 (그만큼은 세계 밖으로 나간 열)
 // 결과 tc = (공기 온도 °C, 열용량 J/K): phys(대류), field air1(더운 공기 부력), 그리기(온도 보기)가 읽는다.
 struct TU { aw: i32, ah: i32, kd: f32, sky: f32, c0: f32, p0: f32, p1: f32, p2: f32 };
 @group(0) @binding(0) var<storage, read> eIn: array<f32>;
@@ -50,6 +50,8 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (c.y > 0) { let n = c - vec2<i32>(0, 1); e += flux(n, c, 1, faces[idx(n)].y, cap(n), C); }
   e += f32(atomicExchange(&acc[i], 0)) * 1e-6;
   if (c.y == 0) { e -= e * u.sky; }
+  // 판 앞뒤(깊이 방향)와 벽으로 조금씩 빠지는 열: 뜨거운 공기도 몇 초면 식는다 (p0 = 프레임당 비율)
+  e -= e * u.p0;
   eOut[i] = e;
   tc[i] = vec2<f32>(clamp(AMB + e / C, -273.0, 9000.0), C);
 }

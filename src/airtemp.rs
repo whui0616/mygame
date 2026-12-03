@@ -14,6 +14,8 @@ pub struct AirTemp {
     p: wgpu::ComputePipeline, g: wgpu::BindGroup, u_buf: wgpu::Buffer, aw: u32, ah: u32, amb: f32,
     /// 섞임(난류 확산) 계수, 하늘로 빠지는 비율 (프레임마다)
     pub kd: f32, pub sky: f32,
+    /// 판 앞뒤로 빠지는 비율 (프레임마다, 0.004 ≈ 4초)
+    pub loss: f32,
 }
 
 impl AirTemp {
@@ -35,7 +37,7 @@ impl AirTemp {
             en(0, e.as_entire_binding()), en(1, e2.as_entire_binding()), en(2, acc.as_entire_binding()), en(3, tc.as_entire_binding()),
             en(4, mask.as_entire_binding()), en(5, faces.as_entire_binding()), en(6, wgpu::BindingResource::TextureView(air)), en(7, u_buf.as_entire_binding()),
         ] });
-        AirTemp { e, e2, acc, tc, p, g, u_buf, aw, ah, amb, kd: 0.06, sky: 0.01 }
+        AirTemp { e, e2, acc, tc, p, g, u_buf, aw, ah, amb, kd: 0.06, sky: 0.01, loss: 0.004 }
     }
     pub fn reset(&self, q: &wgpu::Queue) {
         let n = (self.aw * self.ah) as usize;
@@ -46,7 +48,7 @@ impl AirTemp {
     }
     /// 공기 단계 안에서 (면 열림을 구한 뒤, air1 앞)
     pub fn step(&self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder) {
-        q.write_buffer(&self.u_buf, 0, bytemuck::bytes_of(&TU { aw: self.aw as i32, ah: self.ah as i32, kd: self.kd, sky: self.sky, c0: cell_cap(), p0: 0.0, p1: 0.0, p2: 0.0 }));
+        q.write_buffer(&self.u_buf, 0, bytemuck::bytes_of(&TU { aw: self.aw as i32, ah: self.ah as i32, kd: self.kd, sky: self.sky, c0: cell_cap(), p0: self.loss, p1: 0.0, p2: 0.0 }));
         {
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(self.aw.div_ceil(8), self.ah.div_ceil(8), 1);
