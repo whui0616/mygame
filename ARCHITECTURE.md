@@ -63,4 +63,4 @@
   재질 번호는 저장된 키 목록으로 다시 맞춘다(녹은·기체·언 물질의 aux도). 입자 구조나 버퍼 A 뒤에 붙는 새 상태를 바꾸면 `VER`를 올리고 읽기 쪽을 맞춰 주세요.
 - 저장 칸은 실행 파일 옆 `saves/slotN.shard`(못 쓰면 `%APPDATA%\shardlab\saves`). Ctrl+S 창, Ctrl+O 파일 열기, 파일을 창에 끌어 놓기.
 - 되돌리기: 바꾸기 직전에 `save.hist.push(&mut eng)`를 부르면 버퍼 A를 GPU 안에서 복사해 둔다(최대 12개, Ctrl+Z / Ctrl+Y). 그림판 누름, 전부 지우기, 불러오기는 이미 연결돼 있다. 장면 불러오기 등 세계를 바꾸는 새 기능도 그 전에 부르면 된다.
-- 속도 0~200%: `save.time.steps()`가 프레임마다 돌릴 세부 단계 수를 정하고 `snapshot::run_steps`가 64개씩 나눠 `Engine::frame`을 부른다. 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.
+- 속도 0.1~200%: `save.time.steps()`가 (세부 단계 수, dt)를 정하고 `save.time.run()`이 64개씩 나눠 `Engine::frame`을 부른다. 100% 미만은 단계 수는 그대로, `Engine::dt`(PU.dt, SU.dt)를 속도만큼 줄여 더 촘촘히 계산한다. 공기·방사선은 게임 시간 한 프레임마다(`Engine::air_due`). 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.

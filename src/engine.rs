@@ -48,11 +48,11 @@ pub struct PU {
     pub heat_k: f32, pub dmg_k: f32, pub blast_k: f32, pub imp_d: f32,
     pub f0: f32, pub fdmg: f32, pub rest_v: f32, pub cdb: f32,
     pub mag_k: f32, pub rad_heat: f32, pub rad_dmg: f32, pub fis_k: f32,
-    pub act_k: f32, pub count: u32, pub p0: u32, pub p1: u32,
+    pub act_k: f32, pub count: u32, pub dt: f32, pub p1: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct SU { velk: f32, sleep: f32, relab_on: i32, count: u32 }
+struct SU { velk: f32, sleep: f32, relab_on: i32, count: u32, dt: f32, p0: f32, p1: f32, p2: f32 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 struct GU { pass: i32, count: u32, p0: u32, p1: u32 }
@@ -143,6 +143,10 @@ pub struct Engine {
     /// 전기 부품과 구역 벽 (circuit.rs)
     pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
+    /// false면 이번 frame()에서 공기·방사선 단계를 건너뛴다 (느린 속도에서 공기만 빨라지지 않게)
+    pub air_due: bool,
+    /// 세부 단계 하나의 시간 간격 (1 = 보통, 슬로모션이면 작아진다). 속도 단위는 그대로 "dt=1 세부단계당 칸"이고 셰이더가 dt로 적분한다.
+    pub dt: f32,
     rng: u64,
     /// 발사 자세 맞추기와 비행 중 공기 힘 (shoot.rs)
     pub shoot: crate::shoot::ShootGpu,
@@ -293,7 +297,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
-            rigid: true, fx, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot,
+            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, rng: 0x9E3779B97F4A7C15, shoot,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -404,7 +408,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, ..Default::default()
+                    act_k: p.actk, count: nv, dt: self.dt, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -413,7 +417,7 @@ impl Engine {
                 }
                 let off = s * self.pu_stride as usize;
                 pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
-                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv };
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: self.dt, p0: 0.0, p1: 0.0, p2: 0.0 };
                 let off = s * self.su_stride as usize;
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
@@ -468,7 +472,8 @@ impl Engine {
                 }
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
-            if run { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); self.fx.frame_end(&mut enc, subs); }
+            if run && self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); }
+            if run { self.fx.frame_end(&mut enc, subs); }
         }
         self.queue.submit([enc.finish()]);
         self.world.after_submit();

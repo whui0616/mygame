@@ -1,5 +1,5 @@
 // 강체 형상 맞춤: 덩어리별 합(gsum)을 보고 각 고체 입자를 덩어리의 최적 자세로 당긴다.
-struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32 };
+struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, p0: f32, p1: f32, p2: f32 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> nxt: array<vec4<f32>>;
