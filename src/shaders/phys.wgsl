@@ -76,7 +76,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
-  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false;
+  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
   let kind = ri(m0.x); let mass = m0.y; let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
@@ -264,6 +264,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02; }
           if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02) { newMat = M_FIRE; T = max(T, 1200.0); }
           if (mj == M_EL_O) { oxNear = true; }
+          if (kj == 3 && r < 1.4) { wetNear = true; }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
           if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002) { newMat = M_BRINE; }
           if (mat == M_CRYO && kj <= 3) { dT -= 2.0; }
@@ -465,6 +466,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
     if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
     T += m8.z;
+    // 백린: 공기 중에서 천천히 산화하며 스스로 데워져 발화점(34°C)을 넘는다. 물에 잠겨 있으면 그대로
+    if (mat == M_EL_P && !wetNear && !burning) { T += 0.004; }
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
     if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
     if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }

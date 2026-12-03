@@ -6,6 +6,8 @@ use bytemuck::{Pod, Zeroable};
 use eframe::wgpu;
 use std::sync::{Arc, Mutex};
 
+mod nuc_read;
+
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
 pub const MAX_SUB: usize = 64;
@@ -82,6 +84,8 @@ pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: O
 pub struct Readback {
     pub data: Vec<[f32; 4]>, // 입자당 8개
     pub n: usize, pub frame: u64, pub alive: usize, pub moving: usize,
+    /// 방사선·중성자·자기 마당 (가로 W/4 × 세로 H/4)
+    pub nuc: Vec<[f32; 4]>,
 }
 
 struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
@@ -133,6 +137,7 @@ pub struct Engine {
     relab_on: bool,
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
+    pending_nuc: Option<nuc_read::NucPending>,
     pub rigid: bool,
     /// 전기 부품과 구역 벽 (circuit.rs)
     pub circuit: crate::circuit::Circuit,
@@ -276,7 +281,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None,
             rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot,
             db,
         };
@@ -349,6 +354,7 @@ impl Engine {
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
         self.circuit.reset();
+        self.pending_nuc = None; self.rb.nuc.iter_mut().for_each(|v| *v = [0.0; 4]);
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
@@ -526,10 +532,12 @@ impl Engine {
         let f2 = flag.clone();
         staging.slice(..).map_async(wgpu::MapMode::Read, move |r| { *f2.lock().unwrap() = Some(r.is_ok()); });
         self.pending_rb = Some((staging, n, self.frame_no, flag));
+        self.nuc_read_start();
     }
     /// 다 읽혔으면 true
     pub fn read_poll(&mut self) -> bool {
         let _ = self.device.poll(wgpu::PollType::Poll);
+        self.nuc_read_poll();
         let done = match &self.pending_rb { Some((_, _, _, f)) => f.lock().unwrap().is_some(), None => return false };
         if !done { return false; }
         let (buf, n, frame, flag) = self.pending_rb.take().unwrap();

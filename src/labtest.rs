@@ -1,0 +1,244 @@
+// 방사능·화학·자성 시험: GPU 없이도(소프트웨어 Vulkan) 돌려서 웹판과 같은 현상이 나는지 숫자로 확인한다.
+// 실행: LABTEST=all shardlab  (또는 LABTEST=alkali,salt,gamma,crit,mod,magnet,act,decay,oxy,glow)
+use crate::engine::{Engine, SpawnOpt, F_PIN};
+use crate::mats::K_SOLID;
+use eframe::wgpu;
+
+fn id(e: &Engine, k: &str) -> usize {
+    if let Some(s) = k.strip_prefix("EL_") { e.db.el[s] } else { e.db.id(k) }
+}
+/// 웹판 장면의 NR과 같다: 끝점 포함 사각형, 고체는 한 덩어리
+fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool) {
+    let t = id(e, k);
+    let m = &e.db.mats[t];
+    let g = if m.kind == K_SOLID && !m.pin { e.new_group() } else { 0.0 };
+    for y in y0.max(0)..=y1.min(e.h as i32 - 1) {
+        for x in x0.max(0)..=x1.min(e.w as i32 - 1) {
+            e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() });
+        }
+    }
+}
+fn floor(e: &mut Engine) { let w = e.w as i32; nr(e, 0, 200, w - 1, 207, "WALL", false); }
+/// 만든 입자를 GPU에 올리고 읽어 온다 (시간은 안 흐름)
+fn settle(e: &mut Engine) { e.frame(false, false); e.read_sync(); }
+fn run(e: &mut Engine, frames: u32) { for _ in 0..frames { e.frame(true, false); } e.read_sync(); }
+/// 재질별 개수 (영역 [x0,x1)×[y0,y1) 안, None이면 전체)
+fn count(e: &Engine, k: &str, area: Option<[f32; 4]>) -> usize {
+    let t = id(e, k) as f32;
+    (0..e.rb.n).filter(|&s| {
+        let q = e.rb.data[s * 8 + 1]; if (q[0] - t).abs() > 0.5 { return false; }
+        let p = e.rb.data[s * 8];
+        area.is_none_or(|a| p[0] >= a[0] && p[0] < a[2] && p[1] >= a[1] && p[1] < a[3])
+    }).count()
+}
+/// 영역 안 재질의 평균 [x, y, 온도, 내구]
+fn avg(e: &Engine, k: &str, a: [f32; 4]) -> [f32; 4] {
+    let t = id(e, k) as f32; let mut s4 = [0.0f32; 4]; let mut n = 0.0;
+    for s in 0..e.rb.n {
+        let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8];
+        if (q[0] - t).abs() > 0.5 || p[0] < a[0] || p[0] >= a[2] || p[1] < a[1] || p[1] >= a[3] { continue; }
+        s4[0] += p[0]; s4[1] += p[1]; s4[2] += q[1]; s4[3] += q[2]; n += 1.0;
+    }
+    if n > 0.0 { s4.map(|v| v / n) } else { [f32::NAN; 4] }
+}
+fn max_t(e: &Engine) -> f32 { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| e.rb.data[s * 8 + 1][1]).fold(-300.0, f32::max) }
+
+struct Out { ok: u32, bad: u32 }
+impl Out {
+    fn check(&mut self, name: &str, pass: bool, detail: String) {
+        if pass { self.ok += 1; } else { self.bad += 1; }
+        println!("[{}] {name}: {detail}", if pass { "통과" } else { "실패" });
+    }
+}
+
+pub fn run_all(which: &str) {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    println!("어댑터: {:?}", ad.get_info().name);
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    if let Some(v) = std::env::var("LT_FISK").ok().and_then(|v| v.parse::<f32>().ok()) { e.phys.fisk = v; }
+    let mut o = Out { ok: 0, bad: 0 };
+    let all = which == "all";
+    let on = |k: &str| all || which.split(',').any(|w| w == k);
+
+    if on("alkali") {
+        // 알칼리 금속을 물에 떨어뜨리기: 아래로 갈수록(리튬 → 세슘) 격렬하다
+        let mut res = vec![];
+        for k in ["EL_LI", "EL_NA", "EL_K", "EL_CS"] {
+            e.reset(); floor(&mut e);
+            nr(&mut e, 100, 150, 101, 199, "GLASS", true); nr(&mut e, 160, 150, 161, 199, "GLASS", true);
+            nr(&mut e, 102, 170, 159, 199, "WATER", false);
+            nr(&mut e, 125, 160, 134, 165, k, false);
+            run(&mut e, 240);
+            let h = count(&e, "EL_H", None); let left = count(&e, k, None);
+            let fire = count(&e, "FIRE", None) + count(&e, "SMOKE", None);
+            println!("  {k}: 남은 금속 {left}/60, 수소 {h}, 불·연기 {fire}, 최고 온도 {:.0}°C", max_t(&e));
+            res.push((k, left, h, fire));
+        }
+        o.check("알칼리 금속 + 물 → 수소와 열", res.iter().all(|r| r.2 > 0), format!("수소 {:?}", res.iter().map(|r| r.2).collect::<Vec<_>>()));
+        o.check("세슘이 리튬보다 격렬 (더 많이 사라짐)", res[3].1 < res[0].1, format!("남은 금속 Li {} · Cs {}", res[0].1, res[3].1));
+    }
+    if on("salt") {
+        // 나트륨 + 염소 기체 → 소금 (닫힌 유리 상자)
+        e.reset(); floor(&mut e);
+        nr(&mut e, 165, 160, 166, 199, "GLASS", true); nr(&mut e, 205, 160, 206, 199, "GLASS", true); nr(&mut e, 167, 160, 204, 161, "GLASS", true);
+        nr(&mut e, 170, 190, 180, 199, "EL_NA", false); nr(&mut e, 181, 166, 203, 199, "EL_CL", false);
+        settle(&mut e); let cl0 = count(&e, "EL_CL", None);
+        run(&mut e, 300);
+        let salt = count(&e, "SALT", None); let cl = count(&e, "EL_CL", None);
+        o.check("나트륨 + 염소 → 소금", salt > 5, format!("소금 {salt}, 염소 {cl0} → {cl}"));
+    }
+    if on("gamma") {
+        // 코발트-60 감마선: 납 벽 뒤는 약하다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 40, 186, 45, 191, "EL_CO60", true); nr(&mut e, 36, 192, 49, 199, "CONCRETE", true);
+        nr(&mut e, 22, 175, 32, 199, "MUSCLE", true);
+        nr(&mut e, 54, 150, 57, 199, "LEAD", true); nr(&mut e, 60, 175, 70, 199, "MUSCLE", true);
+        run(&mut e, 300);
+        let (gl, gr) = (e.nuc_at(30.0, 188.0)[0], e.nuc_at(64.0, 188.0)[0]);
+        let (hl, hr) = (avg(&e, "MUSCLE", [20.0, 170.0, 34.0, 200.0])[3], avg(&e, "MUSCLE", [58.0, 170.0, 72.0, 200.0])[3]);
+        o.check("감마선이 납 벽에 막힘", gl > gr * 2.0 && gl > 0.01, format!("감마 세기 앞 {gl:.3} · 납 뒤 {gr:.3}"));
+        o.check("피폭: 맞은 근육이 더 상함", hl < hr, format!("근육 내구 평균 앞 {hl:.1} · 납 뒤 {hr:.1}"));
+    }
+    if on("crit") {
+        // 임계 질량: 작은 덩이는 잠잠하고, 둘을 붙인 큰 덩이는 연쇄 반응이 커진다
+        let mut fis = vec![];
+        for big in [false, true] {
+            e.reset(); floor(&mut e);
+            let x1 = if big { 361 } else { 349 };
+            nr(&mut e, 338, 184, x1, 199, "EL_U235", true);
+            let mut seg = vec![];
+            for _ in 0..3 { run(&mut e, 50); seg.push(count(&e, "EL_BA", None) + count(&e, "EL_KR", None)); }
+            let f = seg[2];
+            println!("  덩이 너비 {} 칸: 핵분열 누적 {seg:?} (50프레임마다), 최고 온도 {:.0}°C", x1 - 337, max_t(&e));
+            fis.push(f);
+        }
+        o.check("임계: 큰 덩이가 훨씬 많이 분열", fis[1] > fis[0] * 3 + 5, format!("작은 덩이 {} · 큰 덩이 {}", fis[0], fis[1]));
+    }
+    if on("mod") {
+        // 감속재와 제어봉: 물속 연료봉 사이에 카드뮴 막대를 꽂으면 분열이 줄어든다
+        let mut fis = vec![];
+        for cd in [false, true] {
+            e.reset(); floor(&mut e);
+            nr(&mut e, 130, 110, 133, 199, "CONCRETE", true); nr(&mut e, 287, 110, 290, 199, "CONCRETE", true);
+            nr(&mut e, 134, 118, 286, 199, "WATER", false);
+            for k in 0..6 { let x = 150 + k * 22; nr(&mut e, x, 140, x + 2, 199, "EL_U235", true); }
+            if cd { for k in 0..5 { let x = 160 + k * 22; nr(&mut e, x, 96, x + 2, 199, "EL_CD", true); } }
+            run(&mut e, 200);
+            let f = count(&e, "EL_BA", None) + count(&e, "EL_KR", None);
+            let st = count(&e, "STEAM", None);
+            println!("  제어봉 {}: 핵분열 {f}, 수증기 {st}, 최고 온도 {:.0}°C", if cd { "꽂음" } else { "뺌" }, max_t(&e));
+            fis.push(f);
+        }
+        o.check("제어봉(카드뮴)이 연쇄 반응을 줄임", fis[1] < fis[0], format!("뺌 {} · 꽂음 {}", fis[0], fis[1]));
+        // 물(감속재) 유무
+        let mut fw = vec![];
+        for water in [false, true] {
+            e.reset(); floor(&mut e);
+            for k in 0..6 { let x = 150 + k * 10; nr(&mut e, x, 150, x + 2, 199, "EL_U235", true); }
+            if water { nr(&mut e, 134, 140, 225, 199, "WATER", false); }
+            run(&mut e, 200);
+            fw.push(count(&e, "EL_BA", None) + count(&e, "EL_KR", None));
+        }
+        o.check("감속재(물)가 열중성자를 늘려 분열 증가", fw[1] > fw[0], format!("물 없음 {} · 물 있음 {}", fw[0], fw[1]));
+    }
+    if on("magnet") {
+        // 자석은 철·니켈을 당기고 구리는 못 당긴다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 270, 186, 279, 199, "MAGNET", true);
+        nr(&mut e, 290, 194, 295, 199, "EL_FE", false); nr(&mut e, 254, 194, 259, 199, "EL_NI", false); nr(&mut e, 300, 194, 305, 199, "COPPER", false);
+        settle(&mut e);
+        let a = [0.0, 0.0, 480.0, 208.0];
+        let (fe0, ni0, cu0) = (avg(&e, "EL_FE", a)[0], avg(&e, "EL_NI", a)[0], avg(&e, "COPPER", a)[0]);
+        run(&mut e, 300);
+        let (fe1, ni1, cu1) = (avg(&e, "EL_FE", a)[0], avg(&e, "EL_NI", a)[0], avg(&e, "COPPER", a)[0]);
+        println!("  x 이동: 철 {fe0:.1}→{fe1:.1}, 니켈 {ni0:.1}→{ni1:.1}, 구리 {cu0:.1}→{cu1:.1}, 자기 세기 {:.3}", e.nuc_at(285.0, 196.0)[2]);
+        o.check("자석이 철을 당김", fe1 < fe0 - 3.0, format!("철 {fe0:.1} → {fe1:.1}"));
+        o.check("자석이 니켈을 당김", ni1 > ni0 + 3.0, format!("니켈 {ni0:.1} → {ni1:.1}"));
+        o.check("구리는 그대로", (cu1 - cu0).abs() < 1.5, format!("구리 {cu0:.1} → {cu1:.1}"));
+        // 퀴리 온도: 뜨거운 철(800°C, 퀴리 770°C)은 안 끌려온다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 270, 186, 279, 199, "MAGNET", true);
+        let t = id(&e, "EL_FE"); let g = e.new_group();
+        for y in 194..200 { for x in 290..296 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { temp: Some(1100.0), group: g, ..Default::default() }); } }
+        run(&mut e, 120);
+        let [fe2, _, t2, _] = avg(&e, "EL_FE", a);
+        println!("  뜨거운 철: x {fe2:.1}, 온도 {t2:.0}°C");
+        o.check("퀴리 온도 넘은 철은 안 끌림", fe2 > 290.0 || t2 < 770.0, format!("뜨거운 철 x {fe2:.1}, 끝 온도 {t2:.0}°C (식은 뒤 끌리면 정상)"));
+        // 전자석: 전기가 흐르는 쇠는 자석이 된다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 270, 186, 279, 199, "EL_FE", true); nr(&mut e, 268, 186, 269, 199, "CELL", true);
+        nr(&mut e, 290, 194, 295, 199, "EL_FE", false);
+        run(&mut e, 300);
+        let fe3 = avg(&e, "EL_FE", [284.0, 0.0, 480.0, 208.0])[0];
+        let near = count(&e, "EL_FE", Some([279.5, 180.0, 289.0, 200.0]));
+        o.check("전자석(전지에 이은 쇠)이 쇠를 당김", near > 0 || fe3 < 291.0, format!("가까이 온 쇠 {near}, 남은 쇠 x {fe3:.1}"));
+    }
+    if on("act") {
+        // 방사화: 물로 느려진 중성자(열중성자)를 맞은 코발트가 코발트-60이 된다 (중성자원 캘리포늄 옆, 물속)
+        e.reset(); floor(&mut e);
+        nr(&mut e, 180, 160, 189, 199, "GLASS", true); nr(&mut e, 250, 160, 259, 199, "GLASS", true);
+        nr(&mut e, 190, 160, 249, 199, "WATER", false);
+        nr(&mut e, 200, 180, 209, 199, "EL_CF", true);
+        nr(&mut e, 212, 170, 231, 199, "EL_CO", true);
+        run(&mut e, 400);
+        let c = count(&e, "EL_CO60", None);
+        o.check("방사화: 코발트 → 코발트-60", c > 0, format!("코발트-60 {c}, 중성자 세기 {:.3}", e.nuc_at(214.0, 188.0)[1] + e.nuc_at(214.0, 188.0)[3]));
+    }
+    if on("decay") {
+        // 붕괴: 라돈 기체가 반감기에 따라 폴로늄으로
+        e.reset(); floor(&mut e);
+        nr(&mut e, 100, 120, 101, 199, "GLASS", true); nr(&mut e, 200, 120, 201, 199, "GLASS", true); nr(&mut e, 102, 120, 199, 121, "GLASS", true);
+        nr(&mut e, 102, 122, 199, 199, "EL_RN", false);
+        settle(&mut e); let n0 = count(&e, "EL_RN", None).max(1);
+        run(&mut e, 300);
+        let rn = count(&e, "EL_RN", None); let po = count(&e, "EL_PO", None);
+        let decayed = n0.saturating_sub(rn);
+        o.check("붕괴: 라돈 → 폴로늄", po > 0, format!("라돈 {n0} → {rn}, 폴로늄 {po}, 감마 {:.3}", e.nuc_at(150.0, 160.0)[0]));
+        let _ = decayed;
+    }
+    if on("oxy") {
+        // 산소가 불을 키운다: 산소 속 나무가 더 뜨겁게 탄다
+        let mut tt = vec![];
+        for ox in [false, true] {
+            e.reset(); floor(&mut e);
+            nr(&mut e, 200, 190, 240, 199, "WOOD", true);
+            if ox { nr(&mut e, 190, 150, 250, 189, "EL_O", false); }
+            let t = id(&e, "FIRE");
+            for x in 205..235 { e.spawn(x as f32 + 0.5, 189.5, t, SpawnOpt { temp: Some(900.0), ..Default::default() }); }
+            run(&mut e, 120);
+            tt.push(avg(&e, "WOOD", [0.0, 0.0, 480.0, 208.0])[2]);
+        }
+        o.check("산소 속에서 불이 더 뜨거움", tt[1] > tt[0], format!("나무 평균 온도 공기 {:.0}°C · 산소 {:.0}°C", tt[0], tt[1]));
+        // 백린은 공기 중에서 저절로 불이 붙는다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 200, 194, 205, 199, "EL_P", false);
+        run(&mut e, 200);
+        let f = count(&e, "FIRE", None) + count(&e, "SMOKE", None);
+        o.check("백린 자연 발화", f > 0 || count(&e, "EL_P", None) < 36, format!("불·연기 {f}, 남은 백린 {}", count(&e, "EL_P", None)));
+    }
+    if on("glow") {
+        // 전기를 흘린 비활성 기체는 빛난다 (전기 상태가 켜지는지)
+        e.reset(); floor(&mut e);
+        let x = 350;
+        nr(&mut e, x, 120, x, 170, "GLASS", true); nr(&mut e, x + 8, 120, x + 8, 170, "GLASS", true);
+        nr(&mut e, x + 1, 123, x + 7, 167, "EL_NE", false); nr(&mut e, x + 1, 120, x + 7, 122, "COPPER", true); nr(&mut e, x + 1, 168, x + 7, 170, "COPPER", true);
+        nr(&mut e, x + 3, 112, x + 5, 119, "COPPER", true); nr(&mut e, x + 2, 108, x + 6, 111, "CELL", true);
+        run(&mut e, 120);
+        let ne = id(&e, "EL_NE") as f32;
+        let lit = (0..e.rb.n).filter(|&s| (e.rb.data[s * 8 + 1][0] - ne).abs() < 0.5 && e.rb.data[s * 8 + 2][2] > 0.5).count();
+        o.check("네온에 전기가 흘러 빛남", lit > 0, format!("전기가 흐르는 네온 {lit}/{}", count(&e, "EL_NE", None)));
+    }
+    if on("toxic") {
+        // 독성·부식성 기체: 염소가 근육을 상하게 한다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 100, 180, 120, 199, "MUSCLE", true); nr(&mut e, 300, 180, 320, 199, "MUSCLE", true);
+        nr(&mut e, 95, 150, 125, 179, "EL_CL", false);
+        run(&mut e, 200);
+        let (a1, a2) = (avg(&e, "MUSCLE", [95.0, 170.0, 125.0, 200.0])[3], avg(&e, "MUSCLE", [295.0, 170.0, 325.0, 200.0])[3]);
+        o.check("독성 기체(염소)가 근육을 상하게 함", a1 < a2, format!("염소 아래 {a1:.1} · 깨끗한 쪽 {a2:.1}"));
+    }
+    println!("결과: 통과 {} · 실패 {}", o.ok, o.bad);
+}
