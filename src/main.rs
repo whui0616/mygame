@@ -444,6 +444,15 @@ fn probe() {
     }
 }
 
+fn shoot_drawn() -> bool {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    shoot::probe_drawn(&mut e)
+}
+
 fn shoot_probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
@@ -467,6 +476,7 @@ fn main() -> eframe::Result {
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
     if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
+    if std::env::var("SHOOT_DRAWN").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
