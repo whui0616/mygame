@@ -2,6 +2,8 @@
 
 mod engine;
 mod mats;
+mod ptable;
+mod shader_check;
 mod shoot;
 
 use eframe::{egui, wgpu};
@@ -29,6 +31,7 @@ struct App {
     occ: Vec<bool>,
     /// 마지막 읽기 이후 칠한 칸 (칸, 프레임): 읽기 결과가 늦게 와도 같은 칸에 겹쳐 만들지 않게
     spawn_log: Vec<(usize, u64)>,
+    ptable: ptable::PTable,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
 }
@@ -47,7 +50,7 @@ impl App {
         let now = std::time::Instant::now();
         let mut eng = eng;
         demo(&mut eng);
-        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new(), shooter: shoot::Shooter::default() }
+        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new(), ptable: Default::default(), shooter: shoot::Shooter::default() }
     }
 
     fn paint(&mut self, at: egui::Pos2, sel: Sel) {
@@ -139,6 +142,7 @@ impl eframe::App for App {
 
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
+            if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
             for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
         });
@@ -178,6 +182,7 @@ impl eframe::App for App {
                         let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.sel == sel);
                         let b = if self.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
                         let r = ui.add(b).on_hover_text(format!("{tip}\n왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정"));
+                        if sel == Sel::Tool("ptable".into()) { if r.clicked() || r.secondary_clicked() { self.ptable.toggle(); } continue; }
                         if r.clicked() { self.sel = sel.clone(); }
                         if r.secondary_clicked() { self.sel_r = sel; }
                     }
@@ -196,6 +201,13 @@ impl eframe::App for App {
             }
             if let Some(l) = &self.shooter.last { ui.separator(); ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); }
         });
+
+        let cur = |s: &Sel| if let Sel::Mat(m) = s { Some(*m) } else { None };
+        match self.ptable.show(&ctx, &self.eng.db, cur(&self.sel), cur(&self.sel_r)) {
+            Some(ptable::Pick::Left(t)) => self.sel = Sel::Mat(t),
+            Some(ptable::Pick::Right(t)) => self.sel_r = Sel::Mat(t),
+            None => {}
+        }
 
         egui::CentralPanel::default().show(ui, |ui| {
             let avail = ui.available_size();
@@ -235,7 +247,7 @@ impl eframe::App for App {
                     egui::Area::new(egui::Id::new("hover")).fixed_pos(resp.rect.left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
                         // 웹판처럼 내구는 처음 대비 %로 (고체만, 부술 수 없는 재질은 빼고)
                         let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
-                        ui.label(egui::RichText::new(format!("{} · {:.0}°C{}", m.name, q[1], dur)).background_color(egui::Color32::from_black_alpha(180)));
+                        ui.label(egui::RichText::new(format!("{} · {:.0}°C{}", self.eng.db.state_name(q[0] as usize, q[3]), q[1], dur)).background_color(egui::Color32::from_black_alpha(180)));
                     });
                 }
             }
