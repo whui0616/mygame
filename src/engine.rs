@@ -96,6 +96,9 @@ fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str)
     Tex { tex, view }
 }
 
+/// 되돌리기 한 칸: GPU 안에 복사해 둔 입자 상태
+pub struct GpuSnap { buf: Option<wgpu::Buffer>, pub hw: u32, pub group_seq: f32, pub bytes: u64 }
+
 pub struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -606,6 +609,57 @@ impl Engine {
     }
 
     pub fn new_group(&mut self) -> f32 { self.group_seq += 1.0; self.group_seq }
+
+    // ---- 저장·되돌리기 (src/snapshot.rs가 쓴다)
+    /// 아직 GPU에 안 넣은 새 입자를 바로 넣는다
+    pub fn sync_spawns(&mut self) {
+        if self.spawn_recs.is_empty() { return; }
+        while !self.spawn_recs.is_empty() {
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            self.flush_spawns(&mut enc);
+            self.queue.submit([enc.finish()]);
+        }
+    }
+    /// 되돌리기용: 지금 상태(버퍼 A의 쓰는 부분)를 GPU 안에서 복사해 둔다
+    pub fn snap_gpu(&mut self) -> GpuSnap {
+        self.sync_spawns();
+        let hw = self.high_water;
+        let size = hw as u64 * 128;
+        let buf = (size > 0).then(|| {
+            let b = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("undo"), size, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(&self.st[0], 0, &b, 0, size);
+            self.queue.submit([enc.finish()]);
+            b
+        });
+        GpuSnap { buf, hw, group_seq: self.group_seq, bytes: size }
+    }
+    /// 복사해 둔 상태로 되돌린다 (공기·방사선 마당은 그대로 둔다)
+    pub fn restore_gpu(&mut self, s: &GpuSnap) {
+        self.spawn_recs.clear();
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None);
+        if let Some(b) = &s.buf { enc.copy_buffer_to_buffer(b, 0, &self.st[0], 0, s.bytes); }
+        self.queue.submit([enc.finish()]);
+        self.after_restore(s.hw, s.group_seq);
+    }
+    /// 파일에서 읽은 입자 상태(입자당 vec4 8개)를 통째로 넣는다. 공기 등은 비운다
+    pub fn load_state(&mut self, data: &[[f32; 4]], group_seq: f32) {
+        self.reset();
+        let hw = ((data.len() / 8) as u32).min(NP);
+        if hw > 0 { self.queue.write_buffer(&self.st[0], 0, bytemuck::cast_slice(&data[..hw as usize * 8])); }
+        self.after_restore(hw, group_seq);
+    }
+    fn after_restore(&mut self, hw: u32, group_seq: f32) {
+        self.high_water = hw;
+        self.free_list.clear(); self.in_free.fill(false);
+        self.spawned_at[..hw as usize].fill(0); self.spawned_at[hw as usize..].fill(u64::MAX);
+        self.relab_on = false; self.pending_rb = None; self.fiss_clear = true;
+        self.launch = None; self.rel = None; self.booms.clear();
+        self.group_seq = self.group_seq.max(group_seq);
+        if hw == 0 { self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0; self.rb.moving = 0; }
+        self.read_sync();
+    }
 
     /// 읽어 온 상태에서 한 칸에 있는 입자 (고체 우선)
     pub fn particle_at(&self, x: f32, y: f32) -> Option<usize> {

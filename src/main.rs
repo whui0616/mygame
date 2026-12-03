@@ -4,6 +4,7 @@ mod engine;
 mod mats;
 mod ptable;
 mod shader_check;
+mod snapshot;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -31,6 +32,8 @@ struct App {
     /// 마지막 읽기 이후 칠한 칸 (칸, 프레임): 읽기 결과가 늦게 와도 같은 칸에 겹쳐 만들지 않게
     spawn_log: Vec<(usize, u64)>,
     ptable: ptable::PTable,
+    /// 저장·불러오기, 되돌리기, 속도
+    save: snapshot::SaveLab,
 }
 
 #[derive(Clone, PartialEq)]
@@ -47,7 +50,7 @@ impl App {
         let now = std::time::Instant::now();
         let mut eng = eng;
         demo(&mut eng);
-        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new(), ptable: Default::default() }
+        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new(), ptable: Default::default(), save: Default::default() }
     }
 
     fn paint(&mut self, at: egui::Pos2, sel: Sel) {
@@ -137,6 +140,7 @@ impl eframe::App for App {
         if dt > 0.0 { self.fps = self.fps * 0.9 + 0.1 / dt; }
         self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
+        self.save.input(&ctx);
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
@@ -150,7 +154,9 @@ impl eframe::App for App {
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); self.spawn_log.clear(); }
+                if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.occ.fill(false); self.spawn_log.clear(); }
+                ui.separator();
+                self.save.toolbar(ui);
                 ui.separator();
                 for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
@@ -211,7 +217,7 @@ impl eframe::App for App {
             let (pd, sd) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
             if resp.is_pointer_button_down_on() && (pd || sd) {
                 let right = sd && !pd;
-                if self.stroke.is_none_or(|s| s.1 != right) { self.end_stroke(); self.stroke = Some((self.eng.new_group(), right)); }
+                if self.stroke.is_none_or(|s| s.1 != right) { self.end_stroke(); self.save.hist.push(&mut self.eng); self.stroke = Some((self.eng.new_group(), right)); }
                 if let Some(p) = resp.interact_pointer_pos() {
                     let l = (p - resp.rect.min) / scale;
                     let sel = if right { self.sel_r.clone() } else { self.sel.clone() };
@@ -231,9 +237,12 @@ impl eframe::App for App {
             }
         });
 
-        let run = self.running;
+        self.save.window(&ctx);
+        if self.save.apply(&mut self.eng) { self.stroke = None; self.release = 0.0; self.spawn_log.clear(); self.rebuild_occ(); }
+        // 속도(0~200%)만큼 세부 단계를 돌린다. 한 칸(F)은 보통 속도 한 프레임
         let once = std::mem::take(&mut self.step_once);
-        self.eng.frame(run, once);
+        let n = self.save.time.steps(self.eng.sub_steps, self.running) + if once { self.eng.sub_steps } else { 0 };
+        snapshot::run_steps(&mut self.eng, n);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
         if self.eng.read_poll() { self.rebuild_occ(); }
@@ -309,6 +318,7 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
