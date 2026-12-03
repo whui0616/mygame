@@ -1,4 +1,4 @@
-(() => {
+(async () => {
 'use strict';
 // ───────────────────────── world & materials ─────────────────────────
 // Every grain is a particle with its own position and velocity, simulated on the GPU (WebGL2).

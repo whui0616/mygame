@@ -4,11 +4,12 @@ const cv = document.getElementById('cv');
 const gl = cv.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
 const glOK = !!gl && !!gl.getExtension('EXT_color_buffer_float');
 if (!glOK) {
-  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
+  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' + (() => { try { const d = JSON.parse(localStorage.getItem('shardlab.diag3') || 'null'); return d && d.hist ? '<pre style="white-space:pre-wrap;user-select:text">지난 기록 (복사해서 보내 주세요):\n' + d.hist.join('\n').replace(/[<&]/g, '') + '</pre>' : ''; } catch (e) { return ''; } })() : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
   throw new Error('webgl2 float unavailable');
 }
 gl.getExtension('OES_texture_float_linear');
-cv.addEventListener('webglcontextlost', e => { e.preventDefault(); window.__labErr && window.__labErr('GPU 연결이 끊겼어요 (webglcontextlost). 셰이더가 너무 오래 걸렸거나 GPU 드라이버가 재시작됐을 수 있어요.'); });
+let ctxLostAt = 0;
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!ctxLostAt) ctxLostAt = performance.now(); if (window.__labReady) window.__labErr && window.__labErr('GPU 연결이 끊겼어요 (webglcontextlost). 셰이더가 너무 오래 걸렸거나 GPU 드라이버가 재시작됐을 수 있어요.'); });
 const SUB_DEFAULT = 48;
 const PHYS = { KC: 0.3, KB: 0.3, CD: 0.12, CB: 0.06, HEAT: 400, DMG: 600, BLAST: 0.012, IMPD: 0.6, RIGID: 1, RESTV: 0.01, CDB: 0.12, VELK: 1, SLEEP: 0.01, MAGK: 0.012, MODK: 2.5, RADH: 0.004, RADD: 0.0012, FISK: 0.0008, ACTK: 0.00002, AG: 1.0, AN: 1.0, NUCIT: 8, BR: 2.6, F0: 0.06, FDMG: 200, G0: 0.25 / (SUB_DEFAULT * SUB_DEFAULT), VMAX: 0.5 };
 const AW = W / 4, AH = H / 4, BW = W / 2, BH = H / 2;
@@ -86,60 +87,107 @@ function buildMatTable() {
   gl.bindTexture(gl.TEXTURE_2D, matTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MTW, NM, gl.RGBA, gl.FLOAT, d);
 }
 buildMatTable();
-const prBin = program(VS_BIN, FS_BIN), prSplat = program(VS_SPLAT, FS_SPLAT);
-const withDefs = (src, defs) => { const k = src.indexOf('\n'); return src.slice(0, k + 1) + defs.map(d => '#define ' + d + '\n').join('') + src.slice(k + 1); };
-let prPhys;
-{
-  // 물리 셰이더가 큰 탓에 어떤 GPU(윈도우 D3D11)에서는 컴파일하다 GPU가 멈춘다.
-  // 지난번에 실패했으면 이번엔 작은 조합부터 차례로 늘려 가며 되는 데까지 쓴다.
-  const LS = 'shardlab.physTry';
-  const lsGet = () => { try { return localStorage.getItem(LS); } catch (e) { return null; } };
-  const lsSet = v => { try { if (v == null) localStorage.removeItem(LS); else localStorage.setItem(LS, v); } catch (e) { } };
-  const names = { NO_BONDS: '고체 결합', NO_NEIGH: '입자 충돌', NO_REACT: '화학 반응', NO_FIELD: '폭풍·공기·방사선 영향', NO_TOOLS: '도구', NO_STATE: '상태 변화(녹음·연소·폭발)', NO_DET: '폭발 모양' };
-  const ALL = ['NO_BONDS', 'NO_NEIGH', 'NO_REACT', 'NO_FIELD', 'NO_TOOLS', 'NO_STATE', 'NO_DET'];
-  const attempt = defs => { const t0 = performance.now(); try { const p = program(VS_QUAD, withDefs(FS_PHYS, defs)); return { p, ms: Math.round(performance.now() - t0) }; } catch (e) { return { err: String(e.message).slice(0, 200), ms: Math.round(performance.now() - t0), lost: gl.isContextLost() }; } };
-  // 실패하면 GPU 연결이 끊겨 같은 페이지에서는 더 시험할 수 없다 → 진행 상황을 저장하고 새로고침해서 이어 간다
-  let st = null; try { st = JSON.parse(lsGet() || 'null'); } catch (e) { st = null; }
-  const save = o => lsSet(o ? JSON.stringify(o) : null);
-  const defsFor = k => { const off = ALL.slice(k); return off.includes('NO_NEIGH') && !off.includes('NO_REACT') ? off.concat(['NO_REACT']) : off; };
-  const onTxt = k => ALL.slice(0, k).map(d => names[d]).join(', ') || '(최소)';
-  const reloadSoon = msg => { window.__reloading = true; const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#111d;color:#fe8;font:16px sans-serif;z-index:99;white-space:pre-line;text-align:center'; d.textContent = msg + '\n\n곧 자동으로 다시 불러와요…'; document.body.appendChild(d); setTimeout(() => location.reload(), 1200); throw new Error('__reload'); };
-  if (!st || st.v !== 2) {
-    save({ v: 2, k: 0, log: [] });
-    const r = attempt([]);
-    if (r.p) { prPhys = r.p; save(null); }
-    else { save({ v: 2, k: 0, log: ['전체: FAIL ' + r.ms + 'ms · 끊김 ' + r.lost] }); reloadSoon('이 GPU에서 전체 물리 셰이더가 실패했어요 (' + r.ms + 'ms).\n되는 부분까지 찾아서 켤게요.'); }
-  }
-  if (!prPhys) {
-    st = JSON.parse(lsGet());
-    if (st.trying != null) { // 지난번 시험 도중 페이지가 멈췄다
-      st.log.push('FAIL (페이지 멈춤) · 켬: ' + onTxt(st.trying));
-      if (st.trying === 0) { save(null); throw new Error('물리 셰이더를 가장 작게 줄여도 이 GPU에서 멈췄어요.\n' + st.log.join('\n')); }
-      st.use = st.trying - 1; delete st.trying; save(st);
-    }
-    if (st.use != null) {
-      const r = attempt(defsFor(st.use));
-      if (r.p) { prPhys = r.p; window.__physOff = defsFor(st.use).filter(d => names[d] && ALL.includes(d)).map(d => names[d]); window.__physDiag = st.log.join('\n'); }
-      else { save(null); throw new Error('저장된 조합도 실패했어요. 새로고침하면 처음부터 다시 시험해요.\n' + st.log.join('\n') + '\n지금: ' + r.ms + 'ms ' + r.err); }
-    } else {
-      let best = null, bestK = -1;
-      for (let k = st.k; k < ALL.length; k++) {
-        save({ v: 2, k: k, log: st.log, use: bestK >= 0 ? bestK : null, trying: k });
-        const r = attempt(defsFor(k));
-        if (r.p) { if (best) gl.deleteProgram(best); best = r.p; bestK = k; st.log.push('ok ' + r.ms + 'ms · 켬: ' + onTxt(k)); continue; }
-        st.log.push('FAIL ' + r.ms + 'ms · 끊김 ' + r.lost + ' · 켬: ' + onTxt(k) + ' ' + r.err);
-        if (bestK < 0) { save(null); throw new Error('물리 셰이더를 가장 작게 줄여도 이 GPU에서 실패했어요.\n' + st.log.join('\n')); }
-        save({ v: 2, k: k, log: st.log, use: bestK });
-        reloadSoon('여기까지 확인했어요:\n' + st.log.join('\n'));
-      }
-      if (!best) { save(null); throw new Error('물리 셰이더를 가장 작게 줄여도 실패했어요.\n' + st.log.join('\n')); }
-      prPhys = best;
-      save({ v: 2, k: bestK, log: st.log, use: bestK });
-      window.__physOff = defsFor(bestK).filter(d => ALL.includes(d)).map(d => names[d]); window.__physDiag = st.log.join('\n');
-    }
-  }
+// ---- 셰이더 준비 (비동기)
+// 윈도우 D3D11(ANGLE)에서는 큰 셰이더 컴파일이 오래 걸려 크롬의 GPU 감시 타이머가 GPU 프로세스를 끊을 수 있다.
+// KHR_parallel_shader_compile 이 있으면 컴파일을 백그라운드로 돌리고 끝날 때까지 기다린다(메인 GPU 스레드를 막지 않음).
+const PSC = gl.getExtension('KHR_parallel_shader_compile');
+const T_START = performance.now();
+const DIAG = 'shardlab.diag3';
+const dGet = () => { try { return JSON.parse(localStorage.getItem(DIAG) || 'null'); } catch (e) { return null; } };
+const dSet = v => { try { if (v == null) localStorage.removeItem(DIAG); else localStorage.setItem(DIAG, JSON.stringify(v)); } catch (e) { } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const statEl = document.createElement('div');
+statEl.style.cssText = 'position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:97;background:#141a22ee;color:#dfe8f2;border:1px solid #3a4656;border-radius:10px;padding:14px 18px;font:14px/1.6 system-ui,sans-serif;white-space:pre-line;text-align:center;max-width:90vw';
+document.body.appendChild(statEl);
+const setStat = t => { statEl.textContent = t; };
+const glInfo = () => { let s = ''; try { const d = gl.getExtension('WEBGL_debug_renderer_info'); s = (d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { } return s + ' · 병렬 컴파일 ' + (PSC ? '있음' : '없음'); };
+const diagLog = [];
+const dlog = s => { diagLog.push(Math.round((performance.now() - T_START) / 100) / 10 + 's ' + s); };
+dlog('시작 · ' + glInfo());
+function startProgram(vs, fs) {
+  const p = gl.createProgram();
+  const v = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(v, vs); gl.compileShader(v);
+  const f = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(f, fs); gl.compileShader(f);
+  gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
+  return { p, v, f, t0: performance.now() };
 }
-const prAir1 = program(VS_QUAD, FS_AIR1), prAir2 = program(VS_QUAD, FS_AIR2), prDraw = program(VS_DRAW, FS_DRAW), prBg = program(VS_QUAD, FS_BG), prSpawn = program(VS_SPAWN, FS_SPAWN), prBond = program(VS_QUAD, FS_BOND), prGsum = program(VS_GSUM, FS_GSUM), prGsum2 = program(VS_GSUM, FS_GSUM2), prShape = program(VS_QUAD, FS_SHAPE), prGM = program(VS_QUAD, FS_GMERGE), prNS = program(VS_NSPLAT, FS_NSPLAT), prNuc = program(VS_QUAD, FS_NUC);
+const lostNow = () => !!ctxLostAt || gl.isContextLost();
+async function finishProgram(h, label, limitS) {
+  if (PSC) {
+    let n = 0;
+    for (;;) {
+      if (lostNow()) break;
+      if (gl.getProgramParameter(h.p, PSC.COMPLETION_STATUS_KHR)) break;
+      const s = (performance.now() - h.t0) / 1000;
+      if (s > limitS) break;
+      if (++n % 4 === 0) setStat('GPU 셰이더 준비 중: ' + label + '\n' + s.toFixed(0) + '초 (처음 한 번은 1분 넘게 걸릴 수 있어요)');
+      await sleep(50);
+    }
+  }
+  const ms = Math.round(performance.now() - h.t0);
+  const ok = !lostNow() && gl.getProgramParameter(h.p, gl.LINK_STATUS);
+  if (ok) {
+    const u = {}; const n = gl.getProgramParameter(h.p, gl.ACTIVE_UNIFORMS);
+    for (let k = 0; k < n; k++) { const info = gl.getActiveUniform(h.p, k); u[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(h.p, info.name); }
+    if (label.startsWith('phys')) dlog(label + ' ok ' + ms + 'ms');
+    return { p: h.p, u };
+  }
+  await sleep(300); // 끊김 이벤트가 늦게 오는 경우
+  const lost = lostNow();
+  let det = '';
+  if (!lost) {
+    const vs = gl.getShaderParameter(h.v, gl.COMPILE_STATUS), fs = gl.getShaderParameter(h.f, gl.COMPILE_STATUS);
+    det = ' vs=' + vs + ' fs=' + fs + ' log=' + JSON.stringify(String(gl.getProgramInfoLog(h.p) || '').slice(0, 300)) + (fs ? '' : ' fslog=' + JSON.stringify(String(gl.getShaderInfoLog(h.f) || '').slice(0, 300))) + ' err=' + gl.getError();
+  }
+  const msg = label + ' FAIL ' + ms + 'ms · GPU끊김 ' + (lost ? '예(' + Math.round(ctxLostAt ? ctxLostAt - h.t0 : ms) + 'ms에)' : '아니오') + det;
+  dlog(msg);
+  const e = new Error(msg); e.lost = lost; throw e;
+}
+async function programA(vs, fs, label, limitS) { return finishProgram(startProgram(vs, fs), label, limitS || 240); }
+const withDefs = (src, defs) => { const k = src.indexOf('\n'); return src.slice(0, k + 1) + defs.map(d => '#define ' + d + '\n').join('') + src.slice(k + 1); };
+const PHYS_NAMES = { NO_BONDS: '고체 결합', NO_NEIGH: '입자 충돌', NO_REACT: '화학 반응', NO_FIELD: '폭풍·공기·방사선 영향', NO_TOOLS: '도구', NO_STATE: '상태 변화(녹음·연소·폭발)', NO_DET: '폭발 모양' };
+// 단계: 0 전체 → 1 핵심(결합+충돌)만 → 2 전부 끔. 실패하면 GPU가 끊겨 같은 페이지에서는 더 못 하니, 기록을 남기고 새로고침해서 다음 단계로.
+const PHYS_STAGES = [[], ['NO_REACT', 'NO_FIELD', 'NO_STATE', 'NO_DET', 'NO_TOOLS'], ['NO_BONDS', 'NO_NEIGH', 'NO_REACT', 'NO_FIELD', 'NO_STATE', 'NO_DET', 'NO_TOOLS']];
+const prevD = dGet();
+let stage = prevD && prevD.next != null ? prevD.next : 0;
+const dHist = prevD && prevD.hist ? prevD.hist : [];
+if (stage >= PHYS_STAGES.length) { dSet(null); stage = 0; dHist.length = 0; }
+let prBin, prSplat, prPhys, prAir1, prAir2, prDraw, prBg, prSpawn, prBond, prGsum, prGsum2, prShape, prGM, prNS, prNuc;
+try {
+  setStat('GPU 셰이더 준비 중…');
+  // 작은 셰이더들을 먼저 (한꺼번에 시작하고 기다림)
+  const smalls = [['bin', VS_BIN, FS_BIN], ['splat', VS_SPLAT, FS_SPLAT], ['air1', VS_QUAD, FS_AIR1], ['air2', VS_QUAD, FS_AIR2], ['draw', VS_DRAW, FS_DRAW], ['bg', VS_QUAD, FS_BG], ['spawn', VS_SPAWN, FS_SPAWN], ['bond', VS_QUAD, FS_BOND], ['gsum', VS_GSUM, FS_GSUM], ['gsum2', VS_GSUM, FS_GSUM2], ['shape', VS_QUAD, FS_SHAPE], ['gmerge', VS_QUAD, FS_GMERGE], ['nsplat', VS_NSPLAT, FS_NSPLAT], ['nuc', VS_QUAD, FS_NUC]];
+  dSet({ next: stage, hist: dHist, at: 'small' });
+  const hs = smalls.map(([n, v, f]) => [n, startProgram(v, f)]);
+  const got = {};
+  for (const [n, h] of hs) got[n] = await finishProgram(h, n, 240);
+  dlog('작은 셰이더 ' + hs.length + '개 ok');
+  ({ bin: prBin, splat: prSplat, air1: prAir1, air2: prAir2, draw: prDraw, bg: prBg, spawn: prSpawn, bond: prBond, gsum: prGsum, gsum2: prGsum2, shape: prShape, gmerge: prGM, nsplat: prNS, nuc: prNuc } = got);
+  // 물리 셰이더
+  const defs = PHYS_STAGES[stage];
+  dSet({ next: stage + 1, hist: dHist.concat(['단계' + stage + ' 시도 중 멈춤(기록 없음)']), at: 'phys' + stage });
+  prPhys = await programA(VS_QUAD, withDefs(FS_PHYS, defs), 'phys' + stage, 240);
+  if (stage > 0) {
+    window.__physOff = defs.map(d => PHYS_NAMES[d]);
+    window.__physDiag = dHist.concat(diagLog).join('\n');
+    dSet({ next: stage, hist: dHist, at: 'ok' }); // 다음에도 이 단계로 (전체를 다시 시도하려면 상자 단추)
+  } else dSet(null);
+} catch (e) {
+  statEl.remove();
+  const hist2 = dHist.concat(diagLog);
+  if (e && e.lost && stage + 1 < PHYS_STAGES.length && String(e.message).startsWith('phys')) {
+    dSet({ next: stage + 1, hist: hist2 });
+    window.__reloading = true;
+    const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#111d;color:#fe8;font:15px/1.6 system-ui,sans-serif;z-index:99;white-space:pre-line;text-align:center;padding:16px';
+    d.textContent = '물리 셰이더 컴파일 중에 GPU 연결이 끊겼어요.\n기능을 줄여서 다시 시도할게요 (단계 ' + (stage + 1) + '/2).\n\n' + hist2.join('\n') + '\n\n3초 뒤 자동으로 다시 불러와요…';
+    document.body.appendChild(d); setTimeout(() => location.reload(), 3000);
+    throw new Error('__reload');
+  }
+  dSet(null);
+  throw new Error('셰이더 준비 실패\n' + hist2.join('\n'));
+}
+statEl.remove();
+window.__labReady = true;
 const gsT = [0, 1, 2, 3, 4].map(() => tex(GSW, GSW, gl.RGBA32F)), gsF = fbo([gsT[0], gsT[1], gsT[2]]), gsF2 = fbo([gsT[3], gsT[4]]);
 const floatBlend = !!gl.getExtension('EXT_float_blend');
 const relT = tex(PW, PH, gl.RGBA32F), relF = fbo([relT]); let relabOn = 0;
