@@ -76,7 +76,7 @@ struct GU { pass: i32, count: u32, p0: u32, p1: u32 }
 struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: [f32; 4], pt_pow: [f32; 4], target: [f32; 2], p0: f32, p1: f32 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: [f32; 2], fire: [f32; 2] }
+struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: [f32; 2], fire: [f32; 2], fade: f32, p0: f32, p1: f32, p2: f32 }
 
 /// 한 번의 도구 동작 (UI가 프레임마다 채운다)
 #[derive(Clone, Default)]
@@ -176,6 +176,8 @@ pub struct Engine {
     pub dt: f32,
     /// 지난번 읽기에서 본 가장 빠른 입자 속도(칸/dt=1 세부단계). 새로 만든·발사한 입자 속도도 바로 반영. 세부단계 자동 분할에 쓴다.
     pub vfast: f32,
+    /// 지난 그리기 이후 지나간 게임 시간(프레임): 잔광 식힘에 쓴다
+    glow_age: f32,
     /// 이번 프레임 실제 세부단계 간격 (슬로모션 dt ÷ 자동 분할 배수). 세부단계마다 힘을 주는 모듈은 이 값을 곱하면 된다.
     pub sub_dt: f32,
     /// 이번 프레임 자동 분할 배수 (1이면 보통)
@@ -237,7 +239,7 @@ impl Engine {
         let gsum_u = [buf("gsum0", 16, uu), buf("gsum1", 16, uu)];
         let splat_u = [buf("splat0", 64, uu), buf("splat1", 64, uu), buf("splat2", 64, uu), buf("splat3", 64, uu)];
         let field_u = buf("field_u", 16, uu);
-        let draw_u = buf("draw_u", 32, uu);
+        let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         let canvas_u = buf("canvas_u", 16, uu);
 
@@ -344,7 +346,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None,
-            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -437,6 +439,7 @@ impl Engine {
         if !run { self.time_scale = 1.0; return self.frame_chunk(false, freeze_once, 0, self.dt); }
         if let Some(l) = &self.launch { let v = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); self.bump_v(v); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
+        self.glow_age += dt0;
         let base = self.sub_steps.max(1) as usize;
         let need = ((self.vfast.min(VCAP) * dt0) / 0.5 - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
@@ -612,7 +615,10 @@ impl Engine {
 
     pub fn draw(&mut self, time: f32) {
         let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
-        let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
+        let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32],
+            // 잔광은 그린 횟수가 아니라 지나간 게임 시간만큼 식는다 (몇 프레임마다 한 번 그려도 지난 빛이 남지 않게)
+            fade: 0.86f32.powf(self.glow_age.max(1.0)), p0: 0.0, p1: 0.0, p2: 0.0 };
+        self.glow_age = 0.0;
         self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
         let mut enc = self.device.create_command_encoder(&Default::default());
         let (c, n) = (self.fire_cur, 1 - self.fire_cur);
