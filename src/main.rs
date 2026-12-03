@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod circuit;
 mod engine;
 mod mats;
 
@@ -69,6 +70,7 @@ impl App {
                 }
             }
             Sel::Tool(name) => {
+                if self.eng.circuit.paint_tool(&name, [at.x, at.y], r) { return; }
                 let code = match name.as_str() { "heat" => 1, "cool" => 2, "pin" => 4, "unpin" => 5, "zap" => 8, "fire" => 9, "attract" => 11, "repel" => 12, "vortex" => 13, "mix" => 14, "weld" => 15, _ => 0 };
                 self.eng.op.tool = code; self.eng.op.tp = [at.x, at.y]; self.eng.op.tr = r; self.eng.op.tf = 5.0;
                 if name == "boom" { self.eng.booms.push(engine::Boom { x: at.x, y: at.y, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
@@ -186,6 +188,7 @@ impl eframe::App for App {
             ui.add(egui::Slider::new(&mut self.brush, 0.5..=30.0).text("붓 크기"));
             ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
             ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
+            self.eng.circuit.ui(ui);
             ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
         });
 
@@ -195,6 +198,7 @@ impl eframe::App for App {
             let scale = (avail.x / w).min(avail.y / h).max(0.1);
             let size = egui::vec2(w * scale, h * scale);
             let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(self.tex_id, size)).sense(egui::Sense::click_and_drag()));
+            self.eng.circuit.overlay(ui.painter(), resp.rect, scale);
             self.hover = resp.hover_pos().map(|p| { let l = (p - resp.rect.min) / scale; (l.x, l.y) });
             let (pd, sd) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
             if resp.is_pointer_button_down_on() && (pd || sd) {

@@ -131,6 +131,8 @@ pub struct Engine {
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pub rigid: bool,
+    /// 전기 부품과 구역 벽 (circuit.rs)
+    pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
     rng: u64,
 }
@@ -139,7 +141,8 @@ fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu:
 
 impl Engine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let db = MatDb::load();
+        let mut db = MatDb::load();
+        crate::circuit::add_mats(&mut db);
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
@@ -253,8 +256,10 @@ impl Engine {
         let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
         let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
+        let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let n = NP as usize;
         let mut e = Engine {
+            circuit,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
@@ -337,6 +342,7 @@ impl Engine {
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
+        self.circuit.reset();
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
@@ -388,6 +394,7 @@ impl Engine {
             if let Some(b) = booms.first() {
                 self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 3, res: 2.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 0.0], pt_pow: b.pow, ..Default::default() }));
             }
+            self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
             let wg = nv.div_ceil(128);
             for s in 0..subs {
                 enc.clear_buffer(&self.grid, 0, None);
@@ -411,6 +418,7 @@ impl Engine {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
+                self.circuit.step(&mut enc, s);
                 {
                     let mut rp = begin(&mut enc, &[&self.blast.view], true);
                     rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);

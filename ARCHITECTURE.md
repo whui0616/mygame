@@ -34,3 +34,10 @@
 ## 헤드리스 시험
 `cargo build --release && PROBE=1 ./target/release/shardlab` (창 없이 GPU 계산만). `PROBE_MAT=STONE`, `PROBE_NF=6`, `PROBE_STROKE=1`, `PROBE_DRIFT=1`, `PROBE_SET=blast=0,sleep=0`.
 윈도우 exe: `cargo build --release --target x86_64-pc-windows-gnu` 후 `x86_64-w64-mingw32-strip`.
+
+## 전기 부품과 구역 벽 (`src/circuit.rs`, `circuit.wgsl`, `circuit_cells.wgsl`)
+- 세부단계마다 shape 다음에 `circuit.step`: 입자 단계(자기 입자의 A만 고침: 벽에 막히면 위치 되돌리기, 흡수, 정지, 컨베이어, 부품 논리) → 벽 칸 단계(전도·감지·문·정지 벽 전기).
+- 부품 재질(`C_WIRE`, `SEMI_P`…`CONVEYOR`)은 `add_mats`가 재질 표 끝에 붙인다. 번호는 고정이 아니니 `M_<이름>`/`db.id()`로만 찾는다. 부품 번호는 `SEMI_P`~`CONVEYOR`가 연속.
+- 부품 상태는 입자 상태와 따로 `circuit_dev` 버퍼(입자당 vec4 3개: 재질 꼬리표·설정값·전기 2벌 / 지난 위치·피스톤 원위치 / 지난 속도·타이머). 입자 구조는 바꾸지 않는다.
+- 구역 벽은 4칸(공기 격자) 단위. 장면에서 `engine.circuit.set_wall(cx, cy, W_*)`로 넣을 수 있다.
+- 시험: `cargo test --release circuit -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).
