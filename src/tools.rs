@@ -91,7 +91,15 @@ pub struct Tools {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mag { Off, Follow, Lock([f32; 2]) }
+pub enum Mag { Off, Follow, Lock([f32; 2], f32) }
+
+/// 돋보기 창의 화면 영역과, 그 안에 보이는 칸 범위 (왼쪽 위 sx·sy, 칸 수 zw·zh, 칸당 화면 크기 k)
+#[derive(Clone, Copy)]
+struct MagGeo { r: egui::Rect, sx: f32, sy: f32, zw: f32, zh: f32, k: f32 }
+impl MagGeo {
+    fn to_sim(&self, p: egui::Pos2) -> [f32; 2] { [self.sx + (p.x - self.r.min.x) / self.k, self.sy + (p.y - self.r.min.y) / self.k] }
+    fn to_scr(&self, s: [f32; 2]) -> egui::Pos2 { egui::pos2(self.r.min.x + (s[0] - self.sx) * self.k, self.r.min.y + (s[1] - self.sy) * self.k) }
+}
 
 fn rnd() -> f32 {
     use std::cell::Cell as C;
@@ -458,6 +466,18 @@ impl Tools {
         }
     }
 
+    /// 돋보기 창 자리: m = 확대할 곳 (칸), m_x = 그곳의 화면 x, k = 칸당 화면 크기 (고정 때 정한 값, 없으면 지금 배율로)
+    fn mag_geo(&self, rect: egui::Rect, m: [f32; 2], m_x: f32, k: f32) -> MagGeo {
+        let (w, h) = (self.w as f32, self.h as f32);
+        let size = egui::vec2(480.0f32.min(rect.width() * 0.45), 288.0f32.min(rect.height() * 0.45));
+        // 판 전체를 넘지 않고, 적어도 3칸은 보이게
+        let k = k.max(size.x / w).max(size.y / h).min(size.x / 3.0);
+        let (zw, zh) = (size.x / k, size.y / k);
+        let sx = (m[0] - zw / 2.0).clamp(0.0, w - zw); let sy = (m[1] - zh / 2.0).clamp(0.0, h - zh);
+        let pos = if m_x < rect.center().x { egui::pos2(rect.max.x - size.x - 16.0, rect.min.y + 16.0) } else { egui::pos2(rect.min.x + 16.0, rect.min.y + 16.0) };
+        MagGeo { r: egui::Rect::from_min_size(pos, size), sx, sy, zw, zh, k }
+    }
+
     /// 지금 왼쪽 클릭이 돋보기 고정에 쓰이는지 (main.rs가 되돌리기 기록을 남기지 않게)
     pub fn mag_takes_click(&self, ctx: &egui::Context) -> bool {
         self.mag == Mag::Follow && ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary) && !i.pointer.secondary_down())
@@ -534,7 +554,7 @@ impl Tools {
             if ui.checkbox(&mut on, "돋보기 (Z)").on_hover_text("켜면 커서를 따라다니는 확대 창이 떠요. 왼쪽 클릭: 그 자리에 고정 · 휠: 배율 · Z: 끄기").changed() {
                 self.mag = if on { Mag::Follow } else { Mag::Off };
             }
-            if self.mag != Mag::Off { ui.label(format!("×{:.1}", self.mag_k)); }
+            match self.mag { Mag::Follow => { ui.label(format!("×{:.1}", self.mag_k)); } Mag::Lock(..) => { ui.label("고정"); } Mag::Off => {} }
         });
         ui.label(egui::RichText::new("휠: 붓 크기 (돋보기 켜면 배율) · Ctrl+휠: 확대 · 가운데 끌기: 화면 이동 · 가운데 클릭·Alt+클릭: 재질 집기 · Z: 돋보기 (클릭으로 고정)").small().weak());
     }
@@ -549,17 +569,25 @@ impl Tools {
         let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, egui::vec2(w * scale, h * scale))).uv(uv).sense(egui::Sense::click_and_drag()));
         let rect = resp.rect;
         let ppc = rect.width() / vsize[0];
-        let to_sim = |p: egui::Pos2| [vmin[0] + (p.x - rect.min.x) / ppc, vmin[1] + (p.y - rect.min.y) / ppc];
         let to_scr = |s: [f32; 2]| egui::pos2(rect.min.x + (s[0] - vmin[0]) * ppc, rect.min.y + (s[1] - vmin[1]) * ppc);
+        // 고정된 돋보기 창 안을 누르면 창 안의 칸에 그린다 (한 칸씩 정밀하게 놓기)
+        let lock_geo = if let Mag::Lock(m, k) = self.mag { Some(self.mag_geo(rect, m, to_scr(m).x, k)) } else { None };
+        let to_sim = |p: egui::Pos2| match lock_geo.filter(|g| g.r.contains(p)) {
+            Some(g) => g.to_sim(p),
+            None => [vmin[0] + (p.x - rect.min.x) / ppc, vmin[1] + (p.y - rect.min.y) / ppc],
+        };
         // 고정에 쓴 클릭을 뗐으면 다시 평소대로 (같은 프레임에 누르고 뗀 클릭도 이번 프레임엔 먹도록 고정보다 먼저 본다)
         if self.mag_eat && !ctx.input(|i| i.pointer.primary_down()) { self.mag_eat = false; }
         // 따라다니는 돋보기: 왼쪽 클릭은 그리기 대신 그 자리에 고정. 뗄 때까지 이 누름은 그리기·발사로 넘기지 않는다
         if self.mag_takes_click(ctx) && resp.hovered() {
             if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
                 let c = to_sim(p);
-                self.mag = Mag::Lock([c[0].clamp(0.0, w), c[1].clamp(0.0, h)]);
+                let c = [c[0].clamp(0.0, w), c[1].clamp(0.0, h)];
+                // 배율도 지금 보이는 그대로 고정 (그 뒤 휠·화면 확대로 바뀌지 않게)
+                let k = self.mag_geo(rect, c, p.x, self.mag_k * ppc).k;
+                self.mag = Mag::Lock(c, k);
                 self.mag_eat = true;
-                self.flash("돋보기를 고정했어요. 이제 왼쪽 클릭은 평소처럼 그려요 · 휠: 배율 · Z: 끄기");
+                self.flash("돋보기를 고정했어요. 창 안에서도 그릴 수 있어요 · 휠: 붓 크기 · Z: 끄기");
             }
         }
         {
@@ -580,12 +608,12 @@ impl Tools {
         let cur = ptr.map(to_sim);
         if let (Some(c), Some(p)) = (cur, self.press) { self.dv = [self.dv[0] * 0.6 + (c[0] - p.last[0]) * 0.4, self.dv[1] * 0.6 + (c[1] - p.last[1]) * 0.4]; }
 
-        // 휠: 붓 크기 (돋보기가 켜져 있으면 돋보기 배율), Ctrl+휠: 화면 확대
+        // 휠: 붓 크기 (따라다니는 돋보기가 켜져 있으면 돋보기 배율, 고정하면 다시 붓 크기), Ctrl+휠: 화면 확대
         if hovered {
             for (d, ctrl) in wheel {
                 if d == 0.0 { continue; }
                 if ctrl { if let Some(c) = cur { self.zoom_at(c, self.zoom * if d > 0.0 { 1.25 } else { 0.8 }); } }
-                else if self.mag != Mag::Off { self.mag_k = (self.mag_k * if d > 0.0 { 1.25 } else { 0.8 }).clamp(1.0, 64.0); }
+                else if self.mag == Mag::Follow { self.mag_k = (self.mag_k * if d > 0.0 { 1.25 } else { 0.8 }).clamp(1.0, 64.0); }
                 else { self.brush = (self.brush + d.signum()).clamp(1.0, 40.0); }
             }
         }
@@ -743,17 +771,15 @@ impl Tools {
             }
         }
         // 돋보기 (따라가기는 커서가 그림판 위에 있을 때만, 고정은 늘)
-        let mag_at = match self.mag { Mag::Follow => cur.filter(|_| hovered), Mag::Lock(p) => Some(p), Mag::Off => None };
-        if let Some(m) = mag_at {
+        let geo = match self.mag {
+            Mag::Follow => cur.filter(|_| hovered).map(|m| self.mag_geo(rect, m, to_scr(m).x, self.mag_k * ppc)),
+            Mag::Lock(m, k) => Some(self.mag_geo(rect, m, to_scr(m).x, k)),
+            Mag::Off => None,
+        };
+        if let Some(g) = geo {
             let (w, h) = (self.w as f32, self.h as f32);
-            let size = egui::vec2(480.0f32.min(rect.width() * 0.45), 288.0f32.min(rect.height() * 0.45));
-            // 보이는 칸 수: 그림판에 보이는 크기의 mag_k배. 판 전체를 넘지 않고, 적어도 3칸은 보이게
-            let k = (self.mag_k * ppc).max(size.x / w).max(size.y / h).min(size.x / 3.0);
-            let (zw, zh) = (size.x / k, size.y / k);
-            let sx = (m[0] - zw / 2.0).clamp(0.0, w - zw); let sy = (m[1] - zh / 2.0).clamp(0.0, h - zh);
-            let right = to_scr(m).x < rect.center().x;
-            let pos = if right { egui::pos2(rect.max.x - size.x - 16.0, rect.min.y + 16.0) } else { egui::pos2(rect.min.x + 16.0, rect.min.y + 16.0) };
-            let r = egui::Rect::from_min_size(pos, size);
+            let MagGeo { r, sx, sy, zw, zh, k } = g;
+            let pos = r.min;
             let orange = egui::Color32::from_rgb(240, 172, 46);
             let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("mag")));
             let fg = fg.with_clip_rect(r.expand(4.0));
@@ -764,10 +790,16 @@ impl Tools {
                 let (cx, cy) = (c[0].floor(), c[1].floor());
                 if cx + 1.0 > sx && cx < sx + zw && cy + 1.0 > sy && cy < sy + zh {
                     fg.rect_stroke(egui::Rect::from_min_size(pos + egui::vec2((cx - sx) * k, (cy - sy) * k), egui::vec2(k, k)), 0.0, egui::Stroke::new(1.0, white), egui::StrokeKind::Outside);
+                    // 붓 크기 (고른 붓 모양과 상관없이 둥근 테로)
+                    if self.stamp_mode.is_none() {
+                        let sel = if self.press.is_some_and(|p| p.right) { &self.sel_r } else { &self.sel };
+                        let rr = match sel { Sel::Tool(n) if n == "boom" => self.boom, Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()) => self.area_r(), _ => self.r() as f32 + 0.5 };
+                        if self.r() > 0 || matches!(sel, Sel::Tool(_)) { fg.circle_stroke(g.to_scr([cx + 0.5, cy + 0.5]), rr * k, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(140))); }
+                    }
                 }
             }
             fg.rect_stroke(r.expand(2.0), 0.0, egui::Stroke::new(2.0, orange), egui::StrokeKind::Outside);
-            let tag = format!("×{:.1}{}", self.mag_k, if matches!(self.mag, Mag::Lock(_)) { "  고정 · Z 끄기" } else { "  클릭: 고정" });
+            let tag = format!("×{:.1}{}", k / ppc, if matches!(self.mag, Mag::Lock(..)) { "  고정 · 창 안에서 그리기 · Z 끄기" } else { "  클릭: 고정" });
             let g = fg.layout_no_wrap(tag, egui::FontId::proportional(13.0), orange);
             let tp = r.left_bottom() + egui::vec2(6.0, -6.0 - g.size().y);
             fg.rect_filled(egui::Rect::from_min_size(tp, g.size()).expand(3.0), 3.0, egui::Color32::from_black_alpha(190));

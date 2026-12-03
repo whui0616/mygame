@@ -11,8 +11,9 @@ use eframe::wgpu;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// 속도 단위: 실제 VREAL_KMS km/s = 세부 단계(dt=1)마다 V_REF칸. (칸 하나 ≈ 1.8 cm, 세부 단계 하나 ≈ 5 µs)
-pub const VREAL_KMS: f32 = 1.8;
+/// 속도 단위: 실제 VREAL_KMS km/s = 세부 단계(dt=1)마다 V_REF칸. 엔진의 실제 척도(engine::CELL_M, 세부 단계 = 1/(60·48)초)와 같다.
+/// (전에는 칸 1.8 cm·세부 단계 5 µs로 따로 잡아 중력과 시간 척도가 약 70배 어긋났다)
+pub const VREAL_KMS: f32 = V_REF * crate::engine::CELL_M * 60.0 * 48.0 / 1000.0;
 pub const V_REF: f32 = 0.5;
 /// 발사 설정에서 고를 수 있는 가장 빠른 초속 (m/s)
 pub const MAX_MS: f32 = 5000.0;

@@ -81,6 +81,11 @@ impl App {
                     if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
                     ui.separator();
                     self.save.toolbar(ui);
+                    // 빠른 탄 때문에 세부단계가 예산을 넘으면 게임 시간이 실제보다 느리게 흐른다: 그때만 보인다
+                    if self.running && self.eng.time_scale < 0.98 {
+                        ui.colored_label(egui::Color32::from_rgb(255, 170, 60), format!("계산 한계: 실제의 {:.0}%", self.eng.time_scale * 100.0))
+                            .on_hover_text("빠른 탄이 칸을 건너뛰지 않게 계산을 잘게 나누느라 이 프레임은 실제 시간보다 느리게 흘렀어요. 탄이 느려지면 다시 100%가 돼요.");
+                    }
                     ui.separator();
                     if let Some(k) = self.scene.bar(ui) { *scene_to_load = Some(k); }
                     ui.separator();

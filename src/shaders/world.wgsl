@@ -6,7 +6,7 @@ struct WU {
   g0: f32, gx: f32, radial: f32, newtonK: f32,
   ambT: f32, ambK: f32, seed: f32, nholes: i32,
   nport: i32, fw: i32, fh: i32, cell: f32,
-  plantHp: f32, growK: f32, p0: f32, p1: f32,
+  plantHp: f32, growK: f32, dt: f32, p1: f32,   // dt: 세부단계 시간 간격(슬로모션·자동 분할), 보통 1
   holes: array<vec4<f32>, 8>,
   port: array<vec4<f32>, 4>,
   portR: vec4<f32>,
@@ -140,7 +140,7 @@ fn wstep(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else { kill(o); return; }
       }
     }
-    if (dot(acc, acc) > 0.0) { P = vec4<f32>(P.xy, P.zw + acc); changedP = true; }
+    if (dot(acc, acc) > 0.0) { P = vec4<f32>(P.xy, P.zw + acc * u.dt); changedP = true; }
     // 포털: 입구 원 안에 들어온 입자를 출구로 (속도 유지). 강체 덩어리는 찢어지므로 건너뛴다
     if (!inBody) {
       for (var k = 0; k < 4; k++) {
@@ -160,15 +160,15 @@ fn wstep(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 주변 열: 주변 온도로 천천히 맞춘다 (온도가 고정된 재질은 빼고). 열전도가 클수록 빨리.
   if ((u.flags & WF_AMB) != 0 && m5.y <= -9000.0) {
     let rate = u.ambK * (0.3 + min(MT(mat, 1).y * 4.0, 2.0)) * select(1.0, 0.3, kind == 4);
-    Q.y += (u.ambT - Q.y) * min(rate, 0.5);
+    Q.y += (u.ambT - Q.y) * min(rate * u.dt, 0.5);
     changedQ = true;
   }
 
   // 식물: 물에 닿은 씨앗이 싹트고, 식물 곁의 물은 식물이 된다 (물을 빨아들여 자란다)
   if ((u.flags & WF_PLANT) != 0 && Q.y > 0.0 && Q.y < 60.0) {
     var grow = false;
-    if (mat == M_SEED && near(P.xy, M_WATER, i) && rnd(i, 3u) < u.growK * 4.0) { grow = true; }
-    if (mat == M_WATER && near(P.xy, M_PLANT, i) && rnd(i, 5u) < u.growK) { grow = true; }
+    if (mat == M_SEED && near(P.xy, M_WATER, i) && rnd(i, 3u) < u.growK * 4.0 * u.dt) { grow = true; }
+    if (mat == M_WATER && near(P.xy, M_PLANT, i) && rnd(i, 5u) < u.growK * u.dt) { grow = true; }
     if (grow) {
       Q = vec4<f32>(f32(M_PLANT), Q.y, u.plantHp, 0.0);
       R = vec4<f32>(0.0, f32(F_PIN), 0.0, R.w);
