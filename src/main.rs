@@ -2,22 +2,20 @@
 
 mod engine;
 mod mats;
+mod prop;
+mod tools;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
+use tools::{Sel, Tools};
 use std::sync::Arc;
 
 struct App {
     eng: Engine,
     tex_id: egui::TextureId,
     cat: usize,
-    sel: Sel,
-    /// 오른쪽 클릭에 쓸 항목
-    sel_r: Sel,
-    /// 지금 긋는 획: (덩어리 번호, 오른쪽 버튼인지). 획 하나가 덩어리 하나가 되고, 긋는 동안은 고정했다가 떼면 놓아 준다
-    stroke: Option<(f32, bool)>,
-    release: f32,
-    brush: f32,
+    /// 붓·도구·도장·확대 (tools.rs)
+    tools: Tools,
     running: bool,
     step_once: bool,
     start: std::time::Instant,
@@ -25,67 +23,21 @@ struct App {
     fps: f32,
     hover: Option<(f32, f32)>,
     read_every: u32,
-    occ: Vec<bool>,
-    /// 마지막 읽기 이후 칠한 칸 (칸, 프레임): 읽기 결과가 늦게 와도 같은 칸에 겹쳐 만들지 않게
-    spawn_log: Vec<(usize, u64)>,
 }
-
-#[derive(Clone, PartialEq)]
-enum Sel { Mat(usize), Tool(String) }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         let rs = cc.wgpu_render_state.as_ref().expect("wgpu 렌더러가 필요해요");
-        let eng = Engine::new(&rs.device, &rs.queue);
+        let mut eng = Engine::new(&rs.device, &rs.queue);
         let tex_id = rs.renderer.write().register_native_texture(&rs.device, eng.target_view(), wgpu::FilterMode::Linear);
-        let sand = eng.db.id("SAND");
-        let (eng_w, eng_h) = (eng.w, eng.h);
+        // 돋보기용 (칸이 또렷하게)
+        let mag_id = rs.renderer.write().register_native_texture(&rs.device, eng.target_view(), wgpu::FilterMode::Nearest);
         let now = std::time::Instant::now();
-        let mut eng = eng;
         demo(&mut eng);
-        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new() }
+        let tools = Tools::new(&eng, mag_id);
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0 }
     }
-
-    fn paint(&mut self, at: egui::Pos2, sel: Sel) {
-        let r = self.brush;
-        let ri = r.ceil() as i32;
-        match sel {
-            Sel::Mat(t) => {
-                if t == 0 { self.eng.op.tool = 10; self.eng.op.tp = [at.x, at.y]; self.eng.op.tr = r; return; }
-                let m = &self.eng.db.mats[t];
-                let solid = m.kind == mats::K_SOLID && !m.pin;
-                let group = if solid { self.stroke.map(|s| s.0).unwrap_or_else(|| self.eng.new_group()) } else { 0.0 };
-                let flags = if solid { self.release = group; engine::F_PIN } else { 0 };
-                for dy in -ri..=ri {
-                    for dx in -ri..=ri {
-                        if (dx * dx + dy * dy) as f32 > r * r { continue; }
-                        let (x, y) = (at.x.floor() + dx as f32 + 0.5, at.y.floor() + dy as f32 + 0.5);
-                        if x < 0.0 || y < 0.0 || x >= self.eng.w as f32 || y >= self.eng.h as f32 { continue; }
-                        if self.occupied(x, y) { continue; }
-                        self.eng.spawn(x, y, t, SpawnOpt { group, flags, ..Default::default() });
-                        self.mark(x, y);
-                    }
-                }
-            }
-            Sel::Tool(name) => {
-                let code = match name.as_str() { "heat" => 1, "cool" => 2, "pin" => 4, "unpin" => 5, "zap" => 8, "fire" => 9, "attract" => 11, "repel" => 12, "vortex" => 13, "mix" => 14, "weld" => 15, _ => 0 };
-                self.eng.op.tool = code; self.eng.op.tp = [at.x, at.y]; self.eng.op.tr = r; self.eng.op.tf = 5.0;
-                if name == "boom" { self.eng.booms.push(engine::Boom { x: at.x, y: at.y, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
-            }
-        }
-    }
-    /// 획을 마치면 긋는 동안 고정해 둔 덩어리를 놓아 준다
-    fn end_stroke(&mut self) {
-        self.stroke = None;
-        if self.release > 0.0 { self.eng.launch = Some(engine::Launch { kind: 1, rect: [0.0; 4], group: self.release, new_group: 0.0, vel: [0.0, 0.0] }); self.release = 0.0; }
-    }
-    // 같은 칸을 겹쳐 채우지 않도록 (읽어 온 상태 + 이번에 칠한 칸)
-    fn occupied(&self, x: f32, y: f32) -> bool {
-        let (cx, cy) = (x as usize, y as usize);
-        self.occ.get(cy * self.eng.w as usize + cx).copied().unwrap_or(false)
-    }
-    fn mark(&mut self, x: f32, y: f32) { let i = y as usize * self.eng.w as usize + x as usize; if i < self.occ.len() { self.occ[i] = true; self.spawn_log.push((i, self.eng.frame_no + 1)); } }
 }
 
 /// 첫 화면: 열복사·불·물·모래를 한눈에 볼 수 있는 시험 장면
@@ -139,6 +91,7 @@ impl eframe::App for App {
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
             for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
         });
+        self.tools.keys(&ctx, &mut self.eng);
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -146,7 +99,7 @@ impl eframe::App for App {
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); self.spawn_log.clear(); }
+                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.tools.clear_occ(); }
                 ui.separator();
                 for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
@@ -159,7 +112,7 @@ impl eframe::App for App {
                 for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height(ui.available_height() - 140.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("items").max_height(ui.available_height() * 0.42).show(ui, |ui| {
                 let cat = self.eng.db.cats[self.cat].clone();
                 ui.horizontal_wrapped(|ui| {
                     for it in &cat.items {
@@ -172,46 +125,33 @@ impl eframe::App for App {
                             (tl.as_ref().map(|x| x.name.clone()).unwrap_or(t.clone()), tl.as_ref().map(|x| x.c).unwrap_or([200, 200, 200]), Sel::Tool(t), tl.map(|x| x.desc).unwrap_or_default())
                         };
                         let c = egui::Color32::from_rgb(col[0], col[1], col[2]);
-                        let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.sel == sel);
-                        let b = if self.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
+                        let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.tools.sel == sel);
+                        let b = if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
                         let r = ui.add(b).on_hover_text(format!("{tip}\n왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정"));
-                        if r.clicked() { self.sel = sel.clone(); }
-                        if r.secondary_clicked() { self.sel_r = sel; }
+                        if r.clicked() { self.tools.sel = sel.clone(); }
+                        if r.secondary_clicked() { self.tools.sel_r = sel; }
                     }
                 });
             });
             ui.separator();
-            let nm = |s: &Sel, db: &mats::MatDb| match s { Sel::Mat(0) => "지우개".to_string(), Sel::Mat(m) => db.mats[*m].name.clone(), Sel::Tool(t) => db.tools.get(t).map(|x| x.name.clone()).unwrap_or(t.clone()) };
-            ui.label(format!("왼쪽 버튼: {}   ·   오른쪽 버튼: {}", nm(&self.sel, &self.eng.db), nm(&self.sel_r, &self.eng.db)));
-            ui.add(egui::Slider::new(&mut self.brush, 0.5..=30.0).text("붓 크기"));
-            ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
-            ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
-            ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+            egui::ScrollArea::vertical().id_salt("opts").show(ui, |ui| {
+                self.tools.panel(ui, &mut self.eng);
+                ui.separator();
+                ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
+                ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
+                ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+            });
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
-            let avail = ui.available_size();
-            let (w, h) = (self.eng.w as f32, self.eng.h as f32);
-            let scale = (avail.x / w).min(avail.y / h).max(0.1);
-            let size = egui::vec2(w * scale, h * scale);
-            let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(self.tex_id, size)).sense(egui::Sense::click_and_drag()));
-            self.hover = resp.hover_pos().map(|p| { let l = (p - resp.rect.min) / scale; (l.x, l.y) });
-            let (pd, sd) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
-            if resp.is_pointer_button_down_on() && (pd || sd) {
-                let right = sd && !pd;
-                if self.stroke.is_none_or(|s| s.1 != right) { self.end_stroke(); self.stroke = Some((self.eng.new_group(), right)); }
-                if let Some(p) = resp.interact_pointer_pos() {
-                    let l = (p - resp.rect.min) / scale;
-                    let sel = if right { self.sel_r.clone() } else { self.sel.clone() };
-                    self.paint(egui::pos2(l.x, l.y), sel);
-                }
-            } else if !(pd || sd) { self.end_stroke(); }
+            let running = self.running;
+            self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
             if let Some((x, y)) = self.hover {
                 if let Some(s) = self.eng.particle_at(x, y) {
                     let q = self.eng.rb.data[s * 8 + 1];
                     let m = &self.eng.db.mats[q[0] as usize];
-                    egui::Area::new(egui::Id::new("hover")).fixed_pos(resp.rect.left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
-                        ui.label(egui::RichText::new(format!("{} · {:.0}°C · 내구 {:.0}", m.name, q[1], q[2])).background_color(egui::Color32::from_black_alpha(180)));
+                    egui::Area::new(egui::Id::new("hover")).fixed_pos(ui.min_rect().left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(format!("{} · {:.0}°C · 내구 {:.0} · ({:.0}, {:.0})", m.name, q[1], q[2], x.floor(), y.floor())).background_color(egui::Color32::from_black_alpha(180))).extend());
                     });
                 }
             }
@@ -222,26 +162,9 @@ impl eframe::App for App {
         self.eng.frame(run, once);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
-        if self.eng.read_poll() { self.rebuild_occ(); }
+        if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); }
         if self.read_every % 4 == 0 { self.eng.read_start(); }
         ctx.request_repaint();
-    }
-}
-
-impl App {
-    fn rebuild_occ(&mut self) {
-        self.occ.fill(false);
-        let w = self.eng.w as usize;
-        for s in 0..self.eng.rb.n {
-            let q = self.eng.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
-            let p = self.eng.rb.data[s * 8];
-            let (x, y) = (p[0] as usize, p[1] as usize);
-            if x < w && y < self.eng.h as usize { self.occ[y * w + x] = true; }
-        }
-        // 읽기 시작 뒤에 칠한 칸은 아직 결과에 없으니 다시 표시
-        let f = self.eng.rb.frame;
-        self.spawn_log.retain(|&(_, at)| at > f);
-        for &(i, _) in &self.spawn_log { self.occ[i] = true; }
     }
 }
 
