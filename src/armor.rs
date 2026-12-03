@@ -20,18 +20,25 @@ pub const MAX_MS: f32 = 5000.0;
 pub fn ms_to_cells(ms: f32) -> f32 { ms / 1000.0 / VREAL_KMS * V_REF }
 pub fn cells_to_ms(c: f32) -> f32 { c / V_REF * VREAL_KMS * 1000.0 }
 
+/// 테이트 꼬리 감속 dv = kdec·Y/ρ·dt (칸/세부단계). Y GPa, ρ g/cm³: Y/ρ (MJ/kg = 1e6 m²/s²)를 칸²/세부단계²로 바꾼 값.
+/// 세부단계 dt=1 = 1/(60·48)초 (엔진 중력과 같은 척도)
+pub const KDEC: f32 = 1.0e6 * (crate::engine::FRAME_S / 48.0) * (crate::engine::FRAME_S / 48.0) / (crate::engine::CELL_M * crate::engine::CELL_M);
 pub const F_SPALL: i32 = 512;
 pub const F_JET: i32 = 1024;
 
 // ───────────────────────── 재질 강도 ─────────────────────────
-/// (Y 탄으로서의 동적 강도, R 표적으로서의 침투 저항, 깨질 때 열 배율), GPa. 표에 없으면 내구에서 어림한다.
+/// (Y 탄으로서의 동적 강도, R 표적으로서의 침투 저항 (GPa), 깨질 때 열·튀는 속도 몫 h).
+/// h가 작은 무른 재질(조직·젤)은 밀려난 에너지가 거의 열이 아니라 조직의 움직임이 되고, 조각도 멀리 튀지 않고 탄 길에 좁은 통로만 남긴다. 표에 없으면 내구에서 어림한다.
 const STRENGTH: &[(&str, f32, f32, f32)] = &[
     ("STEEL", 1.8, 4.5, 1.0), ("TUNG", 2.0, 6.5, 1.0), ("TITAN", 1.0, 4.0, 1.2), ("CERAMIC", 4.0, 9.0, 0.6),
     ("CONCRETE", 0.04, 0.35, 0.3), ("STONE", 0.08, 0.6, 0.3), ("LEAD", 0.03, 0.15, 1.0), ("ALUM", 0.3, 1.3, 1.0),
     ("ARAMID", 0.6, 1.0, 0.4), ("COPPER", 0.3, 1.5, 1.0), ("ERA", 0.2, 0.8, 0.5), ("WOOD", 0.05, 0.12, 0.5),
     ("GLASS", 0.4, 1.8, 0.4), ("PLASTIC", 0.05, 0.15, 0.5), ("RUBBER", 0.02, 0.06, 0.3), ("ICE", 0.01, 0.05, 0.2),
     ("METAL", 0.5, 2.0, 1.0), ("HEATC", 0.03, 0.1, 0.3), ("TNT", 0.03, 0.1, 0.3), ("MAGNET", 0.6, 3.0, 1.0),
-    ("BONE", 0.1, 0.3, 0.3), ("GEL", 0.01, 0.02, 0.2),
+    ("BONE", 0.1, 0.3, 0.3), ("GEL", 0.002, 0.004, 0.15),
+    // 무른 생체 조직: 강도가 MPa 수준이라 권총탄 정도에서는 밀어내는 관성(½ρV²)이 거의 전부다
+    ("SKIN", 0.01, 0.02, 0.15), ("FAT", 0.001, 0.002, 0.15), ("MUSCLE", 0.002, 0.005, 0.15), ("CART", 0.01, 0.03, 0.3),
+    ("TENDON", 0.03, 0.06, 0.3), ("ORGAN", 0.001, 0.002, 0.15), ("BRAIN", 0.0005, 0.001, 0.15),
 ];
 fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     let mut t: Vec<[f32; 4]> = (0..db.mats.len()).map(|m| {
@@ -39,6 +46,17 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
         let r = hp * 0.02; [r * 0.25, r, 1.0, 0.0]
     }).collect();
     for (k, y, r, h) in STRENGTH { if let Some(&id) = db.ids.get(*k) { t[id] = [*y, *r, *h, 0.0]; } }
+    // 표에 없는 재질은 열·튀는 몫 1 (금속처럼)
+    for row in t.iter_mut() { if row[2] <= 0.0 { row[2] = 1.0; } }
+    // 넷째 칸: 비열 kJ/kg·K (충격열 ΔT = 1000·e[MJ/kg] / c). 고체 대부분은 부피 열용량 ≈ 2.5 J/cm³·K, 물기 많은 조직·젤은 3.5
+    for m in 0..db.mats.len() {
+        let rho = db.table[(m * db.mtw) * 4 + 1].max(0.05);
+        t[m][3] = (2.5 / rho).clamp(0.13, 4.2);
+    }
+    for (k, c) in [("STEEL", 0.49), ("METAL", 0.49), ("TUNG", 0.134), ("LEAD", 0.129), ("COPPER", 0.385), ("ALUM", 0.9), ("TITAN", 0.52),
+                   ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8)] {
+        if let Some(&id) = db.ids.get(k) { t[id][3] = c; }
+    }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.0]; }
     t
 }
@@ -55,7 +73,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32,
     /// 표적이 물러날 확률 U/V에 곱하는 보정 (격자 만남이 탄 머리를 실제보다 자주 깎는 만큼)
     pub kbal: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
@@ -128,7 +146,7 @@ impl Canvas {
 }
 
 // ───────────────────────── 자동 시험 (창 없이) ─────────────────────────
-// ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_V=1.0 (vmax 배), PROBE_PLATE=STEEL)
+// ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_MS=1800 (초속 m/s), PROBE_WALL=틈 PROBE_WALLMAT=STEEL|WALL, PROBE_DROP=높이 (발사 없이 떨어뜨리기), PROBE_PLATE=STEEL)
 pub fn probe(e: &mut Engine) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let case = std::env::var("PROBE_CASE").unwrap_or("rod".into());
@@ -156,10 +174,18 @@ pub fn probe(e: &mut Engine) {
         "heat" => { let g = cv.rect(e, 150, y0 - 2, 163, y0 + 2, "STEEL", true, None); cv.rect(e, 164, y0 - 2, 166, y0 + 2, "HEATC", true, Some(g)); g }
         _ => cv.rect(e, 134, y0 - 1, 167, y0 + 1, "TUNG", true, None),
     };
+    // PROBE_WALL=틈: 판 뒤에 고정된 강철 벽(두께 PROBE_WALLT)을 세워 파편이 벽을 넘어가는지 센다
+    let wall_gap = env("PROBE_WALL", -1.0); let wall_t = env("PROBE_WALLT", 10.0);
+    let wall_x0 = (px + th + wall_gap).round() as i32; let wall_x1 = wall_x0 + wall_t as i32 - 1;
+    let wall_mat = std::env::var("PROBE_WALLMAT").unwrap_or("STEEL".into());
+    if wall_gap >= 0.0 { cv.rect(e, wall_x0, 0, wall_x1, h - 5, &wall_mat, true, None); }
     cv.finish(e);
+    let mut wall_cross_max = 0usize;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
     // 탄은 잠깐 고정해 두고 (본드가 생기도록) 한 프레임 돌린다
     e.frame(true, false); e.read_sync(); e.frame(true, false); e.read_sync();
+    // 벽 입자와 처음부터 벽 너머에 있던 입자(바닥) 자리는 세지 않는다
+    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 }).collect() } else { Default::default() };
     // 덩어리 번호는 첫 단계에서 다시 매겨질 수 있으니 자리로 다시 찾는다
     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
     let plate = e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate);
@@ -168,7 +194,7 @@ pub fn probe(e: &mut Engine) {
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
         println!("tung groups {gs:?} g={g}");
     }
-    let v = V_REF * vk;
+    let v = ms_to_cells(env("PROBE_MS", 1800.0)); let _ = vk;
     let mut g = g;
     if case == "combo" {
         // 발사 도구를 그대로 쓴다: 피갑을 눌러 오른쪽으로 끌었다 놓기
@@ -192,6 +218,9 @@ pub fn probe(e: &mut Engine) {
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
     let mut tot0: Option<crate::engine::Totals> = None;
+    // 1.5 km/s 탄은 한 화면 프레임(1/60초)에 화면을 몇 번 건너간다. 기록을 보려면 슬로모션으로 본다 (실제 척도는 그대로, 프레임당 게임 시간만 줄인다)
+    e.dt = env("PROBE_DT", (0.4 / v.max(1e-3)).min(1.0));
+    println!("슬로모션 dt={:.4} (프레임당 {:.2} ms)", e.dt, e.dt * 1000.0 / 60.0);
     let nf = env("PROBE_NF", 120.0) as i32;
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
@@ -226,7 +255,7 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
-        let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0;
+        let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0; let mut pmaxt = -300.0f32; let mut hot = 0;
         for s in 0..e.rb.n {
             let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let r = e.rb.data[s * 8 + 2]; if (r[0] - plate).abs() > 0.5 && r[0] > 0.5 { /* 다른 덩어리 */ }
@@ -238,6 +267,7 @@ pub fn probe(e: &mut Engine) {
             if (r[1] as i32 & 2048) != 0 && (r[0] - g).abs() < 0.5 { pen += 1; }
             if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
             if q[0] as usize == e.db.id("COPPER") { cu += 1; }
+            if q[0] as usize == e.db.id(&plate_mat) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
             if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
             if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
@@ -253,9 +283,23 @@ pub fn probe(e: &mut Engine) {
         }
         let depth = hole;
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
-        println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu}", (vx * vx + vy * vy).sqrt());
+        println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu} | 표적 최고 {pmaxt:.0}°C 60°C 넘음 {hot}", (vx * vx + vy * vy).sqrt());
+        if wall_gap >= 0.0 {
+            // 벽 뒷면을 넘어간 입자: 벽 조각과 탄 몸통은 빼고 센다 (넘어가면 안 된다)
+            let mut cross = 0; let mut cross_tan = 0;
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || wall_slots.contains(&s) { continue; }
+                let p = e.rb.data[s * 8]; if p[0] <= wall_x1 as f32 + 1.5 { continue; }
+                let r = e.rb.data[s * 8 + 2];
+                if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
+                if std::env::var("PROBE_WDBG").is_ok() && cross + cross_tan <= 4 { println!("        넘음 {} ({:.1},{:.1}) v=({:.2},{:.2}) fl={} T={:.0}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[1] as i32, q[1]); }
+            }
+            wall_cross_max = wall_cross_max.max(cross);
+            println!("      벽 너머: 파편 {cross} · 탄 {cross_tan}");
+        }
         if n == 0 { break; }
     }
+    if wall_gap >= 0.0 { println!("벽 시험: 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함)"); }
     println!("기록: {}", shot_notes(e, g).join(" · "));
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {
@@ -263,8 +307,8 @@ pub fn probe(e: &mut Engine) {
         println!("보존: 입자 {}→{} · 질량 {:.2}→{:.2} ({:+.2}%) · 운동량 x {:.3}→{:.3} · 운동 에너지 {:.4}→{:.4} · 질량×온도 {:.0}→{:.0}",
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
-        let k2v = (VREAL_KMS / V_REF) as f64; let to_t = k2v * k2v * 2000.0;
-        println!("에너지: 잃은 운동 에너지(열 환산) {:.0} · 늘어난 열 {:.0} · 비율 {:.2}", (a.ke - b.ke) * to_t, b.heat - a.heat, (b.heat - a.heat) / ((a.ke - b.ke) * to_t).max(1e-9));
+        // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
+        println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
@@ -374,14 +418,17 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
     if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
         // 판 뒤로 빠져나와 앞으로 날아가는 탄 입자: 일부가 판에 박혀 남아도(덩어리가 둘로 갈라짐) 빠져나온 쪽의 속도를 잔여 속도로 본다
-        let (mut k, mut vs) = (0usize, 0.0f32);
+        // 빠른 탄은 한 화면 프레임 안에 판을 지나 뒤의 벽에 튕겨 돌아올 수 있다: 판 뒤를 지난 적이 있으면(되돌아오는 중이어도) 관통으로 확정하고,
+        // 그때 앞으로 날아가는 중일 때만 잔여 속도를 잰다 (0이면 "못 잼")
+        let (mut k, mut kf, mut vs) = (0usize, 0usize, 0.0f32);
         for &s in slots {
             let p = e.rb.data[s * 8];
             let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
             let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
-            if d > h.los + 1.0 && vf > 0.01 { k += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); }
+            if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
         }
-        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(vs / k as f32); }
+        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={}", slots.len(), h.at, h.los); }
+        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
@@ -395,7 +442,8 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
         out.push(format!("입사각 {:.0}°", h.ang));
         out.push(format!("{} 시선 두께 {:.0}칸(수직 {:.0}칸)", e.db.mats[h.mat].name, h.los, normal.max(1.0)));
         match sh.exit {
-            Some(v) => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
+            Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
+            Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
             None => out.push("관통 못 함".into()),
         }
     }
