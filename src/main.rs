@@ -343,6 +343,20 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "wallshot" {
+        // 빠른 낱알·녹은 물질·증기를 고정 벽(WALL 4칸)에 쏜다: 벽 뒤로 넘어간 수를 센다 (0이어야 함)
+        let wall = e.db.id("WALL"); let steel = e.db.id("STEEL"); let molten = e.db.id("MOLTEN"); let vapor = e.db.id("VAPOR");
+        let v: f32 = std::env::var("PROBE_V").ok().and_then(|v| v.parse().ok()).unwrap_or(57.0);
+        if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+        for x in 300..304 { for y in 20..(h as i32 - 4) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        for k in 0..300 { let (t, aux, fl) = match k % 3 { 0 => (steel, None, engine::F_BROKEN), 1 => (molten, Some(steel as f32), 0), _ => (vapor, Some(steel as f32), 0) };
+            let (x, y) = (100.0 + (k % 20) as f32 * 2.0 + 0.5, 60.0 + (k / 20) as f32 * 3.0 + 0.5);
+            e.spawn(x, y, t, SpawnOpt { vx: v, vy: 0.0, temp: Some(if t == steel { 300.0 } else { 2000.0 }), aux, flags: fl, ..Default::default() }); }
+        for f in 0..20 { e.frame(true, false); e.read_sync();
+            let mut by = [0; 3]; let mut tot = [0; 3];
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; let k = if m == steel { 0 } else if m == molten { 1 } else if m == vapor { 2 } else { continue }; tot[k] += 1; if e.rb.data[s * 8][0] > 304.0 { by[k] += 1; } }
+            println!("f{f} 벽 뒤: 조각 {}/{} 녹은 {}/{} 증기 {}/{} split={} ts={:.2}", by[0], tot[0], by[1], tot[1], by[2], tot[2], e.split, e.time_scale); }
+        return;
     } else if sc == "rod" {
         let steel = e.db.id(&std::env::var("PROBE_A").unwrap_or("STEEL".into())); let wood = e.db.id(&std::env::var("PROBE_B").unwrap_or("WOOD".into())); let g = e.new_group();
         let flip = std::env::var("PROBE_FLIP").is_ok();
