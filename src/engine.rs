@@ -169,7 +169,7 @@ impl Engine {
         let st = [buf("stA", NP as u64 * 128, su), buf("stB", NP as u64 * 128, su)];
         let mat_buf = buf("mats", (db.table.len() * 4) as u64, su);
         queue.write_buffer(&mat_buf, 0, bytemuck::cast_slice(&db.table));
-        let grid = buf("grid", (w * h * 16) as u64, su);
+        let grid = buf("grid", (w * h * 32) as u64, su);
         let relab = buf("relab", NP as u64 * 16, su);
         let spawn_cap = 1u64 << 20;
         let spawn_buf = buf("spawn", spawn_cap, su);

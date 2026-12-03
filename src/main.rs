@@ -239,6 +239,15 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "edge" {
+        for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+    } else if sc == "sink" {
+        for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        let sand = e.db.id("SAND"); let stone = e.db.id("STONE");
+        for x in 120..140 { for y in h - 50..h - 42 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, sand, SpawnOpt::default()); } }
+        let g = e.new_group();
+        for x in 170..180 { for y in h - 50..h - 42 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { group: g, ..Default::default() }); } }
+        for x in 195..215 { for y in h - 46..h - 42 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
     } else {
         let lava = e.db.id("STEEL");
         for x in 102..220 { for y in h - 6..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, lava, SpawnOpt { temp: Some(900.0), flags: engine::F_PIN, ..Default::default() }); } }
@@ -248,6 +257,9 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let t0 = std::time::Instant::now();
     for k in 0..n {
         e.frame(true, false);
+        if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
+            println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
         if k % 100 == 99 || k == n - 1 { e.read_sync(); println!("== frame {k} ({:.0}s)", t0.elapsed().as_secs_f32()); ascii(e, 96, 232, 0, e.h as usize, 2, 4); }
     }
 }

@@ -29,7 +29,7 @@
 
 ## 한 프레임 순서 (`Engine::frame`)
 도구 동작은 `op`(매 세부단계) 또는 `tool_q`(세부단계마다 하나씩, 선·사각형용). 일시정지 중에도 `op`/`tool_q`가 있으면 움직임 없는 세부단계를 돌려 도구를 먹인다.
-세부단계마다: 격자 비우기 → bin(칸마다 3개) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
+세부단계마다: 격자 비우기 → bin(칸마다 7개, `GSTR`·`GCAP`) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
 프레임마다: 장치 바람 splat → 공기 air1/air2 → 방사선 nsplat + nuc 반복.
 그리기: 배경 → 입자 → 불 잔광 합성. 보기 1~6은 `draw.wgsl`.
 

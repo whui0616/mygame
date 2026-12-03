@@ -118,8 +118,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
-        let cell = (cc.y * W + cc.x) * 4;
-        let cnt = min(grid[cell], 3u);
+        let cell = (cc.y * W + cc.x) * GSTR;
+        let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
           let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
           let Bj = stB[j * 8]; if (distance(Bj.xy, ctr) > 1.45) { continue; }
@@ -196,8 +196,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
-        let cell = (cc.y * W + cc.x) * 4;
-        let cnt = min(grid[cell], 3u);
+        let cell = (cc.y * W + cc.x) * GSTR;
+        let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
           let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
           if (ri(stB[j * 8 + 1].x) != M_CONVEYOR) { continue; }
