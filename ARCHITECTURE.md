@@ -26,7 +26,7 @@
 설치형만의 차이(`tools/export_mats.js`): 액체·기체는 2번 칸 x에 녹는점(mp, 음수)을 넣어 얼기에 쓴다. 맨 끝 재질 `FROZEN`(얼어붙은 물질)은 설치형 전용으로, `MOLTEN`·`VAPOR`처럼 Q.w(aux)에 원래 재질 번호를 담는다.
 
 ## 한 프레임 순서 (`Engine::frame`)
-세부단계마다: 격자 비우기 → bin(칸마다 3개) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
+세부단계마다: 격자 비우기 → bin(칸마다 7개, `GSTR`·`GCAP`) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
 프레임마다: 장치 바람 splat → 공기 air1/air2 → 방사선 nsplat + nuc 반복.
 그리기: 배경 → 입자 → 불 잔광 합성. 보기 1~6은 `draw.wgsl`.
 
