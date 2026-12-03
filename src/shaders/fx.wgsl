@@ -183,8 +183,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl & F_BURN) != 0 && MT(mat, 2).w <= 0.0 && MT(mat, 3).y <= 0.0) { fl &= ~F_BURN; }
   if ((fl & F_BURN) != 0) {
     atomicAdd(&cons[ac], 1u);
-    aux += (1.0 - ox) * 0.9;                                   // 산소가 모자라면 연료가 천천히 줄고
-    T = u.amb + (T - u.amb) * (0.45 + 0.55 * ox);              // 덜 뜨겁게 탄다
+    // 산소가 모자라면 덜 탄다: phys가 이번 세부단계에 태운 연료 일부를 되돌리고, 그 연료가 낸 연소열(phys와 같은 8,800 K 분량)도 함께 거둔다
+    let back = (1.0 - ox) * 0.9;
+    aux += back;
+    T -= 8800.0 * back / max(MT(mat, 2).w * 60.0 * u.sub, 1.0);
     if (ox < 0.42 && rnd(i, 7u) < 0.02) { fl &= ~F_BURN; T = min(T, MT(mat, 2).z - 40.0); } // 숨 막혀 꺼짐 (불씨는 남는다)
   }
 
@@ -198,7 +200,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let young = smoothstep(0.0, 4.0 * u.sub, aux);
       let flick = 0.82 + 0.36 * vnoise(pos * 0.35 + vec2<f32>(0.0, f32(u.step) / u.sub * 0.5));
       let tgt = u.amb + (1100.0 + 400.0 * ox - u.amb) * young * flick;
-      T = max(tgt, u.amb + (T - u.amb) * 0.985);
+      // 불꽃은 연소 기체라 생길 때의 열만 가진다: 목표 온도로 끌어올리지 않고 식기만 한다 (깜박임은 그리기 쪽 몫)
+      T = min(max(tgt, u.amb), u.amb + (T - u.amb) * (1.0 - 1.0 / (15.0 * u.sub)));   // 식는 시간 약 15프레임(0.25초)
       vel += curl(pos) * 0.004;
       Q.z += 1.0;                                               // 나이 (불꽃의 내구 값은 쓰지 않으니 나이로 쓴다)
       let lift = smoothstep(0.5 * u.sub, 2.0 * u.sub, Q.z);     // 갓 생긴 불꽃은 잠시 연료에 붙어 달군 뒤 떠오른다
