@@ -14,6 +14,8 @@
 @group(0) @binding(8) var<storage, read_write> lst: array<atomic<u32>>;
 // 공기 온도 (airtemp.rs): 칸(4×4)마다 (온도 °C, 열용량). 공기가 입자와 온도가 다르면 열을 주고받으니 깨어 있어야 한다
 @group(0) @binding(9) var<storage, read> airTC: array<vec2<f32>>;
+// 잠든(계산하지 않는) 입자는 여기서 A→B로 옮긴다. 깨어 있는 입자는 phys가 B에 쓴다
+@group(0) @binding(10) var<storage, read_write> nxt: array<vec4<f32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
@@ -55,6 +57,7 @@ fn decide(i: i32) -> bool {
 var<workgroup> wn: atomic<u32>;
 var<workgroup> wbase: u32;
 var<workgroup> wv: atomic<u32>;
+var<workgroup> wk: array<u32, 128>;
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
   if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wv, 0u); }
@@ -64,9 +67,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다
   if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON) { let v = length(cur[o].zw); if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
+  wk[li] = select(0u, 1u, awake || gid.x >= u.count);
   var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
   workgroupBarrier();
   if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); } }
   workgroupBarrier();
   if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
+  // 잠든 입자 A→B: 워크그룹 128개 입자(vec4 1024개)를 스레드들이 나란히 이어서 옮긴다 (한 스레드가 자기 입자 8개를 옮기면 메모리 접근이 흩어져 느림)
+  let base = (gid.x - li) * 8u;
+  for (var c = 0u; c < 8u; c++) { let idx = c * 128u + li; if (wk[idx / 8u] == 0u) { nxt[base + idx] = cur[base + idx]; } }
 }
