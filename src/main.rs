@@ -281,7 +281,7 @@ impl eframe::App for App {
             } }
             self.scene.overlay(&ctx, cv.rect);
             if let Some((x, y)) = self.hover {
-                // 커서 칸 정보: 입자가 있으면 재질·온도, 없으면 '공기'. 어디서나 기압과 방사선. 돋보기가 떠 있으면 그 아래에
+                // 커서 칸 정보: 입자가 있으면 재질·온도, 어디서나 그 칸의 공기 온도·기압과 방사선. 돋보기가 떠 있으면 그 아래에
                 let e = &self.eng;
                 let mut s = match e.particle_at(x, y) {
                     Some(p) => {
@@ -291,12 +291,16 @@ impl eframe::App for App {
                         let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
                         format!("{} · {:.0}°C{}", e.db.state_name(q[0] as usize, q[3]), q[1], dur)
                     }
-                    // 공기 격자에는 아직 온도 칸이 없어서 공기 온도는 그 칸이 들어오면 붙인다
-                    None => "공기".to_string(),
+                    None => String::new(),
                 };
-                let kpa = engine::cursor_air::p_to_kpa(e.cursor_air_p(x, y));
-                let dp = kpa - engine::cursor_air::ATM_KPA;
-                s += &format!(" · 기압 {:.1} kPa ({:.2} atm{})", kpa, kpa / engine::cursor_air::ATM_KPA, if dp.abs() >= 0.05 { format!(", {:+.1}", dp) } else { String::new() });
+                let air = e.air_at(x, y);
+                // 기압 눈금: 공기 격자 1 = 5 kPa (게이지압). 재질 '압력 파손' 문턱이 실제 파손 압력과 맞도록 골랐다
+                // (유리 1.17 → 5.8 kPa, 나무 15, 돌 25, 콘크리트 33 kPa)
+                const ATM_KPA: f32 = 101.325; const AIR_P_KPA: f32 = 5.0;
+                let kpa = (ATM_KPA + air.p * AIR_P_KPA).max(0.0);
+                let dp = kpa - ATM_KPA;
+                if !s.is_empty() { s += " · "; }
+                s += &format!("공기 {:.0}°C · 기압 {:.1} kPa ({:.2} atm{})", air.temp_c, kpa, kpa / ATM_KPA, if dp.abs() >= 0.05 { format!(", {:+.1}", dp) } else { String::new() });
                 s += &format!(" · ({:.0}, {:.0})", x.floor(), y.floor());
                 // 방사선·중성자 세기 (웹판과 같은 눈금)
                 let n = e.nuc_at(x, y);
