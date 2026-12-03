@@ -742,7 +742,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 이번 단계에 굳은(F_FUSE)·용접된(F_WELD) 입자는 다음 단계에 둘레와 결합을 맺으니 둘레 구역을 미리 깨운다
   if ((fl & (F_FUSE | F_WELD)) != 0) { slp[blk(pos)] = u32(u.step); }
   let qi = SLP_Q0 + i; let qn = slp[qi];
-  slp[qi] = select(0u, min(qn, 999u) + 1u, still && qn != SLP_DIED);
+  slp[qi] = select(0u, min(qn, 1000000u) + max(1u, u32(round(select(u.dt, 1.0, u.dt <= 0.0) * QTICK))), still && qn != SLP_DIED);   // 조용했던 게임 시간(QTICK 단위)
   if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
