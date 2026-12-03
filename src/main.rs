@@ -7,6 +7,7 @@ mod prop;
 mod tools;
 mod ptable;
 mod shader_check;
+mod shoot;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -27,6 +28,8 @@ struct App {
     hover: Option<(f32, f32)>,
     read_every: u32,
     ptable: ptable::PTable,
+    /// 발사·잡기 도구
+    shooter: shoot::Shooter,
 }
 
 impl App {
@@ -40,7 +43,7 @@ impl App {
         let now = std::time::Instant::now();
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default() }
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), shooter: shoot::Shooter::default() }
     }
 }
 
@@ -105,7 +108,7 @@ impl eframe::App for App {
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.tools.clear_occ(); }
+                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
                 ui.separator();
                 for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
@@ -143,6 +146,11 @@ impl eframe::App for App {
             ui.separator();
             egui::ScrollArea::vertical().id_salt("opts").show(ui, |ui| {
                 self.tools.panel(ui, &mut self.eng);
+                if matches!(&self.tools.sel, Sel::Tool(t) if t == "launch") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "launch") {
+                    ui.separator();
+                    self.shooter.options_ui(ui, &mut self.eng);
+                }
+                if let Some(l) = &self.shooter.last { ui.separator(); ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); }
                 ui.separator();
                 ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
                 ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
@@ -161,6 +169,21 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             let running = self.running;
             self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
+            // 발사·잡기 도구는 누름·끌기·뗌을 따로 다룬다 (그리기 도구는 이 둘을 건너뜀)
+            let cv = self.tools.cv;
+            let (pd, sd) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
+            let held = cv.held;
+            let cur_sel = if sd && !pd { self.tools.sel_r.clone() } else { self.tools.sel.clone() };
+            let shoot_tool = match &cur_sel { Sel::Tool(t) if shoot::handles(t) => Some(t.clone()), _ => None };
+            let at = cv.at;
+            if self.shooter.is_down() || (held && shoot_tool.is_some()) {
+                self.shooter.pointer(&mut self.eng, at, held, shoot_tool.as_deref().unwrap_or(""));
+            } else if let Some(p) = at { if !held { self.shooter.pointer(&mut self.eng, Some(p), false, ""); } }
+            let ov_tool = if self.shooter.is_down() { shoot_tool.clone() } else { match &self.tools.sel { Sel::Tool(t) => Some(t.clone()), _ => None } };
+            self.shooter.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc, &self.eng, ov_tool.as_deref());
+            if let Some((m, t0)) = &self.shooter.msg { if t0.elapsed().as_secs_f32() < 4.0 {
+                egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });
+            } }
             if let Some((x, y)) = self.hover {
                 if let Some(s) = self.eng.particle_at(x, y) {
                     let q = self.eng.rb.data[s * 8 + 1];
@@ -179,7 +202,7 @@ impl eframe::App for App {
         self.eng.frame(run, once);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
-        if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); }
+        if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }
         if self.read_every % 4 == 0 { self.eng.read_start(); }
         ctx.request_repaint();
     }
@@ -268,8 +291,18 @@ fn probe() {
     }
 }
 
+fn shoot_probe() {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    shoot::probe(&mut e);
+}
+
 fn main() -> eframe::Result {
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
+    if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
         c.device_descriptor = Arc::new(|adapter| {

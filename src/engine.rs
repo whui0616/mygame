@@ -138,6 +138,8 @@ pub struct Engine {
     pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
     rng: u64,
+    /// 발사 자세 맞추기와 비행 중 공기 힘 (shoot.rs)
+    pub shoot: crate::shoot::ShootGpu,
 }
 
 fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
@@ -260,6 +262,7 @@ impl Engine {
         let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
+        let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
@@ -274,7 +277,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
-            rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15,
+            rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -390,6 +393,7 @@ impl Engine {
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
             if !freeze { self.fiss_clear = false; }
+            self.shoot.encode(&self.queue, &mut enc, nv, subs as u32, run);
             self.queue.write_buffer(&self.phys_u, 0, &pus);
             self.queue.write_buffer(&self.shape_u, 0, &sus);
             self.queue.write_buffer(&self.gsum_u[0], 0, bytemuck::bytes_of(&GU { pass: 0, count: nv, ..Default::default() }));

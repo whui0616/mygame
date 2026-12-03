@@ -36,6 +36,10 @@ const PROPS: [(&str, u32, u32, f32, f32, f32); 6] = [
 ];
 
 #[derive(Clone, Copy)]
+pub struct CanvasInfo { pub rect: egui::Rect, pub origin: egui::Pos2, pub ppc: f32, pub held: bool, pub at: Option<(f32, f32)> }
+impl Default for CanvasInfo { fn default() -> Self { Self { rect: egui::Rect::NOTHING, origin: egui::Pos2::ZERO, ppc: 1.0, held: false, at: None } } }
+
+#[derive(Clone, Copy)]
 struct Press { right: bool, mode: Mode, s: [f32; 2], last: [f32; 2] }
 
 pub struct Tools {
@@ -57,6 +61,8 @@ pub struct Tools {
     stroke: Option<(f32, bool)>,
     release: f32,
     press: Option<Press>,
+    /// 마지막 그림판 영역 (발사 도구 등 다른 모듈이 덧그리기·입력에 씀): 화면 영역, 칸 (0,0)의 화면 위치, 칸당 화면 크기, 누르는 중, 커서 칸 좌표
+    pub cv: CanvasInfo,
     pan: Option<(egui::Pos2, [f32; 2], bool)>,
     erase_mat: i32,
     dv: [f32; 2],
@@ -92,7 +98,7 @@ impl Tools {
             sel: Sel::Mat(eng.db.id("SAND")), sel_r: Sel::Mat(0), brush: 4.0, shape: 0, mode: Mode::Free,
             force: 5.0, set_t: 1000.0, color: [240, 140, 60], boom: 10.0, replace: false, pin_mode: false, erase_only: false, fan_dir: 0,
             prop_k: 0, prop_v: PROPS.map(|p| p.3), prop_add: false, prop_done: false,
-            stroke: None, release: 0.0, press: None, pan: None, erase_mat: -1, dv: [0.0; 2],
+            stroke: None, release: 0.0, press: None, cv: CanvasInfo::default(), pan: None, erase_mat: -1, dv: [0.0; 2],
             occ: vec![0; w * h], spawn_log: Vec::new(),
             stamp_mode: None, clip: None, stamps: Vec::new(), stamp_seq: 0,
             zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], magnify: false, mag_tex,
@@ -521,6 +527,11 @@ impl Tools {
         let ppc = rect.width() / vsize[0];
         let to_sim = |p: egui::Pos2| [vmin[0] + (p.x - rect.min.x) / ppc, vmin[1] + (p.y - rect.min.y) / ppc];
         let to_scr = |s: [f32; 2]| egui::pos2(rect.min.x + (s[0] - vmin[0]) * ppc, rect.min.y + (s[1] - vmin[1]) * ppc);
+        {
+            let held = resp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_down() || i.pointer.secondary_down());
+            let at = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| { let c = to_sim(p); (c[0], c[1]) });
+            self.cv = CanvasInfo { rect, origin: to_scr([0.0, 0.0]), ppc, held, at };
+        }
         // 구역 벽 덧그리기 (확대·이동 반영)
         eng.circuit.overlay(&ui.painter().with_clip_rect(rect), egui::Rect::from_min_size(to_scr([0.0, 0.0]), egui::vec2(w * ppc, h * ppc)), ppc);
 
