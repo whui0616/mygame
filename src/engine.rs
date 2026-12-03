@@ -1,0 +1,615 @@
+// GPU 입자 엔진: 웹판 c_engine.js를 wgpu 계산 셰이더로 옮긴 것.
+// 상태는 입자마다 vec4 8개 [P(위치·속도), Q(재질·온도·내구·보조), R(덩어리·플래그·전기·색), B0, B1, L0, L1, S].
+// A 버퍼가 기준 상태다. 한 단계 = 격자 → 물리(A→B) → 덩어리 합(B) → 강체(B→A) → 폭풍·공기 원천(A).
+use crate::mats::{MatDb, K_SOLID};
+use bytemuck::{Pod, Zeroable};
+use eframe::wgpu;
+use std::sync::{Arc, Mutex};
+
+pub const NP: u32 = 1 << 18;
+pub const GSW: u32 = 256;
+pub const MAX_SUB: usize = 64;
+pub const DRAW_S: u32 = 3;
+const RF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+
+pub const F_PIN: i32 = 1;
+pub const F_FRESH: i32 = 4;
+pub const F_BROKEN: i32 = 32;
+
+pub struct Phys {
+    pub kc: f32, pub kb: f32, pub cd: f32, pub cb: f32, pub heat: f32, pub dmg: f32, pub blast: f32, pub impd: f32,
+    pub restv: f32, pub cdb: f32, pub velk: f32, pub sleep: f32, pub magk: f32, pub radh: f32, pub radd: f32, pub fisk: f32,
+    pub actk: f32, pub ag: f32, pub an: f32, pub nucit: u32, pub br: f32, pub f0: f32, pub fdmg: f32, pub g0: f32, pub vmax: f32,
+}
+impl Default for Phys {
+    fn default() -> Self {
+        let sub = 48.0f32;
+        Phys { kc: 0.3, kb: 0.3, cd: 0.12, cb: 0.06, heat: 400.0, dmg: 600.0, blast: 0.012, impd: 0.6, restv: 0.01, cdb: 0.12, velk: 1.0,
+            sleep: 0.01, magk: 0.012, radh: 0.004, radd: 0.0012, fisk: 0.0008, actk: 0.00002, ag: 1.0, an: 1.0, nucit: 8, br: 2.6, f0: 0.06,
+            fdmg: 200.0, g0: 0.25 / (sub * sub), vmax: 0.5 }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct PU {
+    pub grav: f32, pub vmax: f32, pub sub: f32, pub seed: f32,
+    pub freeze: f32, pub edge: i32, pub step: i32, pub tool: i32,
+    pub trect: [f32; 4],
+    pub trect_on: i32, pub tr: f32, pub tp: [f32; 2],
+    pub tf: f32, pub tset: f32, pub tcol: f32, pub tmat: i32,
+    pub launch: i32, pub lgroup: f32, pub lnew: f32, pub fs: i32,
+    pub lrect: [f32; 4],
+    pub lvel: [f32; 2], pub grab_t: [f32; 2],
+    pub grab_idx: i32, pub grab_group: f32, pub nrel: i32, pub rel_to: f32,
+    pub rel: [[f32; 4]; 4],
+    pub kc: f32, pub kb: f32, pub cd: f32, pub cb: f32,
+    pub heat_k: f32, pub dmg_k: f32, pub blast_k: f32, pub imp_d: f32,
+    pub f0: f32, pub fdmg: f32, pub rest_v: f32, pub cdb: f32,
+    pub mag_k: f32, pub rad_heat: f32, pub rad_dmg: f32, pub fis_k: f32,
+    pub act_k: f32, pub count: u32, pub p0: u32, pub p1: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct SU { velk: f32, sleep: f32, relab_on: i32, count: u32 }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct GU { pass: i32, count: u32, p0: u32, p1: u32 }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: [f32; 4], pt_pow: [f32; 4], target: [f32; 2], p0: f32, p1: f32 }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct DU { view: i32, grid: i32, time: f32, half: f32 }
+
+/// 한 번의 도구 동작 (UI가 프레임마다 채운다)
+#[derive(Clone, Default)]
+pub struct Op {
+    pub tool: i32, pub tp: [f32; 2], pub tr: f32, pub tf: f32, pub tset: f32, pub tcol: f32, pub tmat: i32,
+    pub rect: Option<[f32; 4]>,
+    pub grab_idx: i32, pub grab_t: [f32; 2], pub grab_group: f32,
+}
+#[derive(Clone)]
+pub struct Launch { pub kind: i32, pub rect: [f32; 4], pub group: f32, pub new_group: f32, pub vel: [f32; 2] }
+#[derive(Clone, Copy)]
+pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
+
+#[derive(Clone, Copy, Default)]
+pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: Option<f32>, pub aux: Option<f32>, pub group: f32, pub flags: i32, pub elec: f32, pub deco: f32 }
+
+/// CPU에서 읽어 온 상태 (화면 정보, 빈 칸, 쪼개진 덩어리 찾기)
+pub struct Readback {
+    pub data: Vec<[f32; 4]>, // 입자당 8개
+    pub n: usize, pub frame: u64, pub alive: usize, pub moving: usize,
+}
+
+struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
+fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex {
+    let tex = d.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+        dimension: wgpu::TextureDimension::D2, format: f,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    Tex { tex, view }
+}
+
+pub struct Engine {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pub db: MatDb,
+    pub phys: Phys,
+    pub w: u32, pub h: u32, aw: u32, ah: u32, bw: u32, bh: u32,
+    st: [wgpu::Buffer; 2],
+    grid: wgpu::Buffer,
+    relab: wgpu::Buffer,
+    spawn_buf: wgpu::Buffer, spawn_cap: u64,
+    cnt_u: wgpu::Buffer, spawn_cnt_u: wgpu::Buffer,
+    phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
+    gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
+    pub target: Tex,
+    p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
+    p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
+    p_air1: wgpu::RenderPipeline, p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
+    p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
+    g_bin: wgpu::BindGroup, g_phys: Vec<wgpu::BindGroup>, g_shape: Vec<wgpu::BindGroup>, g_spawn: wgpu::BindGroup,
+    g_gsum0: wgpu::BindGroup, g_gsum1: wgpu::BindGroup, g_splat: [wgpu::BindGroup; 4],
+    g_air1: wgpu::BindGroup, g_air2: wgpu::BindGroup, g_nuc: [wgpu::BindGroup; 2], g_nsplat: wgpu::BindGroup, g_bg: wgpu::BindGroup, g_draw: wgpu::BindGroup,
+    pu_stride: u64, su_stride: u64,
+    // CPU 쪽
+    pub high_water: u32,
+    free_list: Vec<u32>, in_free: Vec<bool>, spawned_at: Vec<u64>,
+    spawn_recs: Vec<[f32; 4]>,
+    pub frame_no: u64, step_count: i32, fiss_clear: bool,
+    pub op: Op, pub launch: Option<Launch>, pub rel: Option<(Vec<f32>, f32)>, pub booms: Vec<Boom>, pub air_tools: Vec<Boom>,
+    pub grav_dir: f32, pub edge_mode: i32, pub sub_steps: u32,
+    pub group_seq: f32,
+    relab_on: bool,
+    pub rb: Readback,
+    pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
+    pub rigid: bool,
+    pub view: i32, pub show_grid: bool,
+    rng: u64,
+}
+
+fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
+
+impl Engine {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let db = MatDb::load();
+        let (w, h) = (db.w, db.h);
+        let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
+        let d = device;
+        let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
+        let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
+        let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
+        let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
+        let m_shape = module("shape", include_str!("shaders/shape.wgsl"));
+        let m_gsum = module("gsum", include_str!("shaders/gsum.wgsl"));
+        let m_splat = module("splat", include_str!("shaders/splat.wgsl"));
+        let m_field = module("field", include_str!("shaders/field.wgsl"));
+        let m_nsplat = module("nsplat", include_str!("shaders/nsplat.wgsl"));
+        let m_draw = module("draw", include_str!("shaders/draw.wgsl"));
+        let m_spawn = module("spawn", include_str!("shaders/spawn.wgsl"));
+
+        let buf = |label: &str, size: u64, usage: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        let su = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+        let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let st = [buf("stA", NP as u64 * 128, su), buf("stB", NP as u64 * 128, su)];
+        let mat_buf = buf("mats", (db.table.len() * 4) as u64, su);
+        queue.write_buffer(&mat_buf, 0, bytemuck::cast_slice(&db.table));
+        let grid = buf("grid", (w * h * 16) as u64, su);
+        let relab = buf("relab", NP as u64 * 16, su);
+        let spawn_cap = 1u64 << 20;
+        let spawn_buf = buf("spawn", spawn_cap, su);
+        let cnt_u = buf("cnt", 16, uu);
+        let spawn_cnt_u = buf("spawn_cnt", 16, uu);
+        let align = d.limits().min_uniform_buffer_offset_alignment as u64;
+        let pu_stride = (std::mem::size_of::<PU>() as u64).div_ceil(align) * align;
+        let su_stride = (std::mem::size_of::<SU>() as u64).div_ceil(align) * align;
+        let phys_u = buf("phys_u", pu_stride * MAX_SUB as u64, uu);
+        let shape_u = buf("shape_u", su_stride * MAX_SUB as u64, uu);
+        let gsum_u = [buf("gsum0", 16, uu), buf("gsum1", 16, uu)];
+        let splat_u = [buf("splat0", 64, uu), buf("splat1", 64, uu), buf("splat2", 64, uu), buf("splat3", 64, uu)];
+        let field_u = buf("field_u", 16, uu);
+        let draw_u = buf("draw_u", 16, uu);
+        let canvas_u = buf("canvas_u", 16, uu);
+
+        let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
+        let blast = mk_tex(d, bw, bh, RF, "blast");
+        let air = [mk_tex(d, aw, ah, RF, "air0"), mk_tex(d, aw, ah, RF, "air1")];
+        let air_src = mk_tex(d, aw, ah, RF, "air_src");
+        let nuc = [mk_tex(d, aw, ah, RF, "nuc0"), mk_tex(d, aw, ah, RF, "nuc1")];
+        let n_src = mk_tex(d, aw, ah, RF, "n_src");
+        let n_abs = mk_tex(d, aw, ah, RF, "n_abs");
+        let target = mk_tex(d, w * DRAW_S, h * DRAW_S, wgpu::TextureFormat::Rgba8Unorm, "target");
+        let lin = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("lin"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
+        });
+
+        let cp = |m: &wgpu::ShaderModule, label: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(label), layout: None, module: m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let add = Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } });
+        let rp = |m: &wgpu::ShaderModule, vs: &str, fs: &str, targets: &[(wgpu::TextureFormat, Option<wgpu::BlendState>)], topo: wgpu::PrimitiveTopology, label: &str| {
+            let ts: Vec<Option<wgpu::ColorTargetState>> = targets.iter().map(|(f, b)| Some(wgpu::ColorTargetState { format: *f, blend: *b, write_mask: wgpu::ColorWrites::ALL })).collect();
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label), layout: None,
+                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState { module: m, entry_point: Some(fs), compilation_options: Default::default(), targets: &ts }),
+                primitive: wgpu::PrimitiveState { topology: topo, ..Default::default() },
+                depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
+            })
+        };
+        use wgpu::PrimitiveTopology::{PointList, TriangleList};
+        let p_bin = cp(&m_bin, "bin");
+        let p_phys = cp(&m_phys, "phys");
+        let p_shape = cp(&m_shape, "shape");
+        let p_spawn = cp(&m_spawn, "spawn");
+        let p_gsum0 = rp(&m_gsum, "vs0", "fs3", &[(GF, add), (GF, add), (GF, add)], PointList, "gsum0");
+        let p_gsum1 = rp(&m_gsum, "vs1", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1");
+        let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
+        let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
+        let p_air1 = rp(&m_field, "vs", "air1", &[(RF, None)], TriangleList, "air1");
+        let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
+        let p_nuc = rp(&m_field, "vs", "nuc", &[(RF, None)], TriangleList, "nuc");
+        let p_nsplat = rp(&m_nsplat, "vs", "fs", &[(RF, add), (RF, add)], PointList, "nsplat");
+        let p_bg = rp(&m_draw, "vs_bg", "fs_bg", &[(wgpu::TextureFormat::Rgba8Unorm, None)], TriangleList, "bg");
+        let p_draw = rp(&m_draw, "vs", "fs", &[(wgpu::TextureFormat::Rgba8Unorm, Some(wgpu::BlendState::ALPHA_BLENDING))], TriangleList, "draw");
+
+        let bg = |layout: wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries });
+        use wgpu::BindingResource as BR;
+        fn tv(t: &Tex) -> wgpu::BindingResource<'_> { wgpu::BindingResource::TextureView(&t.view) }
+        let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
+        fn ub(b: &wgpu::Buffer, off: u64, size: u64) -> wgpu::BindingResource<'_> { wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: off, size: std::num::NonZeroU64::new(size) }) }
+        let g_phys: Vec<_> = (0..MAX_SUB).map(|s| bg(p_phys.get_bind_group_layout(0), &[
+            bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
+            bge(4, tv(&gs[0])), bge(5, tv(&gs[1])), bge(6, tv(&nuc[0])), bge(7, tv(&air[0])), bge(8, tv(&blast)), bge(9, BR::Sampler(&lin)),
+            bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)),
+        ])).collect();
+        let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
+            bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
+            bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, tv(&gs[2])), bge(6, tv(&gs[3])), bge(7, tv(&gs[4])), bge(8, relab.as_entire_binding()),
+            bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)),
+        ])).collect();
+        let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding())]);
+        let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding())]);
+        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1]))]);
+        let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding())]));
+        let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src))]);
+        let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin))]);
+        let g_nuc = [0, 1].map(|k| bg(p_nuc.get_bind_group_layout(0), &[bge(0, tv(&nuc[k])), bge(1, tv(&n_src)), bge(2, tv(&n_abs)), bge(4, field_u.as_entire_binding())]));
+        let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
+        let g_bg = bg(p_bg.get_bind_group_layout(0), &[bge(2, tv(&air[0])), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, canvas_u.as_entire_binding())]);
+        let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding())]);
+
+        let n = NP as usize;
+        let mut e = Engine {
+            device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
+            st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target,
+            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_splat_blast, p_splat_air, p_air1, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
+            pu_stride, su_stride,
+            high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
+            frame_no: 0, step_count: 0, fiss_clear: true,
+            op: Op { grab_idx: -1, ..Default::default() }, launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
+            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
+            rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15,
+            db,
+        };
+        let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
+        e.reset();
+        e
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    // ---- 칸 관리와 입자 만들기
+    fn alloc_slot(&mut self) -> Option<u32> {
+        while let Some(s) = self.free_list.pop() { self.in_free[s as usize] = false; if s < self.high_water { return Some(s); } }
+        if self.high_water >= NP { return None; }
+        self.high_water += 1;
+        Some(self.high_water - 1)
+    }
+    pub fn spawn(&mut self, x: f32, y: f32, t: usize, o: SpawnOpt) -> Option<u32> {
+        let s = self.alloc_slot()?;
+        let m = &self.db.mats[t];
+        let mut fl = o.flags;
+        if m.pin { fl |= F_PIN; }
+        if m.kind == K_SOLID && fl & F_BROKEN == 0 { fl |= F_FRESH; }
+        let sub = self.db.sub as f32;
+        let mut aux = o.aux.unwrap_or(0.0);
+        if o.aux.is_none() {
+            if t == self.db.id("FIRE") { aux = (10.0 + self.rand() * 20.0) * sub; }
+            if t == self.db.id("SMOKE") { aux = (60.0 + self.rand() * 120.0) * sub; }
+            if t == self.db.id("MOLTEN") { aux = self.db.id("STONE") as f32; }
+        }
+        let m = &self.db.mats[t];
+        self.spawn_recs.push([s as f32, 0.0, 0.0, 0.0]);
+        self.spawn_recs.push([x, y, o.vx, o.vy]);
+        self.spawn_recs.push([t as f32, o.temp.unwrap_or(m.t0), o.hp.unwrap_or(m.hp), aux]);
+        self.spawn_recs.push([o.group, fl as f32, o.elec, o.deco]);
+        self.spawned_at[s as usize] = self.frame_no + 1;
+        Some(s)
+    }
+    pub fn flush_spawns(&mut self, enc: &mut wgpu::CommandEncoder) {
+        let n = self.spawn_recs.len() / 4;
+        if n == 0 { return; }
+        let bytes = (self.spawn_recs.len() * 16) as u64;
+        if bytes > self.spawn_cap {
+            // 너무 많으면 나눠서 다음 프레임으로
+            let keep = (self.spawn_cap / 64) as usize * 4;
+            let rest = self.spawn_recs.split_off(keep);
+            self.queue.write_buffer(&self.spawn_buf, 0, bytemuck::cast_slice(&self.spawn_recs));
+            self.spawn_recs = rest;
+        } else {
+            self.queue.write_buffer(&self.spawn_buf, 0, bytemuck::cast_slice(&self.spawn_recs));
+            self.spawn_recs.clear();
+        }
+        let cnt = (bytes.min(self.spawn_cap) / 64) as u32;
+        self.queue.write_buffer(&self.spawn_cnt_u, 0, bytemuck::cast_slice(&[cnt, 0, 0, 0]));
+        let mut cp = enc.begin_compute_pass(&Default::default());
+        cp.set_pipeline(&self.p_spawn); cp.set_bind_group(0, &self.g_spawn, &[]);
+        cp.dispatch_workgroups(cnt.div_ceil(64), 1, 1);
+    }
+
+    pub fn reset(&mut self) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.relab, 0, None);
+        for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
+        for t in &self.gs { clear_tex(&mut enc, &t.view); }
+        self.queue.submit([enc.finish()]);
+        self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
+        self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
+        self.pending_rb = None;
+    }
+
+    // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
+    pub fn frame(&mut self, run: bool, freeze_once: bool) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.flush_spawns(&mut enc);
+        let nv = self.high_water;
+        self.frame_no += 1;
+        if nv > 0 && (run || freeze_once) {
+            let subs = if run { (self.sub_steps as usize).min(MAX_SUB) } else { 1 };
+            let freeze = !run;
+            self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
+            let mut pus = vec![0u8; self.pu_stride as usize * subs];
+            let mut sus = vec![0u8; self.su_stride as usize * subs];
+            for s in 0..subs {
+                self.step_count += 1;
+                let p = &self.phys;
+                let o = &self.op;
+                let mut u = PU {
+                    grav: p.g0 * self.grav_dir, vmax: p.vmax, sub: self.db.sub as f32, seed: 0.0,
+                    freeze: if freeze { 1.0 } else { 0.0 }, edge: self.edge_mode, step: self.step_count, tool: o.tool,
+                    trect: o.rect.unwrap_or([0.0; 4]), trect_on: o.rect.is_some() as i32, tr: o.tr, tp: o.tp,
+                    tf: o.tf, tset: o.tset, tcol: o.tcol, tmat: o.tmat,
+                    fs: if s == 0 && self.fiss_clear { 1 } else { 0 },
+                    grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
+                    kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
+                    f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
+                    act_k: p.actk, count: nv, ..Default::default()
+                };
+                u.seed = self.rand() * 100.0;
+                if s == 0 {
+                    if let Some(l) = self.launch.take() { u.launch = l.kind; u.lrect = l.rect; u.lgroup = l.group; u.lnew = l.new_group; u.lvel = l.vel; }
+                    if let Some((from, to)) = self.rel.take() { for (k, g) in from.iter().take(16).enumerate() { u.rel[k / 4][k % 4] = *g; } u.nrel = from.len().min(16) as i32; u.rel_to = to; }
+                }
+                let off = s * self.pu_stride as usize;
+                pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv };
+                let off = s * self.su_stride as usize;
+                sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
+            }
+            if !freeze { self.fiss_clear = false; }
+            self.queue.write_buffer(&self.phys_u, 0, &pus);
+            self.queue.write_buffer(&self.shape_u, 0, &sus);
+            self.queue.write_buffer(&self.gsum_u[0], 0, bytemuck::bytes_of(&GU { pass: 0, count: nv, ..Default::default() }));
+            self.queue.write_buffer(&self.gsum_u[1], 0, bytemuck::bytes_of(&GU { pass: 1, count: nv, ..Default::default() }));
+            self.queue.write_buffer(&self.splat_u[0], 0, bytemuck::bytes_of(&SPU { mode: 0, res: 2.0, br: self.phys.br, count: nv, ..Default::default() }));
+            self.queue.write_buffer(&self.splat_u[1], 0, bytemuck::bytes_of(&SPU { mode: 1, res: 4.0, br: self.phys.br, count: nv, ..Default::default() }));
+            let booms = std::mem::take(&mut self.booms);
+            if let Some(b) = booms.first() {
+                self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 3, res: 2.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 0.0], pt_pow: b.pow, ..Default::default() }));
+            }
+            let wg = nv.div_ceil(128);
+            for s in 0..subs {
+                enc.clear_buffer(&self.grid, 0, None);
+                {
+                    let mut cp = enc.begin_compute_pass(&Default::default());
+                    cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                }
+                if !freeze && self.rigid {
+                    {
+                        let mut rp = begin(&mut enc, &[&self.gs[0].view, &self.gs[1].view, &self.gs[2].view], true);
+                        rp.set_pipeline(&self.p_gsum0); rp.set_bind_group(0, &self.g_gsum0, &[]); rp.draw(0..nv, 0..1);
+                    }
+                    {
+                        let mut rp = begin(&mut enc, &[&self.gs[3].view, &self.gs[4].view], true);
+                        rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..nv, 0..1);
+                    }
+                }
+                {
+                    // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
+                    let mut cp = enc.begin_compute_pass(&Default::default());
+                    cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                }
+                {
+                    let mut rp = begin(&mut enc, &[&self.blast.view], true);
+                    rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);
+                    if s == 0 && !booms.is_empty() { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
+                }
+                {
+                    let mut rp = begin(&mut enc, &[&self.air_src.view], false);
+                    rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw(0..6, 0..nv);
+                }
+            }
+            if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
+            if run { self.air_step(&mut enc, nv); }
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    fn air_step(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32) {
+        self.queue.write_buffer(&self.splat_u[2], 0, bytemuck::bytes_of(&SPU { mode: 2, res: 4.0, br: self.phys.br, count: nv, ..Default::default() }));
+        {
+            let mut rp = begin(enc, &[&self.air_src.view], false);
+            rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[2], &[]); rp.draw(0..6, 0..nv);
+        }
+        // 바람·가압 도구는 한 점씩 (드물어서 따로 제출)
+        {
+            let mut rp = begin(enc, &[&self.air[1].view], true);
+            rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
+        }
+        {
+            let mut rp = begin(enc, &[&self.air[0].view], true);
+            rp.set_pipeline(&self.p_air2); rp.set_bind_group(0, &self.g_air2, &[]); rp.draw(0..3, 0..1);
+        }
+        clear_tex(enc, &self.air_src.view);
+        // 방사선·중성자·자기
+        {
+            let mut rp = begin(enc, &[&self.n_src.view, &self.n_abs.view], true);
+            rp.set_pipeline(&self.p_nsplat); rp.set_bind_group(0, &self.g_nsplat, &[]); rp.draw(0..nv, 0..1);
+        }
+        self.queue.write_buffer(&self.field_u, 0, bytemuck::cast_slice(&[self.phys.ag, self.phys.an, 0.0, 0.0]));
+        let it = (self.phys.nucit.max(2) / 2) * 2;
+        for k in 0..it as usize {
+            let (src, dst) = (k % 2, 1 - k % 2);
+            let mut rp = begin(enc, &[&self.nuc[dst].view], true);
+            rp.set_pipeline(&self.p_nuc); rp.set_bind_group(0, &self.g_nuc[src], &[]); rp.draw(0..3, 0..1);
+        }
+        self.fiss_clear = true;
+    }
+
+    /// 바람·가압·진공 도구: 공기 원천에 한 점 더하기
+    pub fn air_point(&mut self, b: Boom) {
+        self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 4, res: 4.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 1.0], pt_pow: b.pow, ..Default::default() }));
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut rp = begin(&mut enc, &[&self.air_src.view], false);
+            rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    pub fn draw(&mut self, time: f32) {
+        let du = DU { view: self.view, grid: self.show_grid as i32, time, half: 0.56 };
+        self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
+        let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
+        self.queue.write_buffer(&self.canvas_u, 0, bytemuck::cast_slice(&[tw as f32, th as f32, 0.0, 0.0]));
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut rp = begin(&mut enc, &[&self.target.view], true);
+            rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
+            if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    pub fn target_view(&self) -> &wgpu::TextureView { &self.target.view }
+
+    // ---- 읽어 오기 (비동기)
+    pub fn read_start(&mut self) {
+        if self.pending_rb.is_some() || self.high_water == 0 { return; }
+        let n = self.high_water;
+        let size = n as u64 * 128;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rb"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.st[0], 0, &staging, 0, size);
+        self.queue.submit([enc.finish()]);
+        let flag = Arc::new(Mutex::new(None));
+        let f2 = flag.clone();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| { *f2.lock().unwrap() = Some(r.is_ok()); });
+        self.pending_rb = Some((staging, n, self.frame_no, flag));
+    }
+    /// 다 읽혔으면 true
+    pub fn read_poll(&mut self) -> bool {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        let done = match &self.pending_rb { Some((_, _, _, f)) => f.lock().unwrap().is_some(), None => return false };
+        if !done { return false; }
+        let (buf, n, frame, flag) = self.pending_rb.take().unwrap();
+        if flag.lock().unwrap().unwrap() {
+            {
+                let view = buf.slice(..).get_mapped_range().expect("map");
+                let src: &[[f32; 4]] = bytemuck::cast_slice(&view);
+                let m = n as usize * 8;
+                self.rb.data[..m].copy_from_slice(&src[..m]);
+                self.rb.data[m..].iter_mut().for_each(|v| *v = [0.0; 4]);
+            }
+            buf.unmap();
+            self.rb.frame = frame;
+            self.after_read(n);
+        }
+        true
+    }
+    pub fn read_sync(&mut self) {
+        self.read_start();
+        while self.pending_rb.is_some() {
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+            self.read_poll();
+        }
+    }
+    fn after_read(&mut self, n: u32) {
+        let mut alive = 0; let mut moving = 0;
+        let lim = n.min(self.high_water) as usize;
+        for s in 0..lim {
+            let q = self.rb.data[s * 8 + 1];
+            if q[0] < 0.5 {
+                if !self.in_free[s] && self.spawned_at[s] <= self.rb.frame { self.in_free[s] = true; self.free_list.push(s as u32); }
+                continue;
+            }
+            alive += 1;
+            let p = self.rb.data[s * 8];
+            if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
+        }
+        // 비어 있는 꼬리는 잘라서 계산을 줄인다
+        let mut hw = self.high_water as usize;
+        while hw > 0 && hw <= lim && self.rb.data[(hw - 1) * 8 + 1][0] < 0.5 && self.spawned_at[hw - 1] <= self.rb.frame { hw -= 1; }
+        if hw + 4096 < self.high_water as usize {
+            self.high_water = hw as u32;
+            let hwu = hw as u32;
+            let in_free = &mut self.in_free;
+            self.free_list.retain(|&s| { if s >= hwu { in_free[s as usize] = false; false } else { true } });
+        }
+        self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving;
+        self.find_splits(lim);
+    }
+
+    /// 부서진 덩어리: 본드로 이어진 부분을 찾아 부분마다 새 덩어리 번호를 준다.
+    fn find_splits(&mut self, lim: usize) {
+        if !self.rigid { return; }
+        let d = &self.rb.data;
+        let frame = self.rb.frame;
+        let ok = |s: usize| -> bool {
+            let t = d[s * 8 + 1][0] as usize; let r = d[s * 8 + 2];
+            t > 0 && self.db.mats[t].kind == K_SOLID && r[0] > 0.5 && (r[1] as i32 & F_BROKEN) == 0 && self.spawned_at[s] <= frame
+        };
+        let mut par: Vec<u32> = (0..lim as u32).collect();
+        fn find(p: &mut [u32], mut x: u32) -> u32 { while p[x as usize] != x { p[x as usize] = p[p[x as usize] as usize]; x = p[x as usize]; } x }
+        let oks: Vec<bool> = (0..lim).map(ok).collect();
+        for s in 0..lim {
+            if !oks[s] { continue; }
+            let g = d[s * 8 + 2][0];
+            for k in 0..8 {
+                let jf = if k < 4 { d[s * 8 + 3][k] } else { d[s * 8 + 4][k - 4] };
+                if jf < 0.5 { continue; }
+                let j = jf.round() as usize - 1;
+                if j >= lim || !oks[j] || d[j * 8 + 2][0] != g { continue; }
+                let a = find(&mut par, s as u32); let b = find(&mut par, j as u32); if a != b { par[a as usize] = b; }
+            }
+        }
+        let mut groups: std::collections::HashMap<u32, std::collections::HashMap<u32, u32>> = Default::default();
+        for s in 0..lim {
+            if !oks[s] { continue; }
+            let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32);
+            *groups.entry(g).or_default().entry(r).or_default() += 1;
+        }
+        let mut remap: std::collections::HashMap<u32, f32> = Default::default();
+        for m in groups.values() {
+            if m.len() < 2 { continue; }
+            let best = m.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
+            for (r, c) in m { if *r != best { remap.insert(*r, if *c > 1 { self.group_seq += 1.0; self.group_seq } else { 0.0 }); } }
+        }
+        if remap.is_empty() { return; }
+        let mut rel = vec![[0.0f32; 4]; lim];
+        for s in 0..lim {
+            if !oks[s] { continue; }
+            let r = find(&mut par, s as u32);
+            if let Some(ng) = remap.get(&r) { rel[s] = [d[s * 8 + 2][0], if *ng == 0.0 { 0.25 } else { *ng }, 0.0, 0.0]; }
+        }
+        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel));
+        self.relab_on = true;
+    }
+
+    pub fn new_group(&mut self) -> f32 { self.group_seq += 1.0; self.group_seq }
+
+    /// 읽어 온 상태에서 한 칸에 있는 입자 (고체 우선)
+    pub fn particle_at(&self, x: f32, y: f32) -> Option<usize> {
+        let mut best: Option<(usize, f32)> = None;
+        for s in 0..self.rb.n {
+            let q = self.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let p = self.rb.data[s * 8];
+            let d = (p[0] - x).powi(2) + (p[1] - y).powi(2);
+            if d < 1.0 && best.is_none_or(|(_, bd)| d < bd) { best = Some((s, d)); }
+        }
+        best.map(|b| b.0)
+    }
+}
+
+fn clear_tex(enc: &mut wgpu::CommandEncoder, v: &wgpu::TextureView) { drop(begin(enc, &[v], true)); }
+
+fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, views: &[&wgpu::TextureView], clear: bool) -> wgpu::RenderPass<'a> {
+    let atts: Vec<Option<wgpu::RenderPassColorAttachment>> = views.iter().map(|v| Some(wgpu::RenderPassColorAttachment {
+        view: v, depth_slice: None, resolve_target: None,
+        ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
+    })).collect();
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &atts, depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None }).forget_lifetime()
+}

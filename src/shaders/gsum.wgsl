@@ -1,0 +1,47 @@
+// 덩어리별 합: 입자 하나가 자기 덩어리 칸에 한 점을 더한다 (더하기 섞기).
+@group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
+@group(0) @binding(3) var tGS0: texture_2d<f32>;
+@group(0) @binding(4) var tGS1: texture_2d<f32>;
+fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+
+struct VO { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) v0: vec4<f32>, @location(1) @interpolate(flat) v1: vec4<f32>, @location(2) @interpolate(flat) v2: vec4<f32> };
+struct Pre { ok: bool, m: f32, x: vec2<f32>, v: vec2<f32>, r: vec2<f32>, dp: vec2<f32>, gt: vec2<i32>, pin: bool };
+
+fn pre(vi: u32) -> Pre {
+  var p: Pre; p.ok = false;
+  let b = i32(vi) * 8;
+  let Q = cur[b + 1]; let mat = ri(Q.x); if (mat == 0) { return p; }
+  let R = cur[b + 2]; let fl = ri(R.y); if (R.x < 0.5 || (fl & F_BROKEN) != 0) { return p; }
+  let m0 = MT(mat, 0); if (ri(m0.x) != 1) { return p; }
+  p.pin = (fl & F_PIN) != 0 || MT(mat, 7).y > 0.5;
+  p.m = select(m0.y, 400.0, p.pin);
+  let Pp = cur[b]; p.x = Pp.xy; p.v = select(Pp.zw, vec2<f32>(0.0), p.pin); let S = cur[b + 7]; p.r = S.xy; p.dp = S.zw;
+  let g = gIdx(R.x); p.gt = vec2<i32>(g % GSW, g / GSW);
+  p.ok = true; return p;
+}
+fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); return vec4<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5, 1.0); }
+
+@vertex fn vs0(@builtin(vertex_index) vi: u32) -> VO {
+  var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.v0 = vec4<f32>(0.0); o.v1 = vec4<f32>(0.0); o.v2 = vec4<f32>(0.0);
+  let p = pre(vi); if (!p.ok) { return o; }
+  o.pos = place(p); let m = p.m; let uu = p.x - p.r; let r = p.r; let v = p.v; let dp = p.dp;
+  o.v0 = vec4<f32>(m, m * uu.x, m * uu.y, m * dot(r, r));
+  o.v1 = vec4<f32>(m * r.x, m * r.y, select(0.0, 1.0, p.pin), m * v.x);
+  o.v2 = vec4<f32>(m * v.y, dp, select(0.0, 1.0, dot(dp, dp) > 0.0));
+  return o;
+}
+@vertex fn vs1(@builtin(vertex_index) vi: u32) -> VO {
+  var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.v0 = vec4<f32>(0.0); o.v1 = vec4<f32>(0.0); o.v2 = vec4<f32>(0.0);
+  let pp = pre(vi); if (!pp.ok) { return o; }
+  o.pos = place(pp); let m = pp.m; let uu = pp.x - pp.r; let r = pp.r; let v = pp.v; let dp = pp.dp;
+  let s0 = textureLoad(tGS0, pp.gt, 0); let s1 = textureLoad(tGS1, pp.gt, 0);
+  let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let q = r - rb; let p = q + (uu - ub);
+  o.v0 = vec4<f32>(m * p.x * q.x, m * p.x * q.y, m * p.y * q.x, m * p.y * q.y);
+  o.v1 = vec4<f32>(m * (p.x * v.y - p.y * v.x), m * dot(p, p), p.x * dp.y - p.y * dp.x, 0.0);
+  return o;
+}
+struct F3 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32>, @location(2) c: vec4<f32> };
+struct F2 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
+@fragment fn fs3(i: VO) -> F3 { return F3(i.v0, i.v1, i.v2); }
+@fragment fn fs2(i: VO) -> F2 { return F2(i.v0, i.v1); }

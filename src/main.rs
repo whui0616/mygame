@@ -1,150 +1,208 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod sim;
+mod engine;
+mod mats;
 
-use eframe::egui;
-use sim::{Particle, Sim, SIM_H, SIM_W};
-
-struct Mat {
-    name: &'static str,
-    color: [u8; 3],
-    fixed: bool,
-}
-
-const MATS: &[Mat] = &[
-    Mat { name: "모래", color: [214, 186, 120], fixed: false },
-    Mat { name: "물", color: [70, 130, 220], fixed: false },
-    Mat { name: "강철", color: [150, 158, 170], fixed: true },
-    Mat { name: "나무", color: [140, 96, 52], fixed: false },
-];
+use eframe::{egui, wgpu};
+use engine::{Engine, SpawnOpt};
+use std::sync::Arc;
 
 struct App {
-    sim: Sim,
+    eng: Engine,
     tex_id: egui::TextureId,
-    mat: usize,
+    cat: usize,
+    sel: Sel,
     brush: f32,
     running: bool,
-    substeps: u32,
-    rng: u32,
+    step_once: bool,
+    start: std::time::Instant,
     last_frame: std::time::Instant,
     fps: f32,
+    hover: Option<(f32, f32)>,
+    read_every: u32,
+    occ: Vec<bool>,
 }
+
+#[derive(Clone, PartialEq)]
+enum Sel { Mat(usize), Tool(String) }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         let rs = cc.wgpu_render_state.as_ref().expect("wgpu 렌더러가 필요해요");
-        let sim = Sim::new(&rs.device);
-        let tex_id = rs.renderer.write().register_native_texture(&rs.device, &sim.target_view, wgpu_filter());
-        Self { sim, tex_id, mat: 0, brush: 6.0, running: true, substeps: 8, rng: 12345, last_frame: std::time::Instant::now(), fps: 0.0 }
+        let eng = Engine::new(&rs.device, &rs.queue);
+        let tex_id = rs.renderer.write().register_native_texture(&rs.device, eng.target_view(), wgpu::FilterMode::Linear);
+        let sand = eng.db.id("SAND");
+        let (eng_w, eng_h) = (eng.w, eng.h);
+        let now = std::time::Instant::now();
+        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize] }
     }
 
-    fn rand(&mut self) -> f32 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        (self.rng as f32) / (u32::MAX as f32)
-    }
-
-    fn paint(&mut self, queue: &eframe::wgpu::Queue, at: egui::Pos2) {
-        let m = &MATS[self.mat];
+    fn paint(&mut self, at: egui::Pos2) {
         let r = self.brush;
-        let mut v = Vec::new();
         let ri = r.ceil() as i32;
-        for dy in -ri..=ri {
-            for dx in -ri..=ri {
-                if (dx * dx + dy * dy) as f32 > r * r { continue; }
-                let (x, y) = (at.x + dx as f32, at.y + dy as f32);
-                if x < 0.0 || y < 0.0 || x >= SIM_W as f32 || y >= SIM_H as f32 { continue; }
-                let j = 0.85 + 0.15 * self.rand();
-                let c = [(m.color[0] as f32 * j) as u32, (m.color[1] as f32 * j) as u32, (m.color[2] as f32 * j) as u32];
-                v.push(Particle {
-                    pos: [x, y],
-                    vel: [(self.rand() - 0.5) * 0.05, 0.0],
-                    color: c[0] | c[1] << 8 | c[2] << 16 | 255 << 24,
-                    mat: if m.fixed { 0 } else { self.mat as u32 + 1 },
-                    _pad: [0; 2],
-                });
+        match self.sel.clone() {
+            Sel::Mat(t) => {
+                if t == 0 { self.eng.op.tool = 10; self.eng.op.tp = [at.x, at.y]; self.eng.op.tr = r; return; }
+                let group = if self.eng.db.mats[t].kind == mats::K_SOLID { self.eng.new_group() } else { 0.0 };
+                for dy in -ri..=ri {
+                    for dx in -ri..=ri {
+                        if (dx * dx + dy * dy) as f32 > r * r { continue; }
+                        let (x, y) = (at.x.floor() + dx as f32 + 0.5, at.y.floor() + dy as f32 + 0.5);
+                        if x < 0.0 || y < 0.0 || x >= self.eng.w as f32 || y >= self.eng.h as f32 { continue; }
+                        if self.occupied(x, y) { continue; }
+                        self.eng.spawn(x, y, t, SpawnOpt { group, ..Default::default() });
+                        self.mark(x, y);
+                    }
+                }
+            }
+            Sel::Tool(name) => {
+                let code = match name.as_str() { "heat" => 1, "cool" => 2, "pin" => 4, "unpin" => 5, "zap" => 8, "fire" => 9, "attract" => 11, "repel" => 12, "vortex" => 13, "mix" => 14, "weld" => 15, _ => 0 };
+                self.eng.op.tool = code; self.eng.op.tp = [at.x, at.y]; self.eng.op.tr = r; self.eng.op.tf = 5.0;
+                if name == "boom" { self.eng.booms.push(engine::Boom { x: at.x, y: at.y, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
             }
         }
-        self.sim.add(queue, &v);
     }
+    // 같은 칸을 겹쳐 채우지 않도록 (읽어 온 상태 + 이번에 칠한 칸)
+    fn occupied(&self, x: f32, y: f32) -> bool {
+        let (cx, cy) = (x as usize, y as usize);
+        self.occ.get(cy * self.eng.w as usize + cx).copied().unwrap_or(false)
+    }
+    fn mark(&mut self, x: f32, y: f32) { let i = y as usize * self.eng.w as usize + x as usize; if i < self.occ.len() { self.occ[i] = true; } }
 }
-
-fn wgpu_filter() -> eframe::wgpu::FilterMode { eframe::wgpu::FilterMode::Nearest }
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("plex_kr".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/IBMPlexSansKR-Regular.ttf"))));
-    for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        fonts.families.entry(fam).or_default().insert(0, "plex_kr".into());
-    }
+    fonts.font_data.insert("plex_kr".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/IBMPlexSansKR-Regular.ttf"))));
+    for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] { fonts.families.entry(fam).or_default().insert(0, "plex_kr".into()); }
     ctx.set_fonts(fonts);
     ctx.set_visuals(egui::Visuals::dark());
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let rs = frame.wgpu_render_state().expect("wgpu").clone();
-
         let now = std::time::Instant::now();
         let dt = (now - self.last_frame).as_secs_f32();
         self.last_frame = now;
         if dt > 0.0 { self.fps = self.fps * 0.9 + 0.1 / dt; }
+        self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) { self.running = !self.running; }
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
+            if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
+            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5)] { if i.key_pressed(k) { self.eng.view = v; } }
+        });
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("파편 실험실");
-                ui.label("네이티브 뼈대");
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
-                if ui.button("전부 지우기").clicked() { self.sim.clear(); }
+                if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
+                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); }
                 ui.separator();
-                ui.label(format!("입자 {} · {:.0} fps · {}", self.sim.count, self.fps, rs.adapter.get_info().name));
+                for (v, n) in [(1, "기본"), (2, "압력"), (3, "흐름"), (4, "열"), (5, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
+                ui.separator();
+                ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
             });
         });
 
-        egui::Panel::right("side").min_size(220.0).show(ui, |ui| {
-            ui.heading("재질");
-            for (k, m) in MATS.iter().enumerate() {
-                let col = egui::Color32::from_rgb(m.color[0], m.color[1], m.color[2]);
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                    ui.painter().rect_filled(r, 3.0, col);
-                    ui.selectable_value(&mut self.mat, k, m.name);
-                });
-            }
+        egui::Panel::right("side").min_size(260.0).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
+            });
             ui.separator();
-            ui.add(egui::Slider::new(&mut self.brush, 1.0..=30.0).text("붓 크기"));
-            ui.add(egui::Slider::new(&mut self.sim.gravity, 0.0..=0.2).text("중력"));
-            ui.add(egui::Slider::new(&mut self.substeps, 1..=32).text("세부 단계"));
+            egui::ScrollArea::vertical().max_height(ui.available_height() - 140.0).show(ui, |ui| {
+                let cat = self.eng.db.cats[self.cat].clone();
+                ui.horizontal_wrapped(|ui| {
+                    for it in &cat.items {
+                        let (label, col, sel, tip) = if let Some(m) = it.m {
+                            let mm = &self.eng.db.mats[m];
+                            (mm.sym.clone().map(|s| format!("{} {}", s, mm.name)).unwrap_or(mm.name.clone()), mm.c, Sel::Mat(m), mm.desc.clone())
+                        } else {
+                            let t = it.t.clone().unwrap_or_default();
+                            let tl = self.eng.db.tools.get(&t).cloned();
+                            (tl.as_ref().map(|x| x.name.clone()).unwrap_or(t.clone()), tl.as_ref().map(|x| x.c).unwrap_or([200, 200, 200]), Sel::Tool(t), tl.map(|x| x.desc).unwrap_or_default())
+                        };
+                        let c = egui::Color32::from_rgb(col[0], col[1], col[2]);
+                        let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.sel == sel);
+                        if ui.add(b).on_hover_text(tip).clicked() { self.sel = sel; }
+                    }
+                });
+            });
+            ui.separator();
+            ui.add(egui::Slider::new(&mut self.brush, 0.5..=30.0).text("붓 크기"));
+            ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
+            ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
+            ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
             let avail = ui.available_size();
-            let scale = (avail.x / SIM_W as f32).min(avail.y / SIM_H as f32).max(0.1);
-            let size = egui::vec2(SIM_W as f32 * scale, SIM_H as f32 * scale);
+            let (w, h) = (self.eng.w as f32, self.eng.h as f32);
+            let scale = (avail.x / w).min(avail.y / h).max(0.1);
+            let size = egui::vec2(w * scale, h * scale);
             let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(self.tex_id, size)).sense(egui::Sense::click_and_drag()));
+            self.hover = resp.hover_pos().map(|p| { let l = (p - resp.rect.min) / scale; (l.x, l.y) });
             if resp.is_pointer_button_down_on() {
                 if let Some(p) = resp.interact_pointer_pos() {
-                    let local = (p - resp.rect.min) / scale;
-                    self.paint(&rs.queue, egui::pos2(local.x, local.y));
+                    let l = (p - resp.rect.min) / scale;
+                    self.paint(egui::pos2(l.x, l.y));
+                }
+            }
+            if let Some((x, y)) = self.hover {
+                if let Some(s) = self.eng.particle_at(x, y) {
+                    let q = self.eng.rb.data[s * 8 + 1];
+                    let m = &self.eng.db.mats[q[0] as usize];
+                    egui::Area::new(egui::Id::new("hover")).fixed_pos(resp.rect.left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
+                        ui.label(egui::RichText::new(format!("{} · {:.0}°C · 내구 {:.0}", m.name, q[1], q[2])).background_color(egui::Color32::from_black_alpha(180)));
+                    });
                 }
             }
         });
 
-        self.sim.frame(&rs.device, &rs.queue, self.substeps, self.running);
+        let run = self.running;
+        let once = std::mem::take(&mut self.step_once);
+        self.eng.frame(run, once);
+        self.eng.draw(self.start.elapsed().as_secs_f32());
+        self.read_every += 1;
+        if self.eng.read_poll() { self.rebuild_occ(); }
+        if self.read_every % 4 == 0 { self.eng.read_start(); }
         ctx.request_repaint();
     }
 }
 
+impl App {
+    fn rebuild_occ(&mut self) {
+        self.occ.fill(false);
+        let w = self.eng.w as usize;
+        for s in 0..self.eng.rb.n {
+            let q = self.eng.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let p = self.eng.rb.data[s * 8];
+            let (x, y) = (p[0] as usize, p[1] as usize);
+            if x < w && y < self.eng.h as usize { self.occ[y * w + x] = true; }
+        }
+    }
+}
+
 fn main() -> eframe::Result {
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
+        c.device_descriptor = Arc::new(|adapter| {
+            let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+            wgpu::DeviceDescriptor {
+                label: Some("shardlab"),
+                required_features: adapter.features() & want,
+                required_limits: adapter.limits(),
+                ..Default::default()
+            }
+        });
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1280.0, 800.0]),
+        viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1500.0, 860.0]),
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
         ..Default::default()
     };
     eframe::run_native("파편 실험실", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))

@@ -4,7 +4,7 @@ const cv = document.getElementById('cv');
 const gl = cv.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
 const glOK = !!gl && !!gl.getExtension('EXT_color_buffer_float');
 if (!glOK) {
-  document.getElementById('hint').innerHTML = '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
+  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
   throw new Error('webgl2 float unavailable');
 }
 gl.getExtension('OES_texture_float_linear');

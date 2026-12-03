@@ -1,0 +1,426 @@
+// 물리 한 단계: 힘, 본드, 열, 전기, 반응, 도구. 입자 하나당 스레드 하나. (웹판 FS_PHYS를 옮긴 것)
+struct PU {
+  grav: f32, vmax: f32, sub: f32, seed: f32,
+  freeze: f32, edge: i32, step: i32, tool: i32,
+  trect: vec4<f32>,
+  trectOn: i32, tr: f32, tp: vec2<f32>,
+  tf: f32, tset: f32, tcol: f32, tmat: i32,
+  launch: i32, lgroup: f32, lnew: f32, fs: i32,
+  lrect: vec4<f32>,
+  lvel: vec2<f32>, grabT: vec2<f32>,
+  grabIdx: i32, grabGroup: f32, nrel: i32, relTo: f32,
+  rel: array<vec4<f32>, 4>,
+  kc: f32, kb: f32, cd: f32, cb: f32,
+  heatK: f32, dmgK: f32, blastK: f32, impD: f32,
+  f0: f32, fdmg: f32, restV: f32, cdb: f32,
+  magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
+  actK: f32, count: u32, p0: u32, p1: u32,
+};
+@group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> nxt: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> grid: array<u32>;
+@group(0) @binding(4) var tGS0: texture_2d<f32>;
+@group(0) @binding(5) var tGS1: texture_2d<f32>;
+@group(0) @binding(6) var tNuc: texture_2d<f32>;
+@group(0) @binding(7) var tAir: texture_2d<f32>;
+@group(0) @binding(8) var tBlast: texture_2d<f32>;
+@group(0) @binding(9) var sLin: sampler;
+@group(0) @binding(10) var<uniform> u: PU;
+
+fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+fn ld(i: i32, k: i32) -> vec4<f32> { return cur[i * 8 + k]; }
+fn gTex(g: f32) -> vec2<i32> { let gi = gIdx(g); return vec2<i32>(gi % GSW, gi / GSW); }
+fn effM(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>) -> f32 {
+  if (g < 0.5) { return m; }
+  let t = gTex(g); let a = textureLoad(tGS0, t, 0); if (a.x <= m * 1.5) { return m; }
+  let b = textureLoad(tGS1, t, 0); let rb = b.xy / a.x; let I = max(a.w - a.x * dot(rb, rb), 1e-3);
+  let p = x - (rb + a.yz / a.x); let pn = p.x * n.y - p.y * n.x; return 1.0 / (1.0 / a.x + pn * pn / I);
+}
+fn bodyM(g: f32, m: f32) -> f32 { if (g < 0.5) { return m; } let M = textureLoad(tGS0, gTex(g), 0).x; return max(m, M); }
+fn h1(a: f32) -> f32 { return fract(sin(a * 12.9898 + u.seed * 78.233) * 43758.5453); }
+fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 3u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
+fn oct(d: vec2<f32>) -> i32 { let k = i32(floor(atan2(d.y, d.x) / 0.78539816 + 0.5)); return (k + 8) % 8; }
+fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
+
+fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1: vec4<f32>, L0: vec4<f32>, L1: vec4<f32>, S: vec4<f32>) {
+  let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
+}
+
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.count) { return; }
+  let i = i32(gid.x); let fi = f32(i);
+  let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
+  var mat = ri(Q.x);
+  let Z = vec4<f32>(0.0);
+  if (mat == 0) { writeAll(i, P, Z, R, Z, Z, Z, Z, Z); return; }
+  let S = ld(i, 7); var resetS = false;
+  let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
+  let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
+  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
+  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false;
+  let kind = ri(m0.x); let mass = m0.y; let HD = m0.z; let strain = m0.w;
+  let fl0 = ri(R.y);
+  var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | select(0, F_FISS, u.fs == 1));
+  var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
+  let fixedMat = m7.y > 0.5; let infinite = HD > 1e5;
+  var pos = P.xy; var vel = P.zw;
+  var T = Q.y; var hp = Q.z; var aux = Q.w; var grp = R.x; var elec = R.z; var deco = R.w;
+  var baseMat = mat; if (mat == M_MOLTEN && aux > 0.5 && aux < 999.0) { baseMat = ri(aux); }
+  let wrE = MT(baseMat, 10).y;
+  if ((fl0 & F_DET) != 0) { aux = select(select(0.0, (20.0 + h1(fi) * 40.0) * u.sub, mat == M_SMOKE), (3.0 + h1(fi) * 5.0) * u.sub, mat == M_FIRE); }
+  let solid = kind == 1 && !broken;
+  let frozen = u.freeze > 0.5;
+  var acc = vec2<f32>(0.0, u.grav * m4.y);
+  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0;
+  var elecHit = false; var sparkNear = false; var die = false; var detonate = false;
+  var newMat = -1;
+  var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0);
+  var nB0 = vec4<f32>(0.0); var nB1 = vec4<f32>(0.0); var nL0 = vec4<f32>(0.0); var nL1 = vec4<f32>(0.0);
+  let soft = m5.w;
+  // ---- 이미 있는 본드
+  if (solid && !frozen) {
+    for (var k = 0; k < 8; k++) {
+      let jf = select(B1[k - 4 + select(0, 4, k < 4) * 0], B0[k % 4], k < 4);
+      let jf2 = select(B1[k % 4], B0[k % 4], k < 4);
+      if (jf2 < 0.5) { continue; }
+      var rest = select(L1[k % 4], L0[k % 4], k < 4);
+      let j = ri(jf2) - 1;
+      let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
+      let Rj = ld(j, 2); let n0 = MT(mj, 0);
+      if (ri(n0.x) != 1 || (ri(Rj.y) & F_BROKEN) != 0) {
+        if (m7.w > 0.0 && h1(fi + f32(k) * 3.7) < m7.w * 0.6) { dmg += HD * 0.7; cdmg += 0.01; }
+        continue;
+      }
+      let ko = (k + 4) % 8;
+      let back = select(ld(j, 4)[ko % 4], ld(j, 3)[ko % 4], ko < 4);
+      if (abs(back - (fi + 1.0)) > 0.5) { continue; }
+      let Pj = ld(j, 0);
+      let d = Pj.xy - pos; let r = max(length(d), 1e-4); let n = d / r; var s = (r - rest) / rest;
+      let lim = min(strain, n0.w);
+      if (s > lim || s < -lim * 2.5) { dT += 30.0 * lim; continue; }
+      let yl = min(m1.x, MT(mj, 1).x);
+      if (yl > 0.0 && abs(s) > yl) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; dT += abs(ds) * 150.0; s = (r - rest) / rest; }
+      let red = min(1.3, 2.0 * n0.y / (mass + n0.y));
+      let rv = Pj.zw - vel; let vn = dot(rv, n);
+      let kb = u.kb * min(soft, MT(mj, 5).w);
+      acc += n * (kb * s + u.cb * vn) * red;
+      acc += (rv - vn * n) * 0.06 * red;
+      if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; }
+      _ = jf;
+    }
+  } else if (solid) { nB0 = B0; nB1 = B1; nL0 = L0; nL1 = L1; }
+  // ---- 칸에서 찾은 이웃
+  var cand = array<f32, 8>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  var candD = array<f32, 8>(9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0);
+  let c = vec2<i32>(floor(pos));
+  var liqN = 0.0; var liqV = vec2<f32>(0.0);
+  var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5) { Mme = bodyM(grp, mass); }
+  let inBody = Mme > mass * 1.5;
+  var dpSum = vec2<f32>(0.0); var dpN = 0.0;
+  if (!frozen) {
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+        let cell = (cc.y * W + cc.x) * 4;
+        let cnt = min(grid[cell], 3u);
+        for (var L = 0u; L < cnt; L++) {
+          let gf = grid[cell + 1 + i32(L)];
+          if (gf == 0u) { continue; }
+          let j = i32(gf) - 1; if (j == i) { continue; }
+          let Pj = ld(j, 0);
+          let d = Pj.xy - pos; let r = length(d); if (r > 1.6) { continue; }
+          let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
+          let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
+          let kj = ri(n0.x); let flj = ri(Rj.y);
+          let jj = f32(j + 1);
+          let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
+          if (mj == mat) { sameOff += d; } else if (kj == 1) { tgtOff += d; }
+          // 접촉
+          if (!bonded && r < 1.0) {
+            var n: vec2<f32>;
+            if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
+            let delta = 1.0 - r; let mjm = n0.y; let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
+            let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5;
+            let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
+            let ei = select(mass, effM(grp, mass, pos, n), inBody); let ej = select(mjm, effM(Rj.x, mjm, Pj.xy, n), jBody);
+            var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
+            let red = select(min(1.3, 2.0 * mjm / (mass + mjm)), 1.3, pinj);
+            let rv = Pj.zw - vel; let vn = dot(rv, n);
+            let e = min(m1.z, n1.z);
+            var kc = u.kc;
+            if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
+            if (kind == 3 && kj == 3) { kc *= 0.7; }
+            var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
+            if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
+            let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
+            acc -= n * fn_ * red;
+            let vt = rv - vn * n; let vtl = length(vt);
+            let muf = sqrt(m1.w * n1.w);
+            if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); }
+            let ithr = select(0.03, 0.12, m3.y > 0.0);
+            let sameBody = grp > 0.5 && abs(Rj.x - grp) < 0.5;
+            let share = n0.z / (HD + n0.z);
+            let f0k = u.f0 * select(1.0, 3.0, m3.y > 0.0);
+            if (kind <= 2 && kj <= 2 && !sameBody && fn_ > f0k) { let fd = (fn_ - f0k) * share * u.fdmg; dmg += fd; cdmg += fd; }
+            if (vn < -u.restV && !sameBody) {
+              let eE = select(e, 0.0, vn > -0.02);
+              var mud = mu;
+              if (min(Mi, select(Mj, 1e9, pinj)) > 0.0) { mud = min(mu, 8.0 * min(mass, select(mjm, mass, pinj))); }
+              let Ef = 0.5 * mud * vn * vn * (1.0 - eE * eE); var Eu = Ef; var brk = false;
+              if (vn < -ithr) {
+                if (kj <= 2 && n0.z < 1e5 && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
+                if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brk = true; }
+                if (kind <= 2) { dmg += Eu * share * u.dmgK; cdmg += Eu * share * u.dmgK; }
+                dT += Eu * u.heatK * share / max(mass, 0.05);
+              }
+              if (inBody) {
+                var dvn = -(1.0 + eE) * vn;
+                if (brk) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
+                dvn = max(dvn, 0.0);
+                var dp = -n * dvn * mu;
+                if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
+                dpSum += dp; dpN += 1.0;
+              }
+            }
+          }
+          // 열
+          let cm = min(m1.y, n1.y);
+          dT += cm * (Qj.y - T) * clamp(1.6 - r, 0.0, 1.0);
+          // 전기
+          if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
+          // 액체끼리 같이 흐름
+          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) { acc += normalize(d) * 0.0012 * (1.4 - r); } }
+          // 반응
+          if (mj == M_VOID && !fixedMat && !infinite) { die = true; }
+          if (mat == M_CLONE && aux < 0.5 && mj != M_CLONE && mj != M_WALL && mj != M_VOID && MT(mj, 7).y < 0.5) { aux = f32(mj); }
+          if (mat == M_SALT && mj == M_WATER && h1(fi + f32(u.step)) < 0.004) { newMat = M_BRINE; }
+          if (mat == M_FIRE && (mj == M_WATER || mj == M_BRINE || mj == M_SNOW || mj == M_ICE)) { newMat = M_STEAM; }
+          let n10 = MT(mj, 10); let n11 = MT(mj, 11);
+          if (n10.w > 0.0 && m10.w <= 0.0 && !(wrE >= 0.3 && mj == M_EL_CL) && mat != M_SALT && mat != M_GLASS && mat != M_SHARD && !infinite && kind <= 2) {
+            hp -= (0.08 + 6.0 / max(HD, 1.0)) * n10.w; if (hp <= 0.0 && h1(fi + 2.0) < 0.5) { die = true; }
+          }
+          if (m10.w > 0.0 && n10.w <= 0.0 && kj <= 2 && mj != M_GLASS && mj != M_SHARD && n0.z < 1e5) { aux += 0.02; }
+          if (bio && n11.x > 0.0 && r < 1.4) { dmg += n11.x * 0.003; }
+          if (wrE > 0.0 && (mj == M_WATER || mj == M_BRINE || mj == M_ICE || mj == M_SNOW || mj == M_BLOOD) && r < 1.4) {
+            dT += wrE * 0.25; if (wrE >= 0.5 && h1(fi + f32(u.step) * 0.91) < wrE * wrE * 0.004) { wreact = true; }
+          }
+          var wrJ = n10.y; if (mj == M_MOLTEN && Qj.w > 0.5 && Qj.w < 999.0) { wrJ = MT(ri(Qj.w), 10).y; }
+          if ((mat == M_WATER || mat == M_BRINE) && wrJ > 0.0 && r < 1.4 && h1(fi + f32(u.step) * 1.7) < wrJ * 0.003) { newMat = M_EL_H; }
+          if (wrE >= 0.3 && mj == M_EL_CL && h1(fi + f32(u.step) * 0.53) < 0.03) { newMat = M_SALT; dT += 40.0; }
+          if (mat == M_EL_CL && wrJ >= 0.3 && h1(fi + f32(u.step) * 0.57) < 0.03) { die = true; }
+          if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02; }
+          if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02) { newMat = M_FIRE; T = max(T, 1200.0); }
+          if (mj == M_EL_O) { oxNear = true; }
+          if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
+          if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002) { newMat = M_BRINE; }
+          if (mat == M_CRYO && kj <= 3) { dT -= 2.0; }
+          // 본드 후보
+          if (solid && kj == 1 && (flj & F_BROKEN) == 0 && !bonded && r < 1.5 && r > 0.3) {
+            let sameG = abs(Rj.x - grp) < 0.5 && grp > 0.5;
+            let fI = (fl0 & F_FRESH) != 0; let fJ = (flj & F_FRESH) != 0;
+            let wI = (fl0 & F_WELD) != 0; let wJ = (flj & F_WELD) != 0;
+            let uI = (fl0 & F_FUSE) != 0; let uJ = (flj & F_FUSE) != 0;
+            if ((sameG && (fI || fJ)) || (wI && wJ) || (mj == mat && (uI || uJ))) {
+              let k = oct(d); if (r < candD[k]) { candD[k] = r; cand[k] = jj; }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (solid) {
+    for (var k = 0; k < 8; k++) {
+      if (cand[k] < 0.5) { continue; }
+      if (k < 4) { if (nB0[k] < 0.5) { nB0[k] = cand[k]; nL0[k] = candD[k]; } }
+      else { if (nB1[k - 4] < 0.5) { nB1[k - 4] = cand[k]; nL1[k - 4] = candD[k]; } }
+    }
+  }
+  if (liqN > 0.0) { acc += (liqV / liqN - vel) * m4.w; }
+  if (kind == 3) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.0006; }
+  if (kind >= 4) { acc += vec2<f32>(h1(fi + 17.0) - 0.5, h1(fi + 19.0) - 0.5) * 0.004; }
+  // ---- 폭풍과 공기, 방사선, 자기
+  let uv = pos / vec2<f32>(f32(W), f32(H));
+  if (!frozen) {
+    let bf = smp(tBlast, uv);
+    let bl = length(bf.xy);
+    if (!pinned && !fixedMat && bl > 0.0) { acc += bf.xy * u.blastK / sqrt(max(mass, 0.05)); }
+    dT += bf.z;
+    if (kind <= 2 && !infinite) { dmg += bl * 0.35; }
+    if (bf.w > 0.05 && m3.w > 0.5) { elecHit = true; }
+    let nuc = smp(tNuc, uv);
+    var fer = 0.0; if (T < m11.z) { fer = min(m11.y, 1.0); }
+    if (fer > 0.0 && !pinned && !fixedMat) {
+      let ex = 2.0 / f32(W); let ey = 2.0 / f32(H);
+      let gB = vec2<f32>(smp(tNuc, uv + vec2<f32>(ex, 0.0)).z - smp(tNuc, uv - vec2<f32>(ex, 0.0)).z, smp(tNuc, uv + vec2<f32>(0.0, ey)).z - smp(tNuc, uv - vec2<f32>(0.0, ey)).z);
+      acc += gB * u.magK * fer / max(mass, 0.5);
+    }
+    dT += (nuc.x * m9.y + (nuc.y + nuc.w) * (m9.z + 0.02)) * u.radHeat;
+    if (bio) { dmg += (nuc.x + (nuc.y + nuc.w) * 3.0) * u.radDmg; }
+    if (m9.w > 0.0 && nuc.y + nuc.w > 0.0 && hq(i, 17) < m9.w * (nuc.y * 0.25 + nuc.w) * u.fisK) {
+      fl |= F_DET | F_FISS | F_BROKEN; aux = 1000.0 + f32(mat); newMat = select(M_EL_KR, M_EL_BA, h1(fi + 77.0) < 0.5); T += 4000.0; pinned = false; fl &= ~F_PIN;
+    }
+    if (mat == M_EL_CO && nuc.w > 0.0 && hq(i, 19) < nuc.w * u.actK) { newMat = M_EL_CO60; }
+    if (mat == M_EL_U && nuc.w > 0.0 && hq(i, 23) < nuc.w * u.actK * 0.3) { newMat = M_EL_PU; }
+    let air = smp(tAir, uv);
+    acc += (air.xy - vel) * m4.z;
+    let ddx = 4.0 / f32(W); let ddy = 4.0 / f32(H);
+    let pl = smp(tAir, uv - vec2<f32>(ddx, 0.0)).z; let pr = smp(tAir, uv + vec2<f32>(ddx, 0.0)).z;
+    let pu = smp(tAir, uv - vec2<f32>(0.0, ddy)).z; let pd = smp(tAir, uv + vec2<f32>(0.0, ddy)).z;
+    if (kind >= 2) { acc -= vec2<f32>(pr - pl, pd - pu) * 0.0004 / max(mass, 0.08); }
+    if (kind == 1 && m7.x > 0.0 && abs(air.z) > m7.x) { dmg += (abs(air.z) - m7.x) * 0.3; }
+  }
+  // ---- 도구
+  let tdv = pos - u.tp; let td = length(tdv);
+  var inT = td <= u.tr;
+  if (u.trectOn == 1) { inT = pos.x >= u.trect.x && pos.x < u.trect.z && pos.y >= u.trect.y && pos.y < u.trect.w; }
+  if (u.tool != 0 && inT) {
+    let f = u.tf;
+    if (u.tool == T_HEAT) { dT += 5.0 * f / u.sub * 3.0; }
+    else if (u.tool == T_COOL) { dT -= 5.0 * f / u.sub * 3.0; }
+    else if (u.tool == T_SETT) { T = u.tset; dT = 0.0; }
+    else if (u.tool == T_PIN) { if (kind == 1) { fl |= F_PIN; } }
+    else if (u.tool == T_UNPIN) { if (kind == 1 && !fixedMat) { fl &= ~F_PIN; } }
+    else if (u.tool == T_PAINT) { deco = u.tcol; }
+    else if (u.tool == T_UNPAINT) { deco = 0.0; }
+    else if (u.tool == T_ZAP) { if (m3.w > 0.5 && elec < 0.5) { elec = 20.0; } }
+    else if (u.tool == T_FIRE) { if (m2.z > 0.0 || m3.y > 0.0 || mat == M_THERMITE) { T = max(T, m2.z + 50.0); } }
+    else if (u.tool == T_ERASE) { die = true; }
+    else if (u.tool == T_REPLACE) { if (mat != u.tmat) { die = true; } }
+    else if (u.tool == T_WELD) { if (kind == 1 && !fixedMat) { fl |= F_WELD; } }
+    else if (!pinned && !fixedMat && td > 0.3) {
+      let n = tdv / td; let k = 0.004 * f / 5.0;
+      if (u.tool == T_ATTRACT) { acc -= n * k; }
+      else if (u.tool == T_REPEL) { acc += n * k; }
+      else if (u.tool == T_VORTEX) { acc += vec2<f32>(-n.y, n.x) * k * 1.5; }
+      else if (u.tool == T_MIX && kind >= 2) { acc += vec2<f32>(h1(fi + 23.0) - 0.5, h1(fi + 29.0) - 0.5) * k * 6.0; }
+    }
+  }
+  if (u.launch == 1 && abs(grp - u.lgroup) < 0.5 && !fixedMat) { vel = u.lvel; pinned = false; fl &= ~F_PIN; acc = vec2<f32>(0.0); }
+  if (u.launch == 2 && pos.x >= u.lrect.x && pos.x <= u.lrect.z && pos.y >= u.lrect.y && pos.y <= u.lrect.w && (kind == 1 || kind == 2) && !fixedMat && !infinite) {
+    vel = u.lvel; grp = u.lnew; resetS = true; pinned = false; fl = (fl & ~F_PIN) | F_WELD; acc = vec2<f32>(0.0);
+  }
+  if (u.grabIdx >= 0 && abs(grp - u.grabGroup) < 0.5 && !pinned) {
+    let gp = ld(u.grabIdx, 0).xy;
+    if (distance(pos, gp) < 3.5) { var pull = (u.grabT - gp) * 0.004; let pl = length(pull); if (pl > 0.03) { pull *= 0.03 / pl; } acc += pull - vel * 0.02; }
+  }
+  for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
+  // ---- 이동
+  if (!frozen && !pinned && !fixedMat) {
+    vel += acc;
+    let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
+    pos += vel;
+    if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
+      if (u.edge == 1) { die = true; }
+      if (pos.x < 0.5) { pos.x = 0.5; vel.x = abs(vel.x) * 0.3; }
+      if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -abs(vel.x) * 0.3; }
+      if (pos.y < 0.5) { pos.y = 0.5; vel.y = abs(vel.y) * 0.3; }
+      if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -abs(vel.y) * 0.3; vel.x *= 0.9; }
+    }
+  } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
+  // ---- 열, 상태, 반응
+  T += dT;
+  if (m5.y > -9000.0) { T = m5.y; }
+  T = clamp(T, -273.0, 9000.0);
+  var burning = (fl & F_BURN) != 0;
+  let ign = m2.z; let burnT = m2.w;
+  if (!frozen) {
+    if (sparkNear && (ign > 0.0 || m3.y > 0.0) && m7.z < 0.5 && mat != M_EL_H) { if (m3.y > 0.0) { detonate = true; } else if (burnT > 0.0 || mat == M_FGAS) { T = max(T, ign + 20.0); } }
+    if (ign > 0.0 && T > ign && !burning) {
+      if (m3.y > 0.0) { detonate = true; }
+      else if (mat == M_THERMITE) { newMat = M_MOLTEN; aux = f32(M_STEEL); T = 2800.0; }
+      else if (burnT > 0.0) { burning = true; fl |= F_BURN; aux = burnT * 60.0 * u.sub * (0.6 + h1(fi + 31.0) * 0.8); }
+    }
+    if (burning) {
+      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear);
+      if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
+      if (aux <= 0.0) {
+        newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
+        aux = select((40.0 + h1(fi) * 80.0) * u.sub, (8.0 + h1(fi) * 16.0) * u.sub, newMat == M_FIRE); fl &= ~F_BURN;
+      }
+    }
+    if (mat == M_FIRE) { T = max(T, 700.0); aux -= 1.0; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
+    else if (mat == M_SMOKE) { aux -= 1.0; if (aux <= 0.0) { die = true; } }
+    else if (mat == M_WATER) { if (T < 0.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
+    else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
+    else if (mat == M_ICE) { if (T > 0.0) { newMat = M_WATER; } }
+    else if (mat == M_SNOW) { if (T > 2.0) { newMat = M_WATER; } }
+    else if (mat == M_BRINE) {
+      if (T < -20.0) { newMat = M_ICE; } else if (T > 102.0) { newMat = select(M_STEAM, M_SALT, h1(fi) < 0.3); }
+      if (elec >= 16.5 && h1(fi + f32(u.step)) < 0.004) { newMat = M_FGAS; }
+    }
+    else if (mat == M_CRYO) { if (T > -185.0 && h1(fi + f32(u.step)) < 0.004) { die = true; } }
+    else if (mat == M_STEAM) { if (T < 95.0 && h1(fi + f32(u.step) * 0.7) < 0.003) { newMat = M_WATER; } }
+    else if (mat == M_SAND) { if (T > 1600.0) { newMat = M_MOLTEN; aux = f32(M_GLASS); } }
+    else if (mat == M_MOLTEN) {
+      var o = ri(aux); if (o <= 0) { o = M_STONE; } let ok = ri(MT(o, 0).x); var mt = MT(o, 2).x; let bp = MT(o, 10).x;
+      if (ok == 4) { if (T > bp + 2.0) { newMat = o; } }
+      else if (bp != 0.0 && T > bp) { newMat = M_VAPOR; aux = f32(o); }
+      else if (ok == 3) { newMat = o; }
+      else { if (mt < 1.0) { mt = 1100.0; } if (T < mt - 60.0) { newMat = o; if (ok == 1) { fl |= F_FUSE; grp = 0.0; } } }
+    }
+    else if (mat == M_VAPOR) {
+      let o = ri(aux);
+      if (o <= 0) { die = true; } else { let bp = MT(o, 10).x; if (T < bp - 20.0) { if (ri(MT(o, 0).x) == 3) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } } }
+    }
+    if (newMat < 0 && m10.w > 0.0 && mat != M_MOLTEN && mat != M_VAPOR && aux > 6.0) { die = true; }
+    if (newMat < 0 && m10.x != 0.0) {
+      if (kind == 3 && mat != M_MOLTEN && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
+      else if (kind == 4 && mat != M_VAPOR && T < m10.x - 2.0) { newMat = M_MOLTEN; aux = f32(mat); }
+      else if (kind <= 2 && m2.x <= 0.0 && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
+    }
+    if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
+    T += m8.z;
+    if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
+    if (newMat < 0 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
+    if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }
+    if (m3.w > 0.5) {
+      if (elec >= 16.5) { T += m4.x; }
+      if (elec < 0.5 && elecHit) { elec = 20.0; }
+      else if (elec > 0.5) { elec -= 1.0; if (abs(elec - 16.0) < 0.5) { elec = 6.0; } }
+    } else { elec = 0.0; }
+    // 손상
+    if (!infinite) {
+      hp -= dmg;
+      if (hp <= 0.0) {
+        if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0)) { detonate = true; }
+        else if (kind == 1 && !broken) {
+          fl |= F_BROKEN; fl &= ~F_PIN; pinned = false;
+          let deb = ri(m5.z); if (deb > 0 && (deb != M_BLOOD || h1(fi + 57.0) < 0.35)) { newMat = deb; } hp = 0.0;
+        }
+      }
+    }
+    if (m7.z > 0.5 && cdmg > 4.0) { detonate = true; }
+  }
+  // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
+  if (detonate && m3.y > 0.0 && !die) {
+    let k = ri(m3.z);
+    var so = vec2<f32>(0.0, 1.0); if (length(sameOff) > 0.05) { so = normalize(sameOff); }
+    fl |= F_DET; aux = 1000.0 + f32(mat); fl &= ~(F_BURN | F_PIN);
+    if (k == 1) { newMat = M_STEEL; fl |= F_BROKEN; let dd = normalize(-so + vec2<f32>(h1(fi + 5.0) - 0.5, h1(fi + 6.0) - 0.5) * 0.9); vel = dd * u.vmax * 0.9; T = 400.0; }
+    else if (k == 4) {
+      newMat = M_COPPER; fl |= F_BROKEN;
+      var dir = -so; if (length(tgtOff) > 0.05) { dir = normalize(tgtOff); } if (length(vel) > 0.03) { dir = normalize(vel); }
+      vel = dir * u.vmax; T = 500.0; pinned = false; fl &= ~F_PIN;
+    }
+    else if (k == 2) { newMat = M_SMOKE; T = -220.0; vel += -so * 0.1; }
+    else if (k == 3) { newMat = M_SMOKE; T = 60.0; }
+    else { newMat = M_FIRE; T = 2600.0; vel += -so * 0.15; }
+  }
+  // ---- 쓰기
+  if (newMat >= 0 && newMat != mat) {
+    if (newMat != M_MOLTEN && newMat != M_VAPOR && (fl & F_DET) == 0) { if (!(newMat == M_FIRE || newMat == M_SMOKE)) { aux = 0.0; } }
+    hp = MT(newMat, 0).z;
+    let nk = ri(MT(newMat, 0).x);
+    if (nk != 1) { fl &= ~(F_PIN | F_BROKEN); }
+    if (nk == 1 && kind != 1 && (fl & F_BROKEN) == 0) { fl |= F_FUSE; }
+    mat = newMat;
+  }
+  if (die) { writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
+  var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
+  var sxy = S.xy; if (resetS) { sxy = pos; }
+  let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
+  if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = Z; }
+  writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
+}

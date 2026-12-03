@@ -1,0 +1,54 @@
+// 폭풍(0)과 공기 압력(1), 장치 바람(2), 한 점(3: 폭풍, 4: 공기)을 마당에 더한다.
+struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: vec4<f32>, ptPow: vec4<f32>, target_: vec2<f32>, p0: f32, p1: f32 };
+@group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> u: SPU;
+fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+
+struct VO { @builtin(position) pos: vec4<f32>, @location(0) d: vec2<f32>, @location(1) @interpolate(flat) pw: vec4<f32>, @location(2) @interpolate(flat) vm: f32 };
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
+  var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.d = vec2<f32>(0.0); o.pw = vec4<f32>(0.0); o.vm = 0.0;
+  var at: vec2<f32>; var rad = 0.0; var pw = vec4<f32>(0.0); var vm = 0.0;
+  if (u.mode >= 3) { at = u.pt.xy; rad = u.pt.z; pw = u.ptPow; vm = u.pt.w; }
+  else {
+    let b = i32(ii) * 8;
+    let Q = cur[b + 1]; let mat = ri(Q.x); if (mat == 0) { return o; }
+    let R = cur[b + 2]; let fl = ri(R.y);
+    at = cur[b].xy;
+    if (u.mode <= 1) {
+      if ((fl & F_DET) == 0) { return o; }
+      let om = ri(Q.w - 1000.0); if (om < 1 || om > NM - 1) { return o; }
+      var m3 = MT(om, 3);
+      if (m3.y <= 0.0) { let w = MT(om, 10).y; if (MT(om, 9).w > 0.0) { m3 = vec4<f32>(3.0, 22.0, 0.0, 0.0); } else { m3 = vec4<f32>(2.0 + w * 2.0, w * 25.0, 0.0, 0.0); } }
+      let k = ri(m3.z);
+      rad = m3.x * select(1.0, 0.6, k == 4) * u.br; let P = m3.y * select(1.0, 0.5, k == 4);
+      if (u.mode == 0) { pw = vec4<f32>(P, select(select(P * 0.55, 0.0, k == 3), -P * 0.9, k == 2), select(0.0, 1.0, k == 3), 0.0); }
+      else { pw = vec4<f32>(0.0, 0.0, P * 0.08, 0.0); rad *= 1.4; }
+    } else {
+      if (mat == M_PUMP || mat == M_SUCK) { rad = 3.0; pw = vec4<f32>(0.0, 0.0, select(-0.06, 0.06, mat == M_PUMP) * Q.w, 0.0); vm = 1.0; }
+      else if (mat == M_FAN) {
+        let dd = ri(fmod(Q.w, 10.0)); let st = floor(Q.w / 10.0);
+        var dir = vec2<f32>(0.0, -1.0); if (dd == 0) { dir = vec2<f32>(1.0, 0.0); } else if (dd == 1) { dir = vec2<f32>(0.0, 1.0); } else if (dd == 2) { dir = vec2<f32>(-1.0, 0.0); }
+        rad = 2.0; pw = vec4<f32>(dir * 0.004 * st, 0.0, 0.0); vm = 1.0;
+      } else { return o; }
+    }
+  }
+  // 웹판의 점 크기(2*rad/res+1 화소)와 같은 정사각형
+  let half = rad + u.res * 0.5;
+  var cs = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+  let c = cs[vi];
+  let w = at + c * half;
+  o.pos = vec4<f32>(w.x / f32(W) * 2.0 - 1.0, 1.0 - w.y / f32(H) * 2.0, 0.5, 1.0);
+  o.d = c; o.pw = pw; o.vm = vm;
+  return o;
+}
+@fragment
+fn fs(i: VO) -> @location(0) vec4<f32> {
+  let d = i.d; let l = length(d); if (l > 1.0) { discard; } let f = 1.0 - l;
+  if (i.vm > 0.5) { return vec4<f32>(i.pw.xy * f, i.pw.z * f, 0.0); }
+  var dir = vec2<f32>(0.0); if (l > 1e-3) { dir = d / l; }
+  if (u.mode == 0 || u.mode == 3) { return vec4<f32>(dir * i.pw.x * f, i.pw.y * f, i.pw.z * f); }
+  return vec4<f32>(dir * i.pw.z * 0.3 * f, i.pw.z * f, 0.0);
+}
