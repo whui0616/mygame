@@ -16,7 +16,7 @@ fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
 // 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
 // 충격 가열: 소성 일·충격이 열로 가는 비율, 1 MJ/kg 가 몇 도인지 (비열 약 0.5 kJ/kg·K)
-const HEAT_ETA: f32 = 0.45; const HEAT_K: f32 = 2000.0;
+const HEAT_ETA: f32 = 0.35; const HEAT_K: f32 = 2000.0;
 fn shockMelt(o: i32, pos: vec2<f32>, vel: vec2<f32>, T: f32, Q: vec4<f32>, R: vec4<f32>) {
   let m = ri(Q.x); var nm = m; var t = T; var f = F_BROKEN;
   if (m != M_MOLTEN && m != M_VAPOR) {
@@ -147,7 +147,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var give = false;
     // 세부 단계 시간 간격 dt가 작으면 만남 판정도 dt 비율로만 한다 (탄과 표적이 같은 값으로 정하도록 같은 쌍 해시)
     let gateT = hitJ >= 0 && pairH(hitJ, i, 5u) < u.dt;
-    if (hitJ >= 0) { give = pairH(hitJ, i, 2u) < U / max(Vn, 1e-4); }
+    if (hitJ >= 0) { give = pairH(hitJ, i, 2u) < min(U / max(Vn, 1e-4) * u.p0, 0.98); }
     // 분류는 만날 때마다 표적이 물러나고, 분류 입자 쪽이 확률로 닳는다 (탄 역할 참고)
     if (hitJet) { give = true; }
     give = give && gateT;
@@ -199,7 +199,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (rig) { U = V; }
       let ec = wc * (1.0 - U / max(V, 1e-4));          // 깎이는 속도 칸/단계
       var erode = false;
-      if (!ahead && !rig && tJ >= 0) { erode = pairH(i, tJ, 2u) >= U / max(V, 1e-4); }
+      if (!ahead && !rig && tJ >= 0) { erode = pairH(i, tJ, 2u) >= min(U / max(V, 1e-4) * u.p0, 0.98); }
       // 분류: 입자 하나가 실제 분류의 긴 토막이라, 만날 때마다 표적은 물러나고 분류는 (V−U)/U ÷ jetlen 확률로 닳는다.
       // 분류 입자 하나가 파는 깊이 = jetlen × U/(V−U) ≈ jetlen × √(ρ분류/ρ표적)
       if (isJet && tJ >= 0) { erode = !ahead && pairH(i, tJ, 3u) < (V - U) / max(U, 1e-4) / max(u.jetlen, 0.1); }
