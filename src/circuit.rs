@@ -99,6 +99,7 @@ struct CU {
     tool: i32, tr: f32, tp: [f32; 2],
     chan: f32, delay: f32, temp: f32, press: f32,
     plen: f32, dir: f32, cspd: f32, pspd: f32,
+    dt: f32, q0: f32, q1: f32, q2: f32,
 }
 
 /// 새로 그리는 부품에 들어갈 설정
@@ -176,7 +177,8 @@ impl Circuit {
     }
 
     /// 프레임 시작: 세부 단계별 설정을 올린다
-    pub fn prepare(&mut self, subs: usize, nv: u32, op: &crate::engine::Op, sub_steps: u32, freeze: bool) {
+    pub fn prepare(&mut self, subs: usize, nv: u32, op: &crate::engine::Op, sub_steps: u32, freeze: bool, sub_dt: f32) {
+        let dt = if sub_dt > 0.0 { sub_dt } else { 1.0 };
         self.active = !freeze && nv > 0;
         self.subs = subs; self.nv = nv;
         if !self.active { return; }
@@ -194,7 +196,7 @@ impl Circuit {
                 count: nv, step: self.step_no, walls: self.any_walls as i32, hold: 40.0 + 2.0 * sub_steps as f32,
                 tool: op.tool, tr: op.tr, tp: op.tp,
                 chan: p.chan as f32, delay: (p.delay_frames * sub_steps as f32).max(1.0), temp: p.temp, press: p.press,
-                plen: p.plen, dir: p.dir as f32, cspd: p.cspd, pspd: 0.04,
+                plen: p.plen, dir: p.dir as f32, cspd: p.cspd, pspd: 0.04 * dt, dt, ..Default::default()
             };
             let o = s * self.u_stride as usize;
             data[o..o + std::mem::size_of::<CU>()].copy_from_slice(bytemuck::bytes_of(&u));

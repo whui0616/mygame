@@ -67,7 +67,7 @@ struct WU {
     g0: f32, gx: f32, radial: f32, newton_k: f32,
     amb_t: f32, amb_k: f32, seed: f32, nholes: i32,
     nport: i32, fw: i32, fh: i32, cell: f32,
-    plant_hp: f32, grow_k: f32, p0: f32, p1: f32,
+    plant_hp: f32, grow_k: f32, dt: f32, p1: f32,
     holes: [[f32; 4]; MAXH],
     port: [[f32; 4]; MAXP],
     port_r: [f32; 4],
@@ -218,7 +218,7 @@ impl World {
     fn horizon(h: &Hole) -> f32 { if h.kind == HoleKind::Black { 2.0 + h.mass.sqrt() * 1.2 } else { 2.5 } }
 
     /// 세부단계 수만큼 설정을 쓰고, 뉴턴 중력이면 질량 모으기와 중력장 계산을 넣는다
-    pub fn prepare(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32, subs: usize, freeze: bool, g0: f32) {
+    pub fn prepare(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32, subs: usize, freeze: bool, g0: f32, sub_dt: f32) {
         let e = &self.env;
         let mut flags = 0;
         if e.newton { flags |= 1; }
@@ -229,7 +229,7 @@ impl World {
         let mut u = WU {
             count: nv, freeze: freeze as i32, flags, g0, gx, radial, newton_k: G_NEWTON * e.newton_k,
             amb_t: e.amb_t, amb_k: e.amb_k * e.amb_k * 0.004, nholes: self.holes.len().min(MAXH) as i32,
-            fw: self.fw as i32, fh: self.fh as i32, cell: CELL as f32, plant_hp: self.plant_hp, grow_k: 0.0015 * e.grow, ..Default::default()
+            fw: self.fw as i32, fh: self.fh as i32, cell: CELL as f32, plant_hp: self.plant_hp, grow_k: 0.0015 * e.grow, dt: if sub_dt > 0.0 { sub_dt } else { 1.0 }, ..Default::default()
         };
         for (k, h) in self.holes.iter().take(MAXH).enumerate() { u.holes[k] = [h.x, h.y, Self::hole_strength(h), Self::horizon(h)]; }
         let mut np = 0;

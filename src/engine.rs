@@ -470,8 +470,8 @@ impl Engine {
             if let Some(b) = booms.first() {
                 self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 3, res: 2.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 0.0], pt_pow: b.pow, ..Default::default() }));
             }
-            self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0);
-            self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
+            self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0, self.sub_dt);
+            self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); }
             let wg = nv.div_ceil(128);
             for s in 0..subs {
