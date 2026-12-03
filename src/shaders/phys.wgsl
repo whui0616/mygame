@@ -14,7 +14,7 @@ struct PU {
   heatK: f32, dmgK: f32, blastK: f32, impD: f32,
   f0: f32, fdmg: f32, restV: f32, cdb: f32,
   magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
-  actK: f32, count: u32, p0: u32, p1: u32,
+  actK: f32, count: u32, dt: f32, p1: u32,
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;

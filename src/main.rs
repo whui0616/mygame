@@ -208,10 +208,11 @@ impl eframe::App for App {
 
         self.save.window(&ctx);
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
-        // 속도(0~200%)만큼 세부 단계를 돌린다. 한 칸(F)은 보통 속도 한 프레임
+        // 속도(0.1~200%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히, 빠르면 단계를 더. 한 칸(F)은 지금 속도로 한 프레임
         let once = std::mem::take(&mut self.step_once);
-        let n = self.save.time.steps(self.eng.sub_steps, self.running) + if once { self.eng.sub_steps } else { 0 };
-        snapshot::run_steps(&mut self.eng, n);
+        let (mut n, mut dt) = self.save.time.steps(self.eng.sub_steps, self.running);
+        if once && n == 0 { n = self.eng.sub_steps; let sp = self.save.time.speed; dt = if sp > 0.0 && sp < 100.0 { sp / 100.0 } else { 1.0 }; }
+        self.save.time.run(&mut self.eng, n, dt);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
         if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }

@@ -31,7 +31,7 @@ pub struct Meta {
     pub edge_mode: i32,
     pub sub_steps: u32,
     #[serde(default)]
-    pub speed: u32,
+    pub speed: f32,
     /// 유닉스 시각(초)
     pub saved_at: u64,
     pub tw: u32,
@@ -67,7 +67,7 @@ fn thumb(e: &Engine, tw: u32, th: u32) -> Vec<u8> {
 }
 
 /// 지금 상태를 파일 바이트로
-pub fn encode(e: &mut Engine, speed: u32) -> Vec<u8> {
+pub fn encode(e: &mut Engine, speed: f32) -> Vec<u8> {
     e.sync_spawns();
     e.read_sync();
     let hw = e.rb.n.min(e.high_water as usize);
@@ -193,32 +193,49 @@ impl History {
 }
 
 // ---- 시간 조절
-pub struct TimeCtl { pub speed: u32, acc: f32 }
-impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100, acc: 0.0 } } }
+/// 속도 0~200% (0.1% 단위).
+/// - 100% 미만(슬로모션): 화면 프레임마다 세부 단계 수는 그대로 두고 세부 단계 하나의 시간 간격 dt를 속도만큼 줄인다.
+///   같은 게임 시간을 100/속도 배 많은 단계로 계산하므로 느리게 볼수록 더 정밀해진다 (10%면 10배, 0.1%면 1000배).
+/// - 100% 이상: dt=1 그대로, 세부 단계를 더 돌린다.
+/// 공기·방사선 마당은 게임 시간이 한 프레임만큼 찰 때마다 한 번 돈다.
+pub struct TimeCtl { pub speed: f32, acc: f32, air_acc: f32 }
+impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, acc: 0.0, air_acc: 0.0 } } }
+pub const SPEED_MIN: f32 = 0.1;
+const LADDER: [f32; 15] = [0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 200.0];
 impl TimeCtl {
-    /// 이번 프레임에 돌릴 세부 단계 수
-    pub fn steps(&mut self, base: u32, running: bool) -> u32 {
-        if !running { self.acc = 0.0; return 0; }
-        self.acc += base as f32 * self.speed as f32 / 100.0;
+    pub fn set(&mut self, v: f32) { self.speed = if v <= 0.0 { 0.0 } else { ((v * 10.0).round() / 10.0).clamp(SPEED_MIN, 200.0) }; }
+    /// 이번 프레임: (세부 단계 수, 시간 간격)
+    pub fn steps(&mut self, base: u32, running: bool) -> (u32, f32) {
+        if !running || self.speed <= 0.0 { self.acc = 0.0; return (0, 1.0); }
+        if self.speed < 100.0 { self.acc = 0.0; return (base, self.speed / 100.0); }
+        self.acc += base as f32 * self.speed / 100.0;
         let n = self.acc.floor();
         self.acc -= n;
-        (n as u32).min(base * 2)
+        ((n as u32).min(base * 2), 1.0)
     }
-    pub fn nudge(&mut self, d: i32) { self.speed = (self.speed as i32 + d).clamp(0, 200) as u32; }
-}
-
-/// 세부 단계 n번을 돌린다. 0이면 움직이지 않고, 도구만 쓰는 중이면 멈춘 채 도구만 적용한다.
-pub fn run_steps(e: &mut Engine, n: u32) {
-    if n == 0 { let tool = e.op.tool != 0; e.frame(false, tool); return; }
-    let base = e.sub_steps;
-    let mut left = n;
-    while left > 0 {
-        let c = left.min(MAX_SUB as u32);
-        e.sub_steps = c;
-        e.frame(true, false);
-        left -= c;
+    /// - / = 키: 눈금 사다리를 한 칸씩
+    pub fn nudge(&mut self, up: bool) {
+        let s = self.speed;
+        let v = if up { LADDER.iter().copied().find(|&x| x > s + 1e-3).unwrap_or(200.0) } else { LADDER.iter().rev().copied().find(|&x| x < s - 1e-3).unwrap_or(0.0) };
+        self.set(v);
     }
-    e.sub_steps = base;
+    /// 세부 단계 n번을 시간 간격 dt로 돌린다. 0이면 움직이지 않고, 도구만 쓰는 중이면 멈춘 채 도구만 적용한다.
+    pub fn run(&mut self, e: &mut Engine, n: u32, dt: f32) {
+        if n == 0 { let tool = e.op.tool != 0; e.air_due = false; e.frame(false, tool); e.air_due = true; return; }
+        let base = e.sub_steps.max(1);
+        let mut left = n;
+        e.dt = dt;
+        while left > 0 {
+            let c = left.min(MAX_SUB as u32);
+            self.air_acc += c as f32 * dt / base as f32;
+            e.air_due = self.air_acc >= 0.999;
+            if e.air_due { self.air_acc = (self.air_acc - 1.0).max(0.0); }
+            e.sub_steps = c;
+            e.frame(true, false);
+            left -= c;
+        }
+        e.sub_steps = base; e.dt = 1.0; e.air_due = true;
+    }
 }
 
 // ---- 화면: 저장 창, 단축키, 위 막대 버튼
@@ -251,8 +268,8 @@ impl SaveLab {
             if i.consume_key(M::COMMAND, Key::S) { self.open = true; self.slots.clear(); }
             if i.consume_key(M::COMMAND, Key::O) { self.acts.push(Act::OpenFile); }
             if !typing {
-                if i.consume_key(M::NONE, Key::Minus) { self.time.nudge(-10); }
-                if i.consume_key(M::NONE, Key::Equals) || i.consume_key(M::SHIFT, Key::Plus) || i.consume_key(M::NONE, Key::Plus) { self.time.nudge(10); }
+                if i.consume_key(M::NONE, Key::Minus) { self.time.nudge(false); }
+                if i.consume_key(M::NONE, Key::Equals) || i.consume_key(M::SHIFT, Key::Plus) || i.consume_key(M::NONE, Key::Plus) { self.time.nudge(true); }
             }
             if self.open && i.consume_key(M::NONE, Key::Escape) { self.open = false; }
             for f in &i.raw.dropped_files { let p = f.path(); if !p.as_os_str().is_empty() { self.acts.push(Act::LoadPath(p.to_path_buf())); } }
@@ -264,7 +281,14 @@ impl SaveLab {
         if ui.add_enabled(self.hist.can_undo(), egui::Button::new("되돌리기")).on_hover_text("Ctrl+Z").clicked() { self.acts.push(Act::Undo); }
         if ui.add_enabled(self.hist.can_redo(), egui::Button::new("다시")).on_hover_text("Ctrl+Y").clicked() { self.acts.push(Act::Redo); }
         if ui.button("저장·불러오기").on_hover_text("Ctrl+S 저장 창 · Ctrl+O 파일 열기 · .shard 파일을 창에 끌어 놓아도 열려요").clicked() { self.open = !self.open; self.slots.clear(); }
-        ui.add(egui::Slider::new(&mut self.time.speed, 0..=200).suffix("%").text("속도")).on_hover_text("- / = 키로 10%씩. 낮추면 슬로모션");
+        // 낮은 구간이 넓은 로그 눈금 + 숫자 직접 입력 (0.1% 단위)
+        let tip = "슬로모션은 느릴수록 계산을 더 잘게 나눠서 더 정밀해져요 (10%면 10배, 0.1%면 1000배 촘촘히).\n- / = 키: 0.1·0.2·0.5·1·2·5·10·20·30·50·75·100·150·200%";
+        let mut v = self.time.speed.max(SPEED_MIN);
+        let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=200.0).logarithmic(true).show_value(false).text("속도")).on_hover_text(tip);
+        if r.changed() { self.time.set(v); }
+        let mut d = self.time.speed;
+        if ui.add(egui::DragValue::new(&mut d).range(0.0..=200.0).speed(0.1).max_decimals(1).min_decimals(1).suffix("%")).on_hover_text(tip).changed() { self.time.set(d); }
+        if ui.small_button("100%").clicked() { self.time.set(100.0); }
     }
 
     fn refresh_slots(&mut self, ctx: &egui::Context) {
@@ -367,7 +391,7 @@ impl SaveLab {
         if let Err(er) = header(&b) { self.flash(er); return false; }
         self.hist.push(e);
         match decode(e, &b) {
-            Ok((m, msg)) => { if m.speed > 0 { self.time.speed = m.speed.min(200); } self.flash(format!("{label}: {msg} Ctrl+Z로 되돌릴 수 있어요.")); true }
+            Ok((m, msg)) => { if m.speed > 0.0 { self.time.set(m.speed); } self.flash(format!("{label}: {msg} Ctrl+Z로 되돌릴 수 있어요.")); true }
             // 읽기 오류는 모두 세계를 바꾸기 전에 나므로 방금 쌓은 기록만 버린다
             Err(er) => { self.hist.undo.pop_back(); self.flash(er); false }
         }
@@ -391,7 +415,7 @@ pub fn probe(e: &mut Engine) {
     e.sync_spawns(); e.read_sync();
     let a = live(e); let alive = e.rb.alive;
     let t0 = std::time::Instant::now();
-    let bytes = encode(e, 100);
+    let bytes = encode(e, 100.0);
     println!("encode: {} 입자, 칸 {}, {} KB, {:.0} ms", alive, e.rb.n, bytes.len() / 1024, t0.elapsed().as_secs_f32() * 1000.0);
     let (m, img) = peek(&bytes).unwrap();
     println!("peek: {}x{} 미리보기 {} B, 재질 {}개", m.tw, m.th, img.len(), m.mats.len());
@@ -436,5 +460,7 @@ pub fn probe(e: &mut Engine) {
     println!("redo 뒤 새로 칠하기: 입자 {}", e.rb.alive);
     // 속도
     let mut t = TimeCtl::default();
-    for sp in [0, 10, 50, 100, 200] { t.speed = sp; let n: u32 = (0..60).map(|_| t.steps(48, true)).sum(); println!("속도 {sp}%: 60프레임 세부 단계 {n}"); }
+    for sp in [0.0, 0.1, 10.0, 50.0, 100.0, 150.0, 200.0] { t.set(sp); let r: Vec<(u32, f32)> = (0..60).map(|_| t.steps(48, true)).collect(); let n: u32 = r.iter().map(|x| x.0).sum(); let gt: f32 = r.iter().map(|x| x.0 as f32 * x.1).sum::<f32>() / 48.0; println!("속도 {sp}%: 60프레임 세부 단계 {n}, 게임 시간 {gt:.2}프레임"); }
+    for _ in 0..3 { t.nudge(false); } println!("200%에서 - 세 번: {}%", t.speed);
+    t.set(0.1); t.nudge(false); println!("0.1%에서 -: {}%", t.speed);
 }
