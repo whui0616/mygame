@@ -1,10 +1,12 @@
 // 공통: 상수(W, H, NP, GSW, M_*)는 Rust가 앞에 붙인다.
 const F_PIN: i32 = 1; const F_BURN: i32 = 2; const F_FRESH: i32 = 4; const F_WELD: i32 = 8;
-const F_DET: i32 = 16; const F_BROKEN: i32 = 32; const F_FUSE: i32 = 64; const F_FISS: i32 = 128;
+const F_DET: i32 = 16; const F_BROKEN: i32 = 32; const F_FUSE: i32 = 64; const F_FISS: i32 = 128; const F_VAPOR: i32 = 256;
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
 const MTW: i32 = 12;
+// 입자 격자: 칸마다 u32 GSTR개 = [개수, 입자번호+1 × GCAP]
+const GSTR: i32 = 8; const GCAP: u32 = 7u;
 
 fn ri(x: f32) -> i32 { return i32(floor(x + 0.5)); }
 fn fmod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }

@@ -89,6 +89,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   var col = m6.rgb / 255.0 + sh;
   var a = 1.0;
   if (mat == M_MOLTEN) { var om = ri(Q.w); if (om <= 0) { om = M_STONE; } col = MT(om, 6).rgb / 255.0 * 0.55 + sh; }
+  if (mat == M_FROZEN) { let om = ri(Q.w); if (om > 0) { col = mix(MT(om, 6).rgb / 255.0, vec3<f32>(0.8, 0.9, 1.0), 0.35) + sh * 0.5; } }
   if (mat == M_VAPOR) { let om = ri(Q.w); if (om > 0) { col = mix(MT(om, 6).rgb / 255.0, vec3<f32>(1.0), 0.25); } }
   if (mat >= M_SKIN && mat <= M_BRAIN) { col *= 0.5 + 0.5 * clamp(Q.z / max(MT(mat, 0).z, 1.0), 0.0, 1.0); }
   if (R.w > 0.5) { let d = R.w; col = vec3<f32>(fmod(d, 256.0), fmod(floor(d / 256.0), 256.0), floor(d / 65536.0)) / 255.0; }
@@ -131,7 +132,7 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   let fl_ = hh(f32(i) * 1.7 + floor(u.time * 20.0));
   if (mat == M_FIRE) {
     // 불꽃: 그을음 알갱이의 흑체 빛(방사율 약 0.5) + 뜨거운 바닥의 파란 화학 발광
-    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.11;
+    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.15;
     if (Q.y > 1300.0) { g += vec3<f32>(0.03, 0.06, 0.25) * clamp((Q.y - 1300.0) / 1500.0, 0.0, 1.0); }
     rad = 4.2; // 불꽃은 넓고 부드러운 빛 덩어리로 겹쳐 하나의 불길이 된다
   } else if ((fl & F_BURN) != 0) {

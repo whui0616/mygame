@@ -62,8 +62,8 @@ fn isMirror(m: i32) -> bool {
 // (종류, 굴절률): 0 빈 곳·기체, 1 투명, 2 거울, 3 흡수
 fn medium(c: vec2<i32>, lam: f32) -> vec2<f32> {
   if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { return vec2<f32>(0.0, 1.0); }
-  let cell = (c.y * W + c.x) * 4;
-  let cnt = min(grid[cell], 3u);
+  let cell = (c.y * W + c.x) * GSTR;
+  let cnt = min(grid[cell], GCAP);
   for (var L = 0u; L < cnt; L++) {
     let gf = grid[cell + 1 + i32(L)]; if (gf == 0u) { continue; }
     let j = i32(gf) - 1;
@@ -192,13 +192,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (ox < 0.38 && rnd(i, 11u) < 0.05) {
       setMat(i, &Q, &R, M_SMOKE); mat = M_SMOKE; aux = (40.0 + rnd(i, 13u) * 80.0) * u.sub;  // 산소가 없으면 그을음 연기만
     } else {
-      // 불꽃 온도: 갓 생긴 불꽃이 가장 뜨겁고(약 1000~1350°C, 산소에 따라), 수명이 다해 갈수록 식는다
-      let young = smoothstep(0.0, 3.0 * u.sub, aux);
+      // 불꽃 온도: 갓 생긴 불꽃이 가장 뜨겁고(약 1100~1500°C, 산소에 따라), 수명이 다해 갈수록 식는다
+      let young = smoothstep(0.0, 4.0 * u.sub, aux);
       let flick = 0.82 + 0.36 * vnoise(pos * 0.35 + vec2<f32>(0.0, f32(u.step) / u.sub * 0.5));
-      let tgt = u.amb + (1000.0 + 350.0 * ox - u.amb) * young * flick;
+      let tgt = u.amb + (1100.0 + 400.0 * ox - u.amb) * young * flick;
       T = max(tgt, u.amb + (T - u.amb) * 0.985);
       vel += curl(pos) * 0.004;
-      vel.y -= 0.004 * clamp((T - u.amb) / 1000.0, 0.0, 2.0);       // 뜨거울수록 크게 뜬다 (부력 ∝ 온도 차)
+      Q.z += 1.0;                                               // 나이 (불꽃의 내구 값은 쓰지 않으니 나이로 쓴다)
+      let lift = smoothstep(0.5 * u.sub, 2.0 * u.sub, Q.z);     // 갓 생긴 불꽃은 잠시 연료에 붙어 달군 뒤 떠오른다
+      vel.y -= 0.006 * lift * clamp((T - u.amb) / 1000.0, 0.0, 2.0);       // 뜨거울수록 크게 뜬다 (부력 ∝ 온도 차)
       if (aux > 3.0 * u.sub && rnd(i, 17u) < 0.00004) {         // 불씨가 튄다
         setMat(i, &Q, &R, M_EMBER); mat = M_EMBER; T = max(T, 1050.0); aux = 0.0;
         vel += (vec2<f32>(rnd(i, 19u), rnd(i, 23u)) - vec2<f32>(0.5, 0.9)) * 0.06;

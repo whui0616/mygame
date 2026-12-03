@@ -124,7 +124,10 @@ pub struct Engine {
     free_list: Vec<u32>, in_free: Vec<bool>, spawned_at: Vec<u64>,
     spawn_recs: Vec<[f32; 4]>,
     pub frame_no: u64, step_count: i32, fiss_clear: bool,
-    pub op: Op, pub launch: Option<Launch>, pub rel: Option<(Vec<f32>, f32)>, pub booms: Vec<Boom>, pub air_tools: Vec<Boom>,
+    pub op: Op,
+    /// 세부단계마다 하나씩 쓰는 도구 동작 (선·사각형). 비면 op를 쓴다
+    pub tool_q: std::collections::VecDeque<Op>,
+    pub launch: Option<Launch>, pub rel: Option<(Vec<f32>, f32)>, pub booms: Vec<Boom>, pub air_tools: Vec<Boom>,
     pub grav_dir: f32, pub edge_mode: i32, pub sub_steps: u32,
     pub group_seq: f32,
     relab_on: bool,
@@ -132,8 +135,12 @@ pub struct Engine {
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pub rigid: bool,
     pub fx: crate::fx::Fx,
+    /// 전기 부품과 구역 벽 (circuit.rs)
+    pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
     rng: u64,
+    /// 발사 자세 맞추기와 비행 중 공기 힘 (shoot.rs)
+    pub shoot: crate::shoot::ShootGpu,
 }
 
 fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
@@ -142,6 +149,7 @@ impl Engine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
         crate::fx::extend_mats(&mut db);
+        crate::circuit::add_mats(&mut db);
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
@@ -163,7 +171,7 @@ impl Engine {
         let st = [buf("stA", NP as u64 * 128, su), buf("stB", NP as u64 * 128, su)];
         let mat_buf = buf("mats", (db.table.len() * 4) as u64, su);
         queue.write_buffer(&mat_buf, 0, bytemuck::cast_slice(&db.table));
-        let grid = buf("grid", (w * h * 16) as u64, su);
+        let grid = buf("grid", (w * h * 32) as u64, su);
         let relab = buf("relab", NP as u64 * 16, su);
         let spawn_cap = 1u64 << 20;
         let spawn_buf = buf("spawn", spawn_cap, su);
@@ -259,8 +267,11 @@ impl Engine {
             consts: &consts, mat_buf: &mat_buf, st0: &st[0], grid: &grid, air0: &air[0].view, target: &target.view,
             w, h, aw, ah, tw: w * DRAW_S, th: h * DRAW_S,
         });
+        let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
+        let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let n = NP as usize;
         let mut e = Engine {
+            circuit,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
@@ -269,10 +280,10 @@ impl Engine {
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
             frame_no: 0, step_count: 0, fiss_clear: true,
-            op: Op { grab_idx: -1, ..Default::default() }, launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
+            op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
-            rigid: true, fx, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15,
+            rigid: true, fx, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -345,6 +356,7 @@ impl Engine {
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
         self.fx.reset();
+        self.circuit.reset();
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
@@ -354,8 +366,10 @@ impl Engine {
         self.flush_spawns(&mut enc);
         let nv = self.high_water;
         self.frame_no += 1;
-        if nv > 0 && (run || freeze_once) {
-            let subs = if run { (self.sub_steps as usize).min(MAX_SUB) } else { 1 };
+        // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
+        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty();
+        if nv > 0 && (run || freeze_once || tools_pending) {
+            let subs = if run { (self.sub_steps as usize).min(MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let freeze = !run;
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
@@ -363,8 +377,9 @@ impl Engine {
             self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze);
             for s in 0..subs {
                 self.step_count += 1;
+                let qo = self.tool_q.pop_front();
                 let p = &self.phys;
-                let o = &self.op;
+                let o = qo.as_ref().unwrap_or(&self.op);
                 let mut u = PU {
                     grav: p.g0 * self.grav_dir, vmax: p.vmax, sub: self.db.sub as f32, seed: 0.0,
                     freeze: if freeze { 1.0 } else { 0.0 }, edge: self.edge_mode, step: self.step_count, tool: o.tool,
@@ -388,6 +403,7 @@ impl Engine {
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
             if !freeze { self.fiss_clear = false; }
+            self.shoot.encode(&self.queue, &mut enc, nv, subs as u32, run);
             self.queue.write_buffer(&self.phys_u, 0, &pus);
             self.queue.write_buffer(&self.shape_u, 0, &sus);
             self.queue.write_buffer(&self.gsum_u[0], 0, bytemuck::bytes_of(&GU { pass: 0, count: nv, ..Default::default() }));
@@ -398,6 +414,7 @@ impl Engine {
             if let Some(b) = booms.first() {
                 self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 3, res: 2.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 0.0], pt_pow: b.pow, ..Default::default() }));
             }
+            self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
             let wg = nv.div_ceil(128);
             for s in 0..subs {
                 enc.clear_buffer(&self.grid, 0, None);
@@ -422,6 +439,7 @@ impl Engine {
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 self.fx.substep(&mut enc, s, nv);
+                self.circuit.step(&mut enc, s);
                 {
                     let mut rp = begin(&mut enc, &[&self.blast.view], true);
                     rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);
@@ -501,6 +519,9 @@ impl Engine {
         self.queue.submit([enc.finish()]);
         self.fx.post(&self.device, &self.target.view, self.view, self.high_water, self.db.sub as f32, time);
     }
+
+    /// 새 셰이더 모듈(도구 등)이 A 버퍼를 직접 다룰 때 쓴다
+    pub fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Buffer) { (&self.device, &self.queue, &self.st[0]) }
 
     pub fn target_view(&self) -> &wgpu::TextureView { &self.target.view }
     pub fn target_tex(&self) -> &wgpu::Texture { &self.target.tex }

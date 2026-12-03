@@ -1,0 +1,31 @@
+// 발사 직전 한 번: 탄 덩어리를 무게 중심을 축으로 돌려 머리가 발사 방향을 보게 놓는다.
+// kind 1 = 덩어리 번호로 고른 물체, kind 2 = 상자 안 고체·가루를 새 덩어리로 묶고 용접 표시.
+// 위치만 바꾸고 결합 길이는 그대로라 강체 맞춤이 새 자세를 그대로 받아들인다.
+struct OU { kind: i32, count: u32, group: f32, newg: f32, rect: vec4<f32>, c: vec2<f32>, cs: vec2<f32> };
+@group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> cur: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> u: OU;
+fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.count) { return; }
+  let o = i32(gid.x) * 8;
+  let Q = cur[o + 1]; let mat = ri(Q.x); if (mat == 0) { return; }
+  let P = cur[o]; let R = cur[o + 2];
+  let m0 = MT(mat, 0); let kind = ri(m0.x);
+  let fixedMat = MT(mat, 7).y > 0.5; let infinite = m0.z > 1e5;
+  var sel = false;
+  if (u.kind == 1) { sel = abs(R.x - u.group) < 0.5 && !fixedMat; }
+  else { sel = P.x >= u.rect.x && P.x <= u.rect.z && P.y >= u.rect.y && P.y <= u.rect.w && (kind == 1 || kind == 2) && !fixedMat && !infinite; }
+  if (!sel) { return; }
+  let d = P.xy - u.c;
+  var np = u.c + vec2<f32>(u.cs.x * d.x - u.cs.y * d.y, u.cs.y * d.x + u.cs.x * d.y);
+  np = clamp(np, vec2<f32>(0.5), vec2<f32>(f32(W) - 0.5, f32(H) - 0.5));
+  cur[o] = vec4<f32>(np, 0.0, 0.0);
+  if (u.kind == 2) {
+    let fl = (ri(R.y) & ~F_PIN) | F_WELD;
+    cur[o + 2] = vec4<f32>(u.newg, f32(fl), R.zw);
+    cur[o + 7] = vec4<f32>(np, 0.0, 0.0);
+  }
+}

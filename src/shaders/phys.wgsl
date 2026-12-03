@@ -42,6 +42,22 @@ fn bodyM(g: f32, m: f32) -> f32 { if (g < 0.5) { return m; } let M = textureLoad
 fn h1(a: f32) -> f32 { return fract(sin(a * 12.9898 + u.seed * 78.233) * 43758.5453); }
 fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 3u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
 fn oct(d: vec2<f32>) -> i32 { let k = i32(floor(atan2(d.y, d.x) / 0.78539816 + 0.5)); return (k + 8) % 8; }
+// 기체 분자량 (g/mol). 공기는 29. 뜨고 가라앉는 건 이것과 온도로 정한 밀도를 공기와 비교해서 정한다.
+fn gasM(m: i32) -> f32 {
+  if (m == M_STEAM) { return 18.0; } if (m == M_SMOKE) { return 30.0; } if (m == M_FGAS) { return 16.0; } if (m == M_VAPOR) { return 60.0; }
+  if (m == M_EL_H) { return 2.0; } if (m == M_EL_HE) { return 4.0; } if (m == M_EL_N) { return 28.0; } if (m == M_EL_O) { return 32.0; }
+  if (m == M_EL_F) { return 38.0; } if (m == M_EL_NE) { return 20.2; } if (m == M_EL_CL) { return 70.9; } if (m == M_EL_AR) { return 39.9; }
+  if (m == M_EL_KR) { return 83.8; } if (m == M_EL_XE) { return 131.3; } if (m == M_EL_RN) { return 222.0; }
+  return 29.0;
+}
+// 아르키메데스: a = g (ρ기체 - ρ공기) / (ρ기체 + 0.5 ρ공기)  (0.5 ρ공기는 함께 밀려나는 공기 몫)
+fn gasLift(m: i32, T: f32, airT: f32) -> f32 {
+  let r = (gasM(m) / 29.0) * (airT + 273.15) / max(T + 273.15, 20.0);
+  return (r - 1.0) / (r + 0.5);
+}
+// SPH 밀도 커널 (반지름 h)
+const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
+const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 
 fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1: vec4<f32>, L0: vec4<f32>, L1: vec4<f32>, S: vec4<f32>) {
@@ -64,7 +80,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false;
   let kind = ri(m0.x); let mass = m0.y; let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
-  var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | select(0, F_FISS, u.fs == 1));
+  var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
   let fixedMat = m7.y > 0.5; let infinite = HD > 1e5;
   var pos = P.xy; var vel = P.zw;
@@ -75,6 +91,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
   var acc = vec2<f32>(0.0, u.grav * m4.y);
+  if (kind == 4) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
+  // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
+  let rhoPrev = L1.x;
+  let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
+  var rhoNew = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
   var elecHit = false; var sparkNear = false; var die = false; var detonate = false;
   var newMat = -1;
@@ -125,8 +146,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
-        let cell = (cc.y * W + cc.x) * 4;
-        let cnt = min(grid[cell], 3u);
+        let cell = (cc.y * W + cc.x) * GSTR;
+        let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
           let gf = grid[cell + 1 + i32(L)];
           if (gf == 0u) { continue; }
@@ -137,8 +158,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           let jj = f32(j + 1);
+          let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           if (mj == mat) { sameOff += d; } else if (kj == 1) { tgtOff += d; }
+          // 액체 압력 (SPH): 빽빽하면 밀어내고 성기면 살짝 당긴다. 가벼운 액체일수록 많이 밀려서 뜬다
+          if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
+            let w = 1.0 - r / H_LIQ; if (kj == 3 || pinj0) { rhoNew += w * w; }
+            if (kj == 3 || pinj0) {
+              var Pj = Pi_l; if (kj == 3) { Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, -0.08); }
+              acc -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3);
+            }
+          }
+          // 물속 가루·고체: 둘레 액체의 압력을 받는다(아르키메데스). 무게가 더 크면 가라앉는다
+          if (kind <= 2 && kj == 3 && r < H_LIQ && r > 1e-4 && !pinned && !fixedMat) {
+            let w = 1.0 - r / H_LIQ;
+            let Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, 0.0);
+            acc -= (d / r) * Pj * w / max(mass, 0.3);
+          }
           // 접촉
           if (!bonded && r < 1.0) {
             var n: vec2<f32>;
@@ -154,6 +190,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
             if (kind == 3 && kj == 3) { kc *= 0.7; }
+            // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
+            let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat;
+            if (fluidPair && abs(mass - mjm) > 0.02 * max(mass, mjm)) {
+              let gdir = sign(u.grav); let dyv = d.y * gdir;   // 중력 방향으로 j가 얼마나 아래에 있나
+              let heavy = mass > mjm;
+              if ((heavy && dyv > 0.2 * r) || (!heavy && dyv < -0.2 * r)) {
+                kc *= 0.02;
+                let dr = (mass - mjm) / (mass + mjm);
+                acc.y += gdir * abs(u.grav) * 20.0 * dr;
+                acc.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
+              }
+            }
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
             let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
@@ -177,7 +225,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (kj <= 2 && n0.z < 1e5 && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2) { dmg += Eu * share * u.dmgK; cdmg += Eu * share * u.dmgK; }
-                dT += Eu * u.heatK * share / max(mass, 0.05);
+                if (kind <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -234,6 +282,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
   }
+  // 기체 압력: 더 넓게(반지름 3칸) 보고, 주변 공기보다 빽빽하면 온도에 비례해 밀어낸다 → 기화하면 부푼다
+  if (kind == 4 && !frozen) {
+    let Pg = K_GAS * max(rhoPrev - RHO_GAS, 0.0) * (T + 273.15) / 373.0;
+    for (var dy = -3; dy <= 3; dy++) {
+      for (var dx = -3; dx <= 3; dx++) {
+        let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+        let cell = (cc.y * W + cc.x) * GSTR;
+        let cnt = min(grid[cell], GCAP);
+        for (var L = 0u; L < cnt; L++) {
+          let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
+          let d = ld(j, 0).xy - pos; let r = length(d); if (r >= H_GAS || r < 1e-4) { continue; }
+          let mj = ri(ld(j, 1).x); if (mj == 0 || ri(MT(mj, 0).x) != 4) { continue; }
+          let w = 1.0 - r / H_GAS; rhoNew += w * w;
+          let Qj = ld(j, 1);
+          let Pgj = K_GAS * max(ld(j, 6).x - RHO_GAS, 0.0) * (Qj.y + 273.15) / 373.0;
+          acc -= (d / r) * (Pg + Pgj) * 0.5 * w;
+        }
+      }
+    }
+  }
   if (solid) {
     for (var k = 0; k < 8; k++) {
       if (cand[k] < 0.5) { continue; }
@@ -241,8 +309,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else { if (nB1[k - 4] < 0.5) { nB1[k - 4] = cand[k]; nL1[k - 4] = candD[k]; } }
     }
   }
-  if (liqN > 0.0) { acc += (liqV / liqN - vel) * m4.w; }
-  if (kind == 3) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.0006; }
+  if (liqN > 0.0) { acc += (liqV / liqN - vel) * m4.w * 0.25; }
+  if (kind == 3) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.00012; }
   if (kind >= 4) { acc += vec2<f32>(h1(fi + 17.0) - 0.5, h1(fi + 19.0) - 0.5) * 0.004; }
   // ---- 폭풍과 공기, 방사선, 자기
   let uv = pos / vec2<f32>(f32(W), f32(H));
@@ -313,6 +381,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
+    // 화면 가장자리는 부드러운 벽: 딱딱하게 붙이면 입자가 한 줄로 겹쳐 쌓여 힘이 폭주한다
+    if (u.edge != 1) {
+      let lo = vec2<f32>(1.0); let hi = vec2<f32>(f32(W) - 1.0, f32(H) - 1.0);
+      if (pos.x < lo.x) { acc.x += (lo.x - pos.x) * u.kc * 0.5 - min(vel.x, 0.0) * 0.2; }
+      if (pos.x > hi.x) { acc.x -= (pos.x - hi.x) * u.kc * 0.5 + max(vel.x, 0.0) * 0.2; }
+      if (pos.y < lo.y) { acc.y += (lo.y - pos.y) * u.kc * 0.5 - min(vel.y, 0.0) * 0.2; }
+      if (pos.y > hi.y) { acc.y -= (pos.y - hi.y) * u.kc * 0.5 + max(vel.y, 0.0) * 0.2; }
+    }
     vel += acc;
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
     pos += vel;
@@ -360,14 +436,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     else if (mat == M_SAND) { if (T > 1600.0) { newMat = M_MOLTEN; aux = f32(M_GLASS); } }
     else if (mat == M_MOLTEN) {
       var o = ri(aux); if (o <= 0) { o = M_STONE; } let ok = ri(MT(o, 0).x); var mt = MT(o, 2).x; let bp = MT(o, 10).x;
-      if (ok == 4) { if (T > bp + 2.0) { newMat = o; } }
+      // 액화 기체: 끓는점 위면 다시 기체, 녹는점(표 2번 칸 x) 아래면 언다
+      if (ok == 4) { if (T > bp + 2.0) { newMat = o; } else if (mt != 0.0 && T < mt - 1.0) { newMat = M_FROZEN; aux = f32(o); } }
       else if (bp != 0.0 && T > bp) { newMat = M_VAPOR; aux = f32(o); }
       else if (ok == 3) { newMat = o; }
-      else { if (mt < 1.0) { mt = 1100.0; } if (T < mt - 60.0) { newMat = o; if (ok == 1) { fl |= F_FUSE; grp = 0.0; } } }
+      // 굳는 온도는 녹는점보다 조금 아래(녹는점에 비례, 최대 60°C): 갈륨·세슘처럼 녹는점 낮은 금속이 상온에서 액체로 남지 않게
+      else { if (mt < 1.0) { mt = 1100.0; } if (T < mt - min(60.0, 4.0 + abs(mt) * 0.03)) { newMat = o; if (ok == 1) { fl |= F_FUSE; grp = 0.0; } } }
     }
     else if (mat == M_VAPOR) {
       let o = ri(aux);
-      if (o <= 0) { die = true; } else { let bp = MT(o, 10).x; if (T < bp - 20.0) { if (ri(MT(o, 0).x) == 3) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } } }
+      if (o <= 0) { die = true; } else {
+        let bp = MT(o, 10).x; let ok = ri(MT(o, 0).x);
+        // 승화 물질(녹는점 없음: 흑연, 다이아몬드, 비소)은 액체를 거치지 않고 바로 고체로
+        if (T < bp - 20.0) { if (ok == 3 || (ok <= 2 && MT(o, 2).x <= 0.0)) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } }
+      }
+    }
+    else if (mat == M_FROZEN) {
+      // 언 액체·기체: 녹는점을 넘으면 액체로 (기체였던 것은 액화 상태로)
+      let o = ri(aux);
+      if (o <= 0) { die = true; } else if (T > MT(o, 2).x + 1.0) { if (ri(MT(o, 0).x) == 3) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } }
     }
     if (newMat < 0 && m10.w > 0.0 && mat != M_MOLTEN && mat != M_VAPOR && aux > 6.0) { die = true; }
     if (newMat < 0 && m10.x != 0.0) {
@@ -375,10 +462,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (kind == 4 && mat != M_VAPOR && T < m10.x - 2.0) { newMat = M_MOLTEN; aux = f32(mat); }
       else if (kind <= 2 && m2.x <= 0.0 && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
     }
+    // 액체 원소(수은, 브로민)는 녹는점 아래에서 언다
+    if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
     if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
     T += m8.z;
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
-    if (newMat < 0 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
+    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
     if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }
     if (m3.w > 0.5) {
       if (elec >= 16.5) { T += m4.x; }
@@ -415,11 +504,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // ---- 쓰기
   if (newMat >= 0 && newMat != mat) {
-    if (newMat != M_MOLTEN && newMat != M_VAPOR && (fl & F_DET) == 0) { if (!(newMat == M_FIRE || newMat == M_SMOKE)) { aux = 0.0; } }
+    if (newMat != M_MOLTEN && newMat != M_VAPOR && newMat != M_FROZEN && (fl & F_DET) == 0) { if (!(newMat == M_FIRE || newMat == M_SMOKE)) { aux = 0.0; } }
     hp = MT(newMat, 0).z;
     let nk = ri(MT(newMat, 0).x);
     if (nk != 1) { fl &= ~(F_PIN | F_BROKEN); }
     if (nk == 1 && kind != 1 && (fl & F_BROKEN) == 0) { fl |= F_FUSE; }
+    if (newMat == M_STEAM && kind == 3) { fl |= F_VAPOR; vel += vec2<f32>(h1(fi + 31.0) - 0.5, h1(fi + 37.0) - 0.8) * 0.06; }
     mat = newMat;
   }
   if (die) { imp[i] = 0.0; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
@@ -427,6 +517,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
-  if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = Z; }
+  if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = vec4<f32>(rhoNew, 0.0, 0.0, 0.0); }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }

@@ -371,9 +371,9 @@ pub fn tick(e: &mut Engine) {
             if made > 5000 { break; }
             let (cx, cy) = (x as usize, y as isize - 1);
             if cy < 0 || occ[cy as usize * w + cx] != 0 { continue; }
-            for _ in 0..1 {
-                if e.fx.rand() > 0.7 { continue; }
-                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((3.0 + e.fx.rand() * 5.0) * sub), ..Default::default() };
+            for _ in 0..2 {
+                if e.fx.rand() > 0.5 { continue; }
+                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((4.0 + e.fx.rand() * 7.0) * sub), ..Default::default() };
                 let (jx, jy) = (e.fx.rand() - 0.5, e.fx.rand() * 0.8);
                 if e.spawn(x + jx, y - 1.0 - jy, fire, o).is_some() { made += 1; }
             }

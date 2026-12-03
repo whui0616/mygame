@@ -17,7 +17,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
     let Q = cur[b + 1]; let mat = ri(Q.x); if (mat == 0) { return o; }
     let R = cur[b + 2]; let fl = ri(R.y);
     at = cur[b].xy;
-    if (u.mode <= 1) {
+    if (u.mode == 1 && (fl & F_VAPOR) != 0) { rad = 2.5; pw = vec4<f32>(0.0, 0.0, 0.1, 0.0); }
+    else if (u.mode <= 1) {
       if ((fl & F_DET) == 0) { return o; }
       let om = ri(Q.w - 1000.0); if (om < 1 || om > NM - 1) { return o; }
       var m3 = MT(om, 3);
