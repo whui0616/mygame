@@ -34,7 +34,7 @@ struct PU {
 @group(0) @binding(13) var<storage, read> airTC: array<vec2<f32>>;
 // 잠자기(sleep.wgsl): [SLP_Q0+i] 입자 i가 연속으로 조용했던 단계 수를 여기서 센다. lst = 이번 단계에 계산할(깨어 있는) 입자 번호
 @group(0) @binding(14) var<storage, read_write> slp: array<u32>;
-@group(0) @binding(15) var<storage, read> lst: array<u32>;
+@group(0) @binding(15) var<storage, read_write> lst: array<atomic<u32>>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -115,8 +115,8 @@ fn pmass(m: i32, aux: f32) -> f32 {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= lst[0]) { return; }
-  let i = i32(lst[1u + gid.x]); let fi = f32(i);
+  if (gid.x >= atomicLoad(&lst[0])) { return; }
+  let i = i32(atomicLoad(&lst[1u + gid.x])); let fi = f32(i);
   let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
   let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
   var mat = ri(Q.x);
@@ -207,7 +207,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cell = (cc.y * W + cc.x) * GSTR;
         let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
-          let gf = grid[cell + 1 + i32(L)];
+          let gf = grid[gE(cell, L)];
           if (gf == 0u) { continue; }
           let j = i32(gf) - 1; if (j == i) { continue; }
           let Pj = ld(j, 0);
@@ -422,7 +422,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cell = (cc.y * W + cc.x) * GSTR;
         let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
-          let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
+          let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
           let d = ld(j, 0).xy - pos; let r = length(d); if (r >= H_GAS || r < 1e-4) { continue; }
           let mj = ri(ld(j, 1).x); if (mj == 0 || ri(MT(mj, 0).x) != 4) { continue; }
           let w = 1.0 - r / H_GAS; rhoNew += w * w;
@@ -747,5 +747,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl & (F_FUSE | F_WELD)) != 0) { slp[blk(pos)] = u32(u.step); }
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 999u) + 1u, still && qn != SLP_DIED);
+  if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }

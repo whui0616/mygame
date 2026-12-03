@@ -7,8 +7,9 @@ const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SET
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
 const MTW: i32 = 12;
-// 입자 격자: 칸마다 u32 GSTR개 = [개수, 입자번호+1 × GCAP]
-const GSTR: i32 = 8; const GCAP: u32 = 7u;
+// 입자 격자: 앞쪽 W×H개는 칸마다 개수, 그 뒤 GOFF부터 칸마다 입자번호+1 × GCAP. 세부단계마다 개수만 지우면 된다(옛 배치는 전부 지워 0.9 ms/프레임)
+const GSTR: i32 = 1; const GCAP: u32 = 7u; const GOFF: i32 = W * H;
+fn gE(cell: i32, L: u32) -> i32 { return GOFF + cell * 7 + i32(L); }
 
 fn ri(x: f32) -> i32 { return i32(floor(x + 0.5)); }
 fn fmod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
@@ -23,7 +24,8 @@ const CELL_M: f32 = 0.0109;
 // 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,
 // [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
-const LST_V: u32 = 1u + 262144u;   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
+const LST_V: u32 = 1u + 262144u;
+const LST_A: u32 = 2u + 262144u;   // lst[LST_A..+4]: 폭풍·공기 뿌리기 간접 그리기 인자 [6, 인스턴스 수, 0, 0]. phys가 폭발(F_DET)·기화(F_VAPOR) 입자를 쓰면 인스턴스 수를 전체로, 없으면 0이라 그리지 않는다   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
 const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
 const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
 const DEPS: f32 = 0.01;    // 조용해지기 시작한 자리에서 이만큼(0.1 mm) 안에 머물면 멈춘 것 (닿은 채 제자리에서 떨리는 것도 멈춘 것으로, 천천히 밀려가면 깨어남)
