@@ -46,6 +46,20 @@ pub fn stats(e: &mut Engine, k: usize) {
         if v > a.2 || !v.is_finite() { a.2 = v; a.3 = [p[0], p[1]]; }
         a.4 = a.4.max(q[1]);
     }
+    // 전체 질량×온도, 운동 에너지, 그리고 (PROBE_HOT=x,y,r) 그 자리에서 r칸 넘게 떨어진 곳에서 30°C 넘는 입자
+    let hot: Option<(f32, f32, f32)> = std::env::var("PROBE_HOT").ok().and_then(|s| { let v: Vec<f32> = s.split(',').filter_map(|t| t.parse().ok()).collect(); (v.len() == 3).then(|| (v[0], v[1], v[2])) });
+    let (mut mt, mut ke, mut far_n, mut far_t) = (0.0f64, 0.0f64, 0, 0.0f32);
+    let mut far_mats: std::collections::BTreeMap<String, i32> = Default::default();
+    let mut mat_mt: std::collections::BTreeMap<String, f64> = Default::default();
+    for s in 0..e.rb.n {
+        let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+        let p = e.rb.data[s * 8]; let m = e.db.table_mass(q[0] as usize) as f64;
+        *mat_mt.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += m * q[1] as f64;
+        mt += m * q[1] as f64; ke += 0.5 * m * (p[2] as f64 * p[2] as f64 + p[3] as f64 * p[3] as f64);
+        if let Some((hx, hy, r)) = hot { if ((p[0] - hx).powi(2) + (p[1] - hy).powi(2)).sqrt() > r && q[1] > 30.0 { far_n += 1; far_t = far_t.max(q[1]); *far_mats.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; } }
+    }
+    println!("{k}: 합계 질량×온도 {mt:.0} · 운동에너지 {ke:.3}{}", if hot.is_some() { format!(" · 먼 곳 30°C 넘는 입자 {far_n}개 (최고 {far_t:.0}°C) {far_mats:?}") } else { String::new() });
+    println!("{k}: 재질별 질량×온도 {}", mat_mt.iter().map(|(n, v)| format!("{n} {v:.0}")).collect::<Vec<_>>().join(" · "));
     println!("{k}: {}", acc.iter().filter(|(n, _)| n.as_str() != "벽").map(|(n, a)| format!("{n} n{} y{:.1} vmax{:.3}@({:.0},{:.0}) T{:.0}", a.0, a.1 / a.0 as f32, a.2, a.3[0], a.3[1], a.4)).collect::<Vec<_>>().join(" | "));
 }
 
@@ -56,6 +70,8 @@ pub fn tick(e: &mut Engine, k: usize) {
     if std::env::var("PROBE_STATS").is_ok() { stats(e, k); }
     if let Ok(dir) = std::env::var("PROBE_PNG") {
         let _ = std::fs::create_dir_all(&dir);
+        // PROBE_VIEW=3 이면 온도 보기로 그린다 (1 평소, 2 기압, 3 온도, 4 충격 강도 …)
+        if let Some(v) = std::env::var("PROBE_VIEW").ok().and_then(|v| v.parse().ok()) { e.view = v; }
         save_png(e, &std::path::Path::new(&dir).join(format!("f{k:05}.png")), k as f32 / 60.0);
     }
 }
