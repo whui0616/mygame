@@ -51,8 +51,10 @@ const AU_STRIDE: u64 = 256;
 
 /// 계수. vreal은 vmax(칸/세부단계)를 실제 km/s로 본 값
 pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 원, 후면 파편 빨간 원). 기본은 끔
-    pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0 } } }
+    pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32,
+    /// 표적이 물러날 확률 U/V에 곱하는 보정 (격자 만남이 탄 머리를 실제보다 자주 깎는 만큼)
+    pub kbal: f32 }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.2 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
@@ -78,7 +80,7 @@ impl ArmorGpu {
         let mut bytes = vec![0u8; AU_STRIDE as usize * subs];
         for s in 0..subs {
             self.step = self.step.wrapping_add(1);
-            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, ..Default::default() };
+            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, ..Default::default() };
             let o = s * AU_STRIDE as usize; bytes[o..o + std::mem::size_of::<AU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.ub, 0, &bytes);
@@ -136,6 +138,7 @@ pub fn probe(e: &mut Engine) {
     e.armor.k.krig = env("PROBE_KRIG", e.armor.k.krig);
     e.armor.k.kdec = env("PROBE_KDEC", e.armor.k.kdec);
     e.armor.k.jetlen = env("PROBE_JETLEN", e.armor.k.jetlen);
+    e.armor.k.kbal = env("PROBE_KBAL", e.armor.k.kbal);
     let (w, h) = (e.w as i32, e.h as i32);
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
@@ -327,7 +330,16 @@ fn aim(e: &Engine, g: &[u16], from: [f32; 2], dir: [f32; 2]) -> Option<Impact> {
 pub fn shot_start(e: &Engine, group: f32, v0: [f32; 2]) {
     let mut n = e.armor.notes.borrow_mut();
     if n.shots.len() > 16 { n.shots.clear(); }
-    n.shots.insert(group.to_bits(), ShotNote { v0: (v0[0] * v0[0] + v0[1] * v0[1]).sqrt(), spall0: count_spall(e), ..Default::default() });
+    let sp = (v0[0] * v0[0] + v0[1] * v0[1]).sqrt();
+    let mut note = ShotNote { v0: sp, spall0: count_spall(e), ..Default::default() };
+    // 쏘는 순간 앞을 내다본다: 아주 빠른 탄은 첫 읽기 전에 이미 판을 지나 있을 수 있다
+    if sp > 1e-4 {
+        let dir = [v0[0] / sp, v0[1] / sp];
+        let front = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5)
+            .max_by(|&a, &b| { let (pa, pb) = (e.rb.data[a * 8], e.rb.data[b * 8]); (pa[0] * dir[0] + pa[1] * dir[1]).partial_cmp(&(pb[0] * dir[0] + pb[1] * dir[1])).unwrap() });
+        if let Some(f) = front { let p = e.rb.data[f * 8]; let g = solid_grid(e, group); note.aim = aim(e, &g, [p[0], p[1]], dir); }
+    }
+    n.shots.insert(group.to_bits(), note);
 }
 
 /// 읽어 올 때마다: 맞기 전엔 앞을 내다보고, 맞은 뒤엔 판을 빠져나온 속도를 잰다
@@ -353,15 +365,21 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         }
         if let Some(h) = sh.hit {
             let mut mk = h.at; mk[0] -= h.dir[0]; mk[1] -= h.dir[1];
-            drop(sh);
             nb.marks.push((mk, 0, std::time::Instant::now()));
-            return;
         }
-    } else if sh.exit.is_none() {
+    }
+    let Some(sh) = nb.shots.get_mut(&group.to_bits()) else { return };
+    if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
-        // 탄 꼬리(가장 뒤 입자)까지 판 뒤로 나왔는지
-        let tail = slots.iter().map(|&s| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] }).fold(f32::INFINITY, f32::min);
-        if tail > h.los + 1.0 && slots.len() > 0 { sh.exit = Some(sp); }
+        // 판 뒤로 빠져나와 앞으로 날아가는 탄 입자: 일부가 판에 박혀 남아도(덩어리가 둘로 갈라짐) 빠져나온 쪽의 속도를 잔여 속도로 본다
+        let (mut k, mut vs) = (0usize, 0.0f32);
+        for &s in slots {
+            let p = e.rb.data[s * 8];
+            let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
+            let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
+            if d > h.los + 1.0 && vf > 0.01 { k += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); }
+        }
+        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(vs / k as f32); }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
