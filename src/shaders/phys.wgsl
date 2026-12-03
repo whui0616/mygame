@@ -142,7 +142,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl0 & F_DET) != 0) { aux = select(select(0.0, (20.0 + h1(fi) * 40.0) * u.sub, mat == M_SMOKE), (3.0 + h1(fi) * 5.0) * u.sub, mat == M_FIRE); }
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
-  var acc = vec2<f32>(0.0, u.grav * m4.y);
+  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var dvMax = 0.0;   // 접촉 법선 힘만 따로, 접촉 하나가 줄 수 있는 가장 큰 속도 변화
   if (kind == 4) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
@@ -258,6 +258,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let rv = Pj.zw - vel; let vn = dot(rv, n);
             if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             let e = min(m1.z, n1.z);
+            dvMax = max(dvMax, (1.0 + e) * min(mu / max(mass, 1e-4), 1.0) * max(-vn, 0.0));   // 이 접촉이 줄 수 있는 가장 큰 속도 변화 (반발 e)
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
             if (kind == 3 && kj == 3) { kc *= LIQ_KC; }
@@ -280,9 +281,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
+            // 감쇠가 한 세부단계에 법선 상대 속도를 다 지우고도 남으면 거꾸로 밀어 에너지가 생긴다(부서진 조각끼리 서로 키워 속도 상한까지 튀었다). 양쪽이 각각 절반까지만
+            cdm = min(cdm, 0.5 / max(red * dt, 1e-3));
             if (!inBody && !jBody) { delta = min(delta, 0.5); }   // 깊이 겹친 낱알이 한꺼번에 튕겨 나가지 않게
             let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
-            acc -= n * fn_ * red;
+            acc -= n * fn_ * red; accC -= n * fn_ * red;
             let vt = rv - vn * n; let vtl = length(vt);
             let muf = sqrt(m1.w * n1.w);
             if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); }
@@ -520,8 +523,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
-    if (gImpN > 0.0) { vel += gImp / gImpN; }
-    vel += acc * dt;
+    // 낱알·조각의 접촉(충격량 + 법선 스프링·감쇠)으로 한 단계에 바뀌는 속도는 접촉 하나가 줄 수 있는 가장 큰 값((1+e)·환산 질량/내 질량·다가오던 속도)을 넘지 못한다.
+    // 여러 이웃의 충격량·감쇠가 겹쳐 그보다 크게 밀면 에너지가 생겨, 부서진 조각 무더기가 서로 키워 속도 상한까지 튀었다
+    var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
+    if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvc *= lim / l; } }
+    vel += dvc + (acc - accC) * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }

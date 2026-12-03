@@ -23,6 +23,7 @@ const CELL_M: f32 = 0.0109;
 // 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,
 // [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
+const LST_V: u32 = 1u + 262144u;   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
 const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
 const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
 const DEPS: f32 = 0.01;    // 조용해지기 시작한 자리에서 이만큼(0.1 mm) 안에 머물면 멈춘 것 (닿은 채 제자리에서 떨리는 것도 멈춘 것으로, 천천히 밀려가면 깨어남)

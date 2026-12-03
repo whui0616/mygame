@@ -54,16 +54,19 @@ fn decide(i: i32) -> bool {
 }
 var<workgroup> wn: atomic<u32>;
 var<workgroup> wbase: u32;
+var<workgroup> wv: atomic<u32>;
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-  if (li == 0u) { atomicStore(&wn, 0u); }
+  if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wv, 0u); }
   workgroupBarrier();
   var awake = false;
   if (gid.x < u.count) { awake = decide(i32(gid.x)); }
+  // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다
+  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON) { let v = length(cur[o].zw); if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
   var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
   workgroupBarrier();
-  if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); }
+  if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); } }
   workgroupBarrier();
   if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
 }
