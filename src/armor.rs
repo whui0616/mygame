@@ -514,6 +514,12 @@ pub fn hot_probe(e: &mut Engine, key: &str) {
         } } }
         if f > 0 { e.frame(true, false); }
         e.read_sync();
+        if std::env::var("PROBE_FAST").is_ok() {
+            let mut best = (0.0f32, 0usize);
+            for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); if v > best.0 { best = (v, s); } }
+            let s = best.1; let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2];
+            println!("f{f} 가장 빠름 #{s} {} {:.1}칸/단계 ({:.0},{:.0}) fl={} grp={} split={}", e.db.mats[q[0] as usize].name, best.0, p[0], p[1], r[1] as i32, r[0], e.split);
+        }
         if f < 4 || f % 10 == 0 {
             let mut hot: HashMap<String, (f32, usize, [f32; 2])> = HashMap::new();
             for s in 0..e.rb.n {
