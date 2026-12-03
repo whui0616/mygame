@@ -364,6 +364,21 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "rest" {
+        // 바닥 위에 놓인 강체 덩어리들이 멈추는지 (잠자기): 3×1 돌, 8×3 돌, 12×2 나무, 2×6 나무 기둥
+        let (stone, wood) = (e.db.id("STONE"), e.db.id("WOOD"));
+        for (x0, w0, h0, m) in [(150, 3, 1, stone), (170, 8, 3, stone), (200, 12, 2, wood), (230, 2, 6, wood)] {
+            let g = e.new_group();
+            for x in 0..w0 { for y in 0..h0 { e.spawn(x0 as f32 + x as f32 + 0.5, (h - 5 - h0 + y) as f32 + 0.5, m, SpawnOpt { group: g, ..Default::default() }); } }
+        }
+        if std::env::var("PROBE_STACK").is_ok() {
+            // 사격장처럼 쌓은 나무 상자 셋과 그 위 돌 (아래 두 개, 가운데 하나, 맨 위 돌)
+            let fy = h - 5; // 바닥 윗면 아래 칸
+            for (x0, y0, x1, y1, m) in [(262, fy - 13, 275, fy, wood), (277, fy - 13, 290, fy, wood), (269, fy - 27, 282, fy - 14, wood), (272, fy - 37, 279, fy - 28, stone)] {
+                let g = e.new_group();
+                for x in x0..=x1 { for y in y0..=y1 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt { group: g, ..Default::default() }); } }
+            }
+        }
     } else if sc == "wallshot" {
         // 빠른 낱알·녹은 물질·증기를 고정 벽(WALL 4칸)에 쏜다: 벽 뒤로 넘어간 수를 센다 (0이어야 함)
         let wall = e.db.id("WALL"); let steel = e.db.id("STEEL"); let molten = e.db.id("MOLTEN"); let vapor = e.db.id("VAPOR");
@@ -442,6 +457,8 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let tf = std::time::Instant::now();
         e.frame(true, false);
         if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
+        if let Some(ti) = std::env::var("PROBE_TRACE").ok().and_then(|v| v.parse::<usize>().ok()) { if (25..34).contains(&k) { e.read_sync(); let d = &e.rb.data[ti * 8..ti * 8 + 8]; println!("추적 f{k}: P{:?} Q{:?} R{:?} S{:?}", d[0], d[1], d[2], d[7]);
+            if k == 25 || k == 29 { let mut cols: std::collections::BTreeMap<i32, String> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - 334.0).abs() < 0.5 && p[1] > 160.0 && p[1] < 210.0 { cols.entry(p[1] as i32).or_default().push_str(&format!("{}({}) ", e.db.mats[q[0] as usize].name, e.rb.data[s * 8 + 2][1])); } } println!("  열 334: {:?}", cols); } } }
         if std::env::var("PROBE_FAST").is_ok() { e.read_sync(); let mut best = (0.0f32, 0usize);
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = p[2].hypot(p[3]); if v > best.0 { best = (v, s); } }
             if best.0 > 0.45 { let s = best.1; let (p, q, r) = (e.rb.data[s * 8], e.rb.data[s * 8 + 1], e.rb.data[s * 8 + 2]);
@@ -453,10 +470,19 @@ fn probe_scene(e: &mut Engine, sc: &str) {
                 let zz = e.awake_count();
                 if std::env::var("PROBE_AWAKE").is_ok() { let l = e.awake_list(); let mut c: std::collections::BTreeMap<String, (usize, f32, f32)> = Default::default();
                     for &s in &l { let s = s as usize; let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let a = c.entry(format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & 1 != 0 { "(고정)" } else { "" })).or_insert((0, 0.0, 0.0)); a.0 += 1; a.1 = a.1.max((q[1] - e.db.amb).abs()); a.2 = a.2.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
+                    if std::env::var("PROBE_QQ").is_ok() { let qq = e.quiet_counts(); let mut h: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+                        for &s in &l { let s = s as usize; let q = e.rb.data[s * 8 + 1]; let a = h.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0, 0)); if qq[s] < 16 { a.0 += 1; } else { a.1 += 1; } }
+                        println!("  (q<16, q>=16): {:?}", h); }
+                    if let Ok(mn) = std::env::var("PROBE_QM") { let mi = e.db.id(&mn) as f32; let mut c = 0; let qq = e.quiet_counts(); for &s in &l { let s = s as usize; if (e.rb.data[s * 8 + 1][0] - mi).abs() < 0.5 && c < 3 { c += 1; println!("    #{s} P{:?} Q{:?} R{:?} S{:?} q {}", e.rb.data[s * 8], e.rb.data[s * 8 + 1], e.rb.data[s * 8 + 2], e.rb.data[s * 8 + 7], qq[s]); } } }
                     println!("  깨어 있음: {}", c.iter().map(|(k, v)| format!("{k} {}개 |ΔT|{:.1} v{:.4}", v.0, v.1, v.2)).collect::<Vec<_>>().join(", ")); } println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} 깨어 있음 {}{} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, zz, if e.idle { " (모두 잠듦: 건너뜀)" } else { "" }, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
+        if sc == "s:lava" && k % 50 == 49 { e.read_sync(); let (wa, st) = (e.db.id("WATER") as f32, e.db.id("STEAM") as f32); let (mut win, mut wout, mut nst, mut stout, mut wair) = (0, 0, 0, 0, 0); let so = e.db.id("STONE") as f32; let (mut sx0, mut sx1, mut sy0) = (1e9f32, -1e9f32, 1e9f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - so).abs() < 0.5 && e.rb.data[s * 8 + 2][1] as i32 & 1 != 0 { let p = e.rb.data[s * 8]; sx0 = sx0.min(p[0]); sx1 = sx1.max(p[0]); sy0 = sy0.min(p[1]); } }
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let inside = p[0] > sx0 && p[0] < sx1;
+                if (q[0] - wa).abs() < 0.5 { if inside { win += 1; } else { wout += 1; if p[1] < sy0 + 40.0 { wair += 1; } } } if (q[0] - st).abs() < 0.5 { nst += 1; if !inside { stout += 1; } } }
+            println!("용암 {k}: 통 x {sx0:.0}~{sx1:.0} 위 {sy0:.0} | 물 안 {win} 밖 {wout}(공중 {wair}) 증기 {nst}(밖 {stout})"); }
         if sc == "dam" && k % 100 == 99 { e.read_sync(); let wa = e.db.id("WATER") as f32; let mut top = [1e9f32; 12]; let mut vm = 0.0f32;
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - wa).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; vm = vm.max(p[2].hypot(p[3])); let b = ((p[0] - 102.0) / 10.0) as i32; if (0..12).contains(&b) { top[b as usize] = top[b as usize].min(p[1]); } }
             println!("수면 {k}: {} · 최대 속도 {vm:.4}", top.iter().map(|t| format!("{t:.1}")).collect::<Vec<_>>().join(" ")); }

@@ -83,7 +83,7 @@ fn near(p: vec2<f32>, want: i32, self_i: u32) -> bool {
       let cell = (cc.y * W + cc.x) * GSTR;
       let cnt = min(grid[cell], GCAP);
       for (var L = 0u; L < cnt; L++) {
-        let gf = grid[cell + 1 + i32(L)]; if (gf == 0u || gf - 1u == self_i) { continue; }
+        let gf = grid[gE(cell, L)]; if (gf == 0u || gf - 1u == self_i) { continue; }
         let j = gf - 1u;
         if (ri(st[j * 8u + 1u].x) == want && distance(st[j * 8u].xy, p) < 1.6) { return true; }
       }

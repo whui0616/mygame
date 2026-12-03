@@ -34,7 +34,7 @@ struct PU {
 @group(0) @binding(13) var<storage, read> airTC: array<vec2<f32>>;
 // 잠자기(sleep.wgsl): [SLP_Q0+i] 입자 i가 연속으로 조용했던 단계 수를 여기서 센다. lst = 이번 단계에 계산할(깨어 있는) 입자 번호
 @group(0) @binding(14) var<storage, read_write> slp: array<u32>;
-@group(0) @binding(15) var<storage, read> lst: array<u32>;
+@group(0) @binding(15) var<storage, read_write> lst: array<atomic<u32>>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -115,8 +115,8 @@ fn pmass(m: i32, aux: f32) -> f32 {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= lst[0]) { return; }
-  let i = i32(lst[1u + gid.x]); let fi = f32(i);
+  if (gid.x >= atomicLoad(&lst[0])) { return; }
+  let i = i32(atomicLoad(&lst[1u + gid.x])); let fi = f32(i);
   // 세부 단계 시간 간격: 빠른 입자 때문에 단계를 쪼개면 1보다 작다. 확률로 일어나는 일(붕괴, 핵분열, 방사화, 화학 반응)도 여기에 비례해야
   // 단계를 쪼갤수록 더 자주 일어나지 않는다 (핵분열 파편이 빨라 단계가 쪼개지면 분열이 늘어 폭주하던 문제)
   let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
@@ -144,7 +144,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl0 & F_DET) != 0) { aux = select(select(0.0, (20.0 + h1(fi) * 40.0) * u.sub, mat == M_SMOKE), (3.0 + h1(fi) * 5.0) * u.sub, mat == M_FIRE); }
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
-  var acc = vec2<f32>(0.0, u.grav * m4.y);
+  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var dvMax = 0.0;   // 접촉 법선 힘만 따로, 접촉 하나가 줄 수 있는 가장 큰 속도 변화
   if (kind == 4) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
@@ -209,7 +209,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cell = (cc.y * W + cc.x) * GSTR;
         let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
-          let gf = grid[cell + 1 + i32(L)];
+          let gf = grid[gE(cell, L)];
           if (gf == 0u) { continue; }
           let j = i32(gf) - 1; if (j == i) { continue; }
           let Pj = ld(j, 0);
@@ -260,6 +260,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let rv = Pj.zw - vel; let vn = dot(rv, n);
             if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             let e = min(m1.z, n1.z);
+            dvMax = max(dvMax, (1.0 + e) * min(mu / max(mass, 1e-4), 1.0) * max(-vn, 0.0));   // 이 접촉이 줄 수 있는 가장 큰 속도 변화 (반발 e)
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
             if (kind == 3 && kj == 3) { kc *= LIQ_KC; }
@@ -282,9 +283,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
+            // 감쇠가 한 세부단계에 법선 상대 속도를 다 지우고도 남으면 거꾸로 밀어 에너지가 생긴다(부서진 조각끼리 서로 키워 속도 상한까지 튀었다). 양쪽이 각각 절반까지만
+            cdm = min(cdm, 0.5 / max(red * dt, 1e-3));
             if (!inBody && !jBody) { delta = min(delta, 0.5); }   // 깊이 겹친 낱알이 한꺼번에 튕겨 나가지 않게
             let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
-            acc -= n * fn_ * red;
+            acc -= n * fn_ * red; accC -= n * fn_ * red;
             let vt = rv - vn * n; let vtl = length(vt);
             let muf = sqrt(m1.w * n1.w);
             if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); }
@@ -421,7 +424,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cell = (cc.y * W + cc.x) * GSTR;
         let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
-          let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
+          let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
           let d = ld(j, 0).xy - pos; let r = length(d); if (r >= H_GAS || r < 1e-4) { continue; }
           let mj = ri(ld(j, 1).x); if (mj == 0 || ri(MT(mj, 0).x) != 4) { continue; }
           let w = 1.0 - r / H_GAS; rhoNew += w * w;
@@ -522,8 +525,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
-    if (gImpN > 0.0) { vel += gImp / gImpN; }
-    vel += acc * dt;
+    // 낱알·조각의 접촉(충격량 + 법선 스프링·감쇠)으로 한 단계에 바뀌는 속도는 접촉 하나가 줄 수 있는 가장 큰 값((1+e)·환산 질량/내 질량·다가오던 속도)을 넘지 못한다.
+    // 여러 이웃의 충격량·감쇠가 겹쳐 그보다 크게 밀면 에너지가 생겨, 부서진 조각 무더기가 서로 키워 속도 상한까지 튀었다
+    var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
+    if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvc *= lim / l; } }
+    vel += dvc + (acc - accC) * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
@@ -737,11 +743,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let near = distance(pos, rp) < DEPS;
   let still = sleepable && near && mat == ri(Q.x) && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
     && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4
-    && (!keepBonds || (all(nB0 == B0) && all(nB1 == B1) && all(nL0 == L0) && all(nL1 == L1) && all(sxy == S.xy)));   // 결합이 새로 생기거나 바뀐 고체도 아직 조용하지 않다
+    && (!keepBonds || (all(nB0 == B0) && all(nB1 == B1)));   // 결합이 새로 생기거나 바뀐 고체도 아직 조용하지 않다
   if (!still) { slp[ra] = bitcast<u32>(pos.x); slp[ra + 1] = bitcast<u32>(pos.y); }
   // 이번 단계에 굳은(F_FUSE)·용접된(F_WELD) 입자는 다음 단계에 둘레와 결합을 맺으니 둘레 구역을 미리 깨운다
   if ((fl & (F_FUSE | F_WELD)) != 0) { slp[blk(pos)] = u32(u.step); }
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 999u) + 1u, still && qn != SLP_DIED);
+  if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
