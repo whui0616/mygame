@@ -77,13 +77,21 @@ pub struct Tools {
     /// 화면 확대 배율과 가운데 (칸 좌표)
     pub zoom: f32,
     center: [f32; 2],
-    magnify: bool,
+    /// 돋보기: 꺼짐 / 커서 따라가기 / 한 자리에 고정 (칸 좌표)
+    mag: Mag,
+    /// 돋보기 배율 (그림판에 보이는 크기 대비)
+    mag_k: f32,
+    /// 돋보기를 고정한 왼쪽 클릭이 아직 눌려 있음 (그리기·발사로 넘기지 않음)
+    mag_eat: bool,
     mag_tex: egui::TextureId,
     prop: PropPass,
     msg: Option<(String, std::time::Instant)>,
     w: usize, h: usize,
     full: bool,
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mag { Off, Follow, Lock([f32; 2]) }
 
 fn rnd() -> f32 {
     use std::cell::Cell as C;
@@ -101,7 +109,7 @@ impl Tools {
             stroke: None, release: 0.0, press: None, cv: CanvasInfo::default(), pan: None, erase_mat: -1, dv: [0.0; 2],
             occ: vec![0; w * h], spawn_log: Vec::new(),
             stamp_mode: None, clip: None, stamps: Vec::new(), stamp_seq: 0,
-            zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], magnify: false, mag_tex,
+            zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_tex,
             prop: PropPass::new(eng), msg: None, w, h, full: false,
         }
     }
@@ -421,11 +429,16 @@ impl Tools {
     pub fn keys(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         if ctx.egui_wants_keyboard_input() { return; }
         use egui::Key;
-        let (pressed, z_down) = ctx.input(|i| {
+        let (pressed, z) = ctx.input(|i| {
             let ks = [Key::Tab, Key::OpenBracket, Key::CloseBracket, Key::Q, Key::S, Key::X, Key::L, Key::R, Key::H, Key::V, Key::Escape, Key::Num0, Key::Home];
-            (ks.iter().filter(|k| i.key_pressed(**k)).copied().collect::<Vec<_>>(), i.key_down(Key::Z))
+            // Z 단독 (누르고 있을 때의 반복 입력과 Ctrl+Z 되돌리기·Ctrl+Shift+Z 다시 하기는 빼고)
+            let z = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Z, pressed: true, repeat: false, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd)));
+            (ks.iter().filter(|k| i.key_pressed(**k)).copied().collect::<Vec<_>>(), z)
         });
-        self.magnify = z_down;
+        if z {
+            if self.mag == Mag::Off { self.mag = Mag::Follow; self.flash("돋보기: 왼쪽 클릭으로 그 자리에 고정 · 휠로 배율 · Z로 끄기"); }
+            else { self.mag = Mag::Off; self.mag_eat = false; }
+        }
         for k in pressed {
             match k {
                 Key::Tab => self.shape = (self.shape + 1) % SHAPES.len(),
@@ -438,11 +451,16 @@ impl Tools {
                 Key::R => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(0); },
                 Key::H => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(1); },
                 Key::V => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(2); },
-                Key::Escape => { self.stamp_mode = None; self.press = None; self.end_stroke(eng); }
+                Key::Escape => { self.mag = Mag::Off; self.mag_eat = false; self.stamp_mode = None; self.press = None; self.end_stroke(eng); }
                 Key::Num0 | Key::Home => { self.zoom = 1.0; }
                 _ => {}
             }
         }
+    }
+
+    /// 지금 왼쪽 클릭이 돋보기 고정에 쓰이는지 (main.rs가 되돌리기 기록을 남기지 않게)
+    pub fn mag_takes_click(&self, ctx: &egui::Context) -> bool {
+        self.mag == Mag::Follow && ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary) && !i.pointer.secondary_down())
     }
 
     // ───────────── 오른쪽 패널의 도구 설정
@@ -512,8 +530,13 @@ impl Tools {
         ui.horizontal(|ui| {
             ui.label(format!("확대 ×{:.1}", self.zoom));
             if ui.small_button("원래대로 (0)").clicked() { self.zoom = 1.0; }
+            let mut on = self.mag != Mag::Off;
+            if ui.checkbox(&mut on, "돋보기 (Z)").on_hover_text("켜면 커서를 따라다니는 확대 창이 떠요. 왼쪽 클릭: 그 자리에 고정 · 휠: 배율 · Z: 끄기").changed() {
+                self.mag = if on { Mag::Follow } else { Mag::Off };
+            }
+            if self.mag != Mag::Off { ui.label(format!("×{:.1}", self.mag_k)); }
         });
-        ui.label(egui::RichText::new("휠: 붓 크기 · Ctrl+휠: 확대 · 가운데 끌기: 화면 이동 · 가운데 클릭·Alt+클릭: 재질 집기 · Z 누르고 있기: 돋보기").small().weak());
+        ui.label(egui::RichText::new("휠: 붓 크기 (돋보기 켜면 배율) · Ctrl+휠: 확대 · 가운데 끌기: 화면 이동 · 가운데 클릭·Alt+클릭: 재질 집기 · Z: 돋보기 (클릭으로 고정)").small().weak());
     }
 
     // ───────────── 그림판 영역 (입력 + 겹쳐 그리기). 커서의 칸 좌표를 돌려준다
@@ -528,8 +551,19 @@ impl Tools {
         let ppc = rect.width() / vsize[0];
         let to_sim = |p: egui::Pos2| [vmin[0] + (p.x - rect.min.x) / ppc, vmin[1] + (p.y - rect.min.y) / ppc];
         let to_scr = |s: [f32; 2]| egui::pos2(rect.min.x + (s[0] - vmin[0]) * ppc, rect.min.y + (s[1] - vmin[1]) * ppc);
+        // 고정에 쓴 클릭을 뗐으면 다시 평소대로 (같은 프레임에 누르고 뗀 클릭도 이번 프레임엔 먹도록 고정보다 먼저 본다)
+        if self.mag_eat && !ctx.input(|i| i.pointer.primary_down()) { self.mag_eat = false; }
+        // 따라다니는 돋보기: 왼쪽 클릭은 그리기 대신 그 자리에 고정. 뗄 때까지 이 누름은 그리기·발사로 넘기지 않는다
+        if self.mag_takes_click(ctx) && resp.hovered() {
+            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+                let c = to_sim(p);
+                self.mag = Mag::Lock([c[0].clamp(0.0, w), c[1].clamp(0.0, h)]);
+                self.mag_eat = true;
+                self.flash("돋보기를 고정했어요. 이제 왼쪽 클릭은 평소처럼 그려요 · 휠: 배율 · Z: 끄기");
+            }
+        }
         {
-            let held = resp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_down() || i.pointer.secondary_down());
+            let held = !self.mag_eat && resp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_down() || i.pointer.secondary_down());
             let at = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| { let c = to_sim(p); (c[0], c[1]) });
             self.cv = CanvasInfo { rect, origin: to_scr([0.0, 0.0]), ppc, held, at };
         }
@@ -546,11 +580,12 @@ impl Tools {
         let cur = ptr.map(to_sim);
         if let (Some(c), Some(p)) = (cur, self.press) { self.dv = [self.dv[0] * 0.6 + (c[0] - p.last[0]) * 0.4, self.dv[1] * 0.6 + (c[1] - p.last[1]) * 0.4]; }
 
-        // 휠: 붓 크기, Ctrl+휠: 확대
+        // 휠: 붓 크기 (돋보기가 켜져 있으면 돋보기 배율), Ctrl+휠: 화면 확대
         if hovered {
             for (d, ctrl) in wheel {
                 if d == 0.0 { continue; }
                 if ctrl { if let Some(c) = cur { self.zoom_at(c, self.zoom * if d > 0.0 { 1.25 } else { 0.8 }); } }
+                else if self.mag != Mag::Off { self.mag_k = (self.mag_k * if d > 0.0 { 1.25 } else { 0.8 }).clamp(1.0, 64.0); }
                 else { self.brush = (self.brush + d.signum()).clamp(1.0, 40.0); }
             }
         }
@@ -574,7 +609,7 @@ impl Tools {
         }
 
         // 누르기 시작
-        if hovered && (pressed_l || pressed_r) && self.press.is_none() {
+        if hovered && (pressed_l || pressed_r) && self.press.is_none() && !self.mag_eat {
             if let Some(c) = cur {
                 let right = pressed_r && !pressed_l;
                 self.full = false;
@@ -706,24 +741,38 @@ impl Tools {
                     }
                 }
             }
-            // 돋보기
-            if self.magnify && hovered {
-                let (zw, zh) = (40.0f32, 24.0f32);
-                let sx = (c[0] - zw / 2.0).round().clamp(0.0, self.w as f32 - zw); let sy = (c[1] - zh / 2.0).round().clamp(0.0, self.h as f32 - zh);
-                let (w, h) = (self.w as f32, self.h as f32);
-                let size = egui::vec2(480.0, 288.0);
-                let right = to_scr(c).x < rect.center().x;
-                let pos = if right { egui::pos2(rect.max.x - size.x - 16.0, rect.min.y + 16.0) } else { egui::pos2(rect.min.x + 16.0, rect.min.y + 16.0) };
-                let r = egui::Rect::from_min_size(pos, size);
-                let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("mag")));
-                fg.rect_filled(r.expand(3.0), 0.0, egui::Color32::BLACK);
-                fg.image(self.mag_tex, r, egui::Rect::from_min_max(egui::pos2(sx / w, sy / h), egui::pos2((sx + zw) / w, (sy + zh) / h)), egui::Color32::WHITE);
-                // 돋보기 안의 커서 칸
-                let k = size.x / zw;
-                fg.rect_stroke(egui::Rect::from_min_size(pos + egui::vec2((cx - sx) * k, (cy - sy) * k), egui::vec2(k, k)), 0.0, egui::Stroke::new(1.0, white), egui::StrokeKind::Outside);
-                fg.rect_stroke(r.expand(2.0), 0.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(240, 172, 46)), egui::StrokeKind::Outside);
-                painter.rect_stroke(egui::Rect::from_min_max(to_scr([sx, sy]), to_scr([sx + zw, sy + zh])), 0.0, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(240, 172, 46, 130)), egui::StrokeKind::Outside);
+        }
+        // 돋보기 (따라가기는 커서가 그림판 위에 있을 때만, 고정은 늘)
+        let mag_at = match self.mag { Mag::Follow => cur.filter(|_| hovered), Mag::Lock(p) => Some(p), Mag::Off => None };
+        if let Some(m) = mag_at {
+            let (w, h) = (self.w as f32, self.h as f32);
+            let size = egui::vec2(480.0f32.min(rect.width() * 0.45), 288.0f32.min(rect.height() * 0.45));
+            // 보이는 칸 수: 그림판에 보이는 크기의 mag_k배. 판 전체를 넘지 않고, 적어도 3칸은 보이게
+            let k = (self.mag_k * ppc).max(size.x / w).max(size.y / h).min(size.x / 3.0);
+            let (zw, zh) = (size.x / k, size.y / k);
+            let sx = (m[0] - zw / 2.0).clamp(0.0, w - zw); let sy = (m[1] - zh / 2.0).clamp(0.0, h - zh);
+            let right = to_scr(m).x < rect.center().x;
+            let pos = if right { egui::pos2(rect.max.x - size.x - 16.0, rect.min.y + 16.0) } else { egui::pos2(rect.min.x + 16.0, rect.min.y + 16.0) };
+            let r = egui::Rect::from_min_size(pos, size);
+            let orange = egui::Color32::from_rgb(240, 172, 46);
+            let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("mag")));
+            let fg = fg.with_clip_rect(r.expand(4.0));
+            fg.rect_filled(r.expand(3.0), 0.0, egui::Color32::BLACK);
+            fg.image(self.mag_tex, r, egui::Rect::from_min_max(egui::pos2(sx / w, sy / h), egui::pos2((sx + zw) / w, (sy + zh) / h)), egui::Color32::WHITE);
+            // 돋보기 안의 커서 칸
+            if let Some(c) = cur.filter(|_| hovered) {
+                let (cx, cy) = (c[0].floor(), c[1].floor());
+                if cx + 1.0 > sx && cx < sx + zw && cy + 1.0 > sy && cy < sy + zh {
+                    fg.rect_stroke(egui::Rect::from_min_size(pos + egui::vec2((cx - sx) * k, (cy - sy) * k), egui::vec2(k, k)), 0.0, egui::Stroke::new(1.0, white), egui::StrokeKind::Outside);
+                }
             }
+            fg.rect_stroke(r.expand(2.0), 0.0, egui::Stroke::new(2.0, orange), egui::StrokeKind::Outside);
+            let tag = format!("×{:.1}{}", self.mag_k, if matches!(self.mag, Mag::Lock(_)) { "  고정 · Z 끄기" } else { "  클릭: 고정" });
+            let g = fg.layout_no_wrap(tag, egui::FontId::proportional(13.0), orange);
+            let tp = r.left_bottom() + egui::vec2(6.0, -6.0 - g.size().y);
+            fg.rect_filled(egui::Rect::from_min_size(tp, g.size()).expand(3.0), 3.0, egui::Color32::from_black_alpha(190));
+            fg.galley(tp, g, orange);
+            painter.rect_stroke(egui::Rect::from_min_max(to_scr([sx, sy]), to_scr([sx + zw, sy + zh])), 0.0, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(240, 172, 46, 130)), egui::StrokeKind::Outside);
         }
         // 상태 글자
         let mode_tag = match self.stamp_mode {

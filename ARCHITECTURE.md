@@ -1,8 +1,8 @@
 # 파편 실험실 설치형 구조 (여러 작업이 함께 붙기 위한 약속)
 
 ## 폴더
-- `src/main.rs`: 창, 패널, 입력(egui). 헤드리스 시험 `PROBE=1` (아래 참고).
-- `src/tools.rs`: 그리기 도구와 조작(붓 모양·크기, 자유·선·사각형·채우기, 포스 도구, 속성 지정, 고정 그리기, 도장, 화면 확대·돋보기). main.rs는 `Tools::panel`, `Tools::canvas`, `Tools::keys`만 부른다.
+- `src/main.rs`: 창, 패널, 입력(egui). UI는 화면 아래 띠(`App::dock`: 맨 윗줄 실행·저장·장면·보기, 아래 재질 | 도구 | 설정 세 칸, B로 접기, F11 전체 화면). 띠 높이는 시뮬레이션 그림이 창 너비를 꽉 채우고 남는 높이로 정해 검은 여백이 없게 한다. 헤드리스 시험 `PROBE=1` (아래 참고).
+- `src/tools.rs`: 그리기 도구와 조작(붓 모양·크기, 자유·선·사각형·채우기, 포스 도구, 속성 지정, 고정 그리기, 도장, 화면 확대·돋보기: Z 켜고 끄기, 왼쪽 클릭 고정, 휠 배율). main.rs는 `Tools::panel`, `Tools::canvas`, `Tools::keys`만 부른다.
 - `src/prop.rs` + `shaders/prop.wgsl`: 프레임 전에 A 버퍼에 바로 쓰는 속성 패스(칸 표시로 고른 입자 값 지정·더하기·없애기). 지우개, 덮어 그리기, 채우기, 속성 지정이 쓴다.
 - `src/engine.rs`: GPU 버퍼·파이프라인, 한 프레임 순서, 입자 만들기(`spawn`), 읽어 오기(`read_*`).
 - `src/mats.rs`: `assets/mats.json` 읽기, 셰이더 상수(`W`, `H`, `GSW`, `NM`, `M_<이름>`, `M_EL_<원소>`) 생성.
@@ -20,7 +20,7 @@
 | 5,6 | L0,L1 | 결합 기준 길이 8개, 고체만. **액체·기체는 L1.x에 지난 단계 밀도(SPH)** |
 | 7 | S | 강체 기준 자세 xy, 충돌 보정 zw |
 
-플래그(`common.wgsl`): PIN 1, BURN 2, FRESH 4, WELD 8, DET 16, BROKEN 32, FUSE 64, FISS 128, VAPOR 256(방금 기화, 한 단계만). 새 플래그는 512부터, 쓰기 전에 물리 코어 스레드에 알려 주세요.
+플래그(`common.wgsl`): PIN 1, BURN 2, FRESH 4, WELD 8, DET 16, BROKEN 32, FUSE 64, FISS 128, VAPOR 256(방금 기화, 한 단계만), SPALL 512(후면 파편), JET 1024(성형 작약 분류), PEN 2048(표적을 파고드는 탄 입자: 물리 접촉을 건너뛰고 armor.wgsl이 푼다). 새 플래그는 4096부터, 쓰기 전에 물리 코어 스레드에 알려 주세요.
 
 ## 재질 표 (재질 하나 = vec4 12개, `MT(m, k)`)
 0: 종류(1 고체, 2 가루, 3 액체, 4 기체, 5 불), 질량, 경도, 파단 / 1: 항복, 열전도, 반발, 마찰 / 2·3: 녹는점·연소·폭발 등 / 4: _, 중력 배수, 공기 끌림, _ / 5: 강체 강성 등 / 7: 압력 파손, 고정 재질 / 8~11: 붕괴·방사선·흡수·핵분열, 끓는점·물반응·연소온도·부식, 독성·강자성·퀴리·감속. 정확한 뜻은 `web/c_engine.js`의 `buildMatTable`.
@@ -63,4 +63,20 @@
   재질 번호는 저장된 키 목록으로 다시 맞춘다(녹은·기체·언 물질의 aux도). 입자 구조나 버퍼 A 뒤에 붙는 새 상태를 바꾸면 `VER`를 올리고 읽기 쪽을 맞춰 주세요.
 - 저장 칸은 실행 파일 옆 `saves/slotN.shard`(못 쓰면 `%APPDATA%\shardlab\saves`). Ctrl+S 창, Ctrl+O 파일 열기, 파일을 창에 끌어 놓기.
 - 되돌리기: 바꾸기 직전에 `save.hist.push(&mut eng)`를 부르면 버퍼 A를 GPU 안에서 복사해 둔다(최대 12개, Ctrl+Z / Ctrl+Y). 그림판 누름, 전부 지우기, 불러오기는 이미 연결돼 있다. 장면 불러오기 등 세계를 바꾸는 새 기능도 그 전에 부르면 된다.
-- 속도 0~200%: `save.time.steps()`가 프레임마다 돌릴 세부 단계 수를 정하고 `snapshot::run_steps`가 64개씩 나눠 `Engine::frame`을 부른다. 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.
+- 속도 0.1~100% (빠른 재생 없음): `save.time.steps()`가 (세부 단계 수, dt)를 정하고 `save.time.run()`이 64개씩 나눠 `Engine::frame`을 부른다. 100% 미만은 단계 수는 그대로, `Engine::dt`(PU.dt, SU.dt)를 속도만큼 줄여 더 촘촘히 계산한다. 공기·방사선은 게임 시간 한 프레임마다(`Engine::air_due`). 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.
+
+## 장갑 관통 (`src/armor.rs`, `shaders/armor.wgsl`)
+세부 단계마다 격자(bin) 다음·물리(phys) 앞에 A 버퍼를 제자리에서 고친다. 빠른 고체 입자가 다른 물체의 고체에 들어갈 때:
+- 테이트 식 ½ρp(V−U)² + Yp = ½ρt U² + Rt 로 U를 구하고, 맞닿은 탄·표적 입자 쌍마다 표적이 물러날 확률 U/V, 탄 머리가 깎일 확률 1−U/V (양쪽이 같은 쌍 해시로 같은 결정).
+- 느리고 단단한 탄(½ρtV²+Rt < 6·Yp)은 깎이지 않고 통째로 파고들며 Rt로 감속.
+- 입사각이 임계각보다 크면 도탄: tan³θc = 10.5·ρp V²/Rt.
+- 표적 뒷면 입자는 후면 파편(F_SPALL)으로 원뿔 모양으로 튄다. 구멍 속 입자는 85%가 사라지고 나머지는 옆으로 튄다.
+- 재질 강도표(Y, R, GPa)는 `armor.rs`의 `STRENGTH`. 속도 단위: 1.8 km/s = 세부단계(dt=1)당 0.5칸 (`VREAL_KMS`, `V_REF`).
+- 시험: `ARMOR_PROBE=1 PROBE_CASE=rod|shot|heat|lead PROBE_T=두께 PROBE_ANG=각도 PROBE_V=속도(1.8 km/s 배)`.
+
+## 공기 막힘 (`src/airwall.rs`, `shaders/airwall.wgsl`)
+- 공기 단계(`air_step`) 맨 앞에서: `mark`가 입자마다 자리 화소(2x2)에 막힘 등급을 남기고(`air_mask`, W×H, 3 고체·2 액체·1 가루, 폭약은 빼고), `face`가 공기 칸마다 오른쪽·아래 이웃과의 면 열림(`air_faces`, 0~1)을 구한다. 칸 중심 사이 화소 줄 4개의 투과율 곱(고체 0, 액체 0.5, 가루 0.75)을 평균한다. 그래서 1입자 두께 벽도 막고, 틈은 너비만큼만 연다.
+- 회로 구역 벽 중 막는 벽·액체만·가루만·닫힌 전기 문은 그 칸의 네 면을 닫는다.
+- `field.wgsl` air1(압력 경사·발산·번짐·벽 쪽 흐름)과 air2(벽 너머 바람 실어 오기), `o2.wgsl`(산소 확산)이 `air_faces`를 읽는다. 모든 면이 열려 있으면 예전 식과 같다.
+- `splat.wgsl` 모드 1(폭발·기화 가스 압력)은 `air_mask`의 고체 화소가 가로막는 칸에는 놓지 않는다(벽 너머로 바로 새지 않게).
+- `engine.airwall.on = false`면 모든 면을 연다(예전 동작). 시험: `PROBE=1 PROBE_SCENE=airbox`, `cargo test --release airwall -- --nocapture`.

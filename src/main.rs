@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airwall;
+mod armor;
 mod circuit;
 mod engine;
 mod explosives;
@@ -41,6 +43,8 @@ struct App {
     scene: scene_ui::SceneUi,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
+    /// 아래 띠를 펼쳤는지 (B로 접기)
+    dock_open: bool,
 }
 
 impl App {
@@ -55,7 +59,117 @@ impl App {
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
         let scene = scene_ui::SceneUi::new(&eng.db);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save: Default::default() }
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save: Default::default(), dock_open: true }
+    }
+}
+
+/// 아래 띠: 맨 윗줄은 실행·저장·장면·보기, 그 아래는 재질 | 도구 | 설정 세 칸.
+/// 띠 높이는 창 크기에서 정한다: 시뮬레이션 그림(격자 W×H 비율)이 창 너비를 꽉 채울 때 남는 높이를 띠가 쓰므로
+/// 보통의 가로로 긴 모니터에서는 검은 여백이 없다. 남는 높이가 너무 작거나 크면 MIN..MAX 안으로 맞추고, 그만큼 그림이 가운데로 줄어든다.
+const DOCK_MIN: f32 = 170.0;
+const DOCK_BAR: f32 = 38.0;
+impl App {
+    fn dock(&mut self, ui: &mut egui::Ui, scene_to_load: &mut Option<usize>) {
+        let win = ui.max_rect();
+        let fit = win.height() - win.width() * self.eng.h as f32 / self.eng.w as f32;
+        let h = if self.dock_open { fit.min(win.height() * 0.45).max(DOCK_MIN) } else { DOCK_BAR };
+        egui::Panel::bottom("dock").exact_size(h).resizable(false).show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt("bar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let fold = if self.dock_open { "▼ 띠 접기 (B)" } else { "▲ 띠 펼치기 (B)" };
+                    if ui.button(fold).on_hover_text("아래 띠를 접어 시뮬레이션 화면을 더 크게").clicked() { self.dock_open = !self.dock_open; }
+                    let fs = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
+                    if ui.button(if fs { "창 모드 (F11)" } else { "전체 화면 (F11)" }).clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs)); }
+                    ui.separator();
+                    if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
+                    let fb = ui.button("한 칸 (F)").on_hover_text("누르고 있으면 F 속도로 부드럽게 이어서 가요");
+                    if fb.is_pointer_button_down_on() || fb.clicked() { self.step_once = true; self.running = false; }
+                    if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
+                    ui.separator();
+                    self.save.toolbar(ui);
+                    ui.separator();
+                    if let Some(k) = self.scene.bar(ui) { *scene_to_load = Some(k); }
+                    ui.separator();
+                    for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
+                    ui.separator();
+                    ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
+                });
+            });
+            if !self.dock_open { return; }
+            ui.separator();
+            let full = ui.available_size();
+            let tools_w = (full.x * 0.27).clamp(240.0, 380.0);
+            let set_w = (full.x * 0.23).clamp(220.0, 340.0);
+            let mat_w = (full.x - tools_w - set_w - 24.0).max(200.0);
+            let col = |ui: &mut egui::Ui, w: f32, f: &mut dyn FnMut(&mut egui::Ui)| {
+                ui.allocate_ui_with_layout(egui::vec2(w, full.y), egui::Layout::top_down(egui::Align::Min), |ui| { ui.set_width(w); f(ui); });
+            };
+            ui.horizontal_top(|ui| {
+                col(ui, mat_w, &mut |ui| self.materials(ui));
+                ui.separator();
+                col(ui, tools_w, &mut |ui| {
+                    egui::ScrollArea::vertical().id_salt("tools").auto_shrink([false, false]).show(ui, |ui| self.tools.panel(ui, &mut self.eng));
+                });
+                ui.separator();
+                col(ui, set_w, &mut |ui| {
+                    egui::ScrollArea::vertical().id_salt("opts").auto_shrink([false, false]).show(ui, |ui| self.settings(ui));
+                });
+            });
+        });
+    }
+
+    /// 재질·도구 고르기: 분류 탭 + 버튼 (가로로 흘려 채움)
+    fn materials(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().id_salt("items").auto_shrink([false, false]).show(ui, |ui| {
+            let cat = self.eng.db.cats[self.cat].clone();
+            ui.horizontal_wrapped(|ui| {
+                for it in &cat.items {
+                    let (label, col, sel, tip) = if let Some(m) = it.m {
+                        let mm = &self.eng.db.mats[m];
+                        (mm.sym.clone().map(|s| format!("{} {}", s, mm.name)).unwrap_or(mm.name.clone()), mm.c, Sel::Mat(m), mm.desc.clone())
+                    } else {
+                        let t = it.t.clone().unwrap_or_default();
+                        let tl = self.eng.db.tools.get(&t).cloned();
+                        (tl.as_ref().map(|x| x.name.clone()).unwrap_or(t.clone()), tl.as_ref().map(|x| x.c).unwrap_or([200, 200, 200]), Sel::Tool(t), tl.map(|x| x.desc).unwrap_or_default())
+                    };
+                    let c = egui::Color32::from_rgb(col[0], col[1], col[2]);
+                    let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.tools.sel == sel);
+                    let b = if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
+                    let r = ui.add(b).on_hover_text(format!("{tip}\n왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정"));
+                    if sel == Sel::Tool("ptable".into()) { if r.clicked() || r.secondary_clicked() { self.ptable.toggle(); } continue; }
+                    if r.clicked() { self.tools.sel = sel.clone(); }
+                    if r.secondary_clicked() { self.tools.sel_r = sel; }
+                }
+            });
+        });
+    }
+
+    /// 고른 항목별 설정(레이저·발사)과 시뮬레이션 설정
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        let laser = self.eng.db.id("LASER");
+        if self.tools.sel == Sel::Mat(laser) || self.tools.sel_r == Sel::Mat(laser) {
+            ui.horizontal(|ui| {
+                ui.label("레이저 방향");
+                for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut self.eng.fx.laser_dir, d, n); }
+            });
+            ui.add(egui::Slider::new(&mut self.eng.fx.laser_nm, 400.0..=700.0).text("레이저 파장 nm"));
+            ui.separator();
+        }
+        if matches!(&self.tools.sel, Sel::Tool(t) if t == "launch") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "launch") {
+            self.shooter.options_ui(ui, &mut self.eng);
+            ui.separator();
+        }
+        if let Some(l) = &self.shooter.last { ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); ui.separator(); }
+        ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
+        ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
+        ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
+        ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+        self.eng.circuit.ui(ui);
+        self.eng.world.ui(ui);
     }
 }
 
@@ -110,82 +224,19 @@ impl eframe::App for App {
         if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
-            if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
+            // F: 누르고 있는 동안 아주 느린 속도로 이어서 진행 (떼면 멈춤)
+            if i.key_down(egui::Key::F) { self.step_once = true; self.running = false; }
+            if i.key_pressed(egui::Key::B) { self.dock_open = !self.dock_open; }
             for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
         }); }
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            let fs = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
+        }
         self.tools.keys(&ctx, &mut self.eng);
 
         let mut scene_to_load = None;
-        egui::Panel::top("top").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("파편 실험실");
-                ui.separator();
-                if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
-                if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
-                ui.separator();
-                self.save.toolbar(ui);
-                ui.separator();
-                if let Some(k) = self.scene.bar(ui) { scene_to_load = Some(k); }
-                ui.separator();
-                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
-                ui.separator();
-                ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
-            });
-        });
-
-        egui::Panel::right("side").min_size(260.0).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().id_salt("items").max_height(ui.available_height() * 0.42).show(ui, |ui| {
-                let cat = self.eng.db.cats[self.cat].clone();
-                ui.horizontal_wrapped(|ui| {
-                    for it in &cat.items {
-                        let (label, col, sel, tip) = if let Some(m) = it.m {
-                            let mm = &self.eng.db.mats[m];
-                            (mm.sym.clone().map(|s| format!("{} {}", s, mm.name)).unwrap_or(mm.name.clone()), mm.c, Sel::Mat(m), mm.desc.clone())
-                        } else {
-                            let t = it.t.clone().unwrap_or_default();
-                            let tl = self.eng.db.tools.get(&t).cloned();
-                            (tl.as_ref().map(|x| x.name.clone()).unwrap_or(t.clone()), tl.as_ref().map(|x| x.c).unwrap_or([200, 200, 200]), Sel::Tool(t), tl.map(|x| x.desc).unwrap_or_default())
-                        };
-                        let c = egui::Color32::from_rgb(col[0], col[1], col[2]);
-                        let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.tools.sel == sel);
-                        let b = if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
-                        let r = ui.add(b).on_hover_text(format!("{tip}\n왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정"));
-                        if sel == Sel::Tool("ptable".into()) { if r.clicked() || r.secondary_clicked() { self.ptable.toggle(); } continue; }
-                        if r.clicked() { self.tools.sel = sel.clone(); }
-                        if r.secondary_clicked() { self.tools.sel_r = sel; }
-                    }
-                });
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().id_salt("opts").show(ui, |ui| {
-                self.tools.panel(ui, &mut self.eng);
-                ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
-                let laser = self.eng.db.id("LASER");
-                if self.tools.sel == Sel::Mat(laser) || self.tools.sel_r == Sel::Mat(laser) {
-                    ui.horizontal(|ui| {
-                        ui.label("레이저 방향");
-                        for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut self.eng.fx.laser_dir, d, n); }
-                    });
-                    ui.add(egui::Slider::new(&mut self.eng.fx.laser_nm, 400.0..=700.0).text("레이저 파장 nm"));
-                }
-                if matches!(&self.tools.sel, Sel::Tool(t) if t == "launch") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "launch") {
-                    ui.separator();
-                    self.shooter.options_ui(ui, &mut self.eng);
-                }
-                if let Some(l) = &self.shooter.last { ui.separator(); ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); }
-                ui.separator();
-                ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
-                ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
-                self.eng.circuit.ui(ui);
-                self.eng.world.ui(ui);
-                ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
-            });
-        });
+        self.dock(ui, &mut scene_to_load);
 
         let cur = |s: &Sel| if let Sel::Mat(m) = s { Some(*m) } else { None };
         match self.ptable.show(&ctx, &self.eng.db, cur(&self.tools.sel), cur(&self.tools.sel_r)) {
@@ -204,11 +255,17 @@ impl eframe::App for App {
             }
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        // 시뮬레이션 영역: 여백 없이 남은 자리를 다 쓰고, 그림은 가운데에 (비율 유지)
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(8, 9, 11))).show(ui, |ui| {
+            let avail = ui.available_rect_before_wrap();
+            let (gw, gh) = (self.eng.w as f32, self.eng.h as f32);
+            let s = (avail.width() / gw).min(avail.height() / gh).max(0.1);
+            let fit = egui::Rect::from_center_size(avail.center(), egui::vec2(gw * s, gh * s));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(fit), |ui| {
             let running = self.running;
             // 그림판을 누르기 시작하면 되돌리기 기록을 남긴다 (칠하기 전 상태)
             let (press, pos) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos()));
-            if press && pos.is_some_and(|p| self.tools.cv.rect.contains(p)) && ctx.layer_id_at(pos.unwrap()).is_none_or(|l| l.order == egui::Order::Background) { self.save.hist.push(&mut self.eng); }
+            if press && !self.tools.mag_takes_click(&ctx) && pos.is_some_and(|p| self.tools.cv.rect.contains(p)) && ctx.layer_id_at(pos.unwrap()).is_none_or(|l| l.order == egui::Order::Background) { self.save.hist.push(&mut self.eng); }
             self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
             // 발사·잡기 도구는 누름·끌기·뗌을 따로 다룬다 (그리기 도구는 이 둘을 건너뜀)
             let cv = self.tools.cv;
@@ -242,14 +299,15 @@ impl eframe::App for App {
                     });
                 }
             }
+            });
         });
 
         self.save.window(&ctx);
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
-        // 속도(0~200%)만큼 세부 단계를 돌린다. 한 칸(F)은 보통 속도 한 프레임
+        // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
         let once = std::mem::take(&mut self.step_once);
-        let n = self.save.time.steps(self.eng.sub_steps, self.running) + if once { self.eng.sub_steps } else { 0 };
-        snapshot::run_steps(&mut self.eng, n);
+        let (n, dt) = if once { self.save.time.step_frame(self.eng.sub_steps) } else { self.save.time.steps(self.eng.sub_steps, self.running) };
+        self.save.time.run(&mut self.eng, n, dt);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
         if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }
@@ -307,6 +365,18 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     } else if sc == "drop" {
         let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
         for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "pour" {
+        for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        let sand = e.db.id("SAND");
+        let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        for k in 0..n {
+            if k < 60 { for dx in -3i32..=3 { for dy in -3i32..=3 { if dx * dx + dy * dy > 9 { continue; } e.spawn(160.5 + dx as f32 + (k % 7) as f32 * 3.0, 100.5 + dy as f32, sand, SpawnOpt::default()); } } }
+            e.frame(true, false);
+            if k % 20 == 19 { e.read_sync(); let (mut up, mut hi, mut vmax) = (0, 0, 0.0f32);
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m != sand && m != water { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); vmax = vmax.max(sp); if p[3] < -0.05 { up += 1; } if m == water && p[1] < (h - 60) as f32 { hi += 1; } }
+                println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
+        }
+        return;
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
@@ -339,7 +409,7 @@ fn probe() {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
@@ -382,11 +452,21 @@ fn shoot_probe() {
     shoot::probe(&mut e);
 }
 
+fn armor_probe() {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    armor::probe(&mut e);
+}
+
 fn main() -> eframe::Result {
     if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
     if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
+    if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
@@ -401,7 +481,7 @@ fn main() -> eframe::Result {
         });
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1500.0, 860.0]),
+        viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1500.0, 860.0]).with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options,
         ..Default::default()

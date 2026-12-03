@@ -3,14 +3,16 @@ struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: vec4<f32>, ptPow: vec
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> u: SPU;
+// 공기 막힘 화소 (airwall.wgsl, 지난 공기 단계): 3 = 고체
+@group(0) @binding(3) var<storage, read> amask: array<u32>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 
-struct VO { @builtin(position) pos: vec4<f32>, @location(0) d: vec2<f32>, @location(1) @interpolate(flat) pw: vec4<f32>, @location(2) @interpolate(flat) vm: f32 };
+struct VO { @builtin(position) pos: vec4<f32>, @location(0) d: vec2<f32>, @location(1) @interpolate(flat) pw: vec4<f32>, @location(2) @interpolate(flat) vm: f32, @location(3) @interpolate(flat) ctr: vec3<f32> };
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
-  var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.d = vec2<f32>(0.0); o.pw = vec4<f32>(0.0); o.vm = 0.0;
+  var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.d = vec2<f32>(0.0); o.pw = vec4<f32>(0.0); o.vm = 0.0; o.ctr = vec3<f32>(0.0);
   var at: vec2<f32>; var rad = 0.0; var pw = vec4<f32>(0.0); var vm = 0.0;
   if (u.mode >= 3) { at = u.pt.xy; rad = u.pt.z; pw = u.ptPow; vm = u.pt.w; }
   else {
@@ -46,12 +48,23 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   let c = cs[vi];
   let w = at + c * half;
   o.pos = vec4<f32>(w.x / f32(W) * 2.0 - 1.0, 1.0 - w.y / f32(H) * 2.0, 0.5, 1.0);
-  o.d = c; o.pw = pw; o.vm = vm;
+  o.d = c; o.pw = pw; o.vm = vm; o.ctr = vec3<f32>(at, half);
   return o;
+}
+// 터진 곳에서 이 화소까지 고체 화소가 가로막는지 (폭발 가스 압력이 벽 너머 칸에 바로 놓이지 않게)
+fn blocked(a0: vec2<f32>, a1: vec2<f32>) -> bool {
+  let dd = a1 - a0; let n = i32(min(ceil(length(dd)), 48.0));
+  for (var k = 1; k <= n; k++) {
+    let q = vec2<i32>(floor(a0 + dd * f32(k) / f32(n)));
+    if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return false; }
+    if (amask[q.y * W + q.x] >= 3u) { return true; }
+  }
+  return false;
 }
 @fragment
 fn fs(i: VO) -> @location(0) vec4<f32> {
   let d = i.d; let l = length(d); if (l > 1.0) { discard; } let f = 1.0 - l;
+  if (u.mode == 1 && i.vm < 0.5 && blocked(i.ctr.xy, i.ctr.xy + d * i.ctr.z)) { discard; }
   if (i.vm > 0.5) { return vec4<f32>(i.pw.xy * f, i.pw.z * f, 0.0); }
   var dir = vec2<f32>(0.0); if (l > 1e-3) { dir = d / l; }
   if (u.mode == 0 || u.mode == 3) { return vec4<f32>(dir * i.pw.x * f, i.pw.y * f, i.pw.z * f); }
