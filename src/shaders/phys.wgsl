@@ -256,8 +256,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
           }
           // 열
-          let cm = min(m1.y, n1.y);
-          dT += cm * (Qj.y - T) * clamp(1.6 - r, 0.0, 1.0);
+          // 열 보존: 주고받는 열량(질량×온도 변화)이 같도록 상대 질량으로 나눈다. 같은 질량이면 전과 같고,
+          // 무거운 벽에 닿은 가벼운 입자는 빨리 식지만 벽 온도는 조금만 오른다 (전에는 질량을 무시해 벽으로 갈 때 열이 몇 배로 불어났다)
+          let cm = min(m1.y, n1.y); let mjh = pmass(mj, Qj.w);
+          dT += cm * (Qj.y - T) * clamp(1.6 - r, 0.0, 1.0) * (2.0 * mjh / (mass + mjh));
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
           // 액체끼리 같이 흐름
