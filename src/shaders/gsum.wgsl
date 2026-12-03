@@ -47,3 +47,9 @@ struct F3 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32>, @location(2) c
 struct F2 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
 @fragment fn fs3(i: VO) -> F3 { return F3(i.v0, i.v1, i.v2); }
 @fragment fn fs2(i: VO) -> F2 { return F2(i.v0, i.v1); }
+// 지우기: 화면 전체 삼각형으로 0을 쓴다 (가위 사각형으로 쓰는 줄만 지운다: 덩어리 번호가 작으면 256×256 전체를 지우지 않게)
+@vertex fn vsClr(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+  let p = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u)); return vec4<f32>(p * 2.0 - 1.0, 0.5, 1.0);
+}
+@fragment fn fsClr3() -> F3 { return F3(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
+@fragment fn fsClr2() -> F2 { return F2(vec4<f32>(0.0), vec4<f32>(0.0)); }
