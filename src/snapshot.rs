@@ -36,6 +36,11 @@ pub struct Meta {
     pub saved_at: u64,
     pub tw: u32,
     pub th: u32,
+    /// 구역 벽 칸 (circuit.rs) 가로·세로. 0이면 없음
+    #[serde(default)]
+    pub ww: u32,
+    #[serde(default)]
+    pub wh: u32,
 }
 
 fn mat_keys(e: &Engine) -> Vec<String> {
@@ -71,6 +76,7 @@ pub fn encode(e: &mut Engine, speed: u32) -> Vec<u8> {
         w: e.w, h: e.h, hw: hw as u32, alive: e.rb.alive as u32, group_seq: e.group_seq, mats: mat_keys(e),
         grav_dir: e.grav_dir, edge_mode: e.edge_mode, sub_steps: e.sub_steps, speed,
         saved_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0), tw, th,
+        ww: e.circuit.ww, wh: e.circuit.wh,
     };
     let js = serde_json::to_vec(&meta).unwrap();
     let mut out = Vec::with_capacity(hw * 16 + 4096);
@@ -81,6 +87,7 @@ pub fn encode(e: &mut Engine, speed: u32) -> Vec<u8> {
     let mut z = flate2::write::DeflateEncoder::new(out, flate2::Compression::fast());
     z.write_all(&thumb(e, tw, th)).unwrap();
     z.write_all(bytemuck::cast_slice(&e.rb.data[..hw * 8])).unwrap();
+    z.write_all(&e.circuit.walls).unwrap();
     z.finish().unwrap()
 }
 
@@ -129,6 +136,8 @@ pub fn decode(e: &mut Engine, b: &[u8]) -> Result<(Meta, String), String> {
         }
     }
     e.load_state(&data, meta.group_seq);
+    let nw = (meta.ww * meta.wh) as usize;
+    if nw > 0 && meta.ww == e.circuit.ww && meta.wh == e.circuit.wh && raw.len() >= skip + need + nw { set_walls(e, &raw[skip + need..skip + need + nw]); }
     e.grav_dir = meta.grav_dir; e.edge_mode = meta.edge_mode;
     if meta.sub_steps >= 4 { e.sub_steps = meta.sub_steps.min(MAX_SUB as u32); }
     let mut msg = format!("입자 {}개를 불러왔어요.", e.rb.alive);
@@ -149,26 +158,34 @@ pub fn save_dir() -> PathBuf {
 }
 fn slot_path(k: usize) -> PathBuf { save_dir().join(format!("slot{k}.{EXT}")) }
 
+/// 구역 벽 칸을 통째로 바꾼다 (바뀐 칸만 다시 올라간다)
+fn set_walls(e: &mut Engine, w: &[u8]) {
+    let ww = e.circuit.ww.max(1);
+    for (i, &t) in w.iter().enumerate().take(e.circuit.walls.len()) { if e.circuit.walls[i] != t { e.circuit.set_wall(i as u32 % ww, i as u32 / ww, t); } }
+}
+
 // ---- 되돌리기 기록
 #[derive(Default)]
-pub struct History { undo: VecDeque<GpuSnap>, redo: Vec<GpuSnap> }
+pub struct History { undo: VecDeque<(GpuSnap, Vec<u8>)>, redo: Vec<(GpuSnap, Vec<u8>)> }
+fn snap(e: &mut Engine) -> (GpuSnap, Vec<u8>) { (e.snap_gpu(), e.circuit.walls.clone()) }
+fn restore(e: &mut Engine, s: &(GpuSnap, Vec<u8>)) { e.restore_gpu(&s.0); set_walls(e, &s.1); }
 impl History {
     /// 바꾸기 직전에 부른다
     pub fn push(&mut self, e: &mut Engine) {
         self.redo.clear();
-        self.undo.push_back(e.snap_gpu());
+        self.undo.push_back(snap(e));
         while self.undo.len() > UNDO_MAX { self.undo.pop_front(); }
     }
     pub fn undo(&mut self, e: &mut Engine) -> bool {
         let Some(s) = self.undo.pop_back() else { return false };
-        self.redo.push(e.snap_gpu());
-        e.restore_gpu(&s);
+        self.redo.push(snap(e));
+        restore(e, &s);
         true
     }
     pub fn redo(&mut self, e: &mut Engine) -> bool {
         let Some(s) = self.redo.pop() else { return false };
-        self.undo.push_back(e.snap_gpu());
-        e.restore_gpu(&s);
+        self.undo.push_back(snap(e));
+        restore(e, &s);
         true
     }
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
@@ -244,8 +261,8 @@ impl SaveLab {
 
     /// 위 막대에 넣는 버튼들
     pub fn toolbar(&mut self, ui: &mut egui::Ui) {
-        if ui.add_enabled(self.hist.can_undo(), egui::Button::new("↶ 되돌리기")).on_hover_text("Ctrl+Z").clicked() { self.acts.push(Act::Undo); }
-        if ui.add_enabled(self.hist.can_redo(), egui::Button::new("↷ 다시")).on_hover_text("Ctrl+Y").clicked() { self.acts.push(Act::Redo); }
+        if ui.add_enabled(self.hist.can_undo(), egui::Button::new("되돌리기")).on_hover_text("Ctrl+Z").clicked() { self.acts.push(Act::Undo); }
+        if ui.add_enabled(self.hist.can_redo(), egui::Button::new("다시")).on_hover_text("Ctrl+Y").clicked() { self.acts.push(Act::Redo); }
         if ui.button("저장·불러오기").on_hover_text("Ctrl+S 저장 창 · Ctrl+O 파일 열기 · .shard 파일을 창에 끌어 놓아도 열려요").clicked() { self.open = !self.open; self.slots.clear(); }
         ui.add(egui::Slider::new(&mut self.time.speed, 0..=200).suffix("%").text("속도")).on_hover_text("- / = 키로 10%씩. 낮추면 슬로모션");
     }
@@ -271,7 +288,7 @@ impl SaveLab {
         if self.open {
             if self.slots.is_empty() { self.refresh_slots(ctx); }
             let mut open = self.open;
-            egui::Window::new("저장·불러오기").open(&mut open).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+            egui::Window::new("저장·불러오기").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
                 egui::Grid::new("slots").num_columns(4).spacing([10.0, 10.0]).show(ui, |ui| {
                     for k in 0..SLOTS {
                         ui.vertical(|ui| {
@@ -286,7 +303,7 @@ impl SaveLab {
                             ui.horizontal(|ui| {
                                 if ui.small_button("여기에 저장").clicked() { self.acts.push(Act::SaveSlot(k + 1)); }
                                 if ui.add_enabled(s.meta.is_some(), egui::Button::new("불러오기").small()).clicked() { self.acts.push(Act::LoadSlot(k + 1)); }
-                                if s.meta.is_some() || s.err.is_some() { if ui.small_button("🗑").on_hover_text("이 칸 지우기").clicked() { self.acts.push(Act::DelSlot(k + 1)); } }
+                                if s.meta.is_some() || s.err.is_some() { if ui.small_button("비우기").on_hover_text("이 칸 지우기").clicked() { self.acts.push(Act::DelSlot(k + 1)); } }
                             });
                         });
                         if k % 4 == 3 { ui.end_row(); }

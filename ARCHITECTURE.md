@@ -2,6 +2,8 @@
 
 ## 폴더
 - `src/main.rs`: 창, 패널, 입력(egui). 헤드리스 시험 `PROBE=1` (아래 참고).
+- `src/tools.rs`: 그리기 도구와 조작(붓 모양·크기, 자유·선·사각형·채우기, 포스 도구, 속성 지정, 고정 그리기, 도장, 화면 확대·돋보기). main.rs는 `Tools::panel`, `Tools::canvas`, `Tools::keys`만 부른다.
+- `src/prop.rs` + `shaders/prop.wgsl`: 프레임 전에 A 버퍼에 바로 쓰는 속성 패스(칸 표시로 고른 입자 값 지정·더하기·없애기). 지우개, 덮어 그리기, 채우기, 속성 지정이 쓴다.
 - `src/engine.rs`: GPU 버퍼·파이프라인, 한 프레임 순서, 입자 만들기(`spawn`), 읽어 오기(`read_*`).
 - `src/mats.rs`: `assets/mats.json` 읽기, 셰이더 상수(`W`, `H`, `GSW`, `NM`, `M_<이름>`, `M_EL_<원소>`) 생성.
 - `src/shaders/*.wgsl`: 앞에 `mats.rs` 상수 + `common.wgsl`이 붙어서 컴파일된다.
@@ -26,7 +28,8 @@
 설치형만의 차이(`tools/export_mats.js`): 액체·기체는 2번 칸 x에 녹는점(mp, 음수)을 넣어 얼기에 쓴다. 맨 끝 재질 `FROZEN`(얼어붙은 물질)은 설치형 전용으로, `MOLTEN`·`VAPOR`처럼 Q.w(aux)에 원래 재질 번호를 담는다.
 
 ## 한 프레임 순서 (`Engine::frame`)
-세부단계마다: 격자 비우기 → bin(칸마다 3개) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
+도구 동작은 `op`(매 세부단계) 또는 `tool_q`(세부단계마다 하나씩, 선·사각형용). 일시정지 중에도 `op`/`tool_q`가 있으면 움직임 없는 세부단계를 돌려 도구를 먹인다.
+세부단계마다: 격자 비우기 → bin(칸마다 7개, `GSTR`·`GCAP`) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
 프레임마다: 장치 바람 splat → 공기 air1/air2 → 방사선 nsplat + nuc 반복.
 그리기: 배경 → 입자 → 불 잔광 합성. 보기 1~6은 `draw.wgsl`.
 
@@ -36,3 +39,17 @@
 ## 헤드리스 시험
 `cargo build --release && PROBE=1 ./target/release/shardlab` (창 없이 GPU 계산만). `PROBE_MAT=STONE`, `PROBE_NF=6`, `PROBE_STROKE=1`, `PROBE_DRIFT=1`, `PROBE_SET=blast=0,sleep=0`.
 윈도우 exe: `cargo build --release --target x86_64-pc-windows-gnu` 후 `x86_64-w64-mingw32-strip`.
+
+## 전기 부품과 구역 벽 (`src/circuit.rs`, `circuit.wgsl`, `circuit_cells.wgsl`)
+- 세부단계마다 shape 다음에 `circuit.step`: 입자 단계(자기 입자의 A만 고침: 벽에 막히면 위치 되돌리기, 흡수, 정지, 컨베이어, 부품 논리) → 벽 칸 단계(전도·감지·문·정지 벽 전기).
+- 부품 재질(`C_WIRE`, `SEMI_P`…`CONVEYOR`)은 `add_mats`가 재질 표 끝에 붙인다. 번호는 고정이 아니니 `M_<이름>`/`db.id()`로만 찾는다. 부품 번호는 `SEMI_P`~`CONVEYOR`가 연속.
+- 부품 상태는 입자 상태와 따로 `circuit_dev` 버퍼(입자당 vec4 3개: 재질 꼬리표·설정값·전기 2벌 / 지난 위치·피스톤 원위치 / 지난 속도·타이머). 입자 구조는 바꾸지 않는다.
+- 구역 벽은 4칸(공기 격자) 단위. 장면에서 `engine.circuit.set_wall(cx, cy, W_*)`로 넣을 수 있다.
+- 시험: `cargo test --release circuit -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).
+
+## 저장·되돌리기·속도 (`src/snapshot.rs`)
+- 저장 파일 `.shard`: `SHARDLAB` + 판 번호(u32) + JSON 메타 길이(u32) + JSON 메타(`Meta`: 크기, 칸 수, 재질 키 목록, 중력·가장자리·세부 단계, 속도, 미리보기 크기, 구역 벽 크기) + deflate(미리보기 RGB, 버퍼 A 원본 `hw*128` 바이트, 구역 벽 칸).
+  재질 번호는 저장된 키 목록으로 다시 맞춘다(녹은·기체·언 물질의 aux도). 입자 구조나 버퍼 A 뒤에 붙는 새 상태를 바꾸면 `VER`를 올리고 읽기 쪽을 맞춰 주세요.
+- 저장 칸은 실행 파일 옆 `saves/slotN.shard`(못 쓰면 `%APPDATA%\shardlab\saves`). Ctrl+S 창, Ctrl+O 파일 열기, 파일을 창에 끌어 놓기.
+- 되돌리기: 바꾸기 직전에 `save.hist.push(&mut eng)`를 부르면 버퍼 A를 GPU 안에서 복사해 둔다(최대 12개, Ctrl+Z / Ctrl+Y). 그림판 누름, 전부 지우기, 불러오기는 이미 연결돼 있다. 장면 불러오기 등 세계를 바꾸는 새 기능도 그 전에 부르면 된다.
+- 속도 0~200%: `save.time.steps()`가 프레임마다 돌릴 세부 단계 수를 정하고 `snapshot::run_steps`가 64개씩 나눠 `Engine::frame`을 부른다. 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.

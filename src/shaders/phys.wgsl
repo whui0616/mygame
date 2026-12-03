@@ -145,8 +145,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
-        let cell = (cc.y * W + cc.x) * 4;
-        let cnt = min(grid[cell], 3u);
+        let cell = (cc.y * W + cc.x) * GSTR;
+        let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
           let gf = grid[cell + 1 + i32(L)];
           if (gf == 0u) { continue; }
@@ -157,13 +157,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           let jj = f32(j + 1);
+          let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           if (mj == mat) { sameOff += d; } else if (kj == 1) { tgtOff += d; }
           // 액체 압력 (SPH): 빽빽하면 밀어내고 성기면 살짝 당긴다. 가벼운 액체일수록 많이 밀려서 뜬다
           if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
-            let w = 1.0 - r / H_LIQ; rhoNew += w * w;
-            var Pj = Pi_l; if (kj == 3) { Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, -0.08); }
-            acc -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3);
+            let w = 1.0 - r / H_LIQ; if (kj == 3 || pinj0) { rhoNew += w * w; }
+            if (kj == 3 || pinj0) {
+              var Pj = Pi_l; if (kj == 3) { Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, -0.08); }
+              acc -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3);
+            }
+          }
+          // 물속 가루·고체: 둘레 액체의 압력을 받는다(아르키메데스). 무게가 더 크면 가라앉는다
+          if (kind <= 2 && kj == 3 && r < H_LIQ && r > 1e-4 && !pinned && !fixedMat) {
+            let w = 1.0 - r / H_LIQ;
+            let Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, 0.0);
+            acc -= (d / r) * Pj * w / max(mass, 0.3);
           }
           // 접촉
           if (!bonded && r < 1.0) {
@@ -180,6 +189,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
             if (kind == 3 && kj == 3) { kc *= 0.7; }
+            // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
+            let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat;
+            if (fluidPair && abs(mass - mjm) > 0.02 * max(mass, mjm)) {
+              let gdir = sign(u.grav); let dyv = d.y * gdir;   // 중력 방향으로 j가 얼마나 아래에 있나
+              let heavy = mass > mjm;
+              if ((heavy && dyv > 0.2 * r) || (!heavy && dyv < -0.2 * r)) {
+                kc *= 0.02;
+                let dr = (mass - mjm) / (mass + mjm);
+                acc.y += gdir * abs(u.grav) * 20.0 * dr;
+                acc.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
+              }
+            }
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
             let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
@@ -203,7 +224,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (kj <= 2 && n0.z < 1e5 && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2) { dmg += Eu * share * u.dmgK; cdmg += Eu * share * u.dmgK; }
-                dT += Eu * u.heatK * share / max(mass, 0.05);
+                if (kind <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -266,8 +287,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var dy = -3; dy <= 3; dy++) {
       for (var dx = -3; dx <= 3; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
-        let cell = (cc.y * W + cc.x) * 4;
-        let cnt = min(grid[cell], 3u);
+        let cell = (cc.y * W + cc.x) * GSTR;
+        let cnt = min(grid[cell], GCAP);
         for (var L = 0u; L < cnt; L++) {
           let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
           let d = ld(j, 0).xy - pos; let r = length(d); if (r >= H_GAS || r < 1e-4) { continue; }
@@ -359,6 +380,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
+    // 화면 가장자리는 부드러운 벽: 딱딱하게 붙이면 입자가 한 줄로 겹쳐 쌓여 힘이 폭주한다
+    if (u.edge != 1) {
+      let lo = vec2<f32>(1.0); let hi = vec2<f32>(f32(W) - 1.0, f32(H) - 1.0);
+      if (pos.x < lo.x) { acc.x += (lo.x - pos.x) * u.kc * 0.5 - min(vel.x, 0.0) * 0.2; }
+      if (pos.x > hi.x) { acc.x -= (pos.x - hi.x) * u.kc * 0.5 + max(vel.x, 0.0) * 0.2; }
+      if (pos.y < lo.y) { acc.y += (lo.y - pos.y) * u.kc * 0.5 - min(vel.y, 0.0) * 0.2; }
+      if (pos.y > hi.y) { acc.y -= (pos.y - hi.y) * u.kc * 0.5 + max(vel.y, 0.0) * 0.2; }
+    }
     vel += acc;
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
     pos += vel;
