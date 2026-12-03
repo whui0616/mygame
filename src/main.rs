@@ -207,7 +207,7 @@ impl eframe::App for App {
             let running = self.running;
             // 그림판을 누르기 시작하면 되돌리기 기록을 남긴다 (칠하기 전 상태)
             let (press, pos) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos()));
-            if press && pos.is_some_and(|p| self.tools.cv.rect.contains(p)) && ctx.layer_id_at(pos.unwrap()).is_none_or(|l| l.order == egui::Order::Background) { self.save.hist.push(&mut self.eng); }
+            if press && !self.tools.mag_takes_click(&ctx) && pos.is_some_and(|p| self.tools.cv.rect.contains(p)) && ctx.layer_id_at(pos.unwrap()).is_none_or(|l| l.order == egui::Order::Background) { self.save.hist.push(&mut self.eng); }
             self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
             // 발사·잡기 도구는 누름·끌기·뗌을 따로 다룬다 (그리기 도구는 이 둘을 건너뜀)
             let cv = self.tools.cv;
