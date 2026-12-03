@@ -349,7 +349,7 @@ impl Tools {
     /// 획을 마치면 긋는 동안 고정해 둔 덩어리를 놓아 준다
     fn end_stroke(&mut self, eng: &mut Engine) {
         self.stroke = None;
-        if self.release > 0.0 { eng.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: self.release, new_group: 0.0, vel: [0.0, 0.0] }); self.release = 0.0; }
+        if self.release > 0.0 { eng.shoot.released.push(self.release); self.release = 0.0; } // 다음 단계 시작에 고정 풀기 (일시정지 중 여러 획도 모두)
     }
 
     // ───────────── 도장
