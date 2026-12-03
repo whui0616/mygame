@@ -58,7 +58,8 @@ impl ShootGpu {
     }
 
     /// 프레임 시작(세부 단계 전)에 A 버퍼에 직접 쓴다. run이 아니면 공기 힘은 건너뛴다.
-    pub fn encode(&mut self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, nv: u32, subs: u32, run: bool) {
+    /// dt는 세부 단계 하나의 시간 간격 (1 = 보통, 슬로모션이면 작다). 공기 힘 충격량은 이번 프레임에 흐른 시간(subs*dt)에 비례한다.
+    pub fn encode(&mut self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, nv: u32, subs: u32, run: bool, dt: f32) {
         let wg = nv.div_ceil(128);
         if let Some(o) = self.orient.take() {
             let u = OU { kind: o.kind, count: nv, group: o.group, newg: o.new_group, rect: o.rect, c: o.c, cs: [o.ang.cos(), o.ang.sin()] };
@@ -68,7 +69,8 @@ impl ShootGpu {
         }
         if run && self.aero > 0.0 {
             let k = self.aero;
-            let u = AU { count: nv, subs: subs as f32, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() };
+            let dt = if dt > 0.0 && dt < 1.0 { dt } else { 1.0 };
+            let u = AU { count: nv, subs: subs as f32 * dt, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() };
             q.write_buffer(&self.au, 0, bytemuck::bytes_of(&u));
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.p_aero); cp.set_bind_group(0, &self.g_aero, &[]); cp.dispatch_workgroups(wg, 1, 1);

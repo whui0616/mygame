@@ -425,7 +425,7 @@ impl Engine {
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
             if !freeze { self.fiss_clear = false; }
-            self.shoot.encode(&self.queue, &mut enc, nv, subs as u32, run);
+            self.shoot.encode(&self.queue, &mut enc, nv, subs as u32, run, self.dt);
             self.queue.write_buffer(&self.phys_u, 0, &pus);
             self.queue.write_buffer(&self.shape_u, 0, &sus);
             self.queue.write_buffer(&self.gsum_u[0], 0, bytemuck::bytes_of(&GU { pass: 0, count: nv, ..Default::default() }));
