@@ -59,6 +59,11 @@ pub fn stats(e: &mut Engine, k: usize) {
         if let Some((hx, hy, r)) = hot { if ((p[0] - hx).powi(2) + (p[1] - hy).powi(2)).sqrt() > r && q[1] > 30.0 { far_n += 1; far_t = far_t.max(q[1]); *far_mats.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; } }
     }
     println!("{k}: 합계 질량×온도 {mt:.0} · 운동에너지 {ke:.3}{}", if hot.is_some() { format!(" · 먼 곳 30°C 넘는 입자 {far_n}개 (최고 {far_t:.0}°C) {far_mats:?}") } else { String::new() });
+    if let Some(bx) = std::env::var("PROBE_BEYOND").ok().and_then(|v| v.parse::<f32>().ok()) {
+        let mut beyond: std::collections::BTreeMap<String, i32> = Default::default();
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if p[0] > bx { *beyond.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; } }
+        println!("{k}: x>{bx} 넘어간 입자 {beyond:?}");
+    }
     println!("{k}: 재질별 질량×온도 {}", mat_mt.iter().map(|(n, v)| format!("{n} {v:.0}")).collect::<Vec<_>>().join(" · "));
     println!("{k}: {}", acc.iter().filter(|(n, _)| n.as_str() != "벽").map(|(n, a)| format!("{n} n{} y{:.1} vmax{:.3}@({:.0},{:.0}) T{:.0}", a.0, a.1 / a.0 as f32, a.2, a.3[0], a.3[1], a.4)).collect::<Vec<_>>().join(" | "));
 }

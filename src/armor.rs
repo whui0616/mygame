@@ -146,6 +146,8 @@ pub fn probe(e: &mut Engine) {
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
     let (px, py) = (200.0f32, (h / 2) as f32);
     let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, true, None);
+    // PROBE_BACKWALL=x: 판 뒤 x칸에 고정 강철 벽(4칸 두께, 바닥까지)을 세운다. 넘어간 입자는 PROBE_BEYOND로 센다
+    if let Some(bx) = std::env::var("PROBE_BACKWALL").ok().and_then(|v| v.parse::<i32>().ok()) { cv.rect(e, bx, 0, bx + 3, h - 5, &std::env::var("PROBE_BACKMAT").unwrap_or("STEEL".into()), true, None); }
     let y0 = py as i32;
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
