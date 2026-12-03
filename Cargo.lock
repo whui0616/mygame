@@ -2160,6 +2160,7 @@ dependencies = [
  "bytemuck",
  "eframe",
  "flate2",
+ "png",
  "pollster",
  "rfd",
  "serde",

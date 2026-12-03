@@ -221,16 +221,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // ---- 플라스마
-  if (kind >= 4 && mat != M_PLASMA && T > 5000.0) { setMat(i, &Q, &R, M_PLASMA); mat = M_PLASMA; }
+  // 기체가 플라스마가 될 때 원래 물질을 aux에 남긴다 (증기는 이미 원래 재질, 다른 기체는 자기 번호, 불꽃은 -1). 식으면 그 물질로 돌아가 질량이 사라지지 않는다
+  if (kind >= 4 && mat != M_PLASMA && T > 5000.0) {
+    if (mat == M_FIRE) { aux = -1.0; } else if (mat != M_VAPOR) { aux = f32(mat); }
+    setMat(i, &Q, &R, M_PLASMA); mat = M_PLASMA;
+  }
   if (mat == M_PLASMA) {
     T = u.amb + (T - u.amb) * (1.0 - 0.15 / u.sub);
     vel += curl(pos * 1.3) * 0.0012;
     R.z = max(R.z, 17.0);
-    if (T < 3000.0) { setMat(i, &Q, &R, M_FIRE); mat = M_FIRE; aux = 2.0 * u.sub; }
+    if (T < 3000.0) {
+      let o = ri(aux);
+      if (aux > 0.5 && o > 0 && o < NM && o != M_PLASMA) {
+        if (ri(MT(o, 0).x) == 4) { setMat(i, &Q, &R, o); mat = o; aux = 0.0; }
+        else { setMat(i, &Q, &R, M_VAPOR); mat = M_VAPOR; }            // aux = 원래 재질 그대로
+      } else { setMat(i, &Q, &R, M_FIRE); mat = M_FIRE; aux = 2.0 * u.sub; }
+    }
   }
 
   if (die) { st[b] = vec4<f32>(pos, 0.0, 0.0); st[b + 1] = vec4<f32>(0.0); st[b + 2] = vec4<f32>(0.0); st[b + 7] = vec4<f32>(0.0); return; }
-  let sp = length(vel); if (sp > 0.5) { vel *= 0.5 / sp; }
+  let sp = length(vel); if (sp > VCAP) { vel *= VCAP / sp; }   // 물리 코어 속도 상한 (세부단계 자동 분할)
   st[b] = vec4<f32>(pos, vel);
   st[b + 1] = vec4<f32>(Q.x, clamp(T, -273.0, 9000.0), Q.z, aux);
   st[b + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
