@@ -2,6 +2,7 @@
 
 mod engine;
 mod mats;
+mod shoot;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -28,6 +29,8 @@ struct App {
     occ: Vec<bool>,
     /// 마지막 읽기 이후 칠한 칸 (칸, 프레임): 읽기 결과가 늦게 와도 같은 칸에 겹쳐 만들지 않게
     spawn_log: Vec<(usize, u64)>,
+    /// 발사·잡기 도구
+    shooter: shoot::Shooter,
 }
 
 #[derive(Clone, PartialEq)]
@@ -44,7 +47,7 @@ impl App {
         let now = std::time::Instant::now();
         let mut eng = eng;
         demo(&mut eng);
-        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new() }
+        Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), sel_r: Sel::Mat(0), stroke: None, release: 0.0, brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize], spawn_log: Vec::new(), shooter: shoot::Shooter::default() }
     }
 
     fn paint(&mut self, at: egui::Pos2, sel: Sel) {
@@ -146,7 +149,7 @@ impl eframe::App for App {
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); self.spawn_log.clear(); }
+                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); self.spawn_log.clear(); self.shooter.reset(); }
                 ui.separator();
                 for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
@@ -187,6 +190,11 @@ impl eframe::App for App {
             ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
             ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
             ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+            if matches!(&self.sel, Sel::Tool(t) if t == "launch") || matches!(&self.sel_r, Sel::Tool(t) if t == "launch") {
+                ui.separator();
+                self.shooter.options_ui(ui, &mut self.eng);
+            }
+            if let Some(l) = &self.shooter.last { ui.separator(); ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); }
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -197,7 +205,21 @@ impl eframe::App for App {
             let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(self.tex_id, size)).sense(egui::Sense::click_and_drag()));
             self.hover = resp.hover_pos().map(|p| { let l = (p - resp.rect.min) / scale; (l.x, l.y) });
             let (pd, sd) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
-            if resp.is_pointer_button_down_on() && (pd || sd) {
+            // 발사·잡기 도구는 누름·끌기·뗌을 따로 다룬다
+            let held = resp.is_pointer_button_down_on() && (pd || sd);
+            let cur_sel = if sd && !pd { self.sel_r.clone() } else { self.sel.clone() };
+            let shoot_tool = match &cur_sel { Sel::Tool(t) if shoot::handles(t) => Some(t.clone()), _ => None };
+            let at = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| { let l = (p - resp.rect.min) / scale; (l.x, l.y) });
+            if self.shooter.is_down() || (held && shoot_tool.is_some()) {
+                self.shooter.pointer(&mut self.eng, at, held, shoot_tool.as_deref().unwrap_or(""));
+            } else if let Some(p) = at { if !held { self.shooter.pointer(&mut self.eng, Some(p), false, ""); } }
+            let ov_tool = if self.shooter.is_down() { shoot_tool.clone() } else { match &self.sel { Sel::Tool(t) => Some(t.clone()), _ => None } };
+            self.shooter.overlay(&ui.painter_at(resp.rect), resp.rect.min, scale, &self.eng, ov_tool.as_deref());
+            if let Some((m, t0)) = &self.shooter.msg { if t0.elapsed().as_secs_f32() < 4.0 {
+                egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(resp.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });
+            } }
+            if shoot_tool.is_some() && held || self.shooter.is_down() {
+            } else if resp.is_pointer_button_down_on() && (pd || sd) {
                 let right = sd && !pd;
                 if self.stroke.is_none_or(|s| s.1 != right) { self.end_stroke(); self.stroke = Some((self.eng.new_group(), right)); }
                 if let Some(p) = resp.interact_pointer_pos() {
@@ -222,7 +244,7 @@ impl eframe::App for App {
         self.eng.frame(run, once);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
-        if self.eng.read_poll() { self.rebuild_occ(); }
+        if self.eng.read_poll() { self.rebuild_occ(); self.shooter.after_read(&self.eng); }
         if self.read_every % 4 == 0 { self.eng.read_start(); }
         ctx.request_repaint();
     }
@@ -283,8 +305,18 @@ fn probe() {
     }
 }
 
+fn shoot_probe() {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    shoot::probe(&mut e);
+}
+
 fn main() -> eframe::Result {
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
+    if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
         c.device_descriptor = Arc::new(|adapter| {
