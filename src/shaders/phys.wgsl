@@ -88,6 +88,9 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
 
+// m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
+fn ms2c(ms: f32) -> f32 { return ms / (CELL_M * 60.0 * u.sub); }
+
 // 입자 질량: 녹은 물질은 원래 재질 질량(액체는 고체보다 약 8% 가볍다). 녹을 때 운동량이 사라지지 않게
 fn pmass(m: i32, aux: f32) -> f32 {
   if (m == M_MOLTEN && aux > 0.5 && aux < 999.0) { return MT(ri(aux), 0).y * 0.92; }
@@ -126,7 +129,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
-  var rhoNew = 0.0;
+  var rhoNew = 0.0; var nNb = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
   let resI = kind == 5 || m5.y > -9000.0;
@@ -191,6 +194,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Pj = ld(j, 0);
           let d = Pj.xy - pos; let r = length(d); if (r > 1.6) { continue; }
           let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
+          if (r < 1.3) { nNb += 1.0; }
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           let jj = f32(j + 1);
@@ -463,8 +467,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel += acc * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
-    let vc = select(u.vmax, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
-    pos += vel * dt;
+    let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
+    // 한 세부단계에 0.5칸 넘게 움직이지 않는다 (칸 건너뛰기 방지). 속도는 그대로 두고 엔진이 다음 프레임부터 단계를 쪼갠다
+    var mv = vel * dt; let ml = length(mv); if (ml > 0.5) { mv *= 0.5 / ml; }
+    pos += mv;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       if (u.edge == 1) { die = true; }
@@ -479,6 +485,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (condK > 0.85) { condT *= 0.85 / condK; }
   dT += condT;
   T += dT * dt;
+  // 공기로 식기 (복사 εσT⁴ + 대류 h·ΔT): 고체·가루·액체만, 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 식음).
+  // 입자 하나 = CELL_M 정육면체(밀도 = 표 질량 g/cm³), 세부단계 하나 = 1/(60·sub) 초 (중력 척도), 비열 500 J/kg·K. 잃은 열은 주변으로 빠져나간다.
+  if (kind >= 1 && kind <= 3 && !fixedMat && abs(T - AMB) > 0.5 && m5.y <= -9000.0) {
+    let ex = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
+    if (ex > 0.0) {
+      let tk = max(T, -270.0) + 273.15; let ta = AMB + 273.15;
+      let q = ex * 6.0 * CELL_M * CELL_M * (0.8 * 5.67e-8 * (tk * tk * tk * tk - ta * ta * ta * ta) + 10.0 * (T - AMB));
+      let C = max(mass, 0.05) * 1000.0 * CELL_M * CELL_M * CELL_M * 500.0;
+      let dTc = q / C * dt / (60.0 * u.sub);
+      if (T > AMB) { T = max(T - dTc, AMB); } else { T = min(T - dTc, AMB); }
+    }
+  }
   if (m5.y > -9000.0) { T = m5.y; }
   T = clamp(T, -273.0, 9000.0);
   var burning = (fl & F_BURN) != 0;
@@ -599,14 +617,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let k = ri(m3.z); let ex1 = EX(mat, 1);
     var so = vec2<f32>(0.0, 1.0); if (length(sameOff) > 0.05) { so = normalize(sameOff); }
     fl |= F_DET; aux = 1000.0 + f32(mat); fl &= ~(F_BURN | F_PIN);
-    if (k == 1) { newMat = M_STEEL; fl |= F_BROKEN; let dd = normalize(-so + vec2<f32>(h1(fi + 5.0) - 0.5, h1(fi + 6.0) - 0.5) * 0.9); vel = dd * u.vmax * select(0.9, clamp(ex1.x / 1900.0, 0.3, 1.0), ex1.x > 0.0); T = 400.0; }
+    if (k == 1) { newMat = M_STEEL; fl |= F_BROKEN; let dd = normalize(-so + vec2<f32>(h1(fi + 5.0) - 0.5, h1(fi + 6.0) - 0.5) * 0.9); vel = dd * ms2c(select(1700.0, ex1.x, ex1.x > 0.0)) * (0.7 + 0.3 * h1(fi + 7.0)); T = 400.0; }   // 파편 실제 속도 (EX 표 m/s)
     else if (k == 4) {
       newMat = M_COPPER; fl |= F_BROKEN;
       // 분류 방향: 탄 몸통(같은 덩어리의 다른 재질) 반대쪽 = 탄 머리 쪽. 몸통이 안 보이면 닿은 표적 쪽, 그것도 없으면 같은 재질 반대쪽
       var dir = -so; if (length(tgtOff) > 0.05) { dir = normalize(tgtOff); } if (length(bodyOff) > 0.05) { dir = -normalize(bodyOff); }
       // 깔때기가 축으로 무너지며 가는 분류가 된다: 같은 재질이 있는 쪽(축 쪽)으로 조금 모인다
       let lat = sameOff - dir * dot(sameOff, dir); if (length(lat) > 0.3) { dir = normalize(dir + normalize(lat) * 0.3); }
-      vel = dir * u.vmax; T = 500.0; pinned = false; fl &= ~F_PIN;
+      vel = dir * ms2c(8000.0); T = 500.0; pinned = false; fl &= ~F_PIN;   // 성형 작약 분류 앞끝 약 8 km/s (VCAP에서 잘림)
     }
     else if (k == 2) { newMat = M_SMOKE; T = -220.0; vel += -so * 0.1; }
     else if (k == 3) { newMat = M_SMOKE; T = 60.0; }
