@@ -90,7 +90,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitV = 0.0; var hitDir = vec2<f32>(0.0); var hitVc = 0.0; var hitRho = 1.0; var hitY = 0.0; var hitJet = false; var hitG = 0.0;
   var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
-  var nearAtk = false; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
+  var nearAtk = false; var eOv = 0.0; var eOvH = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~F_PEN;
   for (var dy = -1; dy <= 1; dy++) {
     for (var dx = -1; dx <= 1; dx++) {
@@ -110,6 +110,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (hard && r < 1.2) { wall = true; }
         if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4) { sideT = true; }
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
+        // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
+        if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + 0.6 * n0.y * vk * vk; eOvH += HEAT_ETA * (strT[mj].y + 0.125 * n0.y * vk * vk); }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
           tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tV += Pj.zw * wt; tGot = true;
@@ -221,6 +223,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (hq(i, 14) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
       } else {
         if (!wall && U > 0.02 * V) { fl |= F_PEN; }
+        // 깎이며 뚫을 때: 내 앞 표적이 물러나면(표적 쪽과 같은 쌍 해시) 그 표적을 데운 열 η(½U² + Rt/ρt)를 내가 낸다.
+        // ΔV = E / (ρp V) (km/s). 통째로 파고들 땐 감속 힘이 이미 그 일을 하므로 따로 내지 않는다
+        if (tJ >= 0 && !ahead && !rig) {
+          var tg = pairH(i, tJ, 2u) < min(U / max(V, 1e-4) * u.p0, 0.98) || isJet;
+          tg = tg && pairH(i, tJ, 5u) < u.dt;
+          if (tg) {
+            let E = rt * HEAT_ETA * (0.5 * U * U + Rt / max(rt, 0.05));
+            let dvk = E / (max(rho, 0.05) * max(V, 1e-3));
+            vel -= wd * min(dvk / k2v, wc * 0.5);
+          }
+        }
+      }
+      if ((fl & F_BROKEN) == 0 && eOv > 0.0 && (fl & F_PEN) != 0) {
+        // 통째로 파고들 땐 밀어낸 일 전부, 깎이며 뚫을 땐 (깎인 탄 머리가 구멍을 파므로) 겹친 표적을 데운 열만 (U ≈ V/2로 어림)
+        let dvk = select(eOvH, eOv, rig) / (max(rho, 0.05) * max(V, 1e-3));
+        vel -= wd * min(dvk / k2v, wc * 0.5);
       }
       if ((fl & F_BROKEN) == 0 && grp > 0.5 && !ahead) {
         // 감속: 깎이며 뚫을 땐 탄 강도 Yp (테이트 꼬리 감속), 통째로 파고들 땐 표적 저항 Rt와 밀어내는 관성 ½ρtV²가 몸 전체를 늦춘다.
