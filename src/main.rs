@@ -2,6 +2,7 @@
 
 mod airwall;
 mod armor;
+mod capture;
 mod circuit;
 mod engine;
 mod explosives;
@@ -337,8 +338,9 @@ fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: 
 fn probe_scene(e: &mut Engine, sc: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
-    if sc != "drop" { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
-    if sc != "drop" { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
+    let bare = sc == "drop" || sc.starts_with("s:");
+    if !bare { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
+    if !bare { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
@@ -366,12 +368,15 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
         for k in 0..n {
             if k < 60 { for dx in -3i32..=3 { for dy in -3i32..=3 { if dx * dx + dy * dy > 9 { continue; } e.spawn(160.5 + dx as f32 + (k % 7) as f32 * 3.0, 100.5 + dy as f32, sand, SpawnOpt::default()); } } }
+            capture::tick(e, k);
             e.frame(true, false);
             if k % 20 == 19 { e.read_sync(); let (mut up, mut hi, mut vmax) = (0, 0, 0.0f32);
                 for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m != sand && m != water { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); vmax = vmax.max(sp); if p[3] < -0.05 { up += 1; } if m == water && p[1] < (h - 60) as f32 { hi += 1; } }
                 println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
         }
         return;
+    } else if let Some(key) = sc.strip_prefix("s:") {
+        match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
@@ -389,6 +394,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     let t0 = std::time::Instant::now();
     for k in 0..n {
+        capture::tick(e, k);
         e.frame(true, false);
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
@@ -399,6 +405,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
 fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
