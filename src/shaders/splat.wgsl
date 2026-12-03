@@ -4,6 +4,7 @@ struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: vec4<f32>, ptPow: vec
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> u: SPU;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 
 struct VO { @builtin(position) pos: vec4<f32>, @location(0) d: vec2<f32>, @location(1) @interpolate(flat) pw: vec4<f32>, @location(2) @interpolate(flat) vm: f32 };
 
@@ -25,8 +26,11 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
       if (m3.y <= 0.0) { let w = MT(om, 10).y; if (MT(om, 9).w > 0.0) { m3 = vec4<f32>(3.0, 22.0, 0.0, 0.0); } else { m3 = vec4<f32>(2.0 + w * 2.0, w * 25.0, 0.0, 0.0); } }
       let k = ri(m3.z);
       rad = m3.x * select(1.0, 0.6, k == 4) * u.br; let P = m3.y * select(1.0, 0.5, k == 4);
-      if (u.mode == 0) { pw = vec4<f32>(P, select(select(P * 0.55, 0.0, k == 3), -P * 0.9, k == 2), select(0.0, 1.0, k == 3), 0.0); }
-      else { pw = vec4<f32>(0.0, 0.0, P * 0.08, 0.0); rad *= 1.4; }
+      // 폭발열과 생성 가스 팽창은 실제 폭약 자료(EX)에서, 없으면 웹판 비율
+      let ex = EX(om, 0);
+      let heat = select(P * 0.55, ex.z * select(1.0, 0.5, k == 4), ex.x > 0.0);
+      if (u.mode == 0) { pw = vec4<f32>(P, select(select(heat, 0.0, k == 3), -P * 0.9, k == 2), select(0.0, 1.0, k == 3), 0.0); }
+      else { pw = vec4<f32>(0.0, 0.0, select(P * 0.08, ex.y * select(1.0, 0.5, k == 4), ex.x > 0.0), 0.0); rad *= 1.4; }
     } else {
       if (mat == M_PUMP || mat == M_SUCK) { rad = 3.0; pw = vec4<f32>(0.0, 0.0, select(-0.06, 0.06, mat == M_PUMP) * Q.w, 0.0); vm = 1.0; }
       else if (mat == M_FAN) {
