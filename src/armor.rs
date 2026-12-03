@@ -329,7 +329,16 @@ fn aim(e: &Engine, g: &[u16], from: [f32; 2], dir: [f32; 2]) -> Option<Impact> {
 pub fn shot_start(e: &Engine, group: f32, v0: [f32; 2]) {
     let mut n = e.armor.notes.borrow_mut();
     if n.shots.len() > 16 { n.shots.clear(); }
-    n.shots.insert(group.to_bits(), ShotNote { v0: (v0[0] * v0[0] + v0[1] * v0[1]).sqrt(), spall0: count_spall(e), ..Default::default() });
+    let sp = (v0[0] * v0[0] + v0[1] * v0[1]).sqrt();
+    let mut note = ShotNote { v0: sp, spall0: count_spall(e), ..Default::default() };
+    // 쏘는 순간 앞을 내다본다: 아주 빠른 탄은 첫 읽기 전에 이미 판을 지나 있을 수 있다
+    if sp > 1e-4 {
+        let dir = [v0[0] / sp, v0[1] / sp];
+        let front = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5)
+            .max_by(|&a, &b| { let (pa, pb) = (e.rb.data[a * 8], e.rb.data[b * 8]); (pa[0] * dir[0] + pa[1] * dir[1]).partial_cmp(&(pb[0] * dir[0] + pb[1] * dir[1])).unwrap() });
+        if let Some(f) = front { let p = e.rb.data[f * 8]; let g = solid_grid(e, group); note.aim = aim(e, &g, [p[0], p[1]], dir); }
+    }
+    n.shots.insert(group.to_bits(), note);
 }
 
 /// 읽어 올 때마다: 맞기 전엔 앞을 내다보고, 맞은 뒤엔 판을 빠져나온 속도를 잰다
@@ -355,11 +364,11 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         }
         if let Some(h) = sh.hit {
             let mut mk = h.at; mk[0] -= h.dir[0]; mk[1] -= h.dir[1];
-            drop(sh);
             nb.marks.push((mk, 0, std::time::Instant::now()));
-            return;
         }
-    } else if sh.exit.is_none() {
+    }
+    let Some(sh) = nb.shots.get_mut(&group.to_bits()) else { return };
+    if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
         // 판 뒤로 빠져나와 앞으로 날아가는 탄 입자: 일부가 판에 박혀 남아도(덩어리가 둘로 갈라짐) 빠져나온 쪽의 속도를 잔여 속도로 본다
         let (mut k, mut vs) = (0usize, 0.0f32);
