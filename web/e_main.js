@@ -927,7 +927,7 @@ if (window.__physOff) {
   box.textContent = '이 GPU에서는 물리 셰이더 전체가 컴파일되지 않아서 일부를 끄고 시작했어요.\n꺼진 기능: ' + window.__physOff.join(', ') + '\n\n진단:\n' + window.__physDiag + '\n\n(이 상자는 눌러서 닫을 수 있어요)';
   box.onclick = () => box.remove();
   const rb = document.createElement('button'); rb.textContent = '전체 기능으로 다시 시도'; rb.style.cssText = 'display:block;margin-top:8px;padding:4px 10px;cursor:pointer';
-  rb.onclick = ev => { ev.stopPropagation(); try { localStorage.removeItem('shardlab.diag3'); } catch (e) { } location.reload(); };
+  rb.onclick = ev => { ev.stopPropagation(); try { localStorage.removeItem('shardlab.diag4'); } catch (e) { } location.reload(); };
   box.appendChild(rb);
   document.body.appendChild(box);
 }

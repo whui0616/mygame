@@ -4,7 +4,7 @@ const cv = document.getElementById('cv');
 const gl = cv.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
 const glOK = !!gl && !!gl.getExtension('EXT_color_buffer_float');
 if (!glOK) {
-  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' + (() => { try { const d = JSON.parse(localStorage.getItem('shardlab.diag3') || 'null'); return d && d.hist ? '<pre style="white-space:pre-wrap;user-select:text">' + (d.next != null ? '크롬을 완전히 껐다 켠 뒤 이 파일을 다시 열면 다음 단계(' + d.next + '/2)부터 이어서 시험해요.\n\n' : '') + '지난 기록 (복사해서 보내 주세요):\n' + d.hist.join('\n').replace(/[<&]/g, '') + '</pre>' : ''; } catch (e) { return ''; } })() : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
+  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' + (() => { try { const d = JSON.parse(localStorage.getItem('shardlab.diag4') || 'null'); return d && d.hist ? '<pre style="white-space:pre-wrap;user-select:text">' + (d.next != null ? '크롬을 완전히 껐다 켠 뒤 이 파일을 다시 열면 다음 단계(' + d.next + '/2)부터 이어서 시험해요.\n\n' : '') + '지난 기록 (복사해서 보내 주세요):\n' + d.hist.join('\n').replace(/[<&]/g, '') + '</pre>' : ''; } catch (e) { return ''; } })() : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
   throw new Error('webgl2 float unavailable');
 }
 gl.getExtension('OES_texture_float_linear');
@@ -92,7 +92,7 @@ buildMatTable();
 // KHR_parallel_shader_compile 이 있으면 컴파일을 백그라운드로 돌리고 끝날 때까지 기다린다(메인 GPU 스레드를 막지 않음).
 const PSC = gl.getExtension('KHR_parallel_shader_compile');
 const T_START = performance.now();
-const DIAG = 'shardlab.diag3';
+const DIAG = 'shardlab.diag4';
 const dGet = () => { try { return JSON.parse(localStorage.getItem(DIAG) || 'null'); } catch (e) { return null; } };
 const dSet = v => { try { if (v == null) localStorage.removeItem(DIAG); else localStorage.setItem(DIAG, JSON.stringify(v)); } catch (e) { } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
