@@ -305,7 +305,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 한 쌍이 주고받는 열 q = k·ΔT 가 양쪽에 같다: 내 온도 변화 = q / C_i. 같은 열용량이면 예전 식과 같다
           // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
           // 서로 밀지 않고 스쳐 지나가는 쌍(파고드는 탄과 구멍 속 조각·분출물)은 열도 주고받지 않는다: 닿지 않았으니
-          let wq = select(min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4), 0.0, penI);
+          var wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4);
+          // 불꽃(뜨거운 연소 기체)이 닿은 면을 데우는 것은 대류·복사라 고체 쪽 열전도율(나무는 아주 낮다)에 묶이지 않는다
+          if (mat == M_FIRE || mj == M_FIRE) { wq = 0.0027 * clamp(1.6 - r, 0.0, 1.0); }
+          if (penI) { wq = 0.0; }
           var fq = 1.0;
           if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
           condT += wq * fq * (Qj.y - T); condK += wq * fq;
@@ -534,7 +537,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (burnT > 0.0) { burning = true; fl |= F_BURN; aux = burnT * 60.0 * u.sub * (0.6 + h1(fi + 31.0) * 0.8); }
     }
     if (burning && !defl) {
-      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear) * dt;
+      // 탄 연료만큼만 열을 낸다 (온도를 붙잡아 두지 않는다). 연소열/비열: 나무 약 15 MJ/kg ÷ 1.7 kJ/kg·K ≈ 8,800 K 분량을
+      // 연료 전체(burnT초 분량)에 걸쳐 내고, 대부분은 복사·대류·전도로 빠져나간다. 온도는 불꽃 온도(+산소 많으면 300°C)를 넘지 않는다. 연료가 다 타면 열도 끝난다.
+      let tfl = select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear);
+      let df = select(1.0, 3.0, oxNear) * dt;
+      T = max(T, min(T + 8800.0 * df / max(burnT * 60.0 * u.sub, 1.0), tfl)); aux -= df;
       if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
       if (aux <= 0.0) {
         newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
@@ -562,7 +569,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (T < 100.0) { aux += (100.0 - T) * Ci; T = 100.0; } else if (aux > 0.0) { let g = min(aux, (T - 100.0) * Ci); aux -= g; T -= g / Ci; }
       if (aux >= L_VAP) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
     }
-    if (mat == M_FIRE) { T = max(T, 700.0); aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
+    if (mat == M_FIRE) { aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
     else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }
     else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } }
     else if (mat == M_SNOW) { if (T > 2.0) { newMat = M_WATER; } }
