@@ -371,6 +371,11 @@ fn probe_scene(e: &mut Engine, sc: &str) {
                 println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
         }
         return;
+    } else if sc == "tdrop" {
+        // 고정 강철판(6칸) 위로 텅스텐 덩어리(12x12)를 높이 떨어뜨린다. 판을 뚫으면 안 된다
+        let steel = e.db.id(&std::env::var("PROBE_PLATE").unwrap_or("STEEL".into())); let tung = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("TUNG".into())); let g = e.new_group();
+        for x in 150..250 { for y in h - 46..h - 40 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { flags: engine::F_PIN, ..Default::default() }); } }
+        for x in 194..206 { for y in 10..22 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tung, SpawnOpt { group: g, ..Default::default() }); } }
     } else if let Some(key) = sc.strip_prefix("s:") {
         match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
     } else if sc == "edge" {

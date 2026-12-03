@@ -72,7 +72,14 @@ pub fn stats(e: &mut Engine, k: usize) {
 pub fn tick(e: &mut Engine, k: usize) {
     let every: usize = std::env::var("PROBE_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
     if k % every != 0 { return; }
-    if std::env::var("PROBE_STATS").is_ok() { stats(e, k); }
+    if std::env::var("PROBE_STATS").is_ok() {
+        // 지난 기록 뒤로 프레임당 걸린 실제 시간(ms, GPU 끝날 때까지)과 계산 한계 비율
+        thread_local!(static LAST: std::cell::Cell<Option<(std::time::Instant, usize)>> = const { std::cell::Cell::new(None) });
+        let (dev, _, _) = e.gpu(); let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+        let now = std::time::Instant::now();
+        LAST.with(|l| { if let Some((t, k0)) = l.get() { if k > k0 { println!("{k}: 프레임당 {:.1} ms · 계산 한계 실제의 {:.0}%", now.duration_since(t).as_secs_f64() * 1000.0 / (k - k0) as f64, e.time_scale * 100.0); } } l.set(Some((now, k))); });
+        stats(e, k);
+    }
     if let Ok(dir) = std::env::var("PROBE_PNG") {
         let _ = std::fs::create_dir_all(&dir);
         // PROBE_VIEW=3 이면 온도 보기로 그린다 (1 평소, 2 기압, 3 온도, 4 충격 강도 …)
