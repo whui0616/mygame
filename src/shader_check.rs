@@ -6,6 +6,7 @@ mod tests {
     fn shaders_validate() {
         let mut db = crate::mats::MatDb::load();
         crate::fx::extend_mats(&mut db);
+        crate::du::add_mats(&mut db);
         let consts = db.wgsl_consts(crate::engine::GSW) + include_str!("shaders/common.wgsl");
         for (name, src) in [
             ("bin", include_str!("shaders/bin.wgsl")), ("phys", include_str!("shaders/phys.wgsl")), ("shape", include_str!("shaders/shape.wgsl")),

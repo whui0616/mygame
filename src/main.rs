@@ -5,6 +5,7 @@ mod airwall;
 mod armor;
 mod capture;
 mod circuit;
+mod du;
 mod engine;
 mod explosives;
 mod fx;
