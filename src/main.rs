@@ -211,7 +211,9 @@ impl eframe::App for App {
                     let q = self.eng.rb.data[s * 8 + 1];
                     let m = &self.eng.db.mats[q[0] as usize];
                     egui::Area::new(egui::Id::new("hover")).fixed_pos(resp.rect.left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
-                        ui.label(egui::RichText::new(format!("{} · {:.0}°C · 내구 {:.0}", m.name, q[1], q[2])).background_color(egui::Color32::from_black_alpha(180)));
+                        // 웹판처럼 내구는 처음 대비 %로 (고체만, 부술 수 없는 재질은 빼고)
+                        let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
+                        ui.label(egui::RichText::new(format!("{} · {:.0}°C{}", m.name, q[1], dur)).background_color(egui::Color32::from_black_alpha(180)));
                     });
                 }
             }
