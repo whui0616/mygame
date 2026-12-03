@@ -85,7 +85,7 @@ const L_VAP: f32 = 2257.0; const L_FUS: f32 = 306.0;
 // 끓는 물 종류의 끓는점 (0 = 해당 없음)
 fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if (m == M_BRINE) { return 102.0; } return 0.0; }
 // SPH 밀도 커널 (반지름 h)
-const LIQ_KC: f32 = 0.15;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 세면 같은 크기 알갱이가 격자로 굳어 비탈이 남는다
+const LIQ_KC: f32 = 0.05;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 0.15면 같은 크기 알갱이가 격자로 굳어 댐 수면이 5칸 비탈로 남았다 (0.05: 2칸 안)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
 // 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다

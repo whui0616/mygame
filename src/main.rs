@@ -456,6 +456,9 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
+        if sc == "dam" && k % 100 == 99 { e.read_sync(); let wa = e.db.id("WATER") as f32; let mut top = [1e9f32; 12]; let mut vm = 0.0f32;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - wa).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; vm = vm.max(p[2].hypot(p[3])); let b = ((p[0] - 102.0) / 10.0) as i32; if (0..12).contains(&b) { top[b as usize] = top[b as usize].min(p[1]); } }
+            println!("수면 {k}: {} · 최대 속도 {vm:.4}", top.iter().map(|t| format!("{t:.1}")).collect::<Vec<_>>().join(" ")); }
         if k % 100 == 99 || k == n - 1 { e.read_sync(); println!("== frame {k} ({:.0}s)", t0.elapsed().as_secs_f32()); if sc == "drop" { ascii(e, 160, 320, 140, e.h as usize, 2, 3); } else { ascii(e, 96, 232, 0, e.h as usize, 2, 4); } }
     }
 }
