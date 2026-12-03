@@ -463,4 +463,18 @@ pub fn probe(e: &mut Engine) {
     for sp in [0.0, 0.1, 10.0, 50.0, 100.0, 150.0, 200.0] { t.set(sp); let r: Vec<(u32, f32)> = (0..60).map(|_| t.steps(48, true)).collect(); let n: u32 = r.iter().map(|x| x.0).sum(); let gt: f32 = r.iter().map(|x| x.0 as f32 * x.1).sum::<f32>() / 48.0; println!("속도 {sp}%: 60프레임 세부 단계 {n}, 게임 시간 {gt:.2}프레임"); }
     for _ in 0..3 { t.nudge(false); } println!("200%에서 - 세 번: {}%", t.speed);
     t.set(0.1); t.nudge(false); println!("0.1%에서 -: {}%", t.speed);
+    // 슬로모션이 같은 게임 시간에 같은 곳에 도착하는지: 돌 덩어리를 떨어뜨린다
+    let stone = e.db.id("STONE");
+    for sp in [100.0f32, 10.0, 1.0] {
+        e.reset(); let g = e.new_group();
+        for x in 0..6 { for y in 0..6 { e.spawn(240.5 + x as f32, 20.5 + y as f32, stone, crate::engine::SpawnOpt { group: g, ..Default::default() }); } }
+        t.set(sp);
+        let frames = (20.0 * 100.0 / sp) as usize;
+        let t0 = std::time::Instant::now();
+        for _ in 0..frames { let (n, dt) = t.steps(e.sub_steps, true); t.run(e, n, dt); }
+        e.read_sync();
+        let (mut y, mut vy, mut c) = (0.0, 0.0, 0);
+        for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == stone { y += e.rb.data[s * 8][1]; vy += e.rb.data[s * 8][3]; c += 1; } }
+        println!("속도 {sp}%: 게임 20프레임 ({frames} 화면 프레임, {:.1}s) 뒤 돌 y={:.3} vy={:.5}", t0.elapsed().as_secs_f32(), y / c as f32, vy / c as f32);
+    }
 }
