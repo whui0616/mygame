@@ -1,0 +1,638 @@
+// 발사와 잡기 (웹판 e_main.js의 발사 부분을 옮기고 탄 자세를 더한 것).
+// - 누른 물체 / 영역 통째로 고르기, 끌어서 쏘기, 탄 속도, 탄 등록과 연사, 잡아서 던지기
+// - 쏘기 직전에 탄을 무게 중심 축으로 돌려 머리(긴 축의 발사 쪽 끝)가 발사 방향을 보게 놓는다
+// - 날아가는 동안 겉면 공기 힘(aero.wgsl)으로 자세가 바뀐다: 무게 중심이 앞이면 안정, 뒤면 뒤집힘
+// - 발사 기록: 닿은 재질, 튕겨 나감, 받음각, 뒤집힘, 최고 온도, 날아간 거리
+// 관통 계산(충돌 에너지 → 열, 손상, 결합 끊김, 반응 장갑, 성형 작약)은 물리 셰이더(phys.wgsl)에 있다.
+use crate::engine::{Engine, Launch, SpawnOpt, F_BROKEN, F_PIN};
+use crate::mats::{K_POWDER, K_SOLID};
+use bytemuck::{Pod, Zeroable};
+use eframe::{egui, wgpu};
+use std::collections::HashMap;
+
+// ───────────────────────── GPU 패스 ─────────────────────────
+fn e(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct OU { kind: i32, count: u32, group: f32, newg: f32, rect: [f32; 4], c: [f32; 2], cs: [f32; 2] }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct AU { count: u32, subs: f32, kd: f32, kl: f32, kf: f32, vmin: f32, p0: f32, p1: f32 }
+
+/// 발사 직전 자세 맞추기 요청
+#[derive(Clone, Copy)]
+pub struct Orient { pub kind: i32, pub group: f32, pub new_group: f32, pub rect: [f32; 4], pub c: [f32; 2], pub ang: f32 }
+
+/// 공기 힘 계수 (세부 단계 하나 기준, 속도 단위는 칸/세부 단계)
+pub const KD: f32 = 0.004;
+pub const KL: f32 = 0.06;
+pub const KF: f32 = 0.0004;
+
+pub struct ShootGpu {
+    p_orient: wgpu::ComputePipeline, g_orient: wgpu::BindGroup, ou: wgpu::Buffer,
+    p_aero: wgpu::ComputePipeline, g_aero: wgpu::BindGroup, au: wgpu::Buffer,
+    pub orient: Option<Orient>,
+    /// 공기 힘 배율 (0이면 끔)
+    pub aero: f32,
+}
+
+impl ShootGpu {
+    pub fn new(d: &wgpu::Device, consts: &str, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, air: &wgpu::TextureView, lin: &wgpu::Sampler) -> Self {
+        let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
+        let cp = |m: &wgpu::ShaderModule, label: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(label), layout: None, module: m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let m_or = module("orient", include_str!("shaders/orient.wgsl"));
+        let m_ae = module("aero", include_str!("shaders/aero.wgsl"));
+        let p_orient = cp(&m_or, "orient");
+        let p_aero = cp(&m_ae, "aero");
+        let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let ou = d.create_buffer(&wgpu::BufferDescriptor { label: Some("orient_u"), size: std::mem::size_of::<OU>() as u64, usage: uu, mapped_at_creation: false });
+        let au = d.create_buffer(&wgpu::BufferDescriptor { label: Some("aero_u"), size: std::mem::size_of::<AU>() as u64, usage: uu, mapped_at_creation: false });
+        let g_orient = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("orient"), layout: &p_orient.get_bind_group_layout(0), entries: &[
+            e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, ou.as_entire_binding()),
+        ] });
+        let g_aero = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("aero"), layout: &p_aero.get_bind_group_layout(0), entries: &[
+            e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()),
+            e(3, wgpu::BindingResource::TextureView(air)), e(4, wgpu::BindingResource::Sampler(lin)), e(5, au.as_entire_binding()),
+        ] });
+        Self { p_orient, g_orient, ou, p_aero, g_aero, au, orient: None, aero: 1.0 }
+    }
+
+    /// 프레임 시작(세부 단계 전)에 A 버퍼에 직접 쓴다. run이 아니면 공기 힘은 건너뛴다.
+    pub fn encode(&mut self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, nv: u32, subs: u32, run: bool) {
+        let wg = nv.div_ceil(128);
+        if let Some(o) = self.orient.take() {
+            let u = OU { kind: o.kind, count: nv, group: o.group, newg: o.new_group, rect: o.rect, c: o.c, cs: [o.ang.cos(), o.ang.sin()] };
+            q.write_buffer(&self.ou, 0, bytemuck::bytes_of(&u));
+            let mut cp = enc.begin_compute_pass(&Default::default());
+            cp.set_pipeline(&self.p_orient); cp.set_bind_group(0, &self.g_orient, &[]); cp.dispatch_workgroups(wg, 1, 1);
+        }
+        if run && self.aero > 0.0 {
+            let k = self.aero;
+            let u = AU { count: nv, subs: subs as f32, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() };
+            q.write_buffer(&self.au, 0, bytemuck::bytes_of(&u));
+            let mut cp = enc.begin_compute_pass(&Default::default());
+            cp.set_pipeline(&self.p_aero); cp.set_bind_group(0, &self.g_aero, &[]); cp.dispatch_workgroups(wg, 1, 1);
+        }
+    }
+}
+
+// ───────────────────────── 읽어 온 상태 도우미 ─────────────────────────
+fn rmat(e: &Engine, s: usize) -> usize { e.rb.data[s * 8 + 1][0].round() as usize }
+fn rpos(e: &Engine, s: usize) -> [f32; 2] { let p = e.rb.data[s * 8]; [p[0], p[1]] }
+fn rvel(e: &Engine, s: usize) -> [f32; 2] { let p = e.rb.data[s * 8]; [p[2], p[3]] }
+fn rgroup(e: &Engine, s: usize) -> f32 { e.rb.data[s * 8 + 2][0] }
+fn rflags(e: &Engine, s: usize) -> i32 { e.rb.data[s * 8 + 2][1] as i32 }
+fn dens(e: &Engine, t: usize) -> f32 { e.db.table[(t * e.db.mtw) * 4 + 1] }
+fn fixed_mat(e: &Engine, t: usize) -> bool { e.db.mats[t].pin || e.db.table[(t * e.db.mtw + 7) * 4 + 1] > 0.5 }
+fn infinite(e: &Engine, t: usize) -> bool { e.db.table[(t * e.db.mtw) * 4 + 2] > 1e5 }
+
+/// 덩어리 모양: 무게 중심, 긴 축 각도, 길쭉한 정도(긴 축/짧은 축 길이 비)
+struct Shape { c: [f32; 2], axis: f32, ratio: f32 }
+fn shape_of(e: &Engine, slots: &[usize]) -> Shape {
+    let (mut m, mut cx, mut cy) = (0.0f32, 0.0f32, 0.0f32);
+    for &s in slots { let w = dens(e, rmat(e, s)).max(0.05); let p = rpos(e, s); m += w; cx += w * p[0]; cy += w * p[1]; }
+    cx /= m.max(1e-6); cy /= m.max(1e-6);
+    let (mut xx, mut yy, mut xy) = (0.0f32, 0.0f32, 0.0f32);
+    // 모양(긴 축)은 질량이 아니라 겉모양으로 본다
+    let n = slots.len().max(1) as f32;
+    let (gx, gy) = slots.iter().fold((0.0, 0.0), |a, &s| { let p = rpos(e, s); (a.0 + p[0] / n, a.1 + p[1] / n) });
+    for &s in slots { let p = rpos(e, s); let (dx, dy) = (p[0] - gx, p[1] - gy); xx += dx * dx; yy += dy * dy; xy += dx * dy; }
+    let axis = 0.5 * (2.0 * xy).atan2(xx - yy);
+    let tr = (xx + yy) * 0.5; let df = (((xx - yy) * 0.5).powi(2) + xy * xy).sqrt();
+    let ratio = ((tr + df) / (tr - df).max(1e-3 * n)).sqrt();
+    Shape { c: [cx, cy], axis, ratio }
+}
+fn wrap(a: f32) -> f32 { let t = std::f32::consts::TAU; let mut a = a % t; if a > std::f32::consts::PI { a -= t; } if a < -std::f32::consts::PI { a += t; } a }
+
+// ───────────────────────── 탄 ─────────────────────────
+/// 등록한 탄: 머리가 +x를 보도록 돌려 놓은 모양 (무게 중심 기준 칸 좌표)
+#[derive(Clone)]
+pub struct Ammo { cells: HashMap<(i32, i32), usize>, rad: i32, pub name: String, pub mass: f32, pub n: usize, round: bool, orig: f32 }
+
+fn make_ammo(e: &Engine, slots: &[usize], c: [f32; 2], nose: f32, round: bool) -> Ammo {
+    // 머리 각도만큼 거꾸로 돌린 위치 → 칸에 다시 찍기 (빈칸 없이: 칸마다 가장 가까운 입자)
+    let (cs, sn) = ((-nose).cos(), (-nose).sin());
+    let pts: Vec<([f32; 2], usize)> = slots.iter().map(|&s| { let p = rpos(e, s); let (dx, dy) = (p[0] - c[0], p[1] - c[1]); ([cs * dx - sn * dy, sn * dx + cs * dy], rmat(e, s)) }).collect();
+    let mut bucket: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (k, (q, _)) in pts.iter().enumerate() { bucket.entry((q[0].round() as i32, q[1].round() as i32)).or_default().push(k); }
+    let mut cells = HashMap::new(); let mut rad = 0;
+    let keys: Vec<(i32, i32)> = bucket.keys().copied().collect();
+    let mut cand: std::collections::HashSet<(i32, i32)> = Default::default();
+    for (x, y) in keys { for dy in -1..=1 { for dx in -1..=1 { cand.insert((x + dx, y + dy)); } } }
+    for (x, y) in cand {
+        let mut best = (0.62f32, usize::MAX);
+        for dy in -1..=1 { for dx in -1..=1 { if let Some(v) = bucket.get(&(x + dx, y + dy)) { for &k in v {
+            let d = ((pts[k].0[0] - x as f32).powi(2) + (pts[k].0[1] - y as f32).powi(2)).sqrt(); if d < best.0 { best = (d, k); }
+        } } } }
+        if best.1 != usize::MAX { cells.insert((x, y), pts[best.1].1); rad = rad.max(x.abs().max(y.abs())); }
+    }
+    let mut counts: HashMap<usize, usize> = HashMap::new(); let mut mass = 0.0;
+    for &t in cells.values() { *counts.entry(t).or_default() += 1; mass += dens(e, t).min(40.0); }
+    let mut kinds: Vec<(usize, usize)> = counts.into_iter().collect(); kinds.sort_by(|a, b| b.1.cmp(&a.1));
+    let name = if kinds.len() > 1 { format!("복합 탄({})", kinds.iter().take(3).map(|k| e.db.mats[k.0].name.clone()).collect::<Vec<_>>().join("+")) } else { format!("{} 탄", e.db.mats[kinds[0].0].name) };
+    Ammo { n: cells.len(), cells, rad: rad + 1, name, mass, round, orig: nose }
+}
+
+// ───────────────────────── 발사 기록 ─────────────────────────
+#[derive(Clone)]
+struct Shot {
+    group: f32, name: String, v0: [f32; 2], t0: u64, n0: usize, x0: f32, y0: f32, max_t: f32, ric: Option<i32>, touched: Vec<usize>,
+    sp: f32, cx: f32, cy: f32, n: usize, lost: usize, nose: [f32; 2], elong: bool, max_aoa: f32, flipped: bool,
+}
+
+// ───────────────────────── UI 상태 ─────────────────────────
+#[derive(Clone, Copy, PartialEq)]
+enum Press { None, Object { slot: usize, group: f32 }, Area, Ammo, Select, Grab { slot: usize, group: f32 } }
+
+pub struct Shooter {
+    /// 탄 속도 1~40
+    pub power: f32,
+    pub area_mode: bool,
+    pub fixed_speed: bool,
+    pub auto: bool,
+    /// 쏠 때 머리를 발사 방향으로 돌려 놓기
+    pub align: bool,
+    pub ammo: Option<Ammo>,
+    press: Press,
+    down: bool,
+    start: [f32; 2], at: [f32; 2],
+    lgroup: Option<[f32; 4]>,
+    auto_t: u32,
+    cell_idx: Vec<i32>,
+    shots: Vec<Shot>,
+    pub last: Option<String>,
+    pub msg: Option<(String, std::time::Instant)>,
+}
+
+pub fn handles(tool: &str) -> bool { tool == "launch" || tool == "grab" }
+
+impl Default for Shooter {
+    fn default() -> Self {
+        Self { power: 40.0, area_mode: false, fixed_speed: true, auto: false, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
+            lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None }
+    }
+}
+
+impl Shooter {
+    fn flash(&mut self, s: &str) { self.msg = Some((s.to_string(), std::time::Instant::now())); }
+    pub fn is_down(&self) -> bool { self.down }
+    fn spd_of(&self, e: &Engine) -> f32 { self.power / 40.0 * e.phys.vmax * 0.98 }
+    pub fn per_sec(e: &Engine, v: f32) -> f32 { v * e.sub_steps as f32 * 60.0 }
+    fn speed(&self, e: &Engine, dx: f32, dy: f32) -> f32 {
+        let s = self.spd_of(e); if self.fixed_speed { s } else { s.min(s * (dx * dx + dy * dy).sqrt() / 45.0) }
+    }
+
+    // 읽어 온 상태로 칸 → 입자 색인 (고체 우선)
+    pub fn after_read(&mut self, e: &Engine) {
+        let (w, h) = (e.w as usize, e.h as usize);
+        self.cell_idx.clear(); self.cell_idx.resize(w * h, -1);
+        for s in 0..e.rb.n {
+            let t = rmat(e, s); if t == 0 { continue; }
+            let p = rpos(e, s); let (x, y) = (p[0] as usize, p[1] as usize); if x >= w || y >= h { continue; }
+            let i = y * w + x; let o = self.cell_idx[i];
+            if o < 0 || (e.db.mats[t].kind == K_SOLID && e.db.mats[rmat(e, o as usize)].kind != K_SOLID) { self.cell_idx[i] = s as i32; }
+        }
+        self.track(e);
+    }
+    fn at_cell(&self, e: &Engine, x: i32, y: i32) -> Option<usize> {
+        if x < 0 || y < 0 || x >= e.w as i32 || y >= e.h as i32 { return None; }
+        let v = *self.cell_idx.get((y * e.w as i32 + x) as usize)?; if v < 0 { None } else { Some(v as usize) }
+    }
+    fn find_solid(&self, e: &Engine, x: f32, y: f32, rad: i32) -> Option<usize> {
+        let (cx, cy) = (x as i32, y as i32);
+        for r in 0..=rad { for dy in -r..=r { for dx in -r..=r {
+            if let Some(s) = self.at_cell(e, cx + dx, cy + dy) { let t = rmat(e, s); if e.db.mats[t].kind == K_SOLID && !fixed_mat(e, t) && rgroup(e, s) > 0.5 { return Some(s); } }
+        } } }
+        None
+    }
+    fn group_slots(e: &Engine, g: f32) -> Vec<usize> { (0..e.rb.n).filter(|&s| rmat(e, s) != 0 && (rgroup(e, s) - g).abs() < 0.5).collect() }
+    fn rect_slots(e: &Engine, r: [f32; 4]) -> Vec<usize> {
+        (0..e.rb.n).filter(|&s| { let t = rmat(e, s); if t == 0 { return false; } let p = rpos(e, s); let k = e.db.mats[t].kind;
+            p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3] && (k == K_SOLID || k == K_POWDER) && !fixed_mat(e, t) && !infinite(e, t) }).collect()
+    }
+
+    /// 마우스: at은 시뮬레이션 좌표, down은 이 도구로 누르고 있는지
+    pub fn pointer(&mut self, e: &mut Engine, at: Option<(f32, f32)>, down: bool, tool: &str) {
+        if let Some((x, y)) = at { self.at = [x, y]; }
+        let [x, y] = self.at;
+        if down && !self.down { self.down = true; self.start = [x, y]; self.auto_t = 0; self.press(e, tool, x, y); }
+        else if down { self.hold(e); }
+        else if self.down { self.down = false; self.release(e); }
+    }
+
+    fn press(&mut self, e: &mut Engine, tool: &str, x: f32, y: f32) {
+        self.press = Press::None;
+        if tool == "grab" {
+            if let Some(s) = self.find_solid(e, x, y, 3) {
+                let g = rgroup(e, s);
+                if Self::group_slots(e, g).iter().any(|&q| rflags(e, q) & F_PIN != 0) { self.flash("고정된 덩어리는 잡을 수 없어요. 핀 뽑기로 먼저 풀어 주세요."); }
+                else { self.press = Press::Grab { slot: s, group: g }; e.op.grab_idx = s as i32; e.op.grab_group = g; e.op.grab_t = [x, y]; }
+            }
+            return;
+        }
+        if self.area_mode {
+            if let Some(r) = self.lgroup && x >= r[0] - 1.0 && x <= r[2] + 1.0 && y >= r[1] - 1.0 && y <= r[3] + 1.0 { self.press = Press::Area; }
+            else { self.lgroup = None; self.press = Press::Select; }
+            return;
+        }
+        if let Some(s) = self.find_solid(e, x, y, 2) { self.press = Press::Object { slot: s, group: rgroup(e, s) }; }
+        else if self.ammo.is_some() { self.press = Press::Ammo; }
+        else { self.flash("먼저 그린 물체를 눌러서 끌었다 놓아 보세요. 한 번 쏜 모양은 탄으로 등록돼요."); }
+    }
+
+    fn hold(&mut self, e: &mut Engine) {
+        let [x, y] = self.at;
+        match self.press {
+            // 잡기는 프레임마다 다시 넣어 준다 (UI가 프레임 시작에 op를 비운다)
+            Press::Grab { slot, group } => { e.op.grab_idx = slot as i32; e.op.grab_t = [x, y]; e.op.grab_group = group; }
+            Press::Ammo if self.auto => {
+                let (dx, dy) = (x - self.start[0], y - self.start[1]);
+                if (dx * dx + dy * dy).sqrt() > 3.0 { if self.auto_t % 8 == 0 { self.fire_ammo(e, self.start, dx, dy); } self.auto_t += 1; }
+            }
+            _ => {}
+        }
+    }
+
+    fn release(&mut self, e: &mut Engine) {
+        let [x, y] = self.at; let [sx, sy] = self.start; let (dx, dy) = (x - sx, y - sy);
+        let far = (dx * dx + dy * dy).sqrt() >= 2.0;
+        match self.press {
+            Press::Select => {
+                let r = [sx.min(x).max(0.0), sy.min(y).max(0.0), sx.max(x).min(e.w as f32), sy.max(y).min(e.h as f32)];
+                let n = Self::rect_slots(e, r).len();
+                if n == 0 { self.lgroup = None; self.flash("상자 안에 날릴 수 있는 고체나 가루가 없어요. 벽, 장치는 빠져요."); }
+                else { self.lgroup = Some(r); self.flash(&format!("입자 {n}개를 묶었어요. 상자 안을 눌러 날릴 방향으로 끌었다 놓으세요. 맞닿은 것끼리는 용접돼요.")); }
+            }
+            Press::Area if far => { if let Some(r) = self.lgroup.take() { self.launch_area(e, r, dx, dy); } }
+            Press::Object { slot, group } if far => { self.launch_object(e, slot, group, dx, dy); }
+            Press::Ammo if far && !self.auto => { self.fire_ammo(e, self.start, dx, dy); }
+            Press::Area | Press::Object { .. } | Press::Ammo if !far && !self.auto => { self.flash("누른 채로 날릴 방향으로 끌었다가 놓으세요."); }
+            _ => {}
+        }
+        self.press = Press::None;
+    }
+
+    /// 발사 직전 자세: 길쭉하면 긴 축의 발사 쪽 끝을 머리로 삼아 발사 방향으로 돌린다
+    fn plan(&self, sh: &Shape, dir: f32) -> (f32, f32, bool) {
+        let round = sh.ratio < 1.25;
+        let mut nose = sh.axis; if wrap(nose - dir).abs() > std::f32::consts::FRAC_PI_2 { nose = wrap(nose + std::f32::consts::PI); }
+        if round { return (0.0, 0.0, true); }
+        let turn = if self.align { wrap(dir - nose) } else { 0.0 };
+        (nose, turn, false)
+    }
+
+    fn launch_object(&mut self, e: &mut Engine, slot: usize, g: f32, dx: f32, dy: f32) {
+        let slots = Self::group_slots(e, g);
+        if slots.is_empty() { return; }
+        let _ = slot;
+        if slots.iter().any(|&s| rflags(e, s) & F_PIN != 0) { self.flash("고정된 물체는 발사할 수 없어요. 핀 뽑기로 먼저 풀어 주세요."); return; }
+        let sp = self.speed(e, dx, dy); if sp < 0.005 { return; }
+        let l = (dx * dx + dy * dy).sqrt().max(1e-6); let v = [dx / l * sp, dy / l * sp]; let dir = dy.atan2(dx);
+        let sh = shape_of(e, &slots);
+        let (nose, turn, round) = self.plan(&sh, dir);
+        self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
+        if turn.abs() > 0.01 { e.shoot.orient = Some(Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn }); }
+        e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: v });
+        let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
+        self.start_shot(e, g, name, v, !round);
+    }
+
+    fn launch_area(&mut self, e: &mut Engine, r: [f32; 4], dx: f32, dy: f32) {
+        let slots = Self::rect_slots(e, r);
+        if slots.is_empty() { self.flash("상자 안에 날릴 고체가 없어요."); return; }
+        let sp = self.speed(e, dx, dy); if sp < 0.005 { return; }
+        let l = (dx * dx + dy * dy).sqrt().max(1e-6); let v = [dx / l * sp, dy / l * sp]; let dir = dy.atan2(dx);
+        let sh = shape_of(e, &slots);
+        let (nose, turn, round) = self.plan(&sh, dir);
+        self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
+        let ng = e.new_group();
+        // 상자 안을 새 덩어리로 묶고(용접) 돌린 뒤, 그 덩어리 번호로 쏜다
+        e.shoot.orient = Some(Orient { kind: 2, group: 0.0, new_group: ng, rect: r, c: sh.c, ang: turn });
+        e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
+        let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
+        self.start_shot(e, ng, name, v, !round);
+    }
+
+    /// 등록한 탄을 누른 자리에 새로 만들어 쏜다 (머리가 발사 방향)
+    fn fire_ammo(&mut self, e: &mut Engine, at: [f32; 2], dx: f32, dy: f32) {
+        let Some(a) = self.ammo.clone() else { return };
+        let sp = self.speed(e, dx, dy); if sp < 0.005 { return; }
+        let l = (dx * dx + dy * dy).sqrt().max(1e-6); let v = [dx / l * sp, dy / l * sp];
+        let th = if a.round { 0.0 } else if self.align { dy.atan2(dx) } else { a.orig };
+        let (cs, sn) = (th.cos(), th.sin());
+        let g = e.new_group(); let mut n = 0;
+        let (cx, cy) = (at[0].floor(), at[1].floor());
+        for oy in -a.rad..=a.rad { for ox in -a.rad..=a.rad {
+            // 화면 칸 → 탄 모양 칸 (거꾸로 돌리기)
+            let (fx, fy) = (ox as f32, oy as f32);
+            let (qx, qy) = (cs * fx + sn * fy, -sn * fx + cs * fy);
+            let Some(&t) = a.cells.get(&(qx.round() as i32, qy.round() as i32)) else { continue };
+            let (X, Y) = (cx as i32 + ox, cy as i32 + oy);
+            if X < 0 || Y < 0 || X >= e.w as i32 || Y >= e.h as i32 { continue; }
+            let i = (Y * e.w as i32 + X) as usize;
+            if self.cell_idx.get(i).is_some_and(|&v| v != -1) { continue; }
+            if e.spawn(X as f32 + 0.5, Y as f32 + 0.5, t, SpawnOpt { group: g, vx: v[0], vy: v[1], ..Default::default() }).is_some() { n += 1; if let Some(c) = self.cell_idx.get_mut(i) { *c = -2; } }
+        } }
+        if n > 0 { self.start_shot(e, g, format!("{} (입자 {n}개)", a.name), v, !a.round); }
+    }
+
+    // ───────── 기록
+    fn start_shot(&mut self, e: &Engine, group: f32, name: String, v0: [f32; 2], elong: bool) {
+        let sp = (v0[0] * v0[0] + v0[1] * v0[1]).sqrt();
+        self.shots.insert(0, Shot { group, name, v0, t0: e.frame_no, n0: 0, x0: 0.0, y0: 0.0, max_t: 0.0, ric: None, touched: Vec::new(), sp, cx: 0.0, cy: 0.0, n: 0, lost: 0,
+            nose: [v0[0] / sp.max(1e-6), v0[1] / sp.max(1e-6)], elong, max_aoa: 0.0, flipped: false });
+        self.shots.truncate(4);
+    }
+    fn track(&mut self, e: &Engine) {
+        let vmax = e.phys.vmax;
+        let mut k = self.shots.len();
+        while k > 0 {
+            k -= 1;
+            let sh = &mut self.shots[k];
+            if e.rb.frame < sh.t0 + 2 { continue; }
+            let sp0 = (sh.v0[0].powi(2) + sh.v0[1].powi(2)).sqrt().max(1e-6);
+            let (ux, uy) = (sh.v0[0] / sp0, sh.v0[1] / sp0);
+            let slots: Vec<usize> = (0..e.rb.n).filter(|&s| rmat(e, s) != 0 && (rgroup(e, s) - sh.group).abs() < 0.5).collect();
+            let n = slots.len();
+            if sh.n0 == 0 { if n == 0 { if e.rb.frame > sh.t0 + 30 { self.shots.remove(k); } continue; } sh.n0 = n; let c = slots.iter().fold((0.0, 0.0), |a, &s| { let p = rpos(e, s); (a.0 + p[0], a.1 + p[1]) }); sh.x0 = c.0 / n as f32; sh.y0 = c.1 / n as f32; }
+            if n > 0 {
+                let (mut cx, mut cy, mut vx, mut vy, mut broken, mut front, mut fbest) = (0.0, 0.0, 0.0, 0.0, 0, usize::MAX, -1e9f32);
+                for &s in &slots {
+                    let p = rpos(e, s); let v = rvel(e, s); cx += p[0]; cy += p[1]; vx += v[0]; vy += v[1];
+                    sh.max_t = sh.max_t.max(e.rb.data[s * 8 + 1][1]);
+                    if rflags(e, s) & F_BROKEN != 0 { broken += 1; }
+                    let pr = p[0] * ux + p[1] * uy; if pr > fbest { fbest = pr; front = s; }
+                }
+                let nf = n as f32; cx /= nf; cy /= nf; vx /= nf; vy /= nf;
+                let sp = (vx * vx + vy * vy).sqrt();
+                sh.sp = sp; sh.cx = cx; sh.cy = cy; sh.n = n; sh.lost = broken;
+                let ang = ((vx * ux + vy * uy) / sp.max(1e-6)).clamp(-1.0, 1.0).acos().to_degrees();
+                if ang > 55.0 && sp > 0.25 * sp0 && sh.ric.is_none() { sh.ric = Some(ang.round() as i32); }
+                // 자세: 긴 축을 지난번 머리 방향과 같은 쪽으로 이어 간다
+                if sh.elong && n > 3 && sp > 0.01 {
+                    let sp_shape = shape_of(e, &slots);
+                    let mut a = [sp_shape.axis.cos(), sp_shape.axis.sin()];
+                    if a[0] * sh.nose[0] + a[1] * sh.nose[1] < 0.0 { a = [-a[0], -a[1]]; }
+                    sh.nose = a;
+                    let aoa = ((a[0] * vx + a[1] * vy) / sp).clamp(-1.0, 1.0).acos().to_degrees();
+                    let touching = sh.touched.len();
+                    if touching == 0 { sh.max_aoa = sh.max_aoa.max(aoa); if aoa > 120.0 { sh.flipped = true; } }
+                }
+                if front != usize::MAX {
+                    let f = rpos(e, front);
+                    for d in 1..=3 {
+                        let (X, Y) = ((f[0] + ux * d as f32) as i32, (f[1] + uy * d as f32) as i32);
+                        if X < 0 || Y < 0 || X >= e.w as i32 || Y >= e.h as i32 { break; }
+                        let Some(s2) = self.cell_idx.get((Y * e.w as i32 + X) as usize).copied().filter(|v| *v >= 0).map(|v| v as usize) else { continue };
+                        if (rgroup(e, s2) - sh.group).abs() < 0.5 { continue; }
+                        let t = rmat(e, s2);
+                        if e.db.mats[t].kind == K_SOLID && sh.touched.last() != Some(&t) && sh.touched.len() < 8 { sh.touched.push(t); }
+                        break;
+                    }
+                }
+            }
+            let age = e.rb.frame.saturating_sub(sh.t0);
+            if n == 0 || (age > 20 && sh.sp < vmax * 0.015) || age > 1200 {
+                let mut stop = if n == 0 { "화면 밖으로 나갔거나 다 부서짐".to_string() } else { "멈춤".to_string() };
+                if n > 0 && !sh.touched.is_empty() { stop = format!("{}에 막혀 멈춤", e.db.mats[*sh.touched.last().unwrap()].name); }
+                if n > 0 && age > 1200 { stop = "계속 움직이는 중이라 기록 마감".into(); }
+                let mut bits = vec![format!("발사 초속 {:.0}칸", Self::per_sec(e, sp0))];
+                if !sh.touched.is_empty() { bits.push(format!("닿은 재질 {}", sh.touched.iter().map(|t| e.db.mats[*t].name.clone()).collect::<Vec<_>>().join(" → "))); }
+                if let Some(r) = sh.ric { bits.push(format!("튕겨 나감(꺾인 각 {r}°)")); }
+                if sh.elong { bits.push(if sh.flipped { "날다가 뒤집힘".to_string() } else { format!("비행 중 최대 받음각 {:.0}°", sh.max_aoa) }); }
+                if n > 0 { bits.push(format!("날아간 거리 {:.0}칸", ((sh.cx - sh.x0).powi(2) + (sh.cy - sh.y0).powi(2)).sqrt())); }
+                if sh.n0 > 0 { bits.push(format!("부서진 탄 입자 {:.0}%", sh.lost as f32 / sh.n0 as f32 * 100.0)); }
+                if sh.max_t > 60.0 { bits.push(format!("최고 {:.0}°C", sh.max_t)); }
+                self.last = Some(format!("{} · {} · {}", sh.name, bits.join(" · "), stop));
+                self.shots.remove(k);
+            }
+        }
+    }
+
+    // ───────── 화면
+    pub fn options_ui(&mut self, ui: &mut egui::Ui, e: &mut Engine) {
+        ui.label(egui::RichText::new("발사 설정").strong());
+        let sp = self.spd_of(e);
+        ui.add(egui::Slider::new(&mut self.power, 1.0..=40.0).step_by(1.0).text(format!("탄 속도 · 초속 {:.0}칸", Self::per_sec(e, sp))));
+        ui.horizontal(|ui| {
+            ui.label("고르는 법");
+            if ui.selectable_label(!self.area_mode, "누른 물체").clicked() { self.area_mode = false; self.lgroup = None; }
+            if ui.selectable_label(self.area_mode, "영역 통째로").clicked() { self.area_mode = true; }
+        });
+        ui.horizontal(|ui| {
+            ui.label("속도 정하는 법");
+            ui.selectable_value(&mut self.fixed_speed, true, "항상 이 속도");
+            ui.selectable_value(&mut self.fixed_speed, false, "끈 길이만큼");
+        });
+        ui.checkbox(&mut self.align, "머리를 발사 방향으로 돌려 놓기").on_hover_text("길쭉한 탄은 긴 축의 발사 쪽 끝을 머리로 삼아 무게 중심을 축으로 돌린 뒤 쏴요.");
+        ui.add(egui::Slider::new(&mut e.shoot.aero, 0.0..=4.0).text("공기 힘")).on_hover_text("날아가는 탄의 겉면에 걸리는 항력과 양력의 세기. 무게 중심이 앞이면 진행 방향으로 머리를 돌리고, 뒤면 뒤집혀요. 0이면 꺼요.");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.auto, "등록한 탄 연사");
+            if ui.small_button("탄 비우기").clicked() { self.ammo = None; }
+        });
+        match &self.ammo {
+            Some(a) => { ui.label(format!("등록한 탄: {} · 입자 {}개 · 질량 {:.0}", a.name, a.n, a.mass)); self.ammo_preview(ui, e); }
+            None => { ui.weak("등록된 탄 없음. 그린 물체를 한 번 쏘면 그 모양이 탄이 돼요."); }
+        }
+        ui.weak(if self.area_mode { "영역 통째로: 먼저 끌어서 상자를 그리면 안의 고체가 재질이 섞여 있어도 한 덩어리로 묶여요. 그다음 상자 안을 눌러 날릴 방향으로 끌었다 놓으세요." }
+            else { "물체 위를 누르면 그 물체를, 빈 곳을 누르면 등록한 탄을 같은 모양으로 새로 만들어 쏴요. 끄는 방향이 발사 방향이에요." });
+        ui.horizontal(|ui| {
+            if ui.button("전차 장갑 시험").clicked() { e.reset(); scene_tank(e); self.reset(); }
+            if ui.button("탄 자세 시험").clicked() { e.reset(); scene_attitude(e); self.reset(); }
+        });
+    }
+    pub fn reset(&mut self) { self.shots.clear(); self.lgroup = None; self.press = Press::None; self.last = None; self.cell_idx.clear(); }
+
+    fn ammo_preview(&self, ui: &mut egui::Ui, e: &Engine) {
+        let Some(a) = &self.ammo else { return };
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 54.0), egui::Sense::hover());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 3.0, egui::Color32::from_rgb(12, 15, 20));
+        let sc = (110.0 / (a.rad * 2 + 1) as f32).min(48.0 / (a.rad * 2 + 1) as f32 * 2.0).clamp(1.0, 6.0);
+        for (&(x, y), &t) in &a.cells {
+            let c = e.db.mats[t].c; let o = rect.center() + egui::vec2(x as f32 * sc, y as f32 * sc);
+            p.rect_filled(egui::Rect::from_min_size(o - egui::vec2(sc, sc) * 0.5, egui::vec2(sc, sc)), 0.0, egui::Color32::from_rgb(c[0], c[1], c[2]));
+        }
+        p.text(rect.right_bottom() - egui::vec2(4.0, 2.0), egui::Align2::RIGHT_BOTTOM, "머리 →", egui::FontId::proportional(11.0), egui::Color32::from_gray(160));
+    }
+
+    /// 캔버스 위 겹쳐 그리기: 고른 덩어리, 탄 미리보기(돌린 모양), 탄도 예상선, 속도, 잡기 줄
+    pub fn overlay(&self, p: &egui::Painter, origin: egui::Pos2, scale: f32, e: &Engine, tool: Option<&str>) {
+        let gold = egui::Color32::from_rgba_unmultiplied(240, 172, 46, 230);
+        let to = |x: f32, y: f32| origin + egui::vec2(x, y) * scale;
+        let cellr = |x: f32, y: f32, c: egui::Color32| p.rect_filled(egui::Rect::from_center_size(to(x, y), egui::vec2(scale, scale)), 0.0, c);
+        if let Some(r) = self.lgroup.or(if self.down && self.press == Press::Select { Some([self.start[0].min(self.at[0]), self.start[1].min(self.at[1]), self.start[0].max(self.at[0]), self.start[1].max(self.at[1])]) } else { None }) {
+            p.rect_stroke(egui::Rect::from_two_pos(to(r[0], r[1]), to(r[2], r[3])), 0.0, egui::Stroke::new(1.5, gold), egui::StrokeKind::Middle);
+        }
+        if let Press::Grab { slot, .. } = self.press {
+            let g = rpos(e, slot);
+            p.line_segment([to(g[0], g[1]), to(self.at[0], self.at[1])], egui::Stroke::new(1.5, gold));
+        }
+        if tool != Some("launch") { return; }
+        let [x, y] = self.at;
+        if !self.down {
+            for (a, b) in [((-14.0, 0.0), (-5.0, 0.0)), ((5.0, 0.0), (14.0, 0.0)), ((0.0, -14.0), (0.0, -5.0)), ((0.0, 5.0), (0.0, 14.0))] {
+                let c = to(x, y); p.line_segment([c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)], egui::Stroke::new(1.5, gold));
+            }
+            return;
+        }
+        let (dx, dy) = (x - self.start[0], y - self.start[1]); let l = (dx * dx + dy * dy).sqrt();
+        let fill = egui::Color32::from_rgba_unmultiplied(240, 172, 46, 90);
+        match self.press {
+            Press::Object { group, .. } => { for s in Self::group_slots(e, group) { let q = rpos(e, s); cellr(q[0], q[1], fill); } }
+            Press::Ammo => if let Some(a) = &self.ammo {
+                let th = if a.round { 0.0 } else if self.align && l > 2.0 { dy.atan2(dx) } else { a.orig };
+                let (cs, sn) = (th.cos(), th.sin()); let (cx, cy) = (self.start[0].floor() + 0.5, self.start[1].floor() + 0.5);
+                for oy in -a.rad..=a.rad { for ox in -a.rad..=a.rad {
+                    let (fx, fy) = (ox as f32, oy as f32);
+                    if a.cells.contains_key(&((cs * fx + sn * fy).round() as i32, (-sn * fx + cs * fy).round() as i32)) { cellr(cx + fx, cy + fy, fill); }
+                } }
+            },
+            _ => {}
+        }
+        if l > 2.0 && !matches!(self.press, Press::None | Press::Select) {
+            let sp = self.speed(e, dx, dy);
+            let (mut px, mut py, qx, mut qy) = (self.start[0], self.start[1], dx / l * sp, dy / l * sp);
+            let g = e.phys.g0 * e.grav_dir; let sub = e.sub_steps.max(1) as usize;
+            for k in 0..40 * sub { qy += g; px += qx; py += qy; if px < 0.0 || py < 0.0 || px > e.w as f32 || py > e.h as f32 { break; } if k % sub == 0 { p.circle_filled(to(px, py), 2.0, gold); } }
+            p.line_segment([to(self.start[0], self.start[1]), to(x, y)], egui::Stroke::new(1.5, gold));
+            p.text(to(x, y) + egui::vec2(12.0, -10.0), egui::Align2::LEFT_BOTTOM, format!("초속 {:.0}칸", Self::per_sec(e, sp)), egui::FontId::monospace(16.0), gold);
+        }
+    }
+}
+
+// ───────────────────────── 시험 장면 ─────────────────────────
+// 장면은 칸 지도에 먼저 그리고(뒤에 그린 것이 덮어씀) 마지막에 한꺼번에 만든다. 겹쳐 만들면 서로 밀어내며 터진다.
+thread_local! { static SCN: std::cell::RefCell<HashMap<(i32, i32), (usize, f32, bool)>> = Default::default(); }
+fn put(x: i32, y: i32, t: usize, g: f32, pin: bool) { SCN.with(|m| { m.borrow_mut().insert((x, y), (t, g, pin)); }); }
+fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool, g: Option<f32>) -> f32 {
+    let t = e.db.id(k); let solid = e.db.mats[t].kind == K_SOLID && !e.db.mats[t].pin;
+    let g = g.unwrap_or_else(|| if solid { e.new_group() } else { 0.0 });
+    for y in y0.max(0)..=y1.min(e.h as i32 - 1) { for x in x0.max(0)..=x1.min(e.w as i32 - 1) { put(x, y, t, g, pin); } }
+    g
+}
+fn scene_end(e: &mut Engine) {
+    let cells: Vec<((i32, i32), (usize, f32, bool))> = SCN.with(|m| m.borrow_mut().drain().collect());
+    for ((x, y), (t, g, pin)) in cells { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() }); }
+}
+
+/// 전차 장갑 시험 (웹판 장면을 옮김): 경사 장갑, 복합 장갑, 반응 장갑, 승무원 인형과 탄약고
+pub fn scene_tank(e: &mut Engine) {
+    let (w, h) = (e.w as i32, e.h as i32);
+    nr(e, 0, 200, w - 1, h - 1, "WALL", false, None);
+    nr(e, 0, 119, 44, 120, "WALL", false, None); { let g = nr(e, 10, 113, 25, 118, "STEEL", false, None); nr(e, 26, 114, 27, 117, "STEEL", false, Some(g)); }
+    nr(e, 0, 137, 44, 138, "WALL", false, None); nr(e, 4, 134, 37, 136, "TUNG", false, None);
+    nr(e, 0, 147, 44, 148, "WALL", false, None); { let g = nr(e, 8, 142, 21, 146, "STEEL", false, None); nr(e, 22, 142, 24, 146, "HEATC", false, Some(g)); }
+    nr(e, 0, 172, 44, 173, "WALL", false, None); { let g = nr(e, 8, 165, 23, 171, "STEEL", false, None); nr(e, 10, 167, 21, 169, "TNT", false, Some(g)); }
+    let rub = e.db.id("RUBBER");
+    let mut x = 268; while x <= 436 { let g = e.new_group(); for yy in -6..=6 { for dx in -6..=6 { if dx * dx + yy * yy <= 39 { put(x + dx, 193 + yy, rub, g, true); } } } x += 28; }
+    nr(e, 262, 180, 446, 184, "STEEL", true, None);
+    nr(e, 442, 128, 446, 179, "STEEL", true, None);
+    nr(e, 300, 128, 441, 131, "STEEL", true, None);
+    let gl = e.new_group();
+    for y in 128..=152 { let xl = 300 - 2 * (y - 128); nr(e, xl, y, xl + 8, y, "STEEL", true, Some(gl)); }
+    nr(e, 246, 153, 248, 183, "STEEL", true, None); nr(e, 249, 153, 253, 183, "CERAMIC", true, None); nr(e, 254, 153, 256, 183, "ARAMID", true, None); nr(e, 257, 153, 259, 183, "STEEL", true, None);
+    nr(e, 260, 181, 262, 183, "STEEL", true, None);
+    nr(e, 300, 171, 302, 179, "PLASTIC", false, None); nr(e, 318, 171, 320, 179, "PLASTIC", false, None); nr(e, 360, 116, 362, 127, "PLASTIC", false, None);
+    nr(e, 400, 172, 420, 179, "STEEL", true, None); nr(e, 403, 174, 417, 178, "TNT", false, None);
+    nr(e, 330, 104, 337, 127, "STEEL", true, None); nr(e, 338, 104, 420, 106, "STEEL", true, None); nr(e, 416, 107, 420, 127, "STEEL", true, None);
+    nr(e, 262, 112, 329, 114, "STEEL", true, None);
+    nr(e, 322, 104, 327, 109, "ERA", true, None); nr(e, 322, 118, 327, 123, "ERA", true, None);
+    scene_end(e);
+}
+
+/// 탄 자세 시험: 같은 길이의 막대 세 개 (머리 무거움, 고름, 꼬리 무거움)와 나무판 과녁
+pub fn scene_attitude(e: &mut Engine) {
+    let (w, h) = (e.w as i32, e.h as i32);
+    nr(e, 0, h - 6, w - 1, h - 1, "WALL", false, None);
+    // 선반
+    for (k, y) in [60, 100, 140].iter().enumerate() {
+        nr(e, 0, *y + 1, 50, *y + 2, "WALL", false, None);
+        match k {
+            // 오른쪽으로 쏘면: 위 = 머리(오른쪽 끝)가 강철이라 안정, 가운데 = 고른 알루미늄, 아래 = 꼬리가 강철이라 뒤집힘
+            0 => { let g = nr(e, 6, y - 2, 33, *y, "WOOD", false, None); nr(e, 34, y - 2, 39, *y, "STEEL", false, Some(g)); }
+            1 => { nr(e, 6, y - 2, 39, *y, "ALUM", false, None); }
+            _ => { let g = nr(e, 6, y - 2, 11, *y, "STEEL", false, None); nr(e, 12, y - 2, 39, *y, "WOOD", false, Some(g)); }
+        }
+    }
+    // 멀리 있는 나무판 과녁
+    nr(e, 430, 30, 433, h - 7, "WOOD", true, None);
+    scene_end(e);
+}
+
+/// 자동 시험 (창 없이): SHOOT_PROBE=1 ./shardlab
+pub fn probe(e: &mut Engine) {
+    let (w, h) = (e.w as i32, e.h as i32);
+    let _ = h;
+    nr(e, 0, e.h as i32 - 6, w - 1, e.h as i32 - 1, "WALL", false, None);
+    // 공중에 고정해 둔 세 막대: 앞이 무거움(강철 머리), 고름(알루미늄), 꼬리 무거움(강철 꼬리). 모두 오른쪽 위로 30° 쏜다.
+    let k = std::env::var("PROBE_AERO").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32);
+    e.shoot.aero = k;
+    let mut gs = vec![];
+    for (i, y) in [100, 140, 180].iter().enumerate() {
+        let g = match i {
+            0 => { let hm = std::env::var("PROBE_HEAD").unwrap_or("STEEL".into()); let g = nr(e, 34, *y - 1, 39, *y + 1, &hm, true, None); nr(e, 10, *y - 1, 33, *y + 1, "WOOD", true, Some(g)); g }
+            1 => nr(e, 10, *y - 1, 39, *y + 1, "ALUM", true, None),
+            _ => { let g = nr(e, 16, *y - 1, 39, *y + 1, "WOOD", true, None); nr(e, 10, *y - 1, 15, *y + 1, "STEEL", true, Some(g)); g }
+        };
+        gs.push(g);
+    }
+    scene_end(e);
+    for _ in 0..3 { e.frame(true, false); }
+    e.read_sync();
+    let mut sh = Shooter { power: std::env::var("PROBE_POWER").ok().and_then(|v| v.parse().ok()).unwrap_or(20.0), ..Default::default() };
+    sh.after_read(e);
+    let deg: f32 = std::env::var("PROBE_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(-30.0);
+    let (dx, dy) = (deg.to_radians().cos() * 40.0, deg.to_radians().sin() * 40.0);
+    let only: Option<usize> = std::env::var("PROBE_ONLY").ok().and_then(|v| v.parse().ok());
+    for (i, &g) in gs.iter().enumerate() {
+        if only.is_some_and(|o| o != i) { continue; }
+        // 한 프레임에 발사 하나 (발사 요청 칸이 하나뿐)
+        let slots = Shooter::group_slots(e, g);
+        // 고정을 풀고
+        let _ = slots;
+        e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [0.0, 0.0] });
+        e.frame(true, false); e.read_sync(); sh.after_read(e);
+        let slot = Shooter::group_slots(e, g)[0];
+        sh.launch_object(e, slot, g, dx, dy);
+        e.frame(true, false);
+        println!("shot {i} launched");
+    }
+    if let Ok(deg2) = std::env::var("PROBE_AMMO") {
+        // 등록한 탄을 다른 각도로 새로 만들어 쏘고, 놓인 모양을 글자로 찍어 본다
+        let d2: f32 = deg2.parse().unwrap_or(-45.0);
+        e.read_sync(); sh.after_read(e);
+        sh.power = 2.0;
+        sh.fire_ammo(e, [240.0, 60.0], d2.to_radians().cos() * 40.0, d2.to_radians().sin() * 40.0);
+        e.frame(false, true); e.read_sync();
+        let g = e.group_seq;
+        let mut grid = vec![vec!['.'; 50]; 50];
+        for s in Shooter::group_slots(e, g) { let p = rpos(e, s); let (x, y) = ((p[0] - 215.0) as i32, (p[1] - 35.0) as i32); if (0..50).contains(&x) && (0..50).contains(&y) { grid[y as usize][x as usize] = if rmat(e, s) == e.db.id("STEEL") { '#' } else { 'o' }; } }
+        for r in grid { println!("{}", r.into_iter().collect::<String>()); }
+        return;
+    }
+    let names = ["앞 무거움", "고름", "꼬리 무거움"];
+    for f in 0..90 {
+        e.frame(true, false);
+        if f % 6 == 0 {
+            e.read_sync();
+            let mut line = format!("f{f:3}");
+            for (i, &g) in gs.iter().enumerate() {
+                let slots = Shooter::group_slots(e, g);
+                if slots.is_empty() { line += &format!(" | {} 없음", names[i]); continue; }
+                let s = shape_of(e, &slots);
+                let (vx, vy) = slots.iter().fold((0.0, 0.0), |a, &q| { let v = rvel(e, q); (a.0 + v[0], a.1 + v[1]) });
+                let vdir = vy.atan2(vx).to_degrees();
+                // 머리: 처음 발사 방향 쪽 끝을 따라간다 → 강철 쪽 위치로 판별
+                let steel = e.db.id("STEEL");
+                let (mut sx, mut sy, mut sn2) = (0.0, 0.0, 0.0);
+                for &q in &slots { if rmat(e, q) == steel || i == 1 { let p = rpos(e, q); sx += p[0]; sy += p[1]; sn2 += 1.0; } }
+                let hv = [sx / sn2 - s.c[0], sy / sn2 - s.c[1]];
+                let heavy = hv[1].atan2(hv[0]).to_degrees();
+                line += &format!(" | {} c=({:.0},{:.0}) 축{:+.0}° 무거운쪽{:+.0}° 속도{:+.0}° v={:.3}", names[i], s.c[0], s.c[1], s.axis.to_degrees(), heavy, vdir, (vx * vx + vy * vy).sqrt() / slots.len() as f32);
+            }
+            println!("{line}");
+        }
+    }
+    if let Some(l) = &sh.last { println!("기록: {l}"); }
+}
