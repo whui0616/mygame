@@ -88,6 +88,7 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
 
+fn sameGrp(a: f32, b: f32) -> bool { return a > 0.5 && abs(a - b) < 0.5; }
 // m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
 fn ms2c(ms: f32) -> f32 { return ms / (CELL_M * 60.0 * u.sub); }
 
@@ -180,6 +181,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5;
   var dpSum = vec2<f32>(0.0); var dpN = 0.0;
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -247,7 +249,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 swapN += 1.0;
               }
             }
+            // 빠르게 다가오는 낱알·조각(9 m/s 넘게)은 스프링 대신 충격량으로 바로 법선 속도를 지운다 (반발 e). 몸 입자는 아래 dpSum 경로
+            let fastHit = !inBody && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
+            if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
             if (!inBody && !jBody) { delta = min(delta, 0.5); }   // 깊이 겹친 낱알이 한꺼번에 튕겨 나가지 않게
             let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
@@ -265,13 +270,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               let eE = select(e, 0.0, vn > -0.02);
               var mud = mu;
               if (min(Mi, select(Mj, 1e9, pinj)) > 0.0) { mud = min(mu, 8.0 * min(mass, select(mjm, mass, pinj))); }
-              let Ef = 0.5 * mud * vn * vn * (1.0 - eE * eE); var Eu = Ef; var brk = false;
+              let Ef = 0.5 * mud * vn * vn * (1.0 - eE * eE); var Eu = Ef; var brk = false; var brkI = false;
               impE += Ef;
               if (vn < -ithr) {
-                if (kj <= 2 && n0.z < 1e5 && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
-                if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brk = true; }
+                // 깨지는 쪽이 상대(j)면 그 자리를 지나간다(충격량은 깨는 데 든 만큼만). 나만 깨지면 지나갈 수 없다: 고정 벽·안 깨지는 상대는 법선 속도를 다 지운다
+                if (kj <= 2 && n0.z < 1e5 && !pinj && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
+                if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
                 if (kind <= 2) { dmg += Eu * share * u.dmgK; cdmg += Eu * share * u.dmgK; }
                 if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
+              }
+              if (fastHit) {
+                var dvn = -(1.0 + eE) * vn;
+                if (brk) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
+                dvn = max(dvn, 0.0);
+                gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -464,6 +476,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
+    if (gImpN > 0.0) { vel += gImp / gImpN; }
     vel += acc * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
