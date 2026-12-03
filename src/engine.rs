@@ -193,6 +193,7 @@ impl Engine {
         crate::world::add_mats(&mut db);
         crate::fx::extend_mats(&mut db);
         crate::circuit::add_mats(&mut db);
+        crate::du::add_mats(&mut db);
         // 재질을 다 붙인 다음 마지막에: 표 끝에 폭약 자료(EX)를 덧붙인다
         crate::explosives::apply(&mut db);
         let (w, h) = (db.w, db.h);

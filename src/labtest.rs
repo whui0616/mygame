@@ -8,7 +8,7 @@ fn id(e: &Engine, k: &str) -> usize {
     if let Some(s) = k.strip_prefix("EL_") { e.db.el[s] } else { e.db.id(k) }
 }
 /// 웹판 장면의 NR과 같다: 끝점 포함 사각형, 고체는 한 덩어리
-fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool) {
+fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool) -> f32 {
     let t = id(e, k);
     let m = &e.db.mats[t];
     let g = if m.kind == K_SOLID && !m.pin { e.new_group() } else { 0.0 };
@@ -17,8 +17,15 @@ fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool) {
             e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() });
         }
     }
+    g
 }
 fn floor(e: &mut Engine) { let w = e.w as i32; nr(e, 0, 200, w - 1, 207, "WALL", false); }
+/// 열화 우라늄 계열 입자 수 (덩어리, 녹은 것, 조각, 산화물)
+fn du_family(e: &Engine) -> usize {
+    let (du, fr, ox, mo, va) = (id(e, "DU") as f32, id(e, "DUFRAG") as f32, id(e, "DUOX") as f32, id(e, "MOLTEN") as f32, id(e, "VAPOR") as f32);
+    (0..e.rb.n).filter(|&s| { let q = e.rb.data[s * 8 + 1]; let m = q[0];
+        (m - du).abs() < 0.5 || (m - fr).abs() < 0.5 || (m - ox).abs() < 0.5 || (((m - mo).abs() < 0.5 || (m - va).abs() < 0.5) && (q[3] - du).abs() < 0.5) }).count()
+}
 /// 만든 입자를 GPU에 올리고 읽어 온다 (시간은 안 흐름)
 fn settle(e: &mut Engine) { e.frame(false, false); e.read_sync(); }
 fn run(e: &mut Engine, frames: u32) { for _ in 0..frames { e.frame(true, false); } e.read_sync(); }
@@ -250,6 +257,64 @@ pub fn run_all(which: &str) {
         run(&mut e, 200);
         let (a1, a2) = (avg(&e, "MUSCLE", [95.0, 170.0, 125.0, 200.0])[3], avg(&e, "MUSCLE", [295.0, 170.0, 325.0, 200.0])[3]);
         o.check("독성 기체(염소)가 근육을 상하게 함", a1 < a2, format!("염소 아래 {a1:.1} · 깨끗한 쪽 {a2:.1}"));
+    }
+    if on("du") {
+        // 열화 우라늄: 임계가 안 되고, 방사능은 농축 우라늄보다 훨씬 약하다
+        let mut g = vec![];
+        for k in ["EL_U235", "DU"] {
+            e.reset(); floor(&mut e);
+            nr(&mut e, 300, 176, 323, 199, k, true);
+            run(&mut e, 3);
+            g.push((e.nuc_at(311.0, 170.0)[0], count(&e, "EL_BA", None) + count(&e, "EL_KR", None)));
+        }
+        println!("  감마 세기·핵분열: 농축 우라늄 {:.3}·{} · 열화 우라늄 {:.3}·{}", g[0].0, g[0].1, g[1].0, g[1].1);
+        o.check("열화 우라늄 방사능이 농축 우라늄보다 훨씬 약함", g[1].0 < g[0].0 * 0.5, format!("감마 {:.3} vs {:.3}", g[1].0, g[0].0));
+        // 중성자원 옆에 큰 덩이를 두어도 분열하지 않는다
+        e.reset(); floor(&mut e);
+        nr(&mut e, 280, 180, 289, 199, "EL_CF", true);
+        nr(&mut e, 292, 168, 340, 199, "DU", true);
+        settle(&mut e); let d0 = du_family(&e);
+        run(&mut e, 120);
+        let d1 = du_family(&e);
+        o.check("열화 우라늄은 임계가 안 됨 (중성자원 옆 큰 덩이, 분열한 열화 우라늄 0)", d1 == d0, format!("열화 우라늄 입자 {d0} → {d1} (캘리포늄 자신의 분열은 셈하지 않음)"));
+        // 자연 발화성: 뜨거운 조각은 공기 중에서 타서 산화 우라늄이 되고, 식은 조각은 그대로. 입자 수는 그대로
+        e.reset(); floor(&mut e);
+        let fr = id(&e, "DUFRAG");
+        // 흩어져 나는 조각처럼 듬성듬성 (빽빽한 더미 속은 산소가 모자라 겉만 탄다)
+        for y in 0..10 { for x in 0..10 { let (px, py) = (60 + x * 6, 110 + y * 8); e.spawn(px as f32 + 0.5, py as f32 + 0.5, fr, SpawnOpt { temp: Some(900.0), ..Default::default() }); } }
+        for y in 190..200 { for x in 300..310 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fr, SpawnOpt::default()); } }
+        settle(&mut e); let n0 = du_family(&e);
+        run(&mut e, 200);
+        let (hot_ox, cold_fr) = (count(&e, "DUOX", Some([0.0, 0.0, 200.0, 208.0])), count(&e, "DUFRAG", Some([280.0, 0.0, 330.0, 208.0])));
+        println!("  뜨거운 조각 100개 → 산화 우라늄 {hot_ox}, 식은 조각 100개 → 그대로 {cold_fr}, 최고 온도 {:.0}°C, 입자 {n0} → {}", max_t(&e), du_family(&e));
+        o.check("뜨거운 열화 우라늄 조각이 공기 중에서 타서 산화물이 됨", hot_ox > 50 && cold_fr == 100, format!("산화물 {hot_ox}/100, 식은 조각 {cold_fr}/100"));
+        o.check("타도 입자가 사라지지 않음", du_family(&e) == n0, format!("{n0} → {}", du_family(&e)));
+        // 관통자: 같은 모양·속도로 텅스텐과 열화 우라늄을 강철판에 쏜다
+        let mut res = vec![];
+        for k in ["TUNG", "DU"] {
+            e.reset(); floor(&mut e);
+            nr(&mut e, 200, 70, 209, 130, "STEEL", true);
+            let g = nr(&mut e, 134, 99, 167, 101, k, true);
+            e.frame(true, false); e.read_sync(); e.frame(true, false); e.read_sync();
+            let g = e.particle_at(160.5, 100.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
+            let v = crate::armor::ms_to_cells(1600.0);
+            e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
+            let n0 = du_family(&e);
+            run(&mut e, 120);
+            // 탄 물질(덩어리, 녹은 것, 조각, 산화물)이 가장 멀리 간 x: 탄 길 위(±12칸)만
+            let t = id(&e, k) as f32; let mo = id(&e, "MOLTEN") as f32; let (fr, ox) = (id(&e, "DUFRAG") as f32, id(&e, "DUOX") as f32);
+            let mut reach = 0.0f32;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8];
+                let mine = (q[0] - t).abs() < 0.5 || ((q[0] - mo).abs() < 0.5 && (q[3] - t).abs() < 0.5) || (k == "DU" && ((q[0] - fr).abs() < 0.5 || (q[0] - ox).abs() < 0.5));
+                if mine && (p[1] - 100.0).abs() < 12.0 { reach = reach.max(p[0]); } }
+            let thru = count(&e, "STEEL", Some([210.0, 0.0, 480.0, 200.0]));
+            let burn = count(&e, "DUFRAG", None) + count(&e, "DUOX", None);
+            let _ = mo;
+            println!("  {k}: 탄 머리 x {reach:.1} (판 앞면 200, 뒷면 210), 판 뒤로 나온 강철 {thru}, 탄 조각·산화물 {burn}, 열화 우라늄 입자 {n0} → {}", du_family(&e));
+            res.push((reach, thru, burn));
+        }
+        o.check("열화 우라늄 관통이 텅스텐과 비슷함 (둘 다 10칸 강철판을 뚫음)", res[0].0 > 210.0 && res[1].0 > 210.0, format!("머리 x 텅스텐 {:.1} · 열화 우라늄 {:.1}, 판 뒤 강철 {} · {}", res[0].0, res[1].0, res[0].1, res[1].1));
+        o.check("관통 중 깎인 열화 우라늄이 불붙은 조각이 됨", res[1].2 > 0, format!("조각·산화물 {}", res[1].2));
     }
     println!("결과: 통과 {} · 실패 {}", o.ok, o.bad);
 }

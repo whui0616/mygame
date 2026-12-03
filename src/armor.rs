@@ -40,6 +40,8 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     }).collect();
     for (k, y, r, h) in STRENGTH { if let Some(&id) = db.ids.get(*k) { t[id] = [*y, *r, *h, 0.0]; } }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.0]; }
+    // 열화 우라늄 합금(U-0.75Ti): 동적 강도는 텅스텐 합금과 비슷, 표적으로서는 조금 무르다 (du.rs)
+    if let Some(&d) = db.ids.get("DU") { t[d] = [2.0, 5.5, 1.0, 0.0]; }
     t
 }
 
