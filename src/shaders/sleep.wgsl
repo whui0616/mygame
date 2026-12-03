@@ -14,6 +14,8 @@
 @group(0) @binding(8) var<storage, read_write> lst: array<atomic<u32>>;
 // 공기 온도 (airtemp.rs): 칸(4×4)마다 (온도 °C, 열용량). 공기가 입자와 온도가 다르면 열을 주고받으니 깨어 있어야 한다
 @group(0) @binding(9) var<storage, read> airTC: array<vec2<f32>>;
+// 잠든(계산하지 않는) 입자는 여기서 A→B로 옮긴다. 깨어 있는 입자는 phys가 B에 쓴다
+@group(0) @binding(10) var<storage, read_write> nxt: array<vec4<f32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
@@ -69,4 +71,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); } }
   workgroupBarrier();
   if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
+  else if (gid.x < u.count) { let o = gid.x * 8u; for (var c = 0u; c < 8u; c++) { nxt[o + c] = cur[o + c]; } }
 }
