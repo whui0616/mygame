@@ -88,7 +88,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitV = 0.0; var hitDir = vec2<f32>(0.0); var hitVc = 0.0; var hitRho = 1.0; var hitY = 0.0; var hitJet = false; var hitG = 0.0;
   var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
-  var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
+  var nearAtk = false; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~F_PEN;
   for (var dy = -1; dy <= 1; dy++) {
     for (var dx = -1; dx <= 1; dx++) {
@@ -115,7 +115,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         // 표적 역할: j가 빠르게 나에게 온다
         let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
-        if (!broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > u.vmin) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
+        // 이미 떨어져 나간 조각(분류 빼고)은 파고들지 않는다: 보통 물리 접촉으로 부딪힌다
+        let atk = (flj & F_BROKEN) == 0 || (flj & F_JET) != 0 || (mj == M_COPPER && (flj & F_DET) != 0); // 막 터져 아직 분류 표시 전인 구리도 분류
+        if (broken && atk && spj > u.vmin && r < 1.2) { nearAtk = true; }
+        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > u.vmin) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
           if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
           let jj = (flj & F_JET) != 0 || (mj == M_COPPER && (flj & (F_DET | F_BROKEN)) == (F_DET | F_BROKEN));
           let Vj = spj * k2v * select(1.0, u.jet, jj);
@@ -149,9 +152,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (rig && overlap) { give = true; }
     if (ric) { give = hq(i, 3) < uc * 0.15 * u.dt; }
     if (U > 0.0 && give) {
-      fl |= F_BROKEN; fl &= ~F_PIN;
+      fl |= F_BROKEN; fl &= ~F_PIN; R.x = 0.0; // 떨어져 나간 조각: 덩어리에서 빠진다
       let q = 0.5 * hitRho * Vn * Vn;
-      T += min(900.0, st.z * 120.0 * q);
+      // 충격 가열: 단위 질량당 에너지 e = ½U² + Rt/ρt (MJ/kg, 구멍 벽을 밀어내는 운동 에너지와 소성 일). 절반쯤이 열이 된다고 보고 비열 약 0.5 kJ/kg·K.
+      // 이 온도로 물리 패스가 녹이거나 기화시킨다 (지우지 않는다)
+      T += min(6000.0, st.z * 0.5 * (0.5 * U * U + st.y / rho) * 2000.0);
+      _ = q;
       let side = vec2<f32>(-hitDir.y, hitDir.x);
       let behind = pos + hitDir * 1.2;
       if (!solidAt(behind, hitG) && !solidAt(behind + hitDir, hitG)) {
@@ -159,20 +165,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         fl |= F_SPALL;
         vel = rot(hitDir, (hq(i, 5) - 0.5) * 1.05) * hitVc * (0.45 + 0.5 * hq(i, 6)) + vel;
       } else {
-        // 구멍 속: 대부분은 녹고 흩어져 사라지고 (입자 하나가 실제로는 큰 덩어리라 구멍이 막히지 않게), 나머지는 옆·입구 쪽으로 튄다
+        // 구멍 속: 지우지 않고, 뜨거운 파편(녹으면 용융물, 더 뜨거우면 증기)으로 구멍 벽 바깥과 입구 쪽으로 튄다 (크레이터 분출)
         var sgn = select(-1.0, 1.0, hq(i, 7) < 0.5);
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
-        vel = vel + hitDir * uc * 0.6 + side * sgn * uc * (0.3 + 0.5 * hq(i, 8)) - hitDir * uc * 0.5 * hq(i, 9);
-        // 지우지 않는다: 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍은 액체·기체라 막히지 않음)
-        if (hq(i, 10) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
+        vel = vel + side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9));
+        // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
+        if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
       }
       cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
       return;
     }
   }
 
-  // ── 탄 역할
-  if (tGot && tgtW > 0.0) {
+  // ── 탄 역할 (떨어져 나간 조각은 빼고, 분류는 넣는다)
+  if (tGot && tgtW > 0.0 && (!broken || isJet)) {
     // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
     var n = normalize(tgtN); if (length(allN) > 0.3) { n = normalize(allN); }
     let rt = tRho / tgtW; let Rt = tR / tgtW; let vt = tV / tgtW;
@@ -199,14 +205,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       _ = ec;
       if (erode) {
         // 탄 머리가 깎여 나간다: 대부분 녹아 흩어지고, 남은 조각은 구멍 벽을 따라 옆·뒤로
-        fl |= F_BROKEN; fl &= ~(F_PIN | F_JET);
+        fl |= F_BROKEN; fl &= ~(F_PIN | F_JET); R.x = 0.0;
         let side = vec2<f32>(-wd.y, wd.x);
         var sgn = select(-1.0, 1.0, hq(i, 12) < 0.5);
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         let uc = wc * U / max(V, 1e-4);
         vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.3 + 0.4 * hq(i, 13));
-        T += min(900.0, st.z * 80.0 * 0.5 * rho * V * V);
-        // 깎인 탄 머리도 지우지 않고 녹은·증기 입자로 바꿔 속도를 유지한 채 날려 보낸다
+        // 깎인 탄 머리의 충격 가열: e = ½(V−U)² + Yp/ρp
+        let er = V - U;
+        T += min(6000.0, st.z * 0.5 * (0.5 * er * er + st.x / rho) * 2000.0);
+        // 깎인 탄 머리도 지우지 않고 일부는 녹은·증기 입자로 바꿔 속도를 유지한 채 날려 보낸다
         if (hq(i, 14) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
       } else {
         if (!wall && U > 0.02 * V) { fl |= F_PEN; }
@@ -223,5 +231,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // 옆면만 구멍 벽에 닿은 탄 입자: 구멍 벽이 몸 전체를 붙잡지 않게 (실제 구멍은 탄보다 넓다)
   if (sideT && !wall && ((grp > 0.5 && !broken) || isJet)) { fl |= F_PEN; }
+  // 구멍 속 조각이 빠른 탄과 겹쳐 있으면 서로 밀어내지 않는다 (겹침 밀어내기가 탄을 가속시키지 않게). 조각은 이미 튀는 속도를 받았다
+  if (broken && !isJet && nearAtk) { fl |= F_PEN; }
   if (fl != fl0 || R.x != cur[o + 2].x) { cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w); }
 }

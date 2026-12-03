@@ -508,7 +508,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
     T += m8.z;
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
-    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
+    // 성형 작약 분류(F_JET)는 녹는점 근처에서도 늘어나는 금속 줄기로 남는다
+    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
     if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }
     if (m3.w > 0.5) {
       if (elec >= 16.5) { T += m4.x; }
