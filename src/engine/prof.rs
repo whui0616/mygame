@@ -77,4 +77,16 @@ impl Engine {
         let m = st.slice(..).get_mapped_range().expect("map");
         bytemuck::cast_slice::<u8, u32>(&m).to_vec()
     }
+    /// 잠자기 장부의 조용한 단계 수 (디버그)
+    pub fn quiet_counts(&mut self) -> Vec<u32> {
+        let n = NP as u64; let off = (self.nb as u64 + 1) * 4;
+        let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: n * 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.slp, off, &st, 0, n * 4);
+        self.queue.submit([enc.finish()]);
+        st.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let m = st.slice(..).get_mapped_range().expect("map");
+        bytemuck::cast_slice::<u8, u32>(&m).to_vec()
+    }
 }

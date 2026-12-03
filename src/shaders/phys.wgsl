@@ -737,7 +737,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let near = distance(pos, rp) < DEPS;
   let still = sleepable && near && mat == ri(Q.x) && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
     && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4
-    && (!keepBonds || (all(nB0 == B0) && all(nB1 == B1) && all(nL0 == L0) && all(nL1 == L1) && all(sxy == S.xy)));   // 결합이 새로 생기거나 바뀐 고체도 아직 조용하지 않다
+    && (!keepBonds || (all(nB0 == B0) && all(nB1 == B1)));   // 결합이 새로 생기거나 바뀐 고체도 아직 조용하지 않다
   if (!still) { slp[ra] = bitcast<u32>(pos.x); slp[ra + 1] = bitcast<u32>(pos.y); }
   // 이번 단계에 굳은(F_FUSE)·용접된(F_WELD) 입자는 다음 단계에 둘레와 결합을 맺으니 둘레 구역을 미리 깨운다
   if ((fl & (F_FUSE | F_WELD)) != 0) { slp[blk(pos)] = u32(u.step); }
