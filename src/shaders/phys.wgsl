@@ -14,7 +14,7 @@ struct PU {
   heatK: f32, dmgK: f32, blastK: f32, impD: f32,
   f0: f32, fdmg: f32, restV: f32, cdb: f32,
   magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
-  actK: f32, count: u32, dt: f32, p1: u32,   // dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
+  actK: f32, count: u32, dt: f32, vcap: f32,   // vcap: 속도 상한(세부단계 자동 분할에 맞춰 엔진이 정함, 0이면 vmax). dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -68,6 +68,12 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
 
+// 입자 질량: 녹은 물질은 원래 재질 질량(액체는 고체보다 약 8% 가볍다). 녹을 때 운동량이 사라지지 않게
+fn pmass(m: i32, aux: f32) -> f32 {
+  if (m == M_MOLTEN && aux > 0.5 && aux < 999.0) { return MT(ri(aux), 0).y * 0.92; }
+  return MT(m, 0).y;
+}
+
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
@@ -83,7 +89,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
   let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
-  let kind = ri(m0.x); let mass = m0.y; let HD = m0.z; let strain = m0.w;
+  let kind = ri(m0.x); let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
@@ -187,7 +193,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
-            var delta = 1.0 - r; let mjm = n0.y; let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
+            var delta = 1.0 - r; let mjm = pmass(mj, Qj.w); let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
             let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
             let ei = select(mass, effM(grp, mass, pos, n), inBody); let ej = select(mjm, effM(Rj.x, mjm, Pj.xy, n), jBody);
@@ -428,7 +434,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel += acc * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
-    let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
+    let vc = select(u.vmax, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
     pos += vel * dt;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
@@ -513,7 +519,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 백린: 공기 중에서 천천히 산화하며 스스로 데워져 발화점(34°C)을 넘는다. 물에 잠겨 있으면 그대로
     if (mat == M_EL_P && !wetNear && !burning) { T += 0.004 * dt; }
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
-    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
+    // 성형 작약 분류(F_JET)는 녹는점 근처에서도 늘어나는 금속 줄기로 남는다
+    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
     if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }
     if (m3.w > 0.5) {
       if (elec >= 16.5) { T += m4.x; }

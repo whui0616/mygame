@@ -2,6 +2,7 @@
 
 mod airwall;
 mod armor;
+mod capture;
 mod circuit;
 mod engine;
 mod explosives;
@@ -43,7 +44,7 @@ struct App {
     scene: scene_ui::SceneUi,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
-    /// 아래 띠를 펼쳤는지 (B로 접기)
+    /// 오른쪽 패널을 펼쳤는지 (B로 접기)
     dock_open: bool,
 }
 
@@ -63,21 +64,14 @@ impl App {
     }
 }
 
-/// 아래 띠: 맨 윗줄은 실행·저장·장면·보기, 그 아래는 재질 | 도구 | 설정 세 칸.
-/// 띠 높이는 창 크기에서 정한다: 시뮬레이션 그림(격자 W×H 비율)이 창 너비를 꽉 채울 때 남는 높이를 띠가 쓰므로
-/// 보통의 가로로 긴 모니터에서는 검은 여백이 없다. 남는 높이가 너무 작거나 크면 MIN..MAX 안으로 맞추고, 그만큼 그림이 가운데로 줄어든다.
-const DOCK_MIN: f32 = 170.0;
-const DOCK_BAR: f32 = 38.0;
+/// 위 막대(실행·저장·장면·보기) + 오른쪽 패널(재질, 도구, 설정). B로 오른쪽 패널을 접으면 시뮬레이션 화면이 넓어진다.
 impl App {
     fn dock(&mut self, ui: &mut egui::Ui, scene_to_load: &mut Option<usize>) {
-        let win = ui.max_rect();
-        let fit = win.height() - win.width() * self.eng.h as f32 / self.eng.w as f32;
-        let h = if self.dock_open { fit.min(win.height() * 0.45).max(DOCK_MIN) } else { DOCK_BAR };
-        egui::Panel::bottom("dock").exact_size(h).resizable(false).show(ui, |ui| {
+        egui::Panel::top("top").show(ui, |ui| {
             egui::ScrollArea::horizontal().id_salt("bar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let fold = if self.dock_open { "▼ 띠 접기 (B)" } else { "▲ 띠 펼치기 (B)" };
-                    if ui.button(fold).on_hover_text("아래 띠를 접어 시뮬레이션 화면을 더 크게").clicked() { self.dock_open = !self.dock_open; }
+                    let fold = if self.dock_open { "패널 접기 ▶ (B)" } else { "◀ 패널 펼치기 (B)" };
+                    if ui.button(fold).on_hover_text("오른쪽 패널을 접어 시뮬레이션 화면을 더 크게").clicked() { self.dock_open = !self.dock_open; }
                     let fs = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
                     if ui.button(if fs { "창 모드 (F11)" } else { "전체 화면 (F11)" }).clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs)); }
                     ui.separator();
@@ -95,25 +89,17 @@ impl App {
                     ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
                 });
             });
-            if !self.dock_open { return; }
+        });
+        if !self.dock_open { return; }
+        // 오른쪽 패널: 되도록 좁게 (끌어서 넓힐 수 있음)
+        egui::Panel::right("side").default_size(270.0).min_size(220.0).max_size(460.0).resizable(true).show(ui, |ui| {
+            let h = ui.available_height();
+            ui.allocate_ui(egui::vec2(ui.available_width(), h * 0.45), |ui| self.materials(ui));
             ui.separator();
-            let full = ui.available_size();
-            let tools_w = (full.x * 0.27).clamp(240.0, 380.0);
-            let set_w = (full.x * 0.23).clamp(220.0, 340.0);
-            let mat_w = (full.x - tools_w - set_w - 24.0).max(200.0);
-            let col = |ui: &mut egui::Ui, w: f32, f: &mut dyn FnMut(&mut egui::Ui)| {
-                ui.allocate_ui_with_layout(egui::vec2(w, full.y), egui::Layout::top_down(egui::Align::Min), |ui| { ui.set_width(w); f(ui); });
-            };
-            ui.horizontal_top(|ui| {
-                col(ui, mat_w, &mut |ui| self.materials(ui));
+            egui::ScrollArea::vertical().id_salt("opts").auto_shrink([false, false]).show(ui, |ui| {
+                self.tools.panel(ui, &mut self.eng);
                 ui.separator();
-                col(ui, tools_w, &mut |ui| {
-                    egui::ScrollArea::vertical().id_salt("tools").auto_shrink([false, false]).show(ui, |ui| self.tools.panel(ui, &mut self.eng));
-                });
-                ui.separator();
-                col(ui, set_w, &mut |ui| {
-                    egui::ScrollArea::vertical().id_salt("opts").auto_shrink([false, false]).show(ui, |ui| self.settings(ui));
-                });
+                self.settings(ui);
             });
         });
     }
@@ -124,7 +110,7 @@ impl App {
             for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
         });
         ui.separator();
-        egui::ScrollArea::vertical().id_salt("items").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("items").auto_shrink([false, true]).show(ui, |ui| {
             let cat = self.eng.db.cats[self.cat].clone();
             ui.horizontal_wrapped(|ui| {
                 for it in &cat.items {
@@ -342,8 +328,9 @@ fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: 
 fn probe_scene(e: &mut Engine, sc: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
-    if sc != "drop" { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
-    if sc != "drop" { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
+    let bare = sc == "drop" || sc.starts_with("s:");
+    if !bare { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
+    if !bare { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
@@ -371,12 +358,15 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
         for k in 0..n {
             if k < 60 { for dx in -3i32..=3 { for dy in -3i32..=3 { if dx * dx + dy * dy > 9 { continue; } e.spawn(160.5 + dx as f32 + (k % 7) as f32 * 3.0, 100.5 + dy as f32, sand, SpawnOpt::default()); } } }
+            capture::tick(e, k);
             e.frame(true, false);
             if k % 20 == 19 { e.read_sync(); let (mut up, mut hi, mut vmax) = (0, 0, 0.0f32);
                 for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m != sand && m != water { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); vmax = vmax.max(sp); if p[3] < -0.05 { up += 1; } if m == water && p[1] < (h - 60) as f32 { hi += 1; } }
                 println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
         }
         return;
+    } else if let Some(key) = sc.strip_prefix("s:") {
+        match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
@@ -394,6 +384,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     let t0 = std::time::Instant::now();
     for k in 0..n {
+        capture::tick(e, k);
         e.frame(true, false);
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
@@ -404,6 +395,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
 fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);

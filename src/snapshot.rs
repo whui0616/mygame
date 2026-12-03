@@ -473,9 +473,10 @@ pub fn probe(e: &mut Engine) {
     for _ in 0..3 { t.nudge(false); } println!("100%에서 - 세 번: {}%", t.speed);
     t.set(0.1); t.nudge(false); println!("0.1%에서 -: {}%", t.speed);
     // 슬로모션이 같은 게임 시간에 같은 곳에 도착하는지: 돌 덩어리를 떨어뜨린다
-    let stone = e.db.id("STONE");
-    for sp in [100.0f32, 10.0, 1.0] {
-        e.reset(); let g = e.new_group();
+    let stone = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
+    let sps: Vec<f32> = std::env::var("PROBE_SPEEDS").map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![100.0, 10.0, 1.0]);
+    for sp in sps {
+        e.reset(); let g = e.new_group(); if std::env::var("PROBE_NORIGID").is_ok() { e.rigid = false; } if std::env::var("PROBE_NOAERO").is_ok() { e.shoot.aero = 0.0; }
         for x in 0..6 { for y in 0..6 { e.spawn(240.5 + x as f32, 20.5 + y as f32, stone, crate::engine::SpawnOpt { group: g, ..Default::default() }); } }
         t.set(sp);
         let frames = (20.0 * 100.0 / sp) as usize;
