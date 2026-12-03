@@ -637,6 +637,7 @@ pub fn firecheck(e: &mut Engine, more: usize) {
     for f in 0..=more {
         if f > 0 { e.frame(true, false); }
         e.read_sync(); // 창 모드처럼 매 프레임 읽는다 (불꽃 생성은 읽을 때마다 일어난다)
+        crate::capture::tick(e, f);
         if f % 20 != 0 { continue; }
         let ids: Vec<usize> = names.iter().map(|k| e.db.id(k)).collect();
         let mut cnt = [0usize; 4]; let mut burn: std::collections::BTreeMap<String, usize> = Default::default();
