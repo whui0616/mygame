@@ -11,8 +11,17 @@ mod nuc_read;
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
 pub const MAX_SUB: usize = 256;
-/// 속도 상한 (칸/dt=1 세부단계). 5,000 m/s 탄이 깎이지 않게 조금 여유. 한 세부단계에 0.5칸 넘게 움직이지 않도록 세부단계를 자동으로 쪼갠다.
-pub const VCAP: f32 = 1.6;
+/// 속도 상한 (칸/dt=1 세부단계, sub=48에서 약 5,340 m/s). 한 세부단계 이동은 phys가 0.5칸으로 막고, 엔진이 세부단계를 쪼갠다.
+pub const VCAP: f32 = 170.0;
+/// 실제 척도: 칸 하나의 길이(m)와 화면 프레임(초). 세부단계 dt=1 = FRAME_S / sub 초. 모든 힘이 이 척도를 쓴다
+pub const CELL_M: f32 = 0.0109;
+pub const FRAME_S: f32 = 1.0 / 60.0;
+pub const G_REAL: f32 = 9.81;
+/// dt=1 세부단계 하나의 실제 시간(초)
+pub fn sub_s(sub: u32) -> f32 { FRAME_S / sub.max(1) as f32 }
+/// m/s → 칸/(dt=1 세부단계)
+pub fn ms_to_cells(ms: f32, sub: u32) -> f32 { ms * sub_s(sub) / CELL_M }
+pub fn cells_to_ms(c: f32, sub: u32) -> f32 { c * CELL_M / sub_s(sub) }
 pub const DRAW_S: u32 = 3;
 const RF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -31,7 +40,7 @@ impl Default for Phys {
         let sub = 48.0f32;
         Phys { kc: 0.3, kb: 0.3, cd: 0.12, cb: 0.06, heat: 400.0, dmg: 600.0, blast: 0.012, impd: 0.6, restv: 0.01, cdb: 0.12, velk: 1.0,
             sleep: 0.01, magk: 0.012, radh: 0.004, radd: 0.0012, fisk: 0.0008, actk: 0.00002, ag: 1.0, an: 1.0, nucit: 8, br: 2.6, f0: 0.06,
-            fdmg: 200.0, g0: 0.25 / (sub * sub), vmax: 0.5 }
+            fdmg: 200.0, g0: G_REAL * sub_s(sub as u32) * sub_s(sub as u32) / CELL_M, vmax: 0.5 }
     }
 }
 
@@ -85,8 +94,6 @@ pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: O
 /// CPU에서 읽어 온 상태 (화면 정보, 빈 칸, 쪼개진 덩어리 찾기)
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Totals { pub n: usize, pub mass: f64, pub px: f64, pub py: f64, pub ke: f64, pub heat: f64, pub ke_j: f64, pub heat_j: f64 }
-/// 칸/세부단계(dt=1) 속도 1을 m/s로 (armor.rs V_REF·VREAL_KMS와 같은 척도)
-pub const VREAL_MS_PER_CELL: f32 = 3600.0;
 pub struct Readback {
     pub data: Vec<[f32; 4]>, // 입자당 8개
     pub n: usize, pub frame: u64, pub alive: usize, pub moving: usize,
@@ -166,6 +173,10 @@ pub struct Engine {
     pub sub_dt: f32,
     /// 이번 프레임 자동 분할 배수 (1이면 보통)
     pub split: u32,
+    /// 한 화면 프레임에 돌릴 수 있는 세부단계 최대 수 (성능 예산). 넘으면 게임 시간이 느려진다
+    pub sub_budget: u32,
+    /// 지난 프레임 게임 시간 / 실제 시간 (1이면 실제 속도, 계산 한계로 느려지면 1보다 작다. 슬로모션은 따로)
+    pub time_scale: f32,
     rng: u64,
     /// 발사 자세 맞추기와 비행 중 공기 힘 (shoot.rs)
     pub shoot: crate::shoot::ShootGpu,
@@ -322,7 +333,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None,
-            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -406,7 +417,35 @@ impl Engine {
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
+    /// 한 화면 프레임. 모든 힘이 같은 실제 시간을 쓴다 (세부단계 dt=1 = 1/(60·sub)초, 칸 = CELL_M).
+    /// 빠른 입자가 있으면 한 세부단계에 0.45칸 넘게 움직이지 않도록 세부단계를 필요한 만큼 쪼갠다 (게임 시간은 그대로).
+    /// 쪼갠 단계가 sub_budget을 넘으면 그만큼만 돌리고 게임 시간이 실제보다 느리게 흐른다 (time_scale < 1, 화면에 표시).
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
+        if !run { self.time_scale = 1.0; return self.frame_chunk(false, freeze_once, 0, self.dt); }
+        if let Some(l) = &self.launch { self.vfast = self.vfast.max((l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt()); }
+        let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
+        let base = self.sub_steps.max(1) as usize;
+        let need = ((self.vfast.min(VCAP) * dt0) / 0.45).ceil().max(1.0) as usize;
+        let mut total = base * need;
+        let mut sdt = dt0 / need as f32;
+        let budget = (self.sub_budget as usize).max(base);
+        if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(0.45 / self.vfast.max(1e-6)); }
+        self.time_scale = (total as f32 * sdt) / (base as f32 * dt0);
+        self.split = need as u32; self.sub_dt = sdt;
+        let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
+        // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
+        let air = self.air_due;
+        let mut left = total;
+        while left > 0 {
+            let c = left.min(MAX_SUB);
+            left -= c;
+            self.air_due = air && left == 0;
+            self.frame_chunk(true, false, c, pdt);
+        }
+        self.air_due = air;
+    }
+
+    fn frame_chunk(&mut self, run: bool, freeze_once: bool, nsub: usize, pdt: f32) {
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
         crate::fx::tick(self);
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -416,16 +455,8 @@ impl Engine {
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
         let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty();
         if nv > 0 && (run || freeze_once || tools_pending) {
-            // 세부단계 자동 분할: 가장 빠른 입자가 한 세부단계에 0.45칸 넘게 움직이면 단계를 쪼갠다 (칸을 건너뛰지 않게).
-            // 슬로모션 dt와 곱해진다. 쪼갠 만큼 단계 수가 늘고 dt가 줄어 게임 시간은 그대로.
-            if let Some(l) = &self.launch { self.vfast = self.vfast.max((l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt()); }
-            let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
-            let split = if run { ((self.vfast.min(VCAP) * dt0) / 0.45).ceil().clamp(1.0, 4.0) as usize } else { 1 };
-            let subs = if run { (self.sub_steps as usize * split).min(MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
-            let sdt = dt0 / split as f32;
-            self.split = split as u32; self.sub_dt = sdt;
-            let vcap = VCAP.min(0.5 / sdt);
-            let pdt = if split > 1 { sdt } else { self.dt };
+            let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
+            let vcap = VCAP;
             let freeze = !run;
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
@@ -665,8 +696,8 @@ impl Engine {
             let p = self.rb.data[s * 8];
             t.n += 1; t.mass += ms as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
             t.ke += (0.5 * ms * (p[2] * p[2] + p[3] * p[3])) as f64; t.heat += (ms * q[1]) as f64;
-            // 실제 단위 (질량 단위는 그대로, J/kg): 속도 0.5칸/세부단계 = 1,800 m/s, 비열은 모두 500 J/kg·K로 근사
-            let vr = (p[2] * p[2] + p[3] * p[3]).sqrt() * VREAL_MS_PER_CELL;
+            // 실제 단위 (질량 단위는 그대로, J/kg): 속도는 cells_to_ms, 비열은 모두 500 J/kg·K로 근사
+            let vr = cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt(), self.db.sub);
             t.ke_j += 0.5 * ms as f64 * (vr as f64).powi(2); t.heat_j += ms as f64 * 500.0 * (q[1] as f64 - self.db.amb as f64);
         }
         t
