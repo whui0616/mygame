@@ -57,7 +57,11 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
                    ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8)] {
         if let Some(&id) = db.ids.get(k) { t[id][3] = c; }
     }
-    if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.0]; }
+    // 열이 되는 몫: 무른 조직은 밀려나는 움직임(h)으로, 잘 깨지는 재질은 균열·조각 운동으로 에너지가 가서 거의 데워지지 않는다.
+    // 셰이더는 ΔT = η·e·1000 / st.w 로 쓰니 st.w = 비열 ÷ 몫
+    for m in 0..db.mats.len() { if t[m][2] < 0.5 { t[m][3] /= t[m][2].max(0.05); } }
+    for k in ["GLASS", "CERAMIC", "STONE", "CONCRETE", "ICE", "BONE"] { if let Some(&id) = db.ids.get(k) { t[id][3] /= 0.1; } }
+    if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.5 / 0.1]; }
     t
 }
 
@@ -178,14 +182,22 @@ pub fn probe(e: &mut Engine) {
     let wall_gap = env("PROBE_WALL", -1.0); let wall_t = env("PROBE_WALLT", 10.0);
     let wall_x0 = (px + th + wall_gap).round() as i32; let wall_x1 = wall_x0 + wall_t as i32 - 1;
     let wall_mat = std::env::var("PROBE_WALLMAT").unwrap_or("STEEL".into());
-    if wall_gap >= 0.0 { cv.rect(e, wall_x0, 0, wall_x1, h - 5, &wall_mat, true, None); }
+    let wall_pin = env("PROBE_WALLPIN", 1.0) > 0.5; let wall_diag = env("PROBE_WALLDIAG", 0.0);
+    if wall_gap >= 0.0 {
+        if wall_diag == 0.0 { cv.rect(e, wall_x0, 0, wall_x1, h - 5, &wall_mat, wall_pin, None); }
+        else {
+            // 비스듬한 벽: 한 줄 내려갈 때마다 wall_diag칸 옆으로 (한 칸 두께도 대각선으로 이어지게 칸을 채운다)
+            let m = e.db.id(&wall_mat); let gw = if e.db.mats[m].kind == K_SOLID && !e.db.mats[m].pin { e.new_group() } else { 0.0 };
+            for y in 0..(h - 4) { let xs = wall_x0 as f32 + (y - y0) as f32 * wall_diag; for k in 0..(wall_t as i32 + 1) { let x = xs.floor() as i32 + k; if x >= 0 && x < w { cv.put(x, y, m, gw, wall_pin); } } }
+        }
+    }
     cv.finish(e);
-    let mut wall_cross_max = 0usize;
+    let mut wall_cross_max = 0usize; let mut wall_holed = false;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
     // 탄은 잠깐 고정해 두고 (본드가 생기도록) 한 프레임 돌린다
     e.frame(true, false); e.read_sync(); e.frame(true, false); e.read_sync();
     // 벽 입자와 처음부터 벽 너머에 있던 입자(바닥) 자리는 세지 않는다
-    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 }).collect() } else { Default::default() };
+    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 + (p[1] - y0 as f32) * wall_diag - 0.5 }).collect() } else { Default::default() };
     // 덩어리 번호는 첫 단계에서 다시 매겨질 수 있으니 자리로 다시 찾는다
     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
     let plate = e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate);
@@ -289,17 +301,20 @@ pub fn probe(e: &mut Engine) {
             let mut cross = 0; let mut cross_tan = 0;
             for s in 0..e.rb.n {
                 let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || wall_slots.contains(&s) { continue; }
-                let p = e.rb.data[s * 8]; if p[0] <= wall_x1 as f32 + 1.5 { continue; }
+                let p = e.rb.data[s * 8]; let xr = wall_x1 as f32 + (p[1] - y0 as f32) * wall_diag; if p[0] <= xr + 1.5 { continue; }
                 let r = e.rb.data[s * 8 + 2];
                 if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
                 if std::env::var("PROBE_WDBG").is_ok() && cross + cross_tan <= 4 { println!("        넘음 {} ({:.1},{:.1}) v=({:.2},{:.2}) fl={} T={:.0}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[1] as i32, q[1]); }
             }
-            wall_cross_max = wall_cross_max.max(cross);
+            let wall_brk = wall_slots.iter().filter(|&&s| (e.rb.data[s * 8 + 2][1] as i32 & crate::engine::F_BROKEN) != 0 || e.rb.data[s * 8 + 1][0] < 0.5).count();
+            // 벽에 구멍이 났으면(벽 입자가 부서짐) 그 구멍으로 나간 것은 지나간 게 아니다
+            if wall_brk == 0 { wall_cross_max = wall_cross_max.max(cross); } else { wall_holed = true; }
+            if std::env::var("PROBE_WDBG").is_ok() { println!("      벽 부서짐 {wall_brk}"); }
             println!("      벽 너머: 파편 {cross} · 탄 {cross_tan}");
         }
         if n == 0 { break; }
     }
-    if wall_gap >= 0.0 { println!("벽 시험: 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함)"); }
+    if wall_gap >= 0.0 { println!("벽 시험: 벽이 멀쩡할 때 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함){}", if wall_holed { " · 벽이 뚫림" } else { "" }); }
     println!("기록: {}", shot_notes(e, g).join(" · "));
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {
