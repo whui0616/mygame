@@ -20,6 +20,9 @@ pub const MAX_MS: f32 = 5000.0;
 pub fn ms_to_cells(ms: f32) -> f32 { ms / 1000.0 / VREAL_KMS * V_REF }
 pub fn cells_to_ms(c: f32) -> f32 { c / V_REF * VREAL_KMS * 1000.0 }
 
+/// 테이트 꼬리 감속 dv = kdec·Y/ρ·dt (칸/세부단계). Y GPa, ρ g/cm³: Y/ρ (MJ/kg = 1e6 m²/s²)를 칸²/세부단계²로 바꾼 값.
+/// 세부단계 dt=1 = 1/(60·48)초 (엔진 중력과 같은 척도)
+pub const KDEC: f32 = 1.0e6 * (crate::engine::FRAME_S / 48.0) * (crate::engine::FRAME_S / 48.0) / (crate::engine::CELL_M * crate::engine::CELL_M);
 pub const F_SPALL: i32 = 512;
 pub const F_JET: i32 = 1024;
 
@@ -61,7 +64,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32,
     /// 표적이 물러날 확률 U/V에 곱하는 보정 (격자 만남이 탄 머리를 실제보다 자주 깎는 만큼)
     pub kbal: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
@@ -134,7 +137,7 @@ impl Canvas {
 }
 
 // ───────────────────────── 자동 시험 (창 없이) ─────────────────────────
-// ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_V=1.0 (vmax 배), PROBE_PLATE=STEEL)
+// ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_MS=1800 (초속 m/s), PROBE_WALL=틈 PROBE_WALLMAT=STEEL|WALL, PROBE_DROP=높이 (발사 없이 떨어뜨리기), PROBE_PLATE=STEEL)
 pub fn probe(e: &mut Engine) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let case = std::env::var("PROBE_CASE").unwrap_or("rod".into());
@@ -168,12 +171,12 @@ pub fn probe(e: &mut Engine) {
     let wall_mat = std::env::var("PROBE_WALLMAT").unwrap_or("STEEL".into());
     if wall_gap >= 0.0 { cv.rect(e, wall_x0, 0, wall_x1, h - 5, &wall_mat, true, None); }
     cv.finish(e);
-    // 벽 입자와 처음부터 벽 너머에 있던 입자(바닥) 자리는 세지 않는다
-    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 }).collect() } else { Default::default() };
     let mut wall_cross_max = 0usize;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
     // 탄은 잠깐 고정해 두고 (본드가 생기도록) 한 프레임 돌린다
     e.frame(true, false); e.read_sync(); e.frame(true, false); e.read_sync();
+    // 벽 입자와 처음부터 벽 너머에 있던 입자(바닥) 자리는 세지 않는다
+    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 }).collect() } else { Default::default() };
     // 덩어리 번호는 첫 단계에서 다시 매겨질 수 있으니 자리로 다시 찾는다
     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
     let plate = e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate);
@@ -182,7 +185,7 @@ pub fn probe(e: &mut Engine) {
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
         println!("tung groups {gs:?} g={g}");
     }
-    let v = V_REF * vk;
+    let v = ms_to_cells(env("PROBE_MS", 1800.0)); let _ = vk;
     let mut g = g;
     if case == "combo" {
         // 발사 도구를 그대로 쓴다: 피갑을 눌러 오른쪽으로 끌었다 놓기
@@ -277,6 +280,7 @@ pub fn probe(e: &mut Engine) {
                 let p = e.rb.data[s * 8]; if p[0] <= wall_x1 as f32 + 1.5 { continue; }
                 let r = e.rb.data[s * 8 + 2];
                 if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
+                if std::env::var("PROBE_WDBG").is_ok() && cross + cross_tan <= 4 { println!("        넘음 {} ({:.1},{:.1}) v=({:.2},{:.2}) fl={} T={:.0}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[1] as i32, q[1]); }
             }
             wall_cross_max = wall_cross_max.max(cross);
             println!("      벽 너머: 파편 {cross} · 탄 {cross_tan}");
