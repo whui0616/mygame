@@ -62,6 +62,8 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     for m in 0..db.mats.len() { if t[m][2] < 0.5 { t[m][3] /= t[m][2].max(0.05); } }
     for k in ["GLASS", "CERAMIC", "STONE", "CONCRETE", "ICE", "BONE"] { if let Some(&id) = db.ids.get(k) { t[id][3] /= 0.1; } }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.5 / 0.1]; }
+    // 열화 우라늄 합금(U-0.75Ti): 동적 강도는 텅스텐 합금과 같게, 표적으로서는 조금 무르게. 비열 0.116 kJ/kg·K (du.rs)
+    if let Some(&d) = db.ids.get("DU") { t[d] = [2.0, 5.5, 1.0, 0.116]; }
     t
 }
 

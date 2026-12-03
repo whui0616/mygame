@@ -594,6 +594,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
       if (aux <= 0.0) {
         newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
+        if (mat == M_DUFRAG) { newMat = M_DUOX; } // 다 탄 열화 우라늄 조각은 산화 우라늄 가루로 남는다
         aux = select((40.0 + h1(fi) * 80.0) * u.sub, (8.0 + h1(fi) * 16.0) * u.sub, newMat == M_FIRE); fl &= ~F_BURN;
       }
     }
@@ -662,6 +663,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     T += m8.z;
     // 백린: 공기 중에서 천천히 산화하며 스스로 데워져 발화점(34°C)을 넘는다. 물에 잠겨 있으면 그대로
     if (mat == M_EL_P && !wetNear && !burning) { T += 0.004 * dt; }
+    // 녹은 열화 우라늄은 공기 중에서 불티로 흩어져 탄다 (자연 발화성): 튀는 방울은 곧바로, 고인 것은 겉에서 천천히
+    if (newMat < 0 && mat == M_MOLTEN && baseMat == M_DU && !wetNear && hq(i, 29) < select(0.0003, 0.03, length(vel) > 0.05) * dt) { newMat = M_DUFRAG; }
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
     // 성형 작약 분류(F_JET)는 녹는점 근처에서도 늘어나는 금속 줄기로 남는다
     if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
