@@ -93,6 +93,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (bx) { pos.x = prev.x; vel.x = -vel.x * 0.2; }
       if (by) { pos.y = prev.y; vel.y = -vel.y * 0.2; }
       if (!bx && !by) { pos = prev; vel = -vel * 0.2; }
+    } else if (wblocks(cn, kind, par)) {
+      // 막는 칸 안에 이미 있음(문이 닫힐 때 안에 있던 입자 등): 가장 가까운 열린 이웃 칸 쪽으로 밀어낸다.
+      // 지우지 않고, 한 단계에 0.5칸까지만 옮기며, 벽 쪽으로 향한 속도만 없앤다
+      let lo = pos - vec2<f32>(cn * WC); let hi = vec2<f32>((cn + 1) * WC) - pos;
+      var best = 1e9; var dir = vec2<f32>(0.0);
+      if (cn.x > 0 && !wblocks(cn + vec2<i32>(-1, 0), kind, par) && lo.x < best) { best = lo.x; dir = vec2<f32>(-1.0, 0.0); }
+      if (cn.x < WW - 1 && !wblocks(cn + vec2<i32>(1, 0), kind, par) && hi.x < best) { best = hi.x; dir = vec2<f32>(1.0, 0.0); }
+      if (cn.y > 0 && !wblocks(cn + vec2<i32>(0, -1), kind, par) && lo.y < best) { best = lo.y; dir = vec2<f32>(0.0, -1.0); }
+      if (cn.y < WH - 1 && !wblocks(cn + vec2<i32>(0, 1), kind, par) && hi.y < best) { best = hi.y; dir = vec2<f32>(0.0, 1.0); }
+      if (best < 1e8) {
+        pos += dir * min(best + 0.05, 0.5);
+        let vn = dot(vel, dir); if (vn < 0.0) { vel -= dir * vn; }
+      }
     }
     if (tn == W_DETECT) { atomicStore(&atom[WIN0 + wid(cn)], 1u); }
   }

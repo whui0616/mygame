@@ -352,15 +352,30 @@ fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: 
         if x < x0 || x >= x1 || y < y0 || y >= y1 { continue; } let c = ((y - y0) / sy).min(h - 1) * w + ((x - x0) / sx).min(w - 1); g[c].0 += 1; if g[c].1 == 0 { g[c].1 = q[0] as usize; } }
     for y in 0..h { let line: String = (0..w).map(|x| { let (n, m) = g[y * w + x]; if n == 0 { ' ' } else { let nm = &e.db.mats[m].name; nm.chars().next().unwrap_or('?') } }).collect(); println!("|{line}|"); }
 }
+thread_local! { static SHOT0: std::cell::RefCell<Vec<[f32; 2]>> = Default::default(); }
 fn probe_scene(e: &mut Engine, sc: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
-    let bare = sc == "drop" || sc.starts_with("s:");
+    let bare = sc == "drop" || sc == "demo" || sc.starts_with("s:");
     if !bare { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if !bare { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "wallshot" {
+        // 빠른 낱알·녹은 물질·증기를 고정 벽(WALL 4칸)에 쏜다: 벽 뒤로 넘어간 수를 센다 (0이어야 함)
+        let wall = e.db.id("WALL"); let steel = e.db.id("STEEL"); let molten = e.db.id("MOLTEN"); let vapor = e.db.id("VAPOR");
+        let v: f32 = std::env::var("PROBE_V").ok().and_then(|v| v.parse().ok()).unwrap_or(57.0);
+        if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+        for x in 300..304 { for y in 20..(h as i32 - 4) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        for k in 0..300 { let (t, aux, fl) = match k % 3 { 0 => (steel, None, engine::F_BROKEN), 1 => (molten, Some(steel as f32), 0), _ => (vapor, Some(steel as f32), 0) };
+            let (x, y) = (100.0 + (k % 20) as f32 * 2.0 + 0.5, 60.0 + (k / 20) as f32 * 3.0 + 0.5);
+            e.spawn(x, y, t, SpawnOpt { vx: v, vy: 0.0, temp: Some(if t == steel { 300.0 } else { 2000.0 }), aux, flags: fl, ..Default::default() }); }
+        for f in 0..20 { e.frame(true, false); e.read_sync();
+            let mut by = [0; 3]; let mut tot = [0; 3];
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; let k = if m == steel { 0 } else if m == molten { 1 } else if m == vapor { 2 } else { continue }; tot[k] += 1; if e.rb.data[s * 8][0] > 304.0 { by[k] += 1; } }
+            println!("f{f} 벽 뒤: 조각 {}/{} 녹은 {}/{} 증기 {}/{} split={} ts={:.2}", by[0], tot[0], by[1], tot[1], by[2], tot[2], e.split, e.time_scale); }
+        return;
     } else if sc == "rod" {
         let steel = e.db.id(&std::env::var("PROBE_A").unwrap_or("STEEL".into())); let wood = e.db.id(&std::env::var("PROBE_B").unwrap_or("WOOD".into())); let g = e.new_group();
         let flip = std::env::var("PROBE_FLIP").is_ok();
@@ -392,6 +407,8 @@ fn probe_scene(e: &mut Engine, sc: &str) {
                 println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
         }
         return;
+    } else if sc == "demo" {
+        demo(e);
     } else if let Some(key) = sc.strip_prefix("s:") {
         match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
     } else if sc == "edge" {
@@ -412,7 +429,29 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let t0 = std::time::Instant::now();
     for k in 0..n {
         capture::tick(e, k);
+        // PROBE_SHOT=프레임: 그 프레임에 왼쪽에서 텅스텐 막대(1,500 m/s)를 쏘고, 20프레임 뒤 1칸 넘게 움직인 표적 입자 수를 센다 (잠든 장면이 깨어나는지)
+        if let Some(f) = std::env::var("PROBE_SHOT").ok().and_then(|v| v.parse::<usize>().ok()) {
+            if k == f { e.read_sync(); SHOT0.with(|s0| { *s0.borrow_mut() = (0..e.rb.n).map(|s| [e.rb.data[s * 8][0], e.rb.data[s * 8][1]]).collect(); });
+                let w = e.db.id("TUNG"); let g = e.new_group(); let v = engine::ms_to_cells(1500.0, e.db.sub as u32); let y0: f32 = std::env::var("PROBE_SHOT_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(e.h as f32 * 0.5);
+                for x in 0..12 { for y in 0..2 { e.spawn(20.5 + x as f32, y0 + y as f32, w, SpawnOpt { vx: v, group: g, ..Default::default() }); } } }
+            if k == f + 20 { e.read_sync(); let wt = e.db.id("TUNG") as f32; let moved = SHOT0.with(|s0| { let s0 = s0.borrow(); (0..s0.len().min(e.rb.n)).filter(|&s| { let q = e.rb.data[s * 8 + 1]; q[0] > 0.5 && (q[0] - wt).abs() > 0.5 && { let p = e.rb.data[s * 8]; (p[0] - s0[s][0]).hypot(p[1] - s0[s][1]) > 1.0 } }).count() });
+                println!("발사 20프레임 뒤 1칸 넘게 움직인 표적 입자 {moved}"); }
+        }
+        let tf = std::time::Instant::now();
         e.frame(true, false);
+        if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
+        if std::env::var("PROBE_FAST").is_ok() { e.read_sync(); let mut best = (0.0f32, 0usize);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = p[2].hypot(p[3]); if v > best.0 { best = (v, s); } }
+            if best.0 > 0.45 { let s = best.1; let (p, q, r) = (e.rb.data[s * 8], e.rb.data[s * 8 + 1], e.rb.data[s * 8 + 2]);
+                println!("빠름 f{k}: #{s} {} v {:.2} ({:.2},{:.2}) at ({:.1},{:.1}) T {:.0} aux {:.1} grp {} fl {} split {}", e.db.mats[q[0] as usize].name, best.0, p[2], p[3], p[0], p[1], q[1], q[3], r[0], r[1], e.split); } }
+        if std::env::var("PROBE_PERF").is_ok() { e.read_sync(); let ms = tf.elapsed().as_secs_f32() * 1000.0;
+            if k % 10 == 0 { let mut top: std::collections::BTreeMap<String, f32> = Default::default();
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); let a = top.entry(e.db.mats[q[0] as usize].name.clone()).or_insert(0.0); *a = a.max(v); }
+                let mut tv: Vec<_> = top.into_iter().collect(); tv.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+                let zz = e.awake_count();
+                if std::env::var("PROBE_AWAKE").is_ok() { let l = e.awake_list(); let mut c: std::collections::BTreeMap<String, (usize, f32, f32)> = Default::default();
+                    for &s in &l { let s = s as usize; let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let a = c.entry(format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & 1 != 0 { "(고정)" } else { "" })).or_insert((0, 0.0, 0.0)); a.0 += 1; a.1 = a.1.max((q[1] - e.db.amb).abs()); a.2 = a.2.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
+                    println!("  깨어 있음: {}", c.iter().map(|(k, v)| format!("{k} {}개 |ΔT|{:.1} v{:.4}", v.0, v.1, v.2)).collect::<Vec<_>>().join(", ")); } println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} 깨어 있음 {}{} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, zz, if e.idle { " (모두 잠듦: 건너뜀)" } else { "" }, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
@@ -423,9 +462,11 @@ fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
     { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
-    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let mut want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    if std::env::var("PROBE_PROF").is_ok() { want |= wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS; }
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
+    if std::env::var("PROBE_PROF").is_ok() { e.prof = engine::prof::Prof::new(&dev); println!("GPU 단계 시간: {}", if e.prof.is_some() { "켬" } else { "이 장치는 지원 안 함" }); }
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     if let Some(nf) = std::env::var("PROBE_DEMO_AIR").ok().and_then(|v| v.parse::<usize>().ok()) {
         // 시작 장면(demo)에서 공기 기압 장부: 원천 없이 기압이 생기는지
@@ -443,7 +484,7 @@ fn probe() {
         return;
     }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);

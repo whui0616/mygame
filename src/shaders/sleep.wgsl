@@ -1,0 +1,69 @@
+// 잠자기 판정 (phys.wgsl 바로 앞, 세부단계마다): 깨어 있는 입자 번호만 목록(lst)에 모은다. phys는 이 목록만 계산하고,
+// 잠든 입자는 엔진이 A→B 버퍼 복사로 그대로 넘긴다. struct PU는 엔진이 phys.wgsl에서 떼어 앞에 붙인다.
+// 잠드는 조건: 고체·가루가 QUIET_N 단계 연속 변화가 없었고(phys가 센다), 멈춰 있고, 주변 온도이고, 전기가 없고,
+// 둘레 4×4칸 구역들(가로세로 12칸)에 WAKE_W 단계 안에 움직임·변화가 없고, 그 자리 공기 온도가 같고, 바람·폭풍·방사선·도구·발사·잡기가 닿지 않음.
+// 잠든 입자끼리는 힘도 열도 주고받지 않는 평형이라 건너뛰어도 같은 시간 흐름이다.
+@group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
+@group(0) @binding(2) var tNuc: texture_2d<f32>;
+@group(0) @binding(3) var tAir: texture_2d<f32>;
+@group(0) @binding(4) var tBlast: texture_2d<f32>;
+@group(0) @binding(5) var sLin: sampler;
+@group(0) @binding(6) var<uniform> u: PU;
+@group(0) @binding(7) var<storage, read_write> slp: array<u32>;
+@group(0) @binding(8) var<storage, read_write> lst: array<atomic<u32>>;
+// 공기 온도 (airtemp.rs): 칸(4×4)마다 (온도 °C, 열용량). 공기가 입자와 온도가 다르면 열을 주고받으니 깨어 있어야 한다
+@group(0) @binding(9) var<storage, read> airTC: array<vec2<f32>>;
+fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
+fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
+fn mark(p: vec2<f32>) { slp[blk(p)] = u32(u.step); }
+fn areaQuiet(p: vec2<f32>) -> bool {
+  let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1));
+  let st = u32(u.step);
+  for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let b = c + vec2<i32>(dx, dy); if (b.x < 0 || b.y < 0 || b.x >= BW || b.y >= BH) { continue; }
+    if (st - slp[b.y * BW + b.x] <= WAKE_W) { return false; }
+  } }
+  return true;
+}
+fn decide(i: i32) -> bool {
+  let o = i * 8;
+  let Q = cur[o + 1]; let mat = ri(Q.x); let qi = SLP_Q0 + i; let q = slp[qi];
+  if (mat == 0) { if (q == SLP_DIED) { mark(cur[o].xy); slp[qi] = 1000u; } return false; }
+  if (mat == M_PHOTON) { return false; }   // 빛 입자는 fx.wgsl이 움직인다
+  let P = cur[o]; let R = cur[o + 2];
+  let kind = ri(MT(mat, 0).x); let fl = ri(R.y);
+  var awake = true;
+  // 최근에 변한 입자는 둘레 구역을 깨운다. 다만 주변 온도의 기체(식은 연기·증기)는 고체·액체에 열도 힘도 거의 주지 않으니 깨우지 않는다
+  let coolGas = kind == 4 && abs(Q.y - AMB) < 1.0;
+  if (q < QUIET_N && !coolGas) { mark(P.xy); }
+  if (q < select(QUIET_N, QUIET_LIQ, kind == 3)) { }
+  else if (sleepableMat(mat, kind, MT(nucMat(mat, Q.w), 9), MT(mat, 10).y) && u.freeze < 0.5 && (fl & ~(F_PIN | F_BROKEN)) == 0
+      && length(P.zw) < VSLP && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
+      && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && u.trectOn == 0) {
+    let uv = P.xy / vec2<f32>(f32(W), f32(H));
+    let bf = smp(tBlast, uv); let nu = smp(tNuc, uv); let ai = smp(tAir, uv);
+    let ac = clamp(vec2<i32>(floor(P.xy / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+    let Ta = airTC[ac.y * (W / 4) + ac.x].x;
+    if (abs(Ta - Q.y) <= 0.05 && dot(bf, bf) < 1e-12 && nu.x + nu.y + nu.w < 1e-6 && length(ai.xy) < 0.002 && abs(ai.z) < 0.05 && areaQuiet(P.xy)) { awake = false; }
+  }
+  // 깨어 있는 고체가 있는 덩어리만 이번 단계에 덩어리 합(gsum)을 낸다
+  if (awake && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); }
+  return awake;
+}
+var<workgroup> wn: atomic<u32>;
+var<workgroup> wbase: u32;
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+  if (li == 0u) { atomicStore(&wn, 0u); }
+  workgroupBarrier();
+  var awake = false;
+  if (gid.x < u.count) { awake = decide(i32(gid.x)); }
+  if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
+  var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
+  workgroupBarrier();
+  if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); }
+  workgroupBarrier();
+  if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
+}
