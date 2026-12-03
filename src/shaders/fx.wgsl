@@ -65,7 +65,7 @@ fn medium(c: vec2<i32>, lam: f32) -> vec2<f32> {
   let cell = (c.y * W + c.x) * GSTR;
   let cnt = min(grid[cell], GCAP);
   for (var L = 0u; L < cnt; L++) {
-    let gf = grid[cell + 1 + i32(L)]; if (gf == 0u) { continue; }
+    let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; }
     let j = i32(gf) - 1;
     let m = ri(st[j * 8 + 1].x); if (m == 0) { continue; }
     if (ri(MT(m, 0).x) >= 4) { continue; }

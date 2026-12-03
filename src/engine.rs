@@ -265,7 +265,8 @@ impl Engine {
         let imp = buf("imp", NP as u64 * 4, su);
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (2 + NP as u64) * 4, su);
+        let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
         let canvas_u = buf("canvas_u", 16, uu);
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
@@ -597,8 +598,9 @@ impl Engine {
                     }
                     continue;
                 }
-                enc.clear_buffer(&self.grid, 0, None);
+                enc.clear_buffer(&self.grid, 0, Some(self.w as u64 * self.h as u64 * 4));   // 칸 개수만 (shaders/common.wgsl GOFF)
                 enc.clear_buffer(&self.lst, 0, Some(4));
+                enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
                 mk!("grid_clear");
                 {
                     let mut cp = enc.begin_compute_pass(&Default::default());
@@ -648,13 +650,13 @@ impl Engine {
                 if do_splat {
                     {
                         let mut rp = begin(&mut enc, &[&self.blast.view], true);
-                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);
+                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw_indirect(&self.lst, (2 + NP as u64) * 4);
                         if s == 0 && !booms.is_empty() { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
                     }
                     mk!("splat_blast");
                     {
                         let mut rp = begin(&mut enc, &[&self.air_src.view], false);
-                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw(0..6, 0..nv);
+                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw_indirect(&self.lst, (2 + NP as u64) * 4);
                     }
                 } else if clear_blast && s == 0 { clear_tex(&mut enc, &self.blast.view); self.blast_dirty = false; }
                 mk!("splat_air");

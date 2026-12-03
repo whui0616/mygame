@@ -37,7 +37,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let cell = (cc.y * W + cc.x) * GSTR;
       let cnt = min(grid[cell], GCAP);
       for (var L = 0u; L < cnt; L++) {
-        let gf = grid[cell + 1 + i32(L)]; if (gf == 0u) { continue; }
+        let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; }
         let j = i32(gf) - 1; if (j == i) { continue; }
         let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
         let d = cur[j * 8].xy - pos; let r = length(d); if (r > 1.6 || r < 1e-4) { continue; }

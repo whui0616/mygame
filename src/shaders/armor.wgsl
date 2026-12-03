@@ -53,7 +53,7 @@ fn solidAt(p: vec2<f32>, g: f32) -> bool {
   let c = vec2<i32>(floor(p)); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { return false; }
   let cell = (c.y * W + c.x) * GSTR; let cnt = min(grid[cell], GCAP);
   for (var L = 0u; L < cnt; L++) {
-    let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0) { continue; }
+    let j = i32(grid[gE(cell, L)]) - 1; if (j < 0) { continue; }
     let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
     let Rj = cur[j * 8 + 2];
     if (ri(MT(mj, 0).x) == 1 && (ri(Rj.y) & F_BROKEN) == 0 && !sameBody(Rj.x, g)) { return true; }
@@ -98,7 +98,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
       let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
       for (var L = 0u; L < cnt; L++) {
-        let j = i32(grid[cell + 1 + i32(L)]) - 1; if (j < 0 || j == i) { continue; }
+        let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
         let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
         let n0 = MT(mj, 0);
         if (ri(n0.x) != 1) {
