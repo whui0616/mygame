@@ -82,7 +82,9 @@ pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: O
 
 /// CPU에서 읽어 온 상태 (화면 정보, 빈 칸, 쪼개진 덩어리 찾기)
 #[derive(Default, Debug, Clone, Copy)]
-pub struct Totals { pub n: usize, pub mass: f64, pub px: f64, pub py: f64, pub ke: f64, pub heat: f64 }
+pub struct Totals { pub n: usize, pub mass: f64, pub px: f64, pub py: f64, pub ke: f64, pub heat: f64, pub ke_j: f64, pub heat_j: f64 }
+/// 칸/세부단계(dt=1) 속도 1을 m/s로 (armor.rs V_REF·VREAL_KMS와 같은 척도)
+pub const VREAL_MS_PER_CELL: f32 = 3600.0;
 pub struct Readback {
     pub data: Vec<[f32; 4]>, // 입자당 8개
     pub n: usize, pub frame: u64, pub alive: usize, pub moving: usize,
@@ -340,6 +342,7 @@ impl Engine {
         let s = self.alloc_slot()?;
         let m = &self.db.mats[t];
         let mut fl = o.flags;
+        self.vfast = self.vfast.max((o.vx * o.vx + o.vy * o.vy).sqrt());
         if m.pin { fl |= F_PIN; }
         if m.kind == K_SOLID && fl & F_BROKEN == 0 { fl |= F_FRESH; }
         let sub = self.db.sub as f32;
@@ -407,7 +410,16 @@ impl Engine {
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
         let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty();
         if nv > 0 && (run || freeze_once || tools_pending) {
-            let subs = if run { (self.sub_steps as usize).min(MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
+            // 세부단계 자동 분할: 가장 빠른 입자가 한 세부단계에 0.45칸 넘게 움직이면 단계를 쪼갠다 (칸을 건너뛰지 않게).
+            // 슬로모션 dt와 곱해진다. 쪼갠 만큼 단계 수가 늘고 dt가 줄어 게임 시간은 그대로.
+            if let Some(l) = &self.launch { self.vfast = self.vfast.max((l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt()); }
+            let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
+            let split = if run { ((self.vfast.min(VCAP) * dt0) / 0.45).ceil().clamp(1.0, 4.0) as usize } else { 1 };
+            let subs = if run { (self.sub_steps as usize * split).min(MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
+            let sdt = dt0 / split as f32;
+            self.split = split as u32; self.sub_dt = sdt;
+            let vcap = VCAP.min(0.5 / sdt);
+            let pdt = if split > 1 { sdt } else { self.dt };
             let freeze = !run;
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
@@ -427,7 +439,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: self.dt, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -436,12 +448,12 @@ impl Engine {
                 }
                 let off = s * self.pu_stride as usize;
                 pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
-                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: self.dt, p0: 0.0, p1: 0.0, p2: 0.0 };
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: 0.0, p2: 0.0 };
                 let off = s * self.su_stride as usize;
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
             if !freeze { self.fiss_clear = false; }
-            self.shoot.encode(&self.queue, &mut enc, nv, subs as u32, run, self.dt);
+            self.shoot.encode(&self.queue, &mut enc, nv, subs as u32, run, pdt);
             self.queue.write_buffer(&self.phys_u, 0, &pus);
             self.queue.write_buffer(&self.shape_u, 0, &sus);
             self.queue.write_buffer(&self.gsum_u[0], 0, bytemuck::bytes_of(&GU { pass: 0, count: nv, ..Default::default() }));
@@ -454,7 +466,7 @@ impl Engine {
             }
             self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0);
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
-            if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, self.dt); }
+            if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); }
             let wg = nv.div_ceil(128);
             for s in 0..subs {
                 enc.clear_buffer(&self.grid, 0, None);
@@ -644,6 +656,9 @@ impl Engine {
             let p = self.rb.data[s * 8];
             t.n += 1; t.mass += ms as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
             t.ke += (0.5 * ms * (p[2] * p[2] + p[3] * p[3])) as f64; t.heat += (ms * q[1]) as f64;
+            // 실제 단위 (질량 단위는 그대로, J/kg): 속도 0.5칸/세부단계 = 1,800 m/s, 비열은 모두 500 J/kg·K로 근사
+            let vr = (p[2] * p[2] + p[3] * p[3]).sqrt() * VREAL_MS_PER_CELL;
+            t.ke_j += 0.5 * ms as f64 * (vr as f64).powi(2); t.heat_j += ms as f64 * 500.0 * (q[1] as f64 - self.db.amb as f64);
         }
         t
     }
