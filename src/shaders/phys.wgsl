@@ -362,7 +362,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel += acc;
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
     pos += vel;
-    if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
+    if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
+    else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       if (u.edge == 1) { die = true; }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = abs(vel.x) * 0.3; }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -abs(vel.x) * 0.3; }
