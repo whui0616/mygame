@@ -921,3 +921,10 @@ setItem('R', m(E)); setItem('L', m(SAND)); setBrush(4);
 loadScene('range');
 requestAnimationFrame(frame);
 window.__lab = { substep, airStep, draw, readMat(t) { const f = fbo([matTex]); gl.bindFramebuffer(gl.FRAMEBUFFER, f); const a = new Float32Array(MTW * 4); gl.readPixels(0, t, MTW, 1, gl.RGBA, gl.FLOAT, a); return Array.from(a); }, readNuc(a, x, y) { gl.bindFramebuffer(gl.FRAMEBUFFER, nucF[nucCur]); gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, a); }, readGS(k, g) { const a = new Float32Array(4); const f = fbo([gsT[k]]); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.readPixels(g % 256, (g / 256) | 0, 1, 1, gl.RGBA, gl.FLOAT, a); return Array.from(a).map(v => +v.toFixed(3)); }, readTex(k) { const a = new Float32Array(PW * rows() * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, cur.single[k]); gl.readPixels(0, 0, PW, rows(), gl.RGBA, gl.FLOAT, a); return a; }, setItem, tl, m, get toolQ() { return toolQ; }, MATS, W, H, rb, cellIdx, get highWater() { return highWater; }, get lastShot() { return lastShot; }, get shots() { return shots; }, loadScene, launchObject, launchGroup, fireAmmo, findSolid, encodeWorld, decodeWorld, undo, snapshot, setView, readSync, spawn, flushSpawns, pendingBoom, op, ui, PHYS, gl, get ammo() { return ammo; } };
+if (window.__physOff) {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:98;max-width:640px;background:#2a2410;color:#ffe9b0;border:1px solid #b8902a;border-radius:8px;padding:10px 12px;font:13px/1.5 system-ui,sans-serif;white-space:pre-wrap;user-select:text';
+  box.textContent = '이 GPU에서는 물리 셰이더 전체가 컴파일되지 않아서 일부를 끄고 시작했어요.\n꺼진 기능: ' + window.__physOff.join(', ') + '\n\n진단:\n' + window.__physDiag + '\n\n(이 상자는 눌러서 닫을 수 있어요)';
+  box.onclick = () => box.remove();
+  document.body.appendChild(box);
+}

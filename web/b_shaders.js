@@ -93,6 +93,7 @@ void main() {
   vec4 nB0 = vec4(0.0), nB1 = vec4(0.0), nL0 = vec4(0.0), nL1 = vec4(0.0);
   float soft = m5.w;
   // ---- bonds that already exist
+#ifndef NO_BONDS
   if (solid && !frozen) for (int k = 0; k < uNB; k++) {
     float jf = k < 4 ? B0[k] : B1[k - 4]; if (jf < 0.5) continue;
     float rest = k < 4 ? L0[k] : L1[k - 4];
@@ -115,6 +116,7 @@ void main() {
     acc += (rv - vn * n) * 0.06 * red;
     if (k < 4) { nB0[k] = jf; nL0[k] = rest; } else { nB1[k - 4] = jf; nL1[k - 4] = rest; }
   } else if (solid) { nB0 = B0; nB1 = B1; nL0 = L0; nL1 = L1; }
+#endif
   // ---- neighbours from the bins
   float cand[8]; float candD[8];
   for (int k = 0; k < 8; k++) { cand[k] = 0.0; candD[k] = 9.0; }
@@ -122,6 +124,7 @@ void main() {
   float liqN = 0.0; vec2 liqV = vec2(0.0);
   float Mme = (solid && !pinned && !fixedMat && grp > 0.5) ? bodyM(grp, mass) : mass; bool inBody = Mme > mass * 1.5;
   vec2 dpSum = vec2(0.0); float dpN = 0.0;
+#ifndef NO_NEIGH
   if (!frozen) for (int dy = -uOne; dy <= uOne; dy++) for (int dx = -uOne; dx <= uOne; dx++) {
     ivec2 cc = c + ivec2(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= WW || cc.y >= HH) continue;
     vec4 gg = texelFetch(uG, cc, 0);
@@ -188,6 +191,7 @@ void main() {
       if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) elecHit = true; sparkNear = true; }
       // liquids flow together
       if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) acc += normalize(d) * 0.0012 * (1.4 - r); }
+#ifndef NO_REACT
       // reactions
       if (mj == M_VOID && !fixedMat && !infinite) die = true;
       if (mat == M_CLONE && aux < 0.5 && mj != M_CLONE && mj != M_WALL && mj != M_VOID && MT(mj, 7).y < 0.5) aux = float(mj);
@@ -208,6 +212,7 @@ void main() {
       if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - float(M_EL_GA)) < 0.5 && !broken) dmg += 0.02;
       if (mat == M_WATER && mj == M_SALT && h1(fi + float(uStep) * 1.3) < 0.002) newMat = M_BRINE;
       if (mat == M_CRYO && kj <= 3) dT -= 2.0;
+#endif
       // bond candidates
       if (solid && kj == 1 && (flj & ${F_BROKEN}) == 0 && !bonded && r < 1.5 && r > 0.3) {
         bool sameG = abs(Rj.x - grp) < 0.5 && grp > 0.5;
@@ -220,6 +225,7 @@ void main() {
       }
     }
   }
+#endif
   if (solid) for (int k = 0; k < 8; k++) {
     if (cand[k] < 0.5) continue;
     if (k < 4) { if (nB0[k] < 0.5) { nB0[k] = cand[k]; nL0[k] = candD[k]; } }
@@ -230,6 +236,7 @@ void main() {
   if (kind >= 4) acc += vec2(h1(fi + 17.0) - 0.5, h1(fi + 19.0) - 0.5) * 0.004;
   // ---- blast field and air
   vec2 uv = pos / vec2(float(WW), float(HH));
+#ifndef NO_FIELD
   if (!frozen) {
     vec4 bf = texture(uBlast, uv);
     float bl = length(bf.xy);
@@ -259,7 +266,9 @@ void main() {
     if (kind >= 2) acc -= vec2(pr - pl, pd - pu) * 0.0004 / max(mass, 0.08);
     if (kind == 1 && m7.x > 0.0 && abs(air.z) > m7.x) dmg += (abs(air.z) - m7.x) * 0.3;
   }
+#endif
   // ---- tools
+#ifndef NO_TOOLS
   vec2 tdv = pos - uTP; float td = length(tdv); bool inT = uTRectOn == 1 ? (pos.x >= uTRect.x && pos.x < uTRect.z && pos.y >= uTRect.y && pos.y < uTRect.w) : td <= uTR;
   if (uTool != 0 && inT) {
     float f = uTF;
@@ -292,6 +301,7 @@ void main() {
     if (distance(pos, gp) < 3.5) { vec2 pull = (uGrabT - gp) * 0.004; float pl = length(pull); if (pl > 0.03) pull *= 0.03 / pl; acc += pull - vel * 0.02; }
   }
   for (int k = 0; k < 16; k++) { if (k >= uNRel) break; if (abs(grp - uRel[k]) < 0.5) { grp = uRelTo; resetS = true; } }
+#endif
   // ---- move
   if (!frozen && !pinned && !fixedMat) {
     vel += acc;
@@ -311,6 +321,7 @@ void main() {
   T = clamp(T, -273.0, 9000.0);
   bool burning = (fl & ${F_BURN}) != 0;
   float ign = m2.z, burnT = m2.w;
+#ifndef NO_STATE
   if (!frozen) {
     if (sparkNear && (ign > 0.0 || m3.y > 0.0) && m7.z < 0.5 && mat != M_EL_H) { if (m3.y > 0.0) detonate = true; else if (burnT > 0.0 || mat == M_FGAS) T = max(T, ign + 20.0); }
     if (ign > 0.0 && T > ign && !burning) {
@@ -370,7 +381,9 @@ void main() {
     }
     if (m7.z > 0.5 && cdmg > 4.0) detonate = true; // impact-armed (reactive tiles)
   }
+#endif
   // ---- detonation: the particle itself turns into hot gas, a fragment, or a jet particle
+#ifndef NO_DET
   if (detonate && m3.y > 0.0 && !die) {
     int k = int(m3.z + 0.5);
     vec2 so = length(sameOff) > 0.05 ? normalize(sameOff) : vec2(0.0, 1.0);
@@ -381,6 +394,7 @@ void main() {
     else if (k == 3) { newMat = M_SMOKE; T = 60.0; }
     else { newMat = M_FIRE; T = 2600.0; vel += -so * 0.15; }
   }
+#endif
   // ---- write
   if (newMat >= 0 && newMat != mat) {
     if (newMat != M_MOLTEN && newMat != M_VAPOR && (fl & ${F_DET}) == 0) aux = (newMat == M_FIRE || newMat == M_SMOKE) ? aux : 0.0;

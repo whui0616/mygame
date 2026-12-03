@@ -86,7 +86,59 @@ function buildMatTable() {
   gl.bindTexture(gl.TEXTURE_2D, matTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MTW, NM, gl.RGBA, gl.FLOAT, d);
 }
 buildMatTable();
-const prBin = program(VS_BIN, FS_BIN), prPhys = program(VS_QUAD, FS_PHYS), prSplat = program(VS_SPLAT, FS_SPLAT);
+const prBin = program(VS_BIN, FS_BIN), prSplat = program(VS_SPLAT, FS_SPLAT);
+const withDefs = (src, defs) => { const k = src.indexOf('\n'); return src.slice(0, k + 1) + defs.map(d => '#define ' + d + '\n').join('') + src.slice(k + 1); };
+let prPhys;
+{
+  // 물리 셰이더가 큰 탓에 어떤 GPU(윈도우 D3D11)에서는 컴파일하다 GPU가 멈춘다.
+  // 지난번에 실패했으면 이번엔 작은 조합부터 차례로 늘려 가며 되는 데까지 쓴다.
+  const LS = 'shardlab.physTry';
+  const lsGet = () => { try { return localStorage.getItem(LS); } catch (e) { return null; } };
+  const lsSet = v => { try { if (v == null) localStorage.removeItem(LS); else localStorage.setItem(LS, v); } catch (e) { } };
+  const names = { NO_BONDS: '고체 결합', NO_NEIGH: '입자 충돌', NO_REACT: '화학 반응', NO_FIELD: '폭풍·공기·방사선 영향', NO_TOOLS: '도구', NO_STATE: '상태 변화(녹음·연소·폭발)', NO_DET: '폭발 모양' };
+  const ALL = ['NO_BONDS', 'NO_NEIGH', 'NO_REACT', 'NO_FIELD', 'NO_TOOLS', 'NO_STATE', 'NO_DET'];
+  const attempt = defs => { const t0 = performance.now(); try { const p = program(VS_QUAD, withDefs(FS_PHYS, defs)); return { p, ms: Math.round(performance.now() - t0) }; } catch (e) { return { err: String(e.message).slice(0, 200), ms: Math.round(performance.now() - t0), lost: gl.isContextLost() }; } };
+  // 실패하면 GPU 연결이 끊겨 같은 페이지에서는 더 시험할 수 없다 → 진행 상황을 저장하고 새로고침해서 이어 간다
+  let st = null; try { st = JSON.parse(lsGet() || 'null'); } catch (e) { st = null; }
+  const save = o => lsSet(o ? JSON.stringify(o) : null);
+  const defsFor = k => { const off = ALL.slice(k); return off.includes('NO_NEIGH') && !off.includes('NO_REACT') ? off.concat(['NO_REACT']) : off; };
+  const onTxt = k => ALL.slice(0, k).map(d => names[d]).join(', ') || '(최소)';
+  const reloadSoon = msg => { window.__reloading = true; const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#111d;color:#fe8;font:16px sans-serif;z-index:99;white-space:pre-line;text-align:center'; d.textContent = msg + '\n\n곧 자동으로 다시 불러와요…'; document.body.appendChild(d); setTimeout(() => location.reload(), 1200); throw new Error('__reload'); };
+  if (!st || st.v !== 2) {
+    save({ v: 2, k: 0, log: [] });
+    const r = attempt([]);
+    if (r.p) { prPhys = r.p; save(null); }
+    else { save({ v: 2, k: 0, log: ['전체: FAIL ' + r.ms + 'ms · 끊김 ' + r.lost] }); reloadSoon('이 GPU에서 전체 물리 셰이더가 실패했어요 (' + r.ms + 'ms).\n되는 부분까지 찾아서 켤게요.'); }
+  }
+  if (!prPhys) {
+    st = JSON.parse(lsGet());
+    if (st.trying != null) { // 지난번 시험 도중 페이지가 멈췄다
+      st.log.push('FAIL (페이지 멈춤) · 켬: ' + onTxt(st.trying));
+      if (st.trying === 0) { save(null); throw new Error('물리 셰이더를 가장 작게 줄여도 이 GPU에서 멈췄어요.\n' + st.log.join('\n')); }
+      st.use = st.trying - 1; delete st.trying; save(st);
+    }
+    if (st.use != null) {
+      const r = attempt(defsFor(st.use));
+      if (r.p) { prPhys = r.p; window.__physOff = defsFor(st.use).filter(d => names[d] && ALL.includes(d)).map(d => names[d]); window.__physDiag = st.log.join('\n'); }
+      else { save(null); throw new Error('저장된 조합도 실패했어요. 새로고침하면 처음부터 다시 시험해요.\n' + st.log.join('\n') + '\n지금: ' + r.ms + 'ms ' + r.err); }
+    } else {
+      let best = null, bestK = -1;
+      for (let k = st.k; k < ALL.length; k++) {
+        save({ v: 2, k: k, log: st.log, use: bestK >= 0 ? bestK : null, trying: k });
+        const r = attempt(defsFor(k));
+        if (r.p) { if (best) gl.deleteProgram(best); best = r.p; bestK = k; st.log.push('ok ' + r.ms + 'ms · 켬: ' + onTxt(k)); continue; }
+        st.log.push('FAIL ' + r.ms + 'ms · 끊김 ' + r.lost + ' · 켬: ' + onTxt(k) + ' ' + r.err);
+        if (bestK < 0) { save(null); throw new Error('물리 셰이더를 가장 작게 줄여도 이 GPU에서 실패했어요.\n' + st.log.join('\n')); }
+        save({ v: 2, k: k, log: st.log, use: bestK });
+        reloadSoon('여기까지 확인했어요:\n' + st.log.join('\n'));
+      }
+      if (!best) { save(null); throw new Error('물리 셰이더를 가장 작게 줄여도 실패했어요.\n' + st.log.join('\n')); }
+      prPhys = best;
+      save({ v: 2, k: bestK, log: st.log, use: bestK });
+      window.__physOff = defsFor(bestK).filter(d => ALL.includes(d)).map(d => names[d]); window.__physDiag = st.log.join('\n');
+    }
+  }
+}
 const prAir1 = program(VS_QUAD, FS_AIR1), prAir2 = program(VS_QUAD, FS_AIR2), prDraw = program(VS_DRAW, FS_DRAW), prBg = program(VS_QUAD, FS_BG), prSpawn = program(VS_SPAWN, FS_SPAWN), prBond = program(VS_QUAD, FS_BOND), prGsum = program(VS_GSUM, FS_GSUM), prGsum2 = program(VS_GSUM, FS_GSUM2), prShape = program(VS_QUAD, FS_SHAPE), prGM = program(VS_QUAD, FS_GMERGE), prNS = program(VS_NSPLAT, FS_NSPLAT), prNuc = program(VS_QUAD, FS_NUC);
 const gsT = [0, 1, 2, 3, 4].map(() => tex(GSW, GSW, gl.RGBA32F)), gsF = fbo([gsT[0], gsT[1], gsT[2]]), gsF2 = fbo([gsT[3], gsT[4]]);
 const floatBlend = !!gl.getExtension('EXT_float_blend');

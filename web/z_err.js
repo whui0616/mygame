@@ -13,7 +13,7 @@
   }
   function esc(t){return String(t).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
   window.__labErr=function(msg){
-    if(shown) return; shown=true;
+    if(shown||window.__reloading||String(msg).indexOf('__reload')>=0) return; shown=true;
     var box=document.createElement('div');
     box.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:99;background:#2a1215;color:#ffd9d9;border:1px solid #c0444c;border-radius:8px;padding:12px 14px;font:13px/1.5 system-ui,sans-serif;max-height:45vh;overflow:auto;white-space:pre-wrap;user-select:text';
     box.innerHTML='<b>시작 중 오류가 났어요.</b> 아래 글을 전부 복사해서 보내 주세요.\n\n'+esc(String(msg).slice(0,3000))+'\n\n'+esc(info());
