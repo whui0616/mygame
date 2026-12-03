@@ -304,7 +304,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 열
           // 한 쌍이 주고받는 열 q = k·ΔT 가 양쪽에 같다: 내 온도 변화 = q / C_i. 같은 열용량이면 예전 식과 같다
           // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
-          let wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4);
+          // 서로 밀지 않고 스쳐 지나가는 쌍(파고드는 탄과 구멍 속 조각·분출물)은 열도 주고받지 않는다: 닿지 않았으니
+          let wq = select(min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4), 0.0, penI);
           var fq = 1.0;
           if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
           condT += wq * fq * (Qj.y - T); condK += wq * fq;
