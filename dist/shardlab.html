@@ -1293,7 +1293,7 @@ const cv = document.getElementById('cv');
 const gl = cv.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
 const glOK = !!gl && !!gl.getExtension('EXT_color_buffer_float');
 if (!glOK) {
-  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' + (() => { try { const d = JSON.parse(localStorage.getItem('shardlab.diag4') || 'null'); return d && d.hist ? '<pre style="white-space:pre-wrap;user-select:text">' + (d.next != null ? '크롬을 완전히 껐다 켠 뒤 이 파일을 다시 열면 다음 단계(' + d.next + '/2)부터 이어서 시험해요.\n\n' : '') + '지난 기록 (복사해서 보내 주세요):\n' + d.hist.join('\n').replace(/[<&]/g, '') + '</pre>' : ''; } catch (e) { return ''; } })() : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
+  document.getElementById('hint').innerHTML = !gl ? '<b>브라우저가 이 페이지의 GPU 사용을 막았어요.</b> GPU가 몇 번 멈추면 크롬이 그 사이트의 WebGL을 잠시 막아요. 크롬 창을 전부 닫았다가 다시 열면 풀려요.' + (() => { try { const d = JSON.parse(localStorage.getItem('shardlab.diag4') || 'null'); const bz = JSON.parse(localStorage.getItem('shardlab.bisect1') || 'null'); if (window.__BISECT && bz) return '<pre style="white-space:pre-wrap;user-select:text">진단 모드: 크롬을 완전히 껐다 켜고 이 파일을 다시 열면 이어서 시험해요.\n\n' + bz.res.join('\n').replace(/[<&]/g, '') + '</pre>'; return d && d.hist ? '<pre style="white-space:pre-wrap;user-select:text">' + (d.next != null ? '크롬을 완전히 껐다 켠 뒤 이 파일을 다시 열면 다음 단계(' + d.next + '/2)부터 이어서 시험해요.\n\n' : '') + '지난 기록 (복사해서 보내 주세요):\n' + d.hist.join('\n').replace(/[<&]/g, '') + '</pre>' : ''; } catch (e) { return ''; } })() : '<b>이 브라우저에서는 GPU 계산(WebGL2 부동소수점 렌더링)을 쓸 수 없어요.</b> 최신 Chrome, Edge, Firefox, Safari에서 열어 주세요.';
   throw new Error('webgl2 float unavailable');
 }
 gl.getExtension('OES_texture_float_linear');
@@ -1441,6 +1441,46 @@ const prevD = dGet();
 let stage = prevD && prevD.next != null ? prevD.next : 0;
 const dHist = prevD && prevD.hist ? prevD.hist : [];
 if (stage >= PHYS_STAGES.length) { dSet(null); stage = 0; dHist.length = 0; }
+if (window.__BISECT) {
+  // 진단 전용: 물리 셰이더를 부분별로 따로 컴파일해 보며 어느 부분이 GPU를 끊는지 찾는다
+  const BK = 'shardlab.bisect1';
+  const bGet = () => { try { return JSON.parse(localStorage.getItem(BK) || 'null'); } catch (e) { return null; } };
+  const bSet = v => { try { localStorage.setItem(BK, JSON.stringify(v)); } catch (e) { } };
+  const ALLD = ['NO_BONDS', 'NO_NEIGH', 'NO_REACT', 'NO_FIELD', 'NO_TOOLS', 'NO_STATE', 'NO_DET'];
+  const but = (...on) => ALLD.filter(d => !on.includes(d));
+  const decl = FS_PHYS.slice(0, FS_PHYS.indexOf('void main()'));
+  const probeS = decl + 'void main() { ivec2 me = ivec2(gl_FragCoord.xy); vec4 a = texelFetch(uP, me, 0) + texelFetch(uQ, me, 0) + texelFetch(uR, me, 0) + texelFetch(uB0, me, 0) + texelFetch(uB1, me, 0) + texelFetch(uL0, me, 0) + texelFetch(uL1, me, 0) + texelFetch(uS, me, 0) + texelFetch(uG, me, 0) + texelFetch(uNuc, me, 0) + texelFetch(uAir, me, 0) + texelFetch(uBlast, me, 0) + texelFetch(uGS0, me, 0) + texelFetch(uGS4, me, 0) + MT(me.x % 8, 1);\n oP = a; oQ = a; oR = a; oB0 = a; oB1 = a; oL0 = a; oL1 = a; oS = a; }';
+  const probe1 = decl + 'void main() { ivec2 me = ivec2(gl_FragCoord.xy); vec4 a = texelFetch(uP, me, 0); oP = a; oQ = a; oR = a; oB0 = a; oB1 = a; oL0 = a; oL1 = a; oS = a; }';
+  const T = [
+    ['최소(선언만)', probe1], ['샘플러15개 읽기', probeS],
+    ['전부 끔', withDefs(FS_PHYS, ALLD)],
+    ['+결합', withDefs(FS_PHYS, but('NO_BONDS'))], ['+충돌', withDefs(FS_PHYS, but('NO_NEIGH'))], ['+충돌+반응', withDefs(FS_PHYS, but('NO_NEIGH', 'NO_REACT'))],
+    ['+장(폭풍·공기)', withDefs(FS_PHYS, but('NO_FIELD'))], ['+도구', withDefs(FS_PHYS, but('NO_TOOLS'))], ['+상태변화', withDefs(FS_PHYS, but('NO_STATE'))], ['+폭발모양', withDefs(FS_PHYS, but('NO_DET'))],
+    ['전체', FS_PHYS]];
+  let st = bGet(); if (!st || st.n !== T.length) st = { n: T.length, i: 0, res: [] };
+  if (st.pending != null) { st.res.push(T[st.pending][0] + ': 페이지 멈춤'); st.i = st.pending + 1; delete st.pending; bSet(st); }
+  statEl.remove();
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:12px;top:12px;z-index:99;max-width:720px;background:#10202a;color:#d8f0ff;border:1px solid #3a7a9a;border-radius:8px;padding:12px 14px;font:14px/1.6 system-ui,sans-serif;white-space:pre-wrap;user-select:text';
+  document.body.appendChild(box);
+  const show = extra => { box.textContent = '진단 모드 (' + Math.min(st.i, T.length) + '/' + T.length + ')\n' + glInfo() + '\n' + st.res.join('\n') + (extra ? '\n\n' + extra : ''); };
+  window.__reloading = true;
+  for (; st.i < T.length; st.i++) {
+    const [name, fs] = T[st.i];
+    show('시험 중: ' + name + ' …');
+    st.pending = st.i; bSet(st);
+    try { const r = await programA(VS_QUAD, fs, name, 120); gl.deleteProgram(r.p); delete st.pending; st.res.push(name + ': ok'); bSet(st); }
+    catch (e) {
+      delete st.pending; st.res.push(name + ': ' + String(e.message).replace(name + ' ', '')); st.i++; bSet(st);
+      show('GPU가 끊겼어요. 2초 뒤 다시 불러와서 다음 항목을 시험해요.\n"WebGL2 없음"이 뜨면 크롬을 완전히 껐다 켜고 이 파일을 다시 열어 주세요. 이어서 해요.');
+      setTimeout(() => location.reload(), 2000);
+      return;
+    }
+  }
+  show('끝! 위 글을 전부 복사해서 보내 주세요.');
+  try { localStorage.removeItem(BK); } catch (e) { }
+  return;
+}
 let prBin, prSplat, prPhys, prAir1, prAir2, prDraw, prBg, prSpawn, prBond, prGsum, prGsum2, prShape, prGM, prNS, prNuc;
 try {
   setStat('GPU 셰이더 준비 중…');
