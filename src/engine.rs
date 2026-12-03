@@ -193,6 +193,7 @@ pub struct Engine {
     pub dt: f32,
     /// 지난번 읽기에서 본 가장 빠른 입자 속도(칸/dt=1 세부단계). 새로 만든·발사한 입자 속도도 바로 반영. 세부단계 자동 분할에 쓴다.
     pub vfast: f32,
+    vfast_frame: u64,
     /// 지난 그리기 이후 지나간 게임 시간(프레임): 잔광 식힘에 쓴다
     glow_age: f32,
     /// 이번 프레임 실제 세부단계 간격 (슬로모션 dt ÷ 자동 분할 배수). 세부단계마다 힘을 주는 모듈은 이 값을 곱하면 된다.
@@ -264,7 +265,7 @@ impl Engine {
         let imp = buf("imp", NP as u64 * 4, su);
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (1 + NP as u64) * 4, su);
+        let lst = buf("awake", (2 + NP as u64) * 4, su);
         let canvas_u = buf("canvas_u", 16, uu);
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
@@ -376,7 +377,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -478,6 +479,7 @@ impl Engine {
         if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(0.5 / self.vfast.max(1e-6)); }
         self.time_scale = (total as f32 * sdt) / (base as f32 * dt0);
         self.split = need as u32; self.sub_dt = sdt;
+        if std::env::var("SPLIT_DBG").is_ok() && need > 1 { eprintln!("split f{} {} vfast {:.3}", self.frame_no, need, self.vfast); }
         let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
         let air = self.air_due;
@@ -580,11 +582,12 @@ impl Engine {
             let do_splat = all || nd.splat || nd.gas || !booms.is_empty();
             let do_circ = all || nd.elec || self.devs_live || self.circuit.any_walls();
             let do_world = all || w.grav != crate::world::GravMode::Down || w.newton || w.amb_on || (w.plants && nd.plants) || !self.world.holes.is_empty() || !self.world.portals.is_empty();
-            let do_armor = all || self.vfast > 0.3;
+            let do_armor = (all || self.vfast > 0.3) && std::env::var("NO_ARMOR").is_err();
             let clear_blast = !do_splat && self.blast_dirty;
             if do_splat { self.blast_dirty = true; }
             let split_pass = self.prof.is_some();
             mk!("pre");
+            enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
             for s in 0..subs {
                 if idle {
                     if s == 0 {
@@ -660,8 +663,9 @@ impl Engine {
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
-            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             enc.copy_buffer_to_buffer(&self.lst, 0, &st, 0, 4);
+            enc.copy_buffer_to_buffer(&self.lst, (1 + NP as u64) * 4, &st, 4, 4);
             self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
         }
         self.queue.submit([enc.finish()]);
@@ -676,7 +680,13 @@ impl Engine {
         let done = match &self.awake_rb { Some((_, _, f)) => *f.lock().unwrap(), None => return };
         let Some(ok) = done else { return };
         let (st, fr, _) = self.awake_rb.take().unwrap();
-        if ok { let v = { let m = st.slice(..).get_mapped_range().expect("map"); u32::from_le_bytes([m[0], m[1], m[2], m[3]]) }; st.unmap(); self.awake_seen = (fr, v); }
+        if ok {
+            let (v, vf) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]]))) };
+            st.unmap(); self.awake_seen = (fr, v);
+            // 세부단계 분할용 최고 속도: 묶음마다 GPU에서 바로 잰 값으로 바꾼다 (전체 읽기는 드물어서, 한 번 잡힌 빠른 입자가 다음 읽기까지 남아 세부단계를 쓸데없이 늘렸다)
+            if fr > self.vbump_frame { self.vbump = 0.0; }
+            if vf.is_finite() { self.vfast = vf.max(self.vbump); self.vfast_frame = fr; }
+        }
     }
 
     fn air_step(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32) {
@@ -893,7 +903,7 @@ impl Engine {
         }
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
         if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
-        self.vfast = vf.max(self.vbump);
+        if self.rb.frame >= self.vfast_frame { self.vfast = vf.max(self.vbump); self.vfast_frame = self.rb.frame; }
         // 비어 있는 꼬리는 잘라서 계산을 줄인다
         let mut hw = self.high_water as usize;
         while hw > 0 && hw <= lim && self.rb.data[(hw - 1) * 8 + 1][0] < 0.5 && self.spawned_at[hw - 1] <= self.rb.frame { hw -= 1; }
