@@ -88,3 +88,11 @@
 - 잠열은 `aux`에 모은다: 물·소금물·피는 끓는점 위 열을 모아 2257 J가 차야 증기가 되고(증기는 끓는점 근처 온도로 생긴다), 물은 0°C 아래 306 J를 잃어야 언다. 얼음은 306 J를 받아야 녹고, 증기는 2257 J를 잃어야 물이 된다. 다시 반대로 데워지거나 식으면 모은 열을 돌려준다.
 - 증기는 공기와 섞이며 식는다(세부 단계마다 `0.1/sub`). 이 열은 시뮬레이션 밖 공기로 간다.
 - 시험: `PROBE=1 PROBE_SCENE=scene:lava ./target/release/shardlab` (아무 장면 키나 `scene:<키>`, `PROBE_N`, `PROBE_EVERY`, `PROBE_ASCII=1`), `cargo test --release phase -- --nocapture`. 증기 생성 온도, 처음 용암이던 입자 높이, 총 열에너지(0°C 물 기준, 잠열 포함)를 본다. Rust 쪽 `phase::heat_c`는 셰이더 `heatC`와 같은 값을 써야 한다.
+
+## 공기 온도 (`src/airtemp.rs`, `shaders/airtemp.wgsl`, `src/engine/air_read.rs`)
+- 공기 칸마다 주변보다 더 가진 열 `E`(J, `air_e`)와 그로부터 구한 `(공기 온도 °C, 열용량 J/K)`(`air_tc`). 열용량은 실제 공기(1.204 kg/m³ × 1005 J/kg·K) × 칸 부피(4×4×1 입자 칸) × 입자가 차지하지 않은 비율.
+- `phys.wgsl` 대류: 입자가 그 자리 공기 칸과 h·A·(T − T공기)로 열을 주고받고, 준 만큼 `air_acc`(µJ 정수, atomic)에 더한다. 입자 쪽도 정수로 반올림한 그 값만큼만 바뀌어 양쪽 열량이 같다. 복사(εσT⁴)는 멀리 나가는 열이라 공기에 넣지 않는다. 기체·불도 공기와 주고받는다(불은 연소 열원).
+- 공기 단계(`air_step`)에서 면 열림 다음, air1 앞에 `airtemp.step`: acc를 받고, 바람에 실려 가고(칸 사이 면마다 같은 값을 양쪽이 계산하는 상류 방식), 섞이고, 고체에 막힌 면으로는 안 지나간다. 맨 위 줄은 하늘로 조금씩 빠진다.
+- `field.wgsl` air1: 더운 공기 부력 `AIR_BUOY`·(T − 주변)/T(K). 그리기 온도 보기(3)는 바탕에 공기 온도.
+- CPU: `Engine::air_at(x, y) -> AirAt { p, temp_c, vx, vy }` (read_start/read_poll이 같이 읽는다), `Totals::heat_j`에 공기 몫(`rb.air_heat_j`) 포함.
+- 시험: `cargo test --release airtemp -- --nocapture` (열 보존, 벽 밖 공기 그대로, 뜨거운 덩어리 위 대류).

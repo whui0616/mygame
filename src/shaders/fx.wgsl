@@ -237,7 +237,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (mat == M_PLASMA) {
     T = u.amb + (T - u.amb) * (1.0 - 0.15 / u.sub);
     vel += curl(pos * 1.3) * 0.0012;
-    R.z = max(R.z, 17.0);
+    // 플라스마는 전도체일 뿐 전원이 아니다: 스스로 전기를 만들지 않는다 (전류는 전지·번개·전기 도구에서만)
     if (T < 3000.0) {
       let o = ri(aux);
       if (aux > 0.5 && o > 0 && o < NM && o != M_PLASMA) {

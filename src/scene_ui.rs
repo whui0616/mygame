@@ -75,6 +75,19 @@ pub fn probe() {
         if only.as_deref().is_some_and(|o| o != sc.key) { continue; }
         let n = scenes::build(&e.db, sc.key).map(|s| s.cells()).unwrap_or(0);
         ui.load(&mut e, k);
+        // PROBE_AIR=프레임 수: 장면마다 공기 기압 장부 (Σp, Σ|p|, 최대 |p|)
+        if let Some(nf) = std::env::var("PROBE_AIR").ok().and_then(|v| v.parse::<usize>().ok()) {
+            for f in 0..nf {
+                e.frame(true, false);
+                if (f + 1) % (nf / 5).max(1) == 0 {
+                    let (_, _, air) = e.read_air();
+                    let (mut s, mut sa, mut mx) = (0.0f32, 0.0f32, 0.0f32);
+                    for v in &air { s += v[2]; sa += v[2].abs(); mx = mx.max(v[2].abs()); }
+                    println!("{:8} f{:4}: Σp {s:9.3} Σ|p| {sa:9.3} 최대 {mx:.3}", sc.key, f + 1);
+                }
+            }
+            continue;
+        }
         for _ in 0..6 { e.frame(true, false); }
         e.read_sync(); e.read_sync();
         println!("{:8} 칸 {n:6} → 입자 {:6}", sc.key, e.rb.alive);

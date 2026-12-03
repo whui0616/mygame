@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airtemp;
 mod airwall;
 mod armor;
 mod capture;
@@ -280,19 +281,36 @@ impl eframe::App for App {
             } }
             self.scene.overlay(&ctx, cv.rect);
             if let Some((x, y)) = self.hover {
-                if let Some(s) = self.eng.particle_at(x, y) {
-                    let q = self.eng.rb.data[s * 8 + 1];
-                    let m = &self.eng.db.mats[q[0] as usize];
-                    egui::Area::new(egui::Id::new("hover")).fixed_pos(ui.min_rect().left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
+                // 커서 칸 정보: 입자가 있으면 재질·온도, 어디서나 그 칸의 공기 온도·기압과 방사선. 돋보기가 떠 있으면 그 아래에
+                let e = &self.eng;
+                let mut s = match e.particle_at(x, y) {
+                    Some(p) => {
+                        let q = e.rb.data[p * 8 + 1];
+                        let m = &e.db.mats[q[0] as usize];
                         // 웹판처럼 내구는 처음 대비 %로 (고체만, 부술 수 없는 재질은 빼고)
                         let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
-                        let mut s = format!("{} · {:.0}°C{} · ({:.0}, {:.0})", self.eng.db.state_name(q[0] as usize, q[3]), q[1], dur, x.floor(), y.floor());
-                        // 방사선·중성자 세기 (웹판과 같은 눈금)
-                        let n = self.eng.nuc_at(x, y);
-                        if n[0] > 0.01 || n[1] + n[3] > 0.01 { s += &format!(" · 방사선 {:.0} · 중성자 {:.0}", n[0] * 100.0, (n[1] + n[3]) * 100.0); }
-                        ui.add(egui::Label::new(egui::RichText::new(s).background_color(egui::Color32::from_black_alpha(180))).extend());
+                        format!("{} · {:.0}°C{}", e.db.state_name(q[0] as usize, q[3]), q[1], dur)
+                    }
+                    None => String::new(),
+                };
+                let air = e.air_at(x, y);
+                // 기압 눈금: 공기 격자 1 = 5 kPa (게이지압). 재질 '압력 파손' 문턱이 실제 파손 압력과 맞도록 골랐다
+                // (유리 1.17 → 5.8 kPa, 나무 15, 돌 25, 콘크리트 33 kPa)
+                const ATM_KPA: f32 = 101.325; const AIR_P_KPA: f32 = 5.0;
+                let kpa = (ATM_KPA + air.p * AIR_P_KPA).max(0.0);
+                let dp = kpa - ATM_KPA;
+                if !s.is_empty() { s += " · "; }
+                s += &format!("공기 {:.0}°C · 기압 {:.1} kPa ({:.2} atm{})", air.temp_c, kpa, kpa / ATM_KPA, if dp.abs() >= 0.05 { format!(", {:+.1}", dp) } else { String::new() });
+                s += &format!(" · ({:.0}, {:.0})", x.floor(), y.floor());
+                // 방사선·중성자 세기 (웹판과 같은 눈금)
+                let n = e.nuc_at(x, y);
+                if n[0] > 0.01 || n[1] + n[3] > 0.01 { s += &format!(" · 방사선 {:.0} · 중성자 {:.0}", n[0] * 100.0, (n[1] + n[3]) * 100.0); }
+                let at = match self.tools.mag_rect { Some(r) => r.left_bottom() + egui::vec2(-2.0, 10.0), None => self.tools.cv.rect.left_top() + egui::vec2(8.0, 8.0) };
+                egui::Area::new(egui::Id::new("hover")).order(egui::Order::Foreground).fixed_pos(at).interactable(false).show(&ctx, |ui| {
+                    egui::Frame::new().fill(egui::Color32::from_black_alpha(200)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(s).color(egui::Color32::WHITE).size(15.0)).extend());
                     });
-                }
+                });
             }
             });
         });
@@ -409,6 +427,21 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if let Some(nf) = std::env::var("PROBE_DEMO_AIR").ok().and_then(|v| v.parse::<usize>().ok()) {
+        // 시작 장면(demo)에서 공기 기압 장부: 원천 없이 기압이 생기는지
+        demo(&mut e);
+        for f in 0..nf {
+            e.frame(true, false);
+            if (f + 1) % 10 == 0 {
+                let (aw, _, air) = e.read_air();
+                let (mut s, mut sa, mut mx, mut at) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+                for (k, v) in air.iter().enumerate() { s += v[2]; sa += v[2].abs(); if v[2].abs() > mx { mx = v[2].abs(); at = k; } }
+                let w = (air.iter().map(|v| v[0].abs() + v[1].abs()).sum::<f32>()) as f32;
+                println!("demo f{:4}: Σp {s:9.4} Σ|p| {sa:9.4} 최대 {mx:.4} @({},{}) 바람 Σ {w:.4}", f + 1, (at as u32 % aw) * 4, (at as u32 / aw) * 4);
+            }
+        }
+        return;
+    }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
@@ -444,6 +477,15 @@ fn probe() {
     }
 }
 
+fn shoot_drawn() -> bool {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let mut e = Engine::new(&dev, &q);
+    shoot::probe_drawn(&mut e)
+}
+
 fn shoot_probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
@@ -474,6 +516,7 @@ fn main() -> eframe::Result {
         let mut e = Engine::new(&dev, &q); fx::firecheck(&mut e, n.parse().unwrap_or(120)); return Ok(());
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
+    if std::env::var("SHOOT_DRAWN").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
