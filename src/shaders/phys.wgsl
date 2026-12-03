@@ -66,6 +66,12 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
 
+// 입자 질량: 녹은 물질은 원래 재질 질량(액체는 고체보다 약 8% 가볍다). 녹을 때 운동량이 사라지지 않게
+fn pmass(m: i32, aux: f32) -> f32 {
+  if (m == M_MOLTEN && aux > 0.5 && aux < 999.0) { return MT(ri(aux), 0).y * 0.92; }
+  return MT(m, 0).y;
+}
+
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
@@ -81,7 +87,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
   let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false;
-  let kind = ri(m0.x); let mass = m0.y; let HD = m0.z; let strain = m0.w;
+  let kind = ri(m0.x); let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
@@ -185,7 +191,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
-            var delta = 1.0 - r; let mjm = n0.y; let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
+            var delta = 1.0 - r; let mjm = pmass(mj, Qj.w); let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
             let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
             let ei = select(mass, effM(grp, mass, pos, n), inBody); let ej = select(mjm, effM(Rj.x, mjm, Pj.xy, n), jBody);

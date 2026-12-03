@@ -648,10 +648,11 @@ impl Engine {
     pub fn totals(&self) -> Totals {
         let mut t = Totals::default();
         let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
+        let pl = self.db.ids.get("PLASMA").copied().unwrap_or(usize::MAX);
         for s in 0..self.rb.n {
             let q = self.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let mut m = q[0] as usize;
-            if (m == mo || m == va || m == fr) && q[3] > 0.5 && (q[3] as usize) < self.db.mats.len() { m = q[3] as usize; }
+            if (m == mo || m == va || m == fr || m == pl) && q[3] > 0.5 && (q[3] as usize) < self.db.mats.len() { m = q[3] as usize; }
             let ms = self.db.table_mass(m);
             let p = self.rb.data[s * 8];
             t.n += 1; t.mass += ms as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
