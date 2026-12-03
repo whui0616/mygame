@@ -96,7 +96,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   if ((fl & F_BROKEN) != 0) { col *= 0.8; }
   if (kind == 4) { a = select(0.45, clamp(Q.w / 250.0, 0.15, 0.55), mat == M_SMOKE); }
   if ((fl & F_BURN) != 0) { col = mix(col, vec3<f32>(0.25, 0.12, 0.05), 0.5); } // 타는 면은 그을린다
-  if (mat == M_FIRE) { a = 0.0; }
+  if (mat == M_FIRE || mat == M_PHOTON || mat == M_PLASMA || (mat == M_SMOKE && u.view == 1)) { a = 0.0; } // 빛과 플라스마는 fxdraw.wgsl이 그린다
   if (kind == 4 && MT(mat, 3).w > 0.5 && mat != M_VAPOR) {
     if (R.z > 0.5) { col = min(m6.rgb / 255.0 * 1.5 + 0.15, vec3<f32>(1.0)); a = 0.95; } else { a = 0.3; }
   } else if (R.z >= 16.5) { col = mix(col, vec3<f32>(0.75, 0.9, 1.0), 0.75); }
@@ -126,14 +126,15 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   if (u.view != 1) { return o; }
   let i = i32(ii); let b = i * 8;
   let Q = cur[b + 1]; let mat = ri(Q.x); if (mat == 0) { return o; }
+  if (mat == M_PHOTON || mat == M_PLASMA) { return o; }
   let P = cur[b]; let R = cur[b + 2]; let fl = ri(R.y);
   var g = vec3<f32>(0.0); var rad = 1.6;
   let fl_ = hh(f32(i) * 1.7 + floor(u.time * 20.0));
   if (mat == M_FIRE) {
     // 불꽃: 그을음 알갱이의 흑체 빛(방사율 약 0.5) + 뜨거운 바닥의 파란 화학 발광
-    g = glowCol(Q.y + 250.0 * fl_, 0.5) * (0.8 + 0.5 * fl_) * 0.35;
-    if (Q.y > 1300.0) { g += vec3<f32>(0.05, 0.12, 0.45) * clamp((Q.y - 1300.0) / 1500.0, 0.0, 1.0); }
-    rad = 2.4;
+    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.15;
+    if (Q.y > 1300.0) { g += vec3<f32>(0.03, 0.06, 0.25) * clamp((Q.y - 1300.0) / 1500.0, 0.0, 1.0); }
+    rad = 4.2; // 불꽃은 넓고 부드러운 빛 덩어리로 겹쳐 하나의 불길이 된다
   } else if ((fl & F_BURN) != 0) {
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {

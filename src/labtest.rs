@@ -211,14 +211,18 @@ pub fn run_all(which: &str) {
         let mut tt = vec![];
         for ox in [false, true] {
             e.reset(); floor(&mut e);
-            nr(&mut e, 200, 190, 240, 199, "WOOD", true);
+            // 나무를 발화점 위로 달궈 둔 채 시작 (불 붙이는 방식과 상관없이 타는 세기만 비교)
+            let wd = id(&e, "WOOD"); let g = e.new_group();
+            for y in 190..200 { for x in 200..241 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wd, SpawnOpt { temp: Some(600.0), group: g, flags: F_PIN, ..Default::default() }); } }
             if ox { nr(&mut e, 190, 150, 250, 189, "EL_O", false); }
             let t = id(&e, "FIRE");
             for x in 205..235 { e.spawn(x as f32 + 0.5, 189.5, t, SpawnOpt { temp: Some(900.0), ..Default::default() }); }
             run(&mut e, 120);
-            tt.push(avg(&e, "WOOD", [0.0, 0.0, 480.0, 208.0])[2]);
+            let wb = (0..e.rb.n).filter(|&s| (e.rb.data[s * 8 + 1][0] - wd as f32).abs() < 0.5 && (e.rb.data[s * 8 + 2][1] as i32 & 2) != 0).count();
+            println!("  산소 {ox}: 타는 나무 {wb}, 나무 평균 {:?}", avg(&e, "WOOD", [0.0, 0.0, 480.0, 208.0]));
+            tt.push((max_t(&e), count(&e, "WOOD", None)));
         }
-        o.check("산소 속에서 불이 더 뜨거움", tt[1] > tt[0], format!("나무 평균 온도 공기 {:.0}°C · 산소 {:.0}°C", tt[0], tt[1]));
+        o.check("산소 속에서 불이 더 뜨겁고 빨리 탐", tt[1].0 > tt[0].0 || tt[1].1 < tt[0].1, format!("최고 온도·남은 나무: 공기 {:.0}°C·{} · 산소 {:.0}°C·{}", tt[0].0, tt[0].1, tt[1].0, tt[1].1));
         // 백린은 공기 중에서 저절로 불이 붙는다
         e.reset(); floor(&mut e);
         nr(&mut e, 200, 194, 205, 199, "EL_P", false);

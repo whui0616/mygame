@@ -27,6 +27,11 @@
 
 설치형만의 차이(`tools/export_mats.js`): 액체·기체는 2번 칸 x에 녹는점(mp, 음수)을 넣어 얼기에 쓴다. 맨 끝 재질 `FROZEN`(얼어붙은 물질)은 설치형 전용으로, `MOLTEN`·`VAPOR`처럼 Q.w(aux)에 원래 재질 번호를 담는다.
 
+### 폭약 자료 (`src/explosives.rs`)
+재질 표 맨 끝(`NM*MTW` 다음)에 재질마다 vec4 두 개를 붙인다. 셰이더에서는 `EX(m, 0|1)`.
+0 = (생성 기체 °C, 가스 팽창 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ 압력 GPa, 폭속 m/s). 0이면 웹판 기본값.
+`explosives::apply`는 재질을 더 붙이는 단계(`circuit::add_mats` 등)가 다 끝난 뒤 **마지막에** 불러야 한다. 새 재질을 붙이는 코드는 그 앞에 두세요.
+
 ## 한 프레임 순서 (`Engine::frame`)
 도구 동작은 `op`(매 세부단계) 또는 `tool_q`(세부단계마다 하나씩, 선·사각형용). 일시정지 중에도 `op`/`tool_q`가 있으면 움직임 없는 세부단계를 돌려 도구를 먹인다.
 세부단계마다: 격자 비우기 → bin(칸마다 7개, `GSTR`·`GCAP`) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
@@ -46,3 +51,16 @@
 - 부품 상태는 입자 상태와 따로 `circuit_dev` 버퍼(입자당 vec4 3개: 재질 꼬리표·설정값·전기 2벌 / 지난 위치·피스톤 원위치 / 지난 속도·타이머). 입자 구조는 바꾸지 않는다.
 - 구역 벽은 4칸(공기 격자) 단위. 장면에서 `engine.circuit.set_wall(cx, cy, W_*)`로 넣을 수 있다.
 - 시험: `cargo test --release circuit -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).
+
+## 중력장과 환경 (`src/world.rs`, `shaders/world.wgsl`)
+- 프레임 시작에 `world.sync`가 `grav_dir`(세로 중력 배수)와 `edge_mode`(0 벽, 1 사라짐, 2 이어짐)를 정한다. 이어짐은 `phys.wgsl` 이동 끝에서 `fmod`로 감는다.
+- 세부단계마다 shape 다음에 `world.step`: A 버퍼의 자기 입자만 고친다(가로·중심 중력, 뉴턴 중력장, 블랙홀·화이트홀, 포털, 주변 열, 식물 자라기). 프레임마다 뉴턴 중력이 켜져 있으면 `wmass`(8칸 격자에 질량 모으기) → `wfield`(칸끼리 1/r² 합).
+- 공기 방식은 `air_step` 뒤 `world.after_air`가 공기 칸 채널에 상수를 곱해(혼합 상수) 압력·흐름을 지운다.
+- `add_mats`가 `PLANT`(식물, 고정·가연), `SEED`(씨앗, 가루)와 도구 `blackhole`·`whitehole`·`portal`, 분류 "중력·자연"을 붙인다. 도구 입력은 `tools.rs`의 `paint_at`에서 `world.paint_tool`이 먼저 받는다.
+- 시험: `cargo test --release world_gpu -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).
+## 저장·되돌리기·속도 (`src/snapshot.rs`)
+- 저장 파일 `.shard`: `SHARDLAB` + 판 번호(u32) + JSON 메타 길이(u32) + JSON 메타(`Meta`: 크기, 칸 수, 재질 키 목록, 중력·가장자리·세부 단계, 속도, 미리보기 크기, 구역 벽 크기) + deflate(미리보기 RGB, 버퍼 A 원본 `hw*128` 바이트, 구역 벽 칸).
+  재질 번호는 저장된 키 목록으로 다시 맞춘다(녹은·기체·언 물질의 aux도). 입자 구조나 버퍼 A 뒤에 붙는 새 상태를 바꾸면 `VER`를 올리고 읽기 쪽을 맞춰 주세요.
+- 저장 칸은 실행 파일 옆 `saves/slotN.shard`(못 쓰면 `%APPDATA%\shardlab\saves`). Ctrl+S 창, Ctrl+O 파일 열기, 파일을 창에 끌어 놓기.
+- 되돌리기: 바꾸기 직전에 `save.hist.push(&mut eng)`를 부르면 버퍼 A를 GPU 안에서 복사해 둔다(최대 12개, Ctrl+Z / Ctrl+Y). 그림판 누름, 전부 지우기, 불러오기는 이미 연결돼 있다. 장면 불러오기 등 세계를 바꾸는 새 기능도 그 전에 부르면 된다.
+- 속도 0~200%: `save.time.steps()`가 프레임마다 돌릴 세부 단계 수를 정하고 `snapshot::run_steps`가 64개씩 나눠 `Engine::frame`을 부른다. 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.
