@@ -52,7 +52,7 @@ const AU_STRIDE: u64 = 256;
 /// 계수. vreal은 vmax(칸/세부단계)를 실제 km/s로 본 값
 pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 원, 후면 파편 빨간 원). 기본은 끔
     pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.85, krig: 6.0 } } }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
@@ -257,6 +257,9 @@ pub fn probe(e: &mut Engine) {
         let b = e.totals();
         println!("보존: 입자 {}→{} · 질량 {:.2}→{:.2} ({:+.2}%) · 운동량 x {:.3}→{:.3} · 운동 에너지 {:.4}→{:.4} · 질량×온도 {:.0}→{:.0}",
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
+        // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
+        let k2v = (VREAL_KMS / V_REF) as f64; let to_t = k2v * k2v * 2000.0;
+        println!("에너지: 잃은 운동 에너지(열 환산) {:.0} · 늘어난 열 {:.0} · 비율 {:.2}", (a.ke - b.ke) * to_t, b.heat - a.heat, (b.heat - a.heat) / ((a.ke - b.ke) * to_t).max(1e-9));
     }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }

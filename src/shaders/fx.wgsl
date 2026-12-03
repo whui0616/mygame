@@ -230,7 +230,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   if (die) { st[b] = vec4<f32>(pos, 0.0, 0.0); st[b + 1] = vec4<f32>(0.0); st[b + 2] = vec4<f32>(0.0); st[b + 7] = vec4<f32>(0.0); return; }
-  let sp = length(vel); if (sp > 0.5) { vel *= 0.5 / sp; }
+  let sp = length(vel); if (sp > VCAP) { vel *= VCAP / sp; }   // 물리 코어 속도 상한 (세부단계 자동 분할)
   st[b] = vec4<f32>(pos, vel);
   st[b + 1] = vec4<f32>(Q.x, clamp(T, -273.0, 9000.0), Q.z, aux);
   st[b + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
