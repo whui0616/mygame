@@ -91,6 +91,13 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
 
+// 폭약 충격 감도: 이 속도(m/s) 넘게 부딪혀야 충격으로 터진다 (실제 탄·파편 충격 기폭 시험 범위). 느린 충돌로는 깨져도 안 터진다.
+// 니트로글리세린은 아주 예민하고, TNT·성형 작약·수류탄 충전물은 소총탄에도 잘 안 터진다. 불·열·전기·뇌관(F_DET 이웃)은 따로 그대로 터뜨린다
+fn shockV(m: i32) -> f32 {
+  if (m == M_NITRO) { return 3.0; } if (m == M_GUNPOW) { return 60.0; } if (m == M_HEX) { return 700.0; }
+  if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
+  return 1000.0;
+}
 fn sameGrp(a: f32, b: f32) -> bool { return a > 0.5 && abs(a - b) < 0.5; }
 // m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
 fn ms2c(ms: f32) -> f32 { return ms / (CELL_M * 60.0 * u.sub); }
@@ -134,7 +141,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let rhoPrev = L1.x;
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
   var rhoNew = 0.0; var nNb = 0.0;
-  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
+  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0; var vImp = 0.0;
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
   let resI = kind == 5 || m5.y > -9000.0;
   let Ci = heatC(mat, kind, mass, Q.w);
@@ -203,6 +210,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           let jj = f32(j + 1);
+          // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
+          if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
@@ -240,6 +249,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
             let red = select(min(1.3, 2.0 * mjm / (mass + mjm)), 1.3, pinj);
             let rv = Pj.zw - vel; let vn = dot(rv, n);
+            if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             let e = min(m1.z, n1.z);
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
@@ -639,18 +649,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (elec < 0.5 && elecHit) { elec = 20.0; }
       else if (elec > 0.5) { elec -= 1.0; if (abs(elec - 16.0) < 0.5) { elec = 6.0; } }
     } else { elec = 0.0; }
+    // 충격 기폭: 감도 속도를 넘게 부딪히면 체력과 상관없이 터진다 (충격파가 폭약을 직접 기폭. 세부단계를 쪼개도 같게)
+    let shockOk = vImp * CELL_M * 60.0 * u.sub >= shockV(mat);
+    if (m3.y > 0.0 && shockOk && !infinite) { detonate = true; }
     // 손상
     if (!infinite) {
       hp -= dmg * dt;
       if (hp <= 0.0) {
-        if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0)) { detonate = true; }
+        // 폭약: 충격으로 부서질 만큼 맞았어도 감도 속도를 넘는 충돌이어야 터진다. 아니면 금만 가고 그대로 남는다
+        if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0) && (shockOk || cdmg <= 0.0)) { detonate = true; }
+        else if (m3.y > 0.0) { hp = 0.01; }
         else if (kind == 1 && !broken) {
           fl |= F_BROKEN; fl &= ~F_PIN; pinned = false;
           let deb = ri(m5.z); if (deb > 0 && (deb != M_BLOOD || h1(fi + 57.0) < 0.35)) { newMat = deb; } hp = 0.0;
         }
       }
     }
-    if (m7.z > 0.5 && cdmg > 4.0) { detonate = true; }
+    if (m7.z > 0.5 && cdmg > 4.0 && shockOk) { detonate = true; }
   }
   // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
   if (detonate && defl && !deflGo && !die) {
