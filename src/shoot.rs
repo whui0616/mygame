@@ -564,7 +564,7 @@ pub fn probe(e: &mut Engine) {
     let mut gs = vec![];
     for (i, y) in [100, 140, 180].iter().enumerate() {
         let g = match i {
-            0 => { let g = nr(e, 34, *y - 1, 39, *y + 1, "STEEL", true, None); nr(e, 10, *y - 1, 33, *y + 1, "WOOD", true, Some(g)); g }
+            0 => { let hm = std::env::var("PROBE_HEAD").unwrap_or("STEEL".into()); let g = nr(e, 34, *y - 1, 39, *y + 1, &hm, true, None); nr(e, 10, *y - 1, 33, *y + 1, "WOOD", true, Some(g)); g }
             1 => nr(e, 10, *y - 1, 39, *y + 1, "ALUM", true, None),
             _ => { let g = nr(e, 16, *y - 1, 39, *y + 1, "WOOD", true, None); nr(e, 10, *y - 1, 15, *y + 1, "STEEL", true, Some(g)); g }
         };
@@ -576,7 +576,9 @@ pub fn probe(e: &mut Engine) {
     sh.after_read(e);
     let deg: f32 = std::env::var("PROBE_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(-30.0);
     let (dx, dy) = (deg.to_radians().cos() * 40.0, deg.to_radians().sin() * 40.0);
+    let only: Option<usize> = std::env::var("PROBE_ONLY").ok().and_then(|v| v.parse().ok());
     for (i, &g) in gs.iter().enumerate() {
+        if only.is_some_and(|o| o != i) { continue; }
         // 한 프레임에 발사 하나 (발사 요청 칸이 하나뿐)
         let slots = Shooter::group_slots(e, g);
         // 고정을 풀고
@@ -606,7 +608,7 @@ pub fn probe(e: &mut Engine) {
                 for &q in &slots { if rmat(e, q) == steel || i == 1 { let p = rpos(e, q); sx += p[0]; sy += p[1]; sn2 += 1.0; } }
                 let hv = [sx / sn2 - s.c[0], sy / sn2 - s.c[1]];
                 let heavy = hv[1].atan2(hv[0]).to_degrees();
-                line += &format!(" | {} c=({:.0},{:.0}) 축{:+.0}° 무거운쪽{:+.0}° 속도{:+.0}° |v|={:.3}", names[i], s.c[0], s.c[1], s.axis.to_degrees(), heavy, vdir, (vx * vx + vy * vy).sqrt() / slots.len() as f32);
+                line += &format!(" | {} c=({:.0},{:.0}) 축{:+.0}° 무거운쪽{:+.0}° 속도{:+.0}° v={:.3}", names[i], s.c[0], s.c[1], s.axis.to_degrees(), heavy, vdir, (vx * vx + vy * vy).sqrt() / slots.len() as f32);
             }
             println!("{line}");
         }
