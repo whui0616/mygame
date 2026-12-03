@@ -355,12 +355,26 @@ fn ascii(e: &Engine, x0: usize, x1: usize, y0: usize, y1: usize, sx: usize, sy: 
 fn probe_scene(e: &mut Engine, sc: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
-    let bare = sc == "drop" || sc.starts_with("s:");
+    let bare = sc == "drop" || sc == "demo" || sc.starts_with("s:");
     if !bare { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if !bare { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
+    } else if sc == "wallshot" {
+        // 빠른 낱알·녹은 물질·증기를 고정 벽(WALL 4칸)에 쏜다: 벽 뒤로 넘어간 수를 센다 (0이어야 함)
+        let wall = e.db.id("WALL"); let steel = e.db.id("STEEL"); let molten = e.db.id("MOLTEN"); let vapor = e.db.id("VAPOR");
+        let v: f32 = std::env::var("PROBE_V").ok().and_then(|v| v.parse().ok()).unwrap_or(57.0);
+        if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+        for x in 300..304 { for y in 20..(h as i32 - 4) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        for k in 0..300 { let (t, aux, fl) = match k % 3 { 0 => (steel, None, engine::F_BROKEN), 1 => (molten, Some(steel as f32), 0), _ => (vapor, Some(steel as f32), 0) };
+            let (x, y) = (100.0 + (k % 20) as f32 * 2.0 + 0.5, 60.0 + (k / 20) as f32 * 3.0 + 0.5);
+            e.spawn(x, y, t, SpawnOpt { vx: v, vy: 0.0, temp: Some(if t == steel { 300.0 } else { 2000.0 }), aux, flags: fl, ..Default::default() }); }
+        for f in 0..20 { e.frame(true, false); e.read_sync();
+            let mut by = [0; 3]; let mut tot = [0; 3];
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; let k = if m == steel { 0 } else if m == molten { 1 } else if m == vapor { 2 } else { continue }; tot[k] += 1; if e.rb.data[s * 8][0] > 304.0 { by[k] += 1; } }
+            println!("f{f} 벽 뒤: 조각 {}/{} 녹은 {}/{} 증기 {}/{} split={} ts={:.2}", by[0], tot[0], by[1], tot[1], by[2], tot[2], e.split, e.time_scale); }
+        return;
     } else if sc == "rod" {
         let steel = e.db.id(&std::env::var("PROBE_A").unwrap_or("STEEL".into())); let wood = e.db.id(&std::env::var("PROBE_B").unwrap_or("WOOD".into())); let g = e.new_group();
         let flip = std::env::var("PROBE_FLIP").is_ok();
@@ -397,6 +411,8 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let steel = e.db.id(&std::env::var("PROBE_PLATE").unwrap_or("STEEL".into())); let tung = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("TUNG".into())); let g = e.new_group();
         for x in 150..250 { for y in h - 46..h - 40 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { flags: engine::F_PIN, ..Default::default() }); } }
         for x in 194..206 { for y in 10..22 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tung, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "demo" {
+        demo(e);
     } else if let Some(key) = sc.strip_prefix("s:") {
         match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
     } else if sc == "edge" {
@@ -417,7 +433,13 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let t0 = std::time::Instant::now();
     for k in 0..n {
         capture::tick(e, k);
+        let tf = std::time::Instant::now();
         e.frame(true, false);
+        if std::env::var("PROBE_PERF").is_ok() { e.read_sync(); let ms = tf.elapsed().as_secs_f32() * 1000.0;
+            if k % 10 == 0 { let mut top: std::collections::BTreeMap<String, f32> = Default::default();
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); let a = top.entry(e.db.mats[q[0] as usize].name.clone()).or_insert(0.0); *a = a.max(v); }
+                let mut tv: Vec<_> = top.into_iter().collect(); tv.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+                println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }

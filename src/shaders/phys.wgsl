@@ -81,6 +81,7 @@ const L_VAP: f32 = 2257.0; const L_FUS: f32 = 306.0;
 // 끓는 물 종류의 끓는점 (0 = 해당 없음)
 fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if (m == M_BRINE) { return 102.0; } return 0.0; }
 // SPH 밀도 커널 (반지름 h)
+const LIQ_KC: f32 = 0.15;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 세면 같은 크기 알갱이가 격자로 굳어 비탈이 남는다
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
 // 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다
@@ -253,7 +254,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let e = min(m1.z, n1.z);
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
-            if (kind == 3 && kj == 3) { kc *= 0.7; }
+            if (kind == 3 && kj == 3) { kc *= LIQ_KC; }
             // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
             let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat;
             if (fluidPair) { kc *= 0.5; }   // 유체와 알갱이는 서로 조금 물러서 깊이 겹쳐도 튀지 않게
@@ -268,8 +269,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 swapN += 1.0;
               }
             }
-            // 빠르게 다가오는 낱알·조각(9 m/s 넘게)은 스프링 대신 충격량으로 바로 법선 속도를 지운다 (반발 e). 몸 입자는 아래 dpSum 경로
-            let fastHit = !inBody && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;
+            // 빠르게 다가오는 낱알·조각(약 9 m/s 넘게)은 스프링 대신 충격량으로 바로 법선 속도를 지운다 (반발 e). 몸 입자는 아래 dpSum 경로
+            let fastHit = !inBody && ((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2)) && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
@@ -316,9 +317,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           }
           // 열
           // 한 쌍이 주고받는 열 q = k·ΔT 가 양쪽에 같다: 내 온도 변화 = q / C_i. 같은 열용량이면 예전 식과 같다
-          // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
+          // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025~0.08 W/m·K)은 물(0.6)·돌(2)의 1/10~1/30 (레이든프로스트 증기막이 단열하는 까닭). 0.15였을 때는 용암에 닿은 증기가 한 프레임 안에 500°C를 넘었다
+          // 막 끓음(라이덴프로스트): 물 종류가 300°C 넘는 것에 닿으면 사이에 증기막이 생겨 열이 훨씬 느리게 간다 (막 끓음 열전달은 핵 끓음의 수십 분의 1).
+          // 양쪽이 같은 조건으로 보므로 주고받는 열은 같다. 이게 없으면 한 세부단계에 물이 수백 도를 받아 증기가 수백 °C로 태어난다
           // 서로 밀지 않고 스쳐 지나가는 쌍(파고드는 탄과 구멍 속 조각·분출물)은 열도 주고받지 않는다: 닿지 않았으니
-          var wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4);
+          let film = (boilW(mat) > 0.0 && Qj.y > 300.0) || (boilW(mj) > 0.0 && T > 300.0);
+          var wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.05, kind == 4 || kj == 4) * select(1.0, 0.08, film);
           // 불꽃(뜨거운 연소 기체)이 닿은 면을 데우는 것은 대류·복사라 고체 쪽 열전도율(나무는 아주 낮다)에 묶이지 않는다
           if (mat == M_FIRE || mj == M_FIRE) { wq = 0.0027 * clamp(1.6 - r, 0.0, 1.0); }
           if (penI) { wq = 0.0; }
@@ -328,7 +332,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
           // 액체끼리 같이 흐름
-          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) { acc += normalize(d) * 0.0012 * (1.4 - r); } }
+          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) { acc += normalize(d) * 0.0002 * (1.4 - r); } }
           // 반응
           if (mj == M_VOID && !fixedMat && !infinite) { die = true; }
           if (mat == M_CLONE && aux < 0.5 && mj != M_CLONE && mj != M_WALL && mj != M_VOID && MT(mj, 7).y < 0.5) { aux = f32(mj); }
@@ -455,7 +459,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (mat == M_EL_CO && nuc.w > 0.0 && hq(i, 19) < nuc.w * u.actK) { newMat = M_EL_CO60; }
     if (mat == M_EL_U && nuc.w > 0.0 && hq(i, 23) < nuc.w * u.actK * 0.3) { newMat = M_EL_PU; }
     let air = smp(tAir, uv);
-    acc += (air.xy - vel) * m4.z;
+    // 공기 저항. 기체·불꽃은 공기와 섞이는 끌림(선형). 고체·가루·액체는 실제 항력 ½ρ_air·Cd·A·v² (공기에 드러난 면만):
+    // 칸 단위로 a = 6e-4·Cd·v²/질량 (칸 CELL_M 정육면체, 질량 = 표 질량 g/cm³). Cd = m4.z/0.003 (보통 1, 깃털·종이처럼 m4.z가 크면 크다)
+    // 전에는 모두 선형 0.003/단계라 물·모래가 초속 1 m 남짓에서 멈춘 듯 떨어지고 물이 퍼지지 않았다
+    if (kind >= 4) { acc += (air.xy - vel) * m4.z; }
+    else {
+      let rv = vel - air.xy; let rs = length(rv);
+      let exA = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
+      if (rs > 1e-6 && exA > 0.0) {
+        let a = 6e-4 * (m4.z / 0.003) * rs * rs / max(mass, 0.05) * exA;
+        acc -= rv / rs * min(a, rs / max(dt, 1e-3));
+      }
+    }
     let ddx = 4.0 / f32(W); let ddy = 4.0 / f32(H);
     let pl = smp(tAir, uv - vec2<f32>(ddx, 0.0)).z; let pr = smp(tAir, uv + vec2<f32>(ddx, 0.0)).z;
     let pu = smp(tAir, uv - vec2<f32>(0.0, ddy)).z; let pd = smp(tAir, uv + vec2<f32>(0.0, ddy)).z;
