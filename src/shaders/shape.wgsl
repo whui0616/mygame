@@ -47,7 +47,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let k = (1.0 - smoothstep(u.sleep * 0.3, u.sleep, sl)) * 0.6; V *= 1.0 - k; w *= 1.0 - k;
   }
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
-  var nv = mix(P.zw, vr, a); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
+  // 닿아 있을 때는 속도를 강체 속도로 바로 맞춘다: 충돌 충격량(dpSum)이 몸 전체에 한 단계 안에 걸리게 (빠른 탄이 벽을 지나가지 않게)
+  let av = select(a, 1.0, s2b.w > 0.5 && length(s2b.yz) / (nC * M) > 0.05);
+  var nv = mix(P.zw, vr, av); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
   let vk = select(0.0, u.velK, s2b.w > 0.5);
   nxt[o] = vec4<f32>(P.xy + dev * a, nv + dev * a * vk);

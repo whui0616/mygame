@@ -175,6 +175,7 @@ pub struct Engine {
     pub split: u32,
     /// 한 화면 프레임에 돌릴 수 있는 세부단계 최대 수 (성능 예산). 넘으면 게임 시간이 느려진다
     pub sub_budget: u32,
+    vbump: f32, vbump_frame: u64,
     /// 지난 프레임 게임 시간 / 실제 시간 (1이면 실제 속도, 계산 한계로 느려지면 1보다 작다. 슬로모션은 따로)
     pub time_scale: f32,
     rng: u64,
@@ -333,7 +334,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None,
-            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -356,9 +357,9 @@ impl Engine {
     pub fn spawn(&mut self, x: f32, y: f32, t: usize, mut o: SpawnOpt) -> Option<u32> {
         crate::fx::on_spawn(self, t, &mut o);
         let s = self.alloc_slot()?;
+        self.bump_v((o.vx * o.vx + o.vy * o.vy).sqrt());
         let m = &self.db.mats[t];
         let mut fl = o.flags;
-        self.vfast = self.vfast.max((o.vx * o.vx + o.vy * o.vy).sqrt());
         if m.pin { fl |= F_PIN; }
         if m.kind == K_SOLID && fl & F_BROKEN == 0 { fl |= F_FRESH; }
         let sub = self.db.sub as f32;
@@ -422,14 +423,14 @@ impl Engine {
     /// 쪼갠 단계가 sub_budget을 넘으면 그만큼만 돌리고 게임 시간이 실제보다 느리게 흐른다 (time_scale < 1, 화면에 표시).
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
         if !run { self.time_scale = 1.0; return self.frame_chunk(false, freeze_once, 0, self.dt); }
-        if let Some(l) = &self.launch { self.vfast = self.vfast.max((l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt()); }
+        if let Some(l) = &self.launch { let v = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); self.bump_v(v); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         let base = self.sub_steps.max(1) as usize;
-        let need = ((self.vfast.min(VCAP) * dt0) / 0.45).ceil().max(1.0) as usize;
+        let need = ((self.vfast.min(VCAP) * dt0) / 0.5 - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
         let budget = (self.sub_budget as usize).max(base);
-        if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(0.45 / self.vfast.max(1e-6)); }
+        if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(0.5 / self.vfast.max(1e-6)); }
         self.time_scale = (total as f32 * sdt) / (base as f32 * dt0);
         self.split = need as u32; self.sub_dt = sdt;
         let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
@@ -684,6 +685,18 @@ impl Engine {
     }
     /// 읽어 온 상태의 합계: (입자 수, 질량, 운동량 x·y, 운동 에너지, 열 에너지 근사). 질량은 녹은·증기·언 물질이면 원래 재질 질량.
     /// 열 에너지는 질량×온도(°C)×재질 비열 대신 1로 둔 근사 (보존 검사에서 운동 에너지가 어디로 갔는지 보는 용도)
+    /// 새로 만든·발사한 입자 속도를 바로 세부단계 분할에 반영 (다음 읽기가 그 입자를 볼 때까지 유지)
+    pub fn bump_v(&mut self, v: f32) { if v > 0.3 { self.vbump = self.vbump.max(v); self.vbump_frame = self.frame_no; } self.vfast = self.vfast.max(v); }
+    /// 입자 하나(1 cm³)의 열용량 J/K. phys.wgsl heatC0와 같은 표 (m: 지금 재질, base: 녹은 물질이면 원래 재질)
+    pub fn heat_c(&self, m: usize, base: usize) -> f32 {
+        let id = |k: &str| self.db.ids.get(k).copied().unwrap_or(usize::MAX);
+        let mm = if m == id("MOLTEN") { base } else { m };
+        let tab = [("WATER", 4.18), ("BRINE", 4.0), ("BLOOD", 3.8), ("ICE", 1.93), ("SNOW", 0.6), ("STEAM", 2.0), ("STONE", 2.4), ("STEEL", 3.9), ("METAL", 3.9),
+            ("COPPER", 3.45), ("LEAD", 1.45), ("ALUM", 2.4), ("GLASS", 2.1), ("SAND", 1.3), ("WOOD", 1.0), ("OIL", 1.7)];
+        for (k, c) in tab { if mm == id(k) { return c; } }
+        if self.db.mats[mm].kind >= 4 { return 1.0; }
+        (self.db.table_mass(mm) * 0.8).clamp(0.5, 3.8)
+    }
     pub fn totals(&self) -> Totals {
         let mut t = Totals::default();
         let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
@@ -696,9 +709,13 @@ impl Engine {
             let p = self.rb.data[s * 8];
             t.n += 1; t.mass += ms as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
             t.ke += (0.5 * ms * (p[2] * p[2] + p[3] * p[3])) as f64; t.heat += (ms * q[1]) as f64;
-            // 실제 단위 (질량 단위는 그대로, J/kg): 속도는 cells_to_ms, 비열은 모두 500 J/kg·K로 근사
-            let vr = cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt(), self.db.sub);
-            t.ke_j += 0.5 * ms as f64 * (vr as f64).powi(2); t.heat_j += ms as f64 * 500.0 * (q[1] as f64 - self.db.amb as f64);
+            // 실제 단위 J: 입자 하나를 1 cm³로 보고(phys의 열용량 heatC와 같은 약속) 질량 = 표 질량 g, 속도 = cells_to_ms.
+            // 열 = 열용량(J/K, phys heatC와 같은 표) × (온도 − 주변). 고정 온도·불꽃은 열원이라 뺀다
+            let vr = cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt(), self.db.sub) as f64;
+            t.ke_j += 0.5 * ms as f64 * 1e-3 * vr * vr;
+            let q0 = q[0] as usize; let kind = self.db.mats[q0].kind;
+            let fixed_t = self.db.table[(q0 * self.db.mtw + 5) * 4 + 1] > -9000.0;
+            if kind != 5 && !fixed_t { t.heat_j += self.heat_c(q0, m) as f64 * (q[1] as f64 - self.db.amb as f64); }
         }
         t
     }
@@ -716,8 +733,9 @@ impl Engine {
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
             vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt());
         }
-        // 세부단계 자동 분할용: 읽은 시점의 최고 속도 (읽은 뒤 새로 만든 입자 속도는 spawn·launch가 바로 올린다)
-        self.vfast = vf;
+        // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
+        if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
+        self.vfast = vf.max(self.vbump);
         // 비어 있는 꼬리는 잘라서 계산을 줄인다
         let mut hw = self.high_water as usize;
         while hw > 0 && hw <= lim && self.rb.data[(hw - 1) * 8 + 1][0] < 0.5 && self.spawned_at[hw - 1] <= self.rb.frame { hw -= 1; }
