@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 mod nuc_read;
 mod air_read;
 pub use air_read::AirAt;
-pub mod cursor_air;
 
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
@@ -162,7 +161,6 @@ pub struct Engine {
     pending_air: Option<air_read::AirPending>,
     /// 공기 온도 (airtemp.rs)
     pub airtemp: crate::airtemp::AirTemp,
-    cur_air: cursor_air::CursorAir,
     pub rigid: bool,
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
@@ -345,7 +343,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, cur_air: Default::default(),
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None,
             rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
@@ -425,7 +423,7 @@ impl Engine {
         self.world.reset();
         self.fx.reset();
         self.circuit.reset();
-        self.pending_nuc = None; self.rb.nuc.iter_mut().for_each(|v| *v = [0.0; 4]); self.cursor_air_reset();
+        self.pending_nuc = None; self.rb.nuc.iter_mut().for_each(|v| *v = [0.0; 4]);
         self.air_bufs.open_all(&self.queue, self.aw, self.ah);
         self.airtemp.reset(&self.queue);
         self.pending_air = None; self.rb.air.clear(); self.rb.air_heat_j = 0.0;
@@ -642,8 +640,8 @@ impl Engine {
 
     // ---- 읽어 오기 (비동기)
     pub fn read_start(&mut self) {
-        // 공기는 입자가 없어도 읽는다 (빈 곳의 기압)
-        self.cursor_air_start();
+        // 공기는 입자가 없어도 읽는다 (빈 곳의 기압·공기 온도)
+        self.air_read_start();
         if self.pending_rb.is_some() || self.high_water == 0 { return; }
         let n = self.high_water;
         let size = n as u64 * 128;
@@ -656,12 +654,11 @@ impl Engine {
         staging.slice(..).map_async(wgpu::MapMode::Read, move |r| { *f2.lock().unwrap() = Some(r.is_ok()); });
         self.pending_rb = Some((staging, n, self.frame_no, flag));
         self.nuc_read_start();
-        self.air_read_start();
     }
     /// 다 읽혔으면 true
     pub fn read_poll(&mut self) -> bool {
         let _ = self.device.poll(wgpu::PollType::Poll);
-        self.nuc_read_poll(); self.cursor_air_poll();
+        self.nuc_read_poll();
         self.air_read_poll();
         let done = match &self.pending_rb { Some((_, _, _, f)) => f.lock().unwrap().is_some(), None => return false };
         if !done { return false; }
