@@ -1,5 +1,5 @@
 // 강체 형상 맞춤: 덩어리별 합(gsum)을 보고 각 고체 입자를 덩어리의 최적 자세로 당긴다.
-struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, p0: f32, p1: f32, p2: f32 };
+struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, vcap: f32, p1: f32, p2: f32 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> nxt: array<vec4<f32>>;
@@ -47,7 +47,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let k = (1.0 - smoothstep(u.sleep * 0.3, u.sleep, sl)) * 0.6; V *= 1.0 - k; w *= 1.0 - k;
   }
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
-  var nv = mix(P.zw, vr, a); let sp = length(nv); if (sp > 0.5) { nv *= 0.5 / sp; }
+  var nv = mix(P.zw, vr, a); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
   let vk = select(0.0, u.velK, s2b.w > 0.5);
   nxt[o] = vec4<f32>(P.xy + dev * a, nv + dev * a * vk);

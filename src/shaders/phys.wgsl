@@ -14,7 +14,7 @@ struct PU {
   heatK: f32, dmgK: f32, blastK: f32, impD: f32,
   f0: f32, fdmg: f32, restV: f32, cdb: f32,
   magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
-  actK: f32, count: u32, dt: f32, p1: u32,   // dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
+  actK: f32, count: u32, dt: f32, vcap: f32,   // vcap: 속도 상한(세부단계 자동 분할에 맞춰 엔진이 정함, 0이면 vmax). dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -425,7 +425,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel += acc * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
-    let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
+    let vc = select(u.vmax, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
     pos += vel * dt;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {

@@ -14,3 +14,6 @@ fn ri(x: f32) -> i32 { return i32(floor(x + 0.5)); }
 fn fmod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
 fn pcg(v: u32) -> u32 { let st = v * 747796405u + 2891336453u; let w = ((st >> ((st >> 28u) + 4u)) ^ st) * 277803737u; return (w >> 22u) ^ w; }
 fn gIdx(g: f32) -> i32 { return ri(g) % (GSW * GSW); }
+
+// 속도 상한 (칸/dt=1 세부단계, 약 5,760 m/s). 엔진이 세부단계를 쪼개 한 단계에 0.5칸 넘게 움직이지 않게 한다 (engine.rs VCAP과 같은 값)
+const VCAP: f32 = 1.6;
