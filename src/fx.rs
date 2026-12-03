@@ -521,7 +521,7 @@ pub fn shot(scene: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let fill = |e: &mut Engine, t: usize, x0: i32, y0: i32, x1: i32, y1: i32, o: SpawnOpt| { let g = if e.db.mats[t].kind == K_SOLID { e.new_group() } else { 0.0 }; for x in x0..x1 { for y in y0..y1 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, ..o }); } } };
     let wall = id(&e, "WALL");
-    fill(&mut e, wall, 0, h - 6, w, h, SpawnOpt::default());
+    if !scene.starts_with("s:") { fill(&mut e, wall, 0, h - 6, w, h, SpawnOpt::default()); }
     let frames: Vec<u32> = std::env::var("FXFRAMES").unwrap_or("20,60,120".into()).split(',').map(|v| v.parse().unwrap()).collect();
     let views: Vec<i32> = std::env::var("FXVIEWS").unwrap_or("1".into()).split(',').map(|v| v.parse().unwrap()).collect();
     let mut white_beam: Option<(f32, f32, f32, f32)> = None;
@@ -570,6 +570,7 @@ pub fn shot(scene: &str) {
             fill(&mut e, fire, 125, h - 55, 135, h - 52, SpawnOpt { temp: Some(900.0), ..Default::default() });
             fill(&mut e, hex, 330, h - 30, 345, h - 6, SpawnOpt::default());
         }
+        k if k.starts_with("s:") => { let sk = crate::scenes::build(&e.db, &k[2..]).expect("장면"); crate::scenes::commit(&mut e, &sk); }
         _ => panic!("장면: fire, light, bolt, boom"),
     }
     let last = *frames.iter().max().unwrap();
@@ -581,7 +582,16 @@ pub fn shot(scene: &str) {
         if scene == "bolt" && (f == 10 || f == 40) { bolt(&mut e, if f == 10 { 120.0 } else { 330.0 }, 10.0); }
         if scene == "boom" && f == 30 { e.booms.push(Boom { x: 337.0, y: (h - 32) as f32, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
         e.frame(true, false);
-        if f % 4 == 0 { e.read_sync(); }
+        if f % 4 == 0 || (scene.starts_with("s:") && frames.contains(&f)) { e.read_sync(); }
+        if scene.starts_with("s:") && frames.contains(&f) && std::env::var("FXPROBE").is_ok() {
+            // 화면 비율 영역 안의 입자 (FXPROBE=x0,y0,x1,y1 은 0~1 비율)
+            let r: Vec<f32> = std::env::var("FXPROBE").unwrap().split(',').map(|v| v.parse().unwrap()).collect();
+            let (x0, y0, x1, y1) = (r[0] * w as f32, r[1] * h as f32, r[2] * w as f32, r[3] * h as f32);
+            let mut acc: std::collections::BTreeMap<String, (usize, f32)> = Default::default(); let mut dead_hot = 0;
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; if p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1 { continue; } let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize;
+                if m == 0 { if q[1] > 100.0 { dead_hot += 1; } continue; } let en = acc.entry(e.db.mats[m].name.clone()).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); }
+            println!("영역 {f}: {acc:?}, 빈 칸인데 뜨거운 것 {dead_hot}");
+        }
         for &v in &views {
             if !frames.contains(&f) && v == 7 { e.view = 7; e.draw(f as f32 / 60.0); continue; }
             if !frames.contains(&f) { continue; }
