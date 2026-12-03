@@ -3,6 +3,7 @@
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(3) var tGS0: texture_2d<f32>;
 @group(0) @binding(4) var tGS1: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read> slp: array<u32>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 
 struct VO { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) v0: vec4<f32>, @location(1) @interpolate(flat) v1: vec4<f32>, @location(2) @interpolate(flat) v2: vec4<f32> };
@@ -18,6 +19,7 @@ fn pre(vi: u32) -> Pre {
   p.m = select(m0.y, 400.0, p.pin);
   let Pp = cur[b]; p.x = Pp.xy; p.v = select(Pp.zw, vec2<f32>(0.0), p.pin); let S = cur[b + 7]; p.r = S.xy; p.dp = S.zw;
   let g = gIdx(R.x); p.gt = vec2<i32>(g % GSW, g / GSW);
+  if (slp[SLP_G0 + g] != slp[SLP_STEP]) { return p; } // 모두 잠든 덩어리는 이번 단계에 합을 내지 않는다 (shape도 그 덩어리는 건드리지 않음)
   p.ok = true; return p;
 }
 fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); return vec4<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5, 1.0); }

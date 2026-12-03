@@ -416,7 +416,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             if k % 10 == 0 { let mut top: std::collections::BTreeMap<String, f32> = Default::default();
                 for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); let a = top.entry(e.db.mats[q[0] as usize].name.clone()).or_insert(0.0); *a = a.max(v); }
                 let mut tv: Vec<_> = top.into_iter().collect(); tv.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-                println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
+                let zz = e.sleep_count(); println!("perf {k}: {ms:.0}ms split={} vfast={:.2} ts={:.2} n={} 잠든 {} | {}", e.split, e.vfast, e.time_scale, e.rb.alive, zz, tv.iter().take(4).map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", ")); } }
         if k % 25 == 24 && std::env::var("PROBE_MEAN").is_ok() { e.read_sync(); let mut acc: std::collections::BTreeMap<String, (f32, f32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }

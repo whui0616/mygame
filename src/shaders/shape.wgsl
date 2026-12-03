@@ -16,7 +16,7 @@ fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let i = i32(gid.x); let o = i * 8;
-  for (var k = 0; k < 8; k++) { nxt[o + k] = cur[o + k]; }
+  // B→A 전체 복사는 엔진이 바로 앞에서 버퍼 복사로 한다(입자마다 반복문으로 옮기는 것보다 훨씬 빠름). 여기서는 바뀌는 칸만 쓴다
   let P = cur[o]; let Q = cur[o + 1]; let R = cur[o + 2]; let S = cur[o + 7];
   let mat = ri(Q.x); if (mat == 0) { return; }
   if (u.relabOn == 1) { let rl = relab[i]; if (rl.x > 0.5 && abs(R.x - rl.x) < 0.5) { nxt[o + 2] = vec4<f32>(rl.y, R.yzw); nxt[o + 7] = vec4<f32>(P.xy, 0.0, 0.0); return; } }

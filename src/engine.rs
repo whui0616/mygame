@@ -131,7 +131,7 @@ pub struct Engine {
     cnt_u: wgpu::Buffer, spawn_cnt_u: wgpu::Buffer,
     phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
-    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer,
+    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, nb: u32,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
@@ -237,6 +237,8 @@ impl Engine {
         let field_u = buf("field_u", 16, uu);
         let draw_u = buf("draw_u", 32, uu);
         let imp = buf("imp", NP as u64 * 4, su);
+        let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
+        let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1) * 4, su);
         let canvas_u = buf("canvas_u", 16, uu);
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
@@ -294,6 +296,7 @@ impl Engine {
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
             bge(4, tv(&gs[0])), bge(5, tv(&gs[1])), bge(6, tv(&nuc[0])), bge(7, tv(&air[0])), bge(8, tv(&blast)), bge(9, BR::Sampler(&lin)),
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
+            bge(12, slp.as_entire_binding()),
         ])).collect();
         let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
@@ -301,8 +304,8 @@ impl Engine {
             bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)),
         ])).collect();
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding())]);
-        let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding())]);
-        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1]))]);
+        let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
+        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
         let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding())]);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
@@ -330,7 +333,7 @@ impl Engine {
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
-            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, nb: nb as u32, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_splat_blast, p_splat_air, p_air1, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
@@ -408,7 +411,7 @@ impl Engine {
 
     pub fn reset(&mut self) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None);
+        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None); enc.clear_buffer(&self.slp, 0, None);
         for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
         for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
         self.queue.submit([enc.finish()]);
@@ -543,6 +546,7 @@ impl Engine {
                 mk!("gsum");
                 {
                     // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
+                    enc.copy_buffer_to_buffer(&self.st[1], 0, &self.st[0], 0, nv as u64 * 128);
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }

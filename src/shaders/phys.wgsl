@@ -28,6 +28,21 @@ struct PU {
 @group(0) @binding(9) var sLin: sampler;
 @group(0) @binding(10) var<uniform> u: PU;
 @group(0) @binding(11) var<storage, read_write> imp: array<f32>;
+// 잠자기: [0, NB) 4×4칸 구역마다 마지막으로 움직임·변화가 있던 세부단계, [NB] 잠든 수(세기용), [NB+1+i] 입자 i가 연속으로 조용했던 단계 수
+@group(0) @binding(12) var<storage, read_write> slp: array<atomic<u32>>;
+const VEPS: f32 = 0.0005;   // 이보다 느리면(약 1.6 cm/s) 멈춘 것으로 본다
+const QUIET_N: u32 = 16u;   // 이만큼 연속으로 조용해야 잠든다
+const WAKE_W: u32 = 32u;    // 주변 구역에 이 단계 안에 움직임이 있었으면 깬다
+fn blk(p: vec2<f32>) -> i32 { let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1)); return c.y * BW + c.x; }
+fn areaQuiet(p: vec2<f32>) -> bool {
+  let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1));
+  let st = u32(u.step);
+  for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let b = c + vec2<i32>(dx, dy); if (b.x < 0 || b.y < 0 || b.x >= BW || b.y >= BH) { continue; }
+    if (st - atomicLoad(&slp[b.y * BW + b.x]) <= WAKE_W) { return false; }
+  } }
+  return true;
+}
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -102,6 +117,7 @@ fn pmass(m: i32, aux: f32) -> f32 {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let i = i32(gid.x); let fi = f32(i);
+  if (i == 0) { atomicStore(&slp[SLP_STEP], u32(u.step)); }
   let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
   let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
   var mat = ri(Q.x);
@@ -113,7 +129,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
   let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
-  let kind = ri(m0.x); let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
+  let kind = ri(m0.x);
+  // ---- 잠자기: 고체·가루가 멈춰 있고, 주변 온도와 같고, 둘레 구역에 한동안 움직임·변화가 없고, 바람·폭풍·방사선·도구가 닿지 않으면
+  // 이번 단계 계산을 건너뛴다(그대로 복사). 둘레에서 무엇이든 움직이거나 데워지면 그 구역이 깨어나 같이 계산된다.
+  // 잠든 입자끼리는 서로 힘도 열도 주고받지 않는 평형이라 건너뛰어도 같은 시간 흐름이다.
+  let sleepable = (kind == 1 || kind == 2) && !bio && mat != M_CLONE && mat != M_CELL && m9.x <= 0.0 && m9.w <= 0.0 && MT(mat, 10).y <= 0.0;
+  if (sleepable && u.freeze < 0.5 && atomicLoad(&slp[SLP_Q0 + i]) >= QUIET_N && (ri(R.y) & ~(F_PIN | F_BROKEN)) == 0
+      && length(P.zw) < VEPS && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
+      && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && u.trectOn == 0) {
+    let uv0 = P.xy / vec2<f32>(f32(W), f32(H));
+    let bf0 = smp(tBlast, uv0); let nu0 = smp(tNuc, uv0); let ai0 = smp(tAir, uv0);
+    if (dot(bf0, bf0) < 1e-12 && nu0.x + nu0.y + nu0.w < 1e-6 && length(ai0.xy) < 0.002 && abs(ai0.z) < 0.05 && areaQuiet(P.xy)) {
+      if (u.step % 48 == 0) { atomicAdd(&slp[NB], 1u); }
+      imp[i] = imp[i] * 0.99;
+      writeAll(i, P, Q, R, B0, B1, L0, L1, vec4<f32>(S.xy, 0.0, 0.0));
+      return;
+    }
+  } let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
@@ -659,11 +691,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat == M_STEAM && kind == 3) { fl |= F_VAPOR; vel += vec2<f32>(h1(fi + 31.0) - 0.5, h1(fi + 37.0) - 0.8) * 0.06; }
     mat = newMat;
   }
-  if (die) { imp[i] = 0.0; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
+  if (die) { imp[i] = 0.0; atomicStore(&slp[SLP_Q0 + i], 0u); atomicMax(&slp[blk(pos)], u32(u.step)); writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
   if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = vec4<f32>(rhoNew, 0.0, 0.0, 0.0); }
+  // 잠자기 장부: 이번 단계에 변한 것이 없으면 조용한 단계 수를 늘리고, 변했으면 0으로 하고 둘레 구역을 깨운다
+  let still = sleepable && mat == ri(Q.x) && length(vel) < VEPS && distance(pos, P.xy) < VEPS && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
+    && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4;
+  let qi = SLP_Q0 + i;
+  if (still) { let qn = atomicLoad(&slp[qi]); if (qn < 1000u) { atomicStore(&slp[qi], qn + 1u); } }
+  else {
+    atomicStore(&slp[qi], 0u);
+    let b = blk(pos); if (atomicLoad(&slp[b]) != u32(u.step)) { atomicMax(&slp[b], u32(u.step)); }
+  }
+  // 깨어 있는 고체가 있는 덩어리만 이번 단계에 덩어리 합(gsum)을 낸다 (모두 잠든 덩어리는 건너뜀)
+  if (keepBonds && grp > 0.5) { let gm = SLP_G0 + gIdx(grp); if (atomicLoad(&slp[gm]) != u32(u.step)) { atomicStore(&slp[gm], u32(u.step)); } }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
