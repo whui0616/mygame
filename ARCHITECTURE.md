@@ -1,0 +1,36 @@
+# 파편 실험실 설치형 구조 (여러 작업이 함께 붙기 위한 약속)
+
+## 폴더
+- `src/main.rs`: 창, 패널, 입력(egui). 헤드리스 시험 `PROBE=1` (아래 참고).
+- `src/engine.rs`: GPU 버퍼·파이프라인, 한 프레임 순서, 입자 만들기(`spawn`), 읽어 오기(`read_*`).
+- `src/mats.rs`: `assets/mats.json` 읽기, 셰이더 상수(`W`, `H`, `GSW`, `NM`, `M_<이름>`, `M_EL_<원소>`) 생성.
+- `src/shaders/*.wgsl`: 앞에 `mats.rs` 상수 + `common.wgsl`이 붙어서 컴파일된다.
+- `assets/mats.json`: 재질 표. 원본은 `web/a_mats.js`, `node tools/export_mats.js`로 다시 만든다.
+- `web/`: 웹판 소스(웹판 스레드 전용), `dist/`: 배포 파일(물리 코어 스레드가 올림).
+
+## 입자 상태 (버퍼 A/B, 입자 하나 = vec4 8개)
+| 칸 | 이름 | 내용 |
+|---|---|---|
+| 0 | P | 위치 xy, 속도 zw (칸/세부단계) |
+| 1 | Q | 재질 x, 온도 °C y, 내구 z, aux w (재질별 보조 값) |
+| 2 | R | 덩어리 번호 x, 플래그 y (`F_*`), 전기 z, 꾸밈 색 w |
+| 3,4 | B0,B1 | 결합 상대 8개 (입자번호+1), 고체만 |
+| 5,6 | L0,L1 | 결합 기준 길이 8개, 고체만. **액체·기체는 L1.x에 지난 단계 밀도(SPH)** |
+| 7 | S | 강체 기준 자세 xy, 충돌 보정 zw |
+
+플래그(`common.wgsl`): PIN 1, BURN 2, FRESH 4, WELD 8, DET 16, BROKEN 32, FUSE 64, FISS 128, VAPOR 256(방금 기화, 한 단계만). 새 플래그는 512부터, 쓰기 전에 물리 코어 스레드에 알려 주세요.
+
+## 재질 표 (재질 하나 = vec4 12개, `MT(m, k)`)
+0: 종류(1 고체, 2 가루, 3 액체, 4 기체, 5 불), 질량, 경도, 파단 / 1: 항복, 열전도, 반발, 마찰 / 2·3: 녹는점·연소·폭발 등 / 4: _, 중력 배수, 공기 끌림, _ / 5: 강체 강성 등 / 7: 압력 파손, 고정 재질 / 8~11: 붕괴·방사선·흡수·핵분열, 끓는점·물반응·연소온도·부식, 독성·강자성·퀴리·감속. 정확한 뜻은 `web/c_engine.js`의 `buildMatTable`.
+
+## 한 프레임 순서 (`Engine::frame`)
+세부단계마다: 격자 비우기 → bin(칸마다 3개) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
+프레임마다: 장치 바람 splat → 공기 air1/air2 → 방사선 nsplat + nuc 반복.
+그리기: 배경 → 입자 → 불 잔광 합성. 보기 1~6은 `draw.wgsl`.
+
+## 공유 파일 바꾸기
+`phys.wgsl`, 입자 구조, `Engine::frame`, `main.rs` 입력 처리는 물리 코어 스레드와 먼저 맞춰 주세요. 새 기능은 되도록 새 셰이더/모듈로 넣고, `phys.wgsl`에는 짧은 호출만 더하는 방식이 충돌이 적어요.
+
+## 헤드리스 시험
+`cargo build --release && PROBE=1 ./target/release/shardlab` (창 없이 GPU 계산만). `PROBE_MAT=STONE`, `PROBE_NF=6`, `PROBE_STROKE=1`, `PROBE_DRIFT=1`, `PROBE_SET=blast=0,sleep=0`.
+윈도우 exe: `cargo build --release --target x86_64-pc-windows-gnu` 후 `x86_64-w64-mingw32-strip`.

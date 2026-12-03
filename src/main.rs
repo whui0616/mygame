@@ -245,12 +245,29 @@ impl App {
     }
 }
 
+fn probe_drift(e: &mut Engine) {
+    demo(e);
+    // 덩어리 두 개를 가운데 바닥에 둔다
+    let stone = e.db.id("STONE"); let g = e.new_group();
+    for x in 150..170 { for y in (e.h as i32 - 16)..(e.h as i32 - 6) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { group: g, ..Default::default() }); } }
+    for k in 0..400 {
+        e.frame(true, false);
+        if k % 50 == 49 {
+            e.read_sync();
+            let mut acc: std::collections::BTreeMap<String, (f32, f32, f32, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let nm = e.db.mats[q[0] as usize].name.clone(); let a = acc.entry(nm).or_insert((0.0, 0.0, 0.0, 0)); a.0 += p[0]; a.1 += p[1]; a.2 += p[2]; a.3 += 1; }
+            let line: Vec<String> = acc.iter().filter(|(_, a)| a.3 > 20).map(|(n, a)| format!("{n} x{:.1} y{:.1} vx{:.4}", a.0 / a.3 as f32, a.1 / a.3 as f32, a.2 / a.3 as f32)).collect();
+            println!("{k}: {}", line.join(" | "));
+        }
+    }
+}
 fn probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
+    if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
     for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
