@@ -190,6 +190,7 @@ pub fn probe(e: &mut Engine) {
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
     for f in 0..nf {
+        crate::capture::tick(e, f as usize);
         e.frame(true, false);
         if !sub1 && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
