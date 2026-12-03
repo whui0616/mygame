@@ -16,6 +16,7 @@ mod shader_check;
 mod snapshot;
 mod shoot;
 mod world;
+mod phase;
 mod scenes;
 mod scene_ui;
 
@@ -81,6 +82,14 @@ impl App {
                     if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
                     ui.separator();
                     self.save.toolbar(ui);
+                    // 빠른 탄 때문에 세부단계가 예산을 넘으면 게임 시간이 실제보다 느리게 흐른다: 그때만 보인다
+                    // 실제 시간 대비 속도: 한 화면 프레임에 게임 시간 1/60초 × time_scale이 흐른다. 화면이 60fps보다 느리면 그만큼 더 느리다
+                    let rt = self.eng.time_scale * (self.fps / 60.0).min(1.0);
+                    if self.running && self.save.time.speed >= 100.0 && rt < 0.95 {
+                        let why = if self.eng.time_scale < 0.95 { "빠른 탄이 칸을 건너뛰지 않게 계산을 잘게 나누느라" } else { "그래픽카드가 한 프레임(1/60초) 계산을 제때 못 끝내서" };
+                        ui.colored_label(egui::Color32::from_rgb(255, 170, 60), format!("실제의 {:.0}% 속도", rt * 100.0))
+                            .on_hover_text(format!("{why} 지금은 실제 시간보다 느리게 흐르고 있어요. 물리 계산은 그대로 정확해요."));
+                    }
                     ui.separator();
                     if let Some(k) = self.scene.bar(ui) { *scene_to_load = Some(k); }
                     ui.separator();
@@ -401,7 +410,7 @@ fn probe() {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
