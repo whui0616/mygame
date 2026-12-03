@@ -6,6 +6,7 @@ struct CU {
   tool: i32, tr: f32, tp: vec2<f32>,
   chan: f32, delay: f32, temp: f32, press: f32,
   plen: f32, dir: f32, cspd: f32, pspd: f32,
+  dt: f32, q0: f32, q1: f32, q2: f32,   // dt: 세부단계 시간 간격(슬로모션·자동 분할), 보통 1
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> stA: array<vec4<f32>>;
@@ -126,7 +127,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let mj = ri(stB[j * 8 + 1].x); if (mj == 0) { continue; }
           let Rj = stB[j * 8 + 2];
           let nfix = MT(mj, 7).y > 0.5 || MT(mj, 0).z > 1e5 || (ri(Rj.y) & F_PIN) != 0;
-          if (!isDev(mj) && !nfix) { seen = true; hot = max(hot, stB[j * 8 + 1].y); }
+          // 온도 감지기는 열전대처럼 닿은 입자의 온도를 바로 읽는다 (자기 몸이 데워지길 기다리지 않음)
+          if (!isDev(mj)) { hot = max(hot, stB[j * 8 + 1].y); if (!nfix) { seen = true; } }
           var sp = false;
           if (isDev(mj)) { sp = devState(j, mj, par) >= 16.5; } else { sp = MT(mj, 3).w > 0.5 && Rj.z >= 16.5; }
           if (!sp) { continue; }
@@ -153,7 +155,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     else if (mat == M_DELAY) {
       if (s > 0.5) { s = fire(s, false); }
-      else if (d2.z > 0.5) { d2.z -= 1.0; if (d2.z < 0.5) { s = 20.0; } }
+      else if (d2.z > 0.5) { d2.z -= u.dt; if (d2.z < 0.5) { s = 20.0; } }
       else if (inp || zap) { d2.z = max(d0.y, 1.0); }
       deco = select(0.0, rgb(240.0, 200.0, 90.0), d2.z > 0.5);
     }
@@ -173,11 +175,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let g = gIdx(R.x);
       if (inp || zap) { atomicStore(&atom[wpar * SIG_N + g], 1u); }
       let pw = inp || zap || atomicLoad(&atom[par * SIG_N + g]) != 0u;
-      if (pw) { d2.z = u.hold; } else { d2.z = max(d2.z - 1.0, 0.0); }
+      if (pw) { d2.z = u.hold; } else { d2.z = max(d2.z - u.dt, 0.0); }
       let len = floor(d0.y / 4.0); let dv = dirv(ri(d0.y - len * 4.0));
       let e0 = d2.w;
       if (d2.z > 0.5) { d2.w = min(e0 + u.pspd, len); } else { d2.w = max(e0 - u.pspd, 0.0); }
-      pos = d1.zw + dv * d2.w; vel = dv * (d2.w - e0);
+      pos = d1.zw + dv * d2.w; vel = dv * (d2.w - e0) / max(u.dt, 1e-3);
       s = 0.0; deco = select(0.0, rgb(200.0, 200.0, 150.0), d2.z > 0.5);
     }
     else if (mat == M_CONVEYOR) {
@@ -209,7 +211,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (hit) {
       let tv = push * u.cspd;
-      if (abs(push.x) > 0.5) { vel.x += (tv.x - vel.x) * 0.25; } else { vel.y += (tv.y - vel.y) * 0.25; }
+      let kc = 1.0 - pow(0.75, u.dt);
+      if (abs(push.x) > 0.5) { vel.x += (tv.x - vel.x) * kc; } else { vel.y += (tv.y - vel.y) * kc; }
     }
   }
 

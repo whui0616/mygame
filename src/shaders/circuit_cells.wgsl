@@ -5,6 +5,7 @@ struct CU {
   tool: i32, tr: f32, tp: vec2<f32>,
   chan: f32, delay: f32, temp: f32, press: f32,
   plen: f32, dir: f32, cspd: f32, pspd: f32,
+  dt: f32, q0: f32, q1: f32, q2: f32,   // dt: 세부단계 시간 간격(슬로모션·자동 분할), 보통 1
 };
 @group(0) @binding(4) var<storage, read_write> walls: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> atom: array<atomic<u32>>;
@@ -33,7 +34,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (t == W_DETECT) { inp = inp0; }
   var e = st.x;
   if (e < 0.5) { e = select(0.0, 20.0, inp); } else { e -= 1.0; if (abs(e - 16.0) < 0.5) { e = 6.0; } }
-  var hold = max(st.y - 1.0, 0.0);
+  var hold = max(st.y - u.dt, 0.0);
   if (e >= 16.5) { hold = u.hold; }
   walls[NC * (1 + wpar) + c] = vec4<f32>(e, hold, 0.0, 0.0);
 }
