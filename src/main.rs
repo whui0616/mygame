@@ -14,6 +14,7 @@ mod prop;
 mod tools;
 mod ptable;
 mod shader_check;
+mod sleep_check;
 mod snapshot;
 mod shoot;
 mod world;
