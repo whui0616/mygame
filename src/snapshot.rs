@@ -198,8 +198,9 @@ impl History {
 ///   같은 게임 시간을 100/속도 배 많은 단계로 계산하므로 느리게 볼수록 더 정밀해진다 (10%면 10배, 0.1%면 1000배).
 /// - 100% 이상: dt=1 그대로, 세부 단계를 더 돌린다.
 /// 공기·방사선 마당은 게임 시간이 한 프레임만큼 찰 때마다 한 번 돈다.
-pub struct TimeCtl { pub speed: f32, acc: f32, air_acc: f32 }
-impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, acc: 0.0, air_acc: 0.0 } } }
+/// step_speed: F(한 칸)를 누르고 있는 동안 쓰는 속도(%). 화면 프레임마다 이 속도로 이어서 진행한다
+pub struct TimeCtl { pub speed: f32, pub step_speed: f32, acc: f32, air_acc: f32 }
+impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, step_speed: 1.0, acc: 0.0, air_acc: 0.0 } } }
 pub const SPEED_MIN: f32 = 0.1;
 const LADDER: [f32; 15] = [0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 200.0];
 impl TimeCtl {
@@ -212,6 +213,12 @@ impl TimeCtl {
         let n = self.acc.floor();
         self.acc -= n;
         ((n as u32).min(base * 2), 1.0)
+    }
+    /// F를 누르고 있는 프레임: (세부 단계 수, 시간 간격). 지금 속도와 F 속도 중 느린 쪽
+    pub fn step_frame(&mut self, base: u32) -> (u32, f32) {
+        self.acc = 0.0;
+        let sp = if self.speed > 0.0 { self.speed.min(self.step_speed) } else { self.step_speed };
+        (base, (sp / 100.0).clamp(0.001, 1.0))
     }
     /// - / = 키: 눈금 사다리를 한 칸씩
     pub fn nudge(&mut self, up: bool) {
@@ -289,6 +296,8 @@ impl SaveLab {
         let mut d = self.time.speed;
         if ui.add(egui::DragValue::new(&mut d).range(0.0..=200.0).speed(0.1).max_decimals(1).min_decimals(1).suffix("%")).on_hover_text(tip).changed() { self.time.set(d); }
         if ui.small_button("100%").clicked() { self.time.set(100.0); }
+        let mut f = self.time.step_speed;
+        if ui.add(egui::DragValue::new(&mut f).range(0.1..=100.0).speed(0.1).max_decimals(1).min_decimals(1).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = ((f * 10.0).round() / 10.0).clamp(0.1, 100.0); }
     }
 
     fn refresh_slots(&mut self, ctx: &egui::Context) {
