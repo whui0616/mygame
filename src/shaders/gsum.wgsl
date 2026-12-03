@@ -4,7 +4,6 @@
 @group(0) @binding(3) var tGS0: texture_2d<f32>;
 @group(0) @binding(4) var tGS1: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> slp: array<u32>;
-@group(0) @binding(6) var<storage, read> glst: array<u32>;   // 덩어리에 속한 입자 목록 (sleep.wgsl). 그리기 수가 목록 길이라 vi번째 항목을 본다
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 
 struct VO { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) v0: vec4<f32>, @location(1) @interpolate(flat) v1: vec4<f32>, @location(2) @interpolate(flat) v2: vec4<f32> };
@@ -27,7 +26,7 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
 
 @vertex fn vs0(@builtin(vertex_index) vi: u32) -> VO {
   var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.v0 = vec4<f32>(0.0); o.v1 = vec4<f32>(0.0); o.v2 = vec4<f32>(0.0);
-  let p = pre(glst[8u + vi]); if (!p.ok) { return o; }
+  let p = pre(vi); if (!p.ok) { return o; }
   o.pos = place(p); let m = p.m; let uu = p.x - p.r; let r = p.r; let v = p.v; let dp = p.dp;
   o.v0 = vec4<f32>(m, m * uu.x, m * uu.y, m * dot(r, r));
   o.v1 = vec4<f32>(m * r.x, m * r.y, select(0.0, 1.0, p.pin), m * v.x);
@@ -36,7 +35,7 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
 }
 @vertex fn vs1(@builtin(vertex_index) vi: u32) -> VO {
   var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.v0 = vec4<f32>(0.0); o.v1 = vec4<f32>(0.0); o.v2 = vec4<f32>(0.0);
-  let pp = pre(glst[8u + vi]); if (!pp.ok) { return o; }
+  let pp = pre(vi); if (!pp.ok) { return o; }
   o.pos = place(pp); let m = pp.m; let uu = pp.x - pp.r; let r = pp.r; let v = pp.v; let dp = pp.dp;
   let s0 = textureLoad(tGS0, pp.gt, 0); let s1 = textureLoad(tGS1, pp.gt, 0);
   let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let q = r - rb; let p = q + (uu - ub);
