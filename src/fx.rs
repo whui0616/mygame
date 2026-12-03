@@ -1,0 +1,576 @@
+// 불·빛: 불꽃, 불씨, 산소 마당, 플라스마, 번개, 빛 입자(반사·굴절·레이저), 빛 번짐, 잔상, 산소 보기.
+// 다른 작업과 겹치지 않게 엔진 바깥 모듈로 둔다. 엔진은 세부 단계마다 `substep`, 프레임 끝에 `frame_end`,
+// 그리기 끝에 `post`만 부르고, CPU 쪽 일(레이저 발사, 타는 면의 불꽃, 번개 경로)은 `tick`·`bolt`가 한다.
+use crate::engine::{Boom, Engine, SpawnOpt};
+use crate::mats::{Cat, CatItem, Mat, MatDb, Tool, K_FIRE, K_POWDER, K_SOLID};
+use bytemuck::{Pod, Zeroable};
+use eframe::wgpu;
+
+const RF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const T8: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const MAX_SUB: usize = crate::engine::MAX_SUB;
+const MAX_SEG: usize = 512;
+/// 빛의 빠르기 (칸 / 세부 단계)
+pub const LIGHT_C: f32 = 1.0;
+
+// ---- 재질 추가 (네이티브 전용, 웹판 재질 표 뒤에 붙인다)
+struct Row { kind: u32, mass: f32, hp: f32, cond: f32, grav: f32, drag: f32, t0: f32, c: [u8; 3], v: f32, elec: bool, pin: bool, re: f32, fr: f32 }
+fn row(r: &Row) -> Vec<f32> {
+    let mut d = vec![0.0f32; 48];
+    let st = if r.kind == K_SOLID { 0.45 } else { 0.0 };
+    d[0..4].copy_from_slice(&[r.kind as f32, r.mass, r.hp, st]);
+    d[4..8].copy_from_slice(&[0.0, (r.cond * 0.45).min(0.12), r.re, r.fr]);
+    d[12..16].copy_from_slice(&[0.0, 0.0, 0.0, if r.elec { 1.0 } else { 0.0 }]);
+    d[16..20].copy_from_slice(&[0.0, r.grav, r.drag, 0.0]);
+    d[20..24].copy_from_slice(&[r.t0, -99999.0, 0.0, 1.0]);
+    d[24..28].copy_from_slice(&[r.c[0] as f32, r.c[1] as f32, r.c[2] as f32, r.v]);
+    d[28..32].copy_from_slice(&[0.0, if r.pin { 1.0 } else { 0.0 }, 0.0, 0.0]);
+    d[36..40].copy_from_slice(&[0.0, if r.kind >= 4 { 0.0 } else { r.mass.min(25.0) * 0.03 }, if r.kind == K_SOLID { 0.01 } else { 0.0 }, 0.0]);
+    d[44..48].copy_from_slice(&[0.0, 0.0, 1e9, 0.0]);
+    d
+}
+
+pub fn extend_mats(db: &mut MatDb) {
+    if db.ids.contains_key("PHOTON") { return; }
+    let add = |db: &mut MatDb, key: &str, name: &str, desc: &str, r: Row| {
+        let id = db.mats.len();
+        assert_eq!(db.table.len(), id * db.mtw * 4);
+        db.table.extend(row(&r));
+        db.mats.push(Mat { id, name: name.into(), desc: desc.into(), kind: r.kind, c: r.c, sym: None, z: None, iso: false, pin: r.pin, hp: r.hp, t0: r.t0 });
+        db.ids.insert(key.into(), id);
+        id
+    };
+    let ember = add(db, "EMBER", "불씨", "불꽃에서 튀는 뜨거운 숯 조각. 스스로 빛을 내며(흑체 복사) 식고, 뜨거울 때는 더운 공기에 실려 떠올라요. 탈 것에 떨어지면 불을 옮겨요.",
+        Row { kind: K_POWDER, mass: 0.3, hp: 1.0, cond: 0.06, grav: 1.0, drag: 0.03, t0: 1050.0, c: [255, 150, 60], v: 20.0, elec: false, pin: false, re: 0.08, fr: 0.65 });
+    let plasma = add(db, "PLASMA", "플라스마", "수천 도로 이온화된 기체. 전기가 통하고 닿는 것을 순식간에 달궈요. 기체를 5000°C 넘게 달궈도 생겨요. 빠르게 식으면 불꽃이 돼요.",
+        Row { kind: K_FIRE, mass: 0.05, hp: 1.0, cond: 0.3, grav: -0.7, drag: 0.1, t0: 8000.0, c: [190, 160, 255], v: 10.0, elec: true, pin: false, re: 0.3, fr: 0.0 });
+    let photon = add(db, "PHOTON", "빛", "빛 입자. 곧게 날아가다 금속에서 반사되고, 유리·물·얼음·다이아몬드에서 굴절해요(색마다 꺾이는 정도가 달라 무지개가 생겨요). 나머지에 닿으면 흡수되어 열이 돼요.",
+        Row { kind: K_FIRE, mass: 0.0, hp: 1.0, cond: 0.0, grav: 0.0, drag: 0.0, t0: 550.0, c: [255, 255, 240], v: 0.0, elec: false, pin: false, re: 0.0, fr: 0.0 });
+    let laser = add(db, "LASER", "레이저", "한 가지 색의 빛 입자를 한 방향으로 계속 쏘아요. 방향과 색은 그리기 전에 고르세요. 고정돼요.",
+        Row { kind: K_SOLID, mass: 40.0, hp: 1e6, cond: 0.02, grav: 1.0, drag: 0.0006, t0: 22.0, c: [200, 40, 70], v: 6.0, elec: false, pin: true, re: 0.2, fr: 0.5 });
+    db.tools.insert("bolt".into(), Tool { name: "번개".into(), c: [200, 190, 255], desc: "누른 곳에서 아래로 번개가 쳐요. 지나는 길의 공기는 플라스마가 되고, 맞은 곳은 달궈지고 전기가 흘러요. 천둥 압력파가 퍼져요.".into(), brush: false });
+    let mut items: Vec<CatItem> = Vec::new();
+    let m = |id: usize| CatItem { m: Some(id), t: None };
+    for k in ["FIRE"] { items.push(m(db.ids[k])); }
+    items.push(m(ember));
+    for k in ["SMOKE"] { items.push(m(db.ids[k])); }
+    items.push(m(plasma));
+    items.push(CatItem { m: None, t: Some("bolt".into()) });
+    items.push(CatItem { m: None, t: Some("fire".into()) });
+    items.push(m(photon)); items.push(m(laser));
+    for k in ["GLASS", "WATER", "ICE", "STEEL", "WOOD", "COAL", "OIL", "THERMITE"] { if let Some(&id) = db.ids.get(k) { items.push(m(id)); } }
+    for k in ["DIAMOND", "MG", "O"] { if let Some(&id) = db.el.get(k) { items.push(m(id)); } }
+    let at = db.cats.iter().position(|c| c.name.contains("기체")).map(|p| p + 1).unwrap_or(db.cats.len());
+    db.cats.insert(at, Cat { name: "불과 빛".into(), items });
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct FxU { sub: f32, step: i32, seed: f32, flags: i32, nbolt: i32, amb: f32, count: u32, c: f32, aw: i32, ah: i32, p0: f32, p1: f32 }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct OU { aw: i32, ah: i32, d: f32, k: f32 }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+struct PostU { canvas: [f32; 2], streak: f32, flash: f32, nseg: u32, aw: i32, ah: i32, bloom_k: f32, decay: f32, time: f32, q: [f32; 2] }
+
+struct Tex { view: wgpu::TextureView }
+fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex {
+    let tex = d.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+        dimension: wgpu::TextureDimension::D2, format: f,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+    });
+    Tex { view: tex.create_view(&Default::default()) }
+}
+fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
+
+/// 엔진이 가진 자원 중 불·빛이 쓰는 것
+pub struct Shared<'a> {
+    pub consts: &'a str,
+    pub mat_buf: &'a wgpu::Buffer, pub st0: &'a wgpu::Buffer, pub grid: &'a wgpu::Buffer,
+    pub air0: &'a wgpu::TextureView, pub target: &'a wgpu::TextureView,
+    pub w: u32, pub h: u32, pub aw: u32, pub ah: u32, pub tw: u32, pub th: u32,
+}
+
+pub struct Fx {
+    queue: wgpu::Queue,
+    aw: u32, ah: u32, w: u32, h: u32, tw: u32, th: u32,
+    fx_u: wgpu::Buffer, fx_stride: u64, o2_u: wgpu::Buffer, post_u: wgpu::Buffer,
+    o2: [wgpu::Buffer; 2], cons: wgpu::Buffer, occ: wgpu::Buffer, energy: wgpu::Buffer, bolt_buf: wgpu::Buffer, seg_buf: wgpu::Buffer,
+    p_fx: wgpu::ComputePipeline, g_fx: Vec<[wgpu::BindGroup; 2]>,
+    p_o2: wgpu::ComputePipeline, g_o2: [wgpu::BindGroup; 2],
+    p_part: wgpu::RenderPipeline, g_part: wgpu::BindGroup, p_smoke: wgpu::RenderPipeline, g_smoke: wgpu::BindGroup,
+    p_seg: wgpu::RenderPipeline, g_seg: wgpu::BindGroup,
+    p_flash: wgpu::RenderPipeline, g_flash: wgpu::BindGroup,
+    p_bright: wgpu::RenderPipeline, g_bright: wgpu::BindGroup,
+    p_blurh: wgpu::RenderPipeline, g_blurh: wgpu::BindGroup,
+    p_blurv: wgpu::RenderPipeline, g_blurv: wgpu::BindGroup,
+    p_bloom: wgpu::RenderPipeline, g_bloom: wgpu::BindGroup,
+    p_trail: wgpu::RenderPipeline, g_trail: [wgpu::BindGroup; 2],
+    p_copy: wgpu::RenderPipeline, g_copy: [wgpu::BindGroup; 2],
+    p_o2v: wgpu::RenderPipeline, g_o2v: [wgpu::BindGroup; 2],
+    bloom_a: Tex, bloom_b: Tex, trail: [Tex; 2], trail_cur: usize, trail_fresh: bool,
+    o2_cur: usize,
+    // CPU 쪽 상태
+    pub bloom: bool,
+    pub laser_dir: i32,
+    pub laser_nm: f32,
+    pub flash: f32,
+    bolt_pending: Vec<[f32; 4]>,
+    segs: Vec<([f32; 4], f32, f32)>, // 선분, 세기, 폭
+    emitters: Vec<(f32, f32, i32, f32)>,
+    last_rb: u64,
+    rng: u64,
+    bolt_cool: u32,
+    nbolt_now: i32,
+}
+
+impl Fx {
+    pub fn new(d: &wgpu::Device, q: &wgpu::Queue, s: Shared<'_>) -> Self {
+        let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{}\n{src}", s.consts).into()) });
+        let m_fx = module("fx", include_str!("shaders/fx.wgsl"));
+        let m_o2 = module("o2", include_str!("shaders/o2.wgsl"));
+        let m_draw = module("fxdraw", include_str!("shaders/fxdraw.wgsl"));
+        let buf = |label: &str, size: u64, usage: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        let su = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let align = d.limits().min_uniform_buffer_offset_alignment as u64;
+        let fx_stride = (std::mem::size_of::<FxU>() as u64).div_ceil(align) * align;
+        let fx_u = buf("fx_u", fx_stride * MAX_SUB as u64, uu);
+        let o2_u = buf("o2_u", 16, uu);
+        let post_u = buf("post_u", std::mem::size_of::<PostU>() as u64, uu);
+        let na = (s.aw * s.ah) as u64;
+        let o2 = [buf("o2a", na * 4, su), buf("o2b", na * 4, su)];
+        let cons = buf("cons", na * 4, su);
+        let occ = buf("occ", na * 4, su);
+        let energy = buf("energy", (s.w * s.h) as u64 * 4, su);
+        let bolt_buf = buf("bolts", 128 * 16, su);
+        let seg_buf = buf("segs", MAX_SEG as u64 * 32, su);
+        let (qw, qh) = (s.tw / 4, s.th / 4);
+        let bloom_a = mk_tex(d, qw, qh, RF, "bloomA");
+        let bloom_b = mk_tex(d, qw, qh, RF, "bloomB");
+        let trail = [mk_tex(d, s.tw, s.th, T8, "trail0"), mk_tex(d, s.tw, s.th, T8, "trail1")];
+        let lin = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fxlin"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
+        });
+
+        let cp = |m: &wgpu::ShaderModule, ep: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(ep), layout: None, module: m, entry_point: Some(ep), compilation_options: Default::default(), cache: None });
+        let add = Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } });
+        let rp = |vs: &str, fs: &str, f: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs), layout: None,
+            vertex: wgpu::VertexState { module: &m_draw, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: &m_draw, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: f, blend, write_mask: wgpu::ColorWrites::ALL })] }),
+            primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
+        });
+        let p_fx = cp(&m_fx, "main");
+        let p_o2 = cp(&m_o2, "o2step");
+        let p_part = rp("vs_part", "fs_part", T8, add);
+        let premul = Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } });
+        let p_smoke = rp("vs_smoke", "fs_smoke", T8, premul);
+        let p_seg = rp("vs_seg", "fs_seg", T8, add);
+        let p_flash = rp("vs_full", "fs_flash", T8, add);
+        let p_bright = rp("vs_full", "fs_bright", RF, None);
+        let p_blurh = rp("vs_full", "fs_blurh", RF, None);
+        let p_blurv = rp("vs_full", "fs_blurv", RF, None);
+        let p_bloom = rp("vs_full", "fs_bloom", T8, add);
+        let p_trail = rp("vs_full", "fs_trail", T8, None);
+        let p_copy = rp("vs_full", "fs_copy", T8, None);
+        let p_o2v = rp("vs_full", "fs_o2", T8, Some(wgpu::BlendState::ALPHA_BLENDING));
+
+        use wgpu::BindingResource as BR;
+        let bg = |p: &wgpu::BindGroupLayout, e: &[wgpu::BindGroupEntry]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: p, entries: e });
+        fn ub(b: &wgpu::Buffer, off: u64, size: u64) -> wgpu::BindingResource<'_> { wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: off, size: std::num::NonZeroU64::new(size) }) }
+        let l_fx = p_fx.get_bind_group_layout(0);
+        let g_fx: Vec<[wgpu::BindGroup; 2]> = (0..MAX_SUB).map(|k| [0, 1].map(|o| bg(&l_fx, &[
+            bge(0, s.mat_buf.as_entire_binding()), bge(1, s.st0.as_entire_binding()), bge(2, s.grid.as_entire_binding()), bge(3, o2[o].as_entire_binding()),
+            bge(4, cons.as_entire_binding()), bge(5, occ.as_entire_binding()), bge(6, energy.as_entire_binding()), bge(7, bolt_buf.as_entire_binding()),
+            bge(8, ub(&fx_u, k as u64 * fx_stride, std::mem::size_of::<FxU>() as u64)),
+        ]))).collect();
+        let l_o2 = p_o2.get_bind_group_layout(0);
+        let g_o2 = [0, 1].map(|o| bg(&l_o2, &[bge(0, o2[o].as_entire_binding()), bge(1, o2[1 - o].as_entire_binding()), bge(2, cons.as_entire_binding()), bge(3, occ.as_entire_binding()), bge(4, BR::TextureView(s.air0)), bge(5, o2_u.as_entire_binding())]));
+        let g_part = bg(&p_part.get_bind_group_layout(0), &[bge(1, s.st0.as_entire_binding()), bge(5, post_u.as_entire_binding())]);
+        let g_smoke = bg(&p_smoke.get_bind_group_layout(0), &[bge(1, s.st0.as_entire_binding())]);
+        let g_seg = bg(&p_seg.get_bind_group_layout(0), &[bge(2, seg_buf.as_entire_binding())]);
+        let g_flash = bg(&p_flash.get_bind_group_layout(0), &[bge(5, post_u.as_entire_binding())]);
+        let tex2 = |p: &wgpu::RenderPipeline, a: &wgpu::TextureView| bg(&p.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, post_u.as_entire_binding()), bge(6, BR::TextureView(a))]);
+        let g_bright = tex2(&p_bright, s.target);
+        let g_blurh = tex2(&p_blurh, &bloom_a.view);
+        let g_blurv = tex2(&p_blurv, &bloom_b.view);
+        let g_bloom = tex2(&p_bloom, &bloom_a.view);
+        let g_trail = [0, 1].map(|c| bg(&p_trail.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, post_u.as_entire_binding()), bge(6, BR::TextureView(s.target)), bge(7, BR::TextureView(&trail[c].view))]));
+        let g_copy = [0, 1].map(|n| tex2(&p_copy, &trail[n].view));
+        let g_o2v = [0, 1].map(|o| bg(&p_o2v.get_bind_group_layout(0), &[bge(3, o2[o].as_entire_binding()), bge(5, post_u.as_entire_binding())]));
+
+        let mut fx = Fx {
+            queue: q.clone(), aw: s.aw, ah: s.ah, w: s.w, h: s.h, tw: s.tw, th: s.th,
+            fx_u, fx_stride, o2_u, post_u, o2, cons, occ, energy, bolt_buf, seg_buf,
+            p_fx, g_fx, p_o2, g_o2, p_part, g_part, p_smoke, g_smoke, p_seg, g_seg, p_flash, g_flash, p_bright, g_bright, p_blurh, g_blurh, p_blurv, g_blurv,
+            p_bloom, g_bloom, p_trail, g_trail, p_copy, g_copy, p_o2v, g_o2v,
+            bloom_a, bloom_b, trail, trail_cur: 0, trail_fresh: true, o2_cur: 0,
+            bloom: true, laser_dir: 0, laser_nm: 650.0, flash: 0.0,
+            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
+        };
+        fx.reset();
+        fx
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    pub fn reset(&mut self) {
+        let ones = vec![1.0f32; (self.aw * self.ah) as usize];
+        for b in &self.o2 { self.queue.write_buffer(b, 0, bytemuck::cast_slice(&ones)); }
+        let z = vec![0u32; (self.aw * self.ah) as usize];
+        self.queue.write_buffer(&self.cons, 0, bytemuck::cast_slice(&z));
+        self.queue.write_buffer(&self.occ, 0, bytemuck::cast_slice(&z));
+        self.queue.write_buffer(&self.energy, 0, bytemuck::cast_slice(&vec![0u32; (self.w * self.h) as usize]));
+        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX;
+    }
+
+    /// 한 프레임의 세부 단계 균일값을 미리 쓴다 (엔진 frame 안에서, 세부 단계 계산 전에)
+    pub fn prepare(&mut self, enc: &mut wgpu::CommandEncoder, subs: usize, sub: f32, step0: i32, amb: f32, count: u32, freeze: bool) {
+        let mut bytes = vec![0u8; self.fx_stride as usize * subs];
+        let nb = self.bolt_pending.len().min(128);
+        if nb > 0 { self.queue.write_buffer(&self.bolt_buf, 0, bytemuck::cast_slice(&self.bolt_pending[..nb])); }
+        self.bolt_pending.clear();
+        self.nbolt_now = nb as i32;
+        for s in 0..subs {
+            let flags = (if s == 0 { 1 } else { 0 }) | (if s + 1 == subs { 2 } else { 0 }) | (if freeze { 4 } else { 0 });
+            let u = FxU { sub, step: step0 + s as i32 + 1, seed: self.rand() * 100.0, flags, nbolt: if s == 0 { nb as i32 } else { 0 }, amb, count, c: LIGHT_C, aw: self.aw as i32, ah: self.ah as i32, ..Default::default() };
+            let off = s * self.fx_stride as usize;
+            bytes[off..off + std::mem::size_of::<FxU>()].copy_from_slice(bytemuck::bytes_of(&u));
+        }
+        self.queue.write_buffer(&self.fx_u, 0, &bytes);
+        enc.clear_buffer(&self.occ, 0, None);
+        enc.clear_buffer(&self.energy, 0, None);
+    }
+    /// 세부 단계 s: 물리(A 버퍼 갱신) 뒤에
+    pub fn substep(&self, enc: &mut wgpu::CommandEncoder, s: usize, count: u32) {
+        let mut cp = enc.begin_compute_pass(&Default::default());
+        cp.set_pipeline(&self.p_fx); cp.set_bind_group(0, &self.g_fx[s][self.o2_cur], &[]); cp.dispatch_workgroups(count.div_ceil(128), 1, 1);
+    }
+    /// 프레임 끝: 산소 마당 갱신
+    pub fn frame_end(&mut self, enc: &mut wgpu::CommandEncoder, subs: usize) {
+        let k = 4.0e-5 * 48.0 / subs.max(1) as f32;
+        self.queue.write_buffer(&self.o2_u, 0, bytemuck::bytes_of(&OU { aw: self.aw as i32, ah: self.ah as i32, d: 0.2, k }));
+        {
+            let mut cp = enc.begin_compute_pass(&Default::default());
+            cp.set_pipeline(&self.p_o2); cp.set_bind_group(0, &self.g_o2[self.o2_cur], &[]); cp.dispatch_workgroups(self.aw.div_ceil(8), self.ah.div_ceil(8), 1);
+        }
+        self.o2_cur = 1 - self.o2_cur;
+        enc.clear_buffer(&self.cons, 0, None);
+    }
+
+    /// 그리기 끝에: 빛 입자·플라스마·번개를 더하고, 잔상(view 7)·빛 번짐·산소 보기(view 8)
+    pub fn post(&mut self, d: &wgpu::Device, target: &wgpu::TextureView, view: i32, count: u32, sub: f32, time: f32) {
+        // 번개 줄기는 몇 프레임에 걸쳐 사라진다
+        for s in self.segs.iter_mut() { s.1 *= 0.72; }
+        self.segs.retain(|s| s.1 > 0.03);
+        let nseg = self.segs.len().min(MAX_SEG);
+        if nseg > 0 {
+            let mut v: Vec<[f32; 4]> = Vec::with_capacity(nseg * 2);
+            for s in &self.segs[..nseg] { v.push(s.0); v.push([s.1, s.2, 0.0, 0.0]); }
+            self.queue.write_buffer(&self.seg_buf, 0, bytemuck::cast_slice(&v));
+        }
+        let pu = PostU { canvas: [self.tw as f32, self.th as f32], streak: LIGHT_C * sub, flash: self.flash, nseg: nseg as u32, aw: self.aw as i32, ah: self.ah as i32,
+            bloom_k: 0.9, decay: 0.965, time, q: [(self.tw / 4) as f32, (self.th / 4) as f32] };
+        self.queue.write_buffer(&self.post_u, 0, bytemuck::bytes_of(&pu));
+        let mut enc = d.create_command_encoder(&Default::default());
+        {
+            let mut rp = pass(&mut enc, target, false);
+            if count > 0 && (view == 1 || view == 7) { rp.set_pipeline(&self.p_smoke); rp.set_bind_group(0, &self.g_smoke, &[]); rp.draw(0..6, 0..count); }
+            if count > 0 && view == 1 || view >= 7 { rp.set_pipeline(&self.p_part); rp.set_bind_group(0, &self.g_part, &[]); rp.draw(0..12, 0..count); }
+            if nseg > 0 { rp.set_pipeline(&self.p_seg); rp.set_bind_group(0, &self.g_seg, &[]); rp.draw(0..6, 0..nseg as u32); }
+            if self.flash > 0.01 { rp.set_pipeline(&self.p_flash); rp.set_bind_group(0, &self.g_flash, &[]); rp.draw(0..3, 0..1); }
+        }
+        self.flash *= 0.6;
+        if view == 7 {
+            let (c, n) = (self.trail_cur, 1 - self.trail_cur);
+            if self.trail_fresh { drop(pass(&mut enc, &self.trail[c].view, true)); self.trail_fresh = false; }
+            { let mut rp = pass(&mut enc, &self.trail[n].view, true); rp.set_pipeline(&self.p_trail); rp.set_bind_group(0, &self.g_trail[c], &[]); rp.draw(0..3, 0..1); }
+            { let mut rp = pass(&mut enc, target, false); rp.set_pipeline(&self.p_copy); rp.set_bind_group(0, &self.g_copy[n], &[]); rp.draw(0..3, 0..1); }
+            self.trail_cur = n;
+        } else { self.trail_fresh = true; }
+        if self.bloom && (view == 1 || view == 7) {
+            { let mut rp = pass(&mut enc, &self.bloom_a.view, true); rp.set_pipeline(&self.p_bright); rp.set_bind_group(0, &self.g_bright, &[]); rp.draw(0..3, 0..1); }
+            for _ in 0..2 {
+                { let mut rp = pass(&mut enc, &self.bloom_b.view, true); rp.set_pipeline(&self.p_blurh); rp.set_bind_group(0, &self.g_blurh, &[]); rp.draw(0..3, 0..1); }
+                { let mut rp = pass(&mut enc, &self.bloom_a.view, true); rp.set_pipeline(&self.p_blurv); rp.set_bind_group(0, &self.g_blurv, &[]); rp.draw(0..3, 0..1); }
+            }
+            { let mut rp = pass(&mut enc, target, false); rp.set_pipeline(&self.p_bloom); rp.set_bind_group(0, &self.g_bloom, &[]); rp.draw(0..3, 0..1); }
+        }
+        if view == 8 {
+            let mut rp = pass(&mut enc, target, false); rp.set_pipeline(&self.p_o2v); rp.set_bind_group(0, &self.g_o2v[self.o2_cur], &[]); rp.draw(0..3, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
+    }
+}
+
+fn pass<'a>(enc: &'a mut wgpu::CommandEncoder, v: &wgpu::TextureView, clear: bool) -> wgpu::RenderPass<'a> {
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: None,
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: v, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+    }).forget_lifetime()
+}
+
+fn dir_vec(d: i32) -> (f32, f32) { match d.rem_euclid(4) { 0 => (1.0, 0.0), 1 => (0.0, 1.0), 2 => (-1.0, 0.0), _ => (0.0, -1.0) } }
+
+/// 새 입자 기본값: 빛(흰빛이면 파장과 방향을 무작위로), 레이저(방향)
+pub fn on_spawn(e: &mut Engine, t: usize, o: &mut SpawnOpt) {
+    if t == e.db.id("PHOTON") {
+        if o.vx == 0.0 && o.vy == 0.0 {
+            let a = e.fx.rand() * std::f32::consts::TAU;
+            o.vx = a.cos() * LIGHT_C; o.vy = a.sin() * LIGHT_C;
+        }
+        if o.temp.is_none() { o.temp = Some(400.0 + e.fx.rand() * 300.0); }
+        if o.aux.is_none() { o.aux = Some(6000.0); }
+        o.hp = Some(1.0);
+    } else if t == e.db.id("LASER") && o.aux.is_none() {
+        o.aux = Some(e.fx.laser_dir as f32 + 10.0 * e.fx.laser_nm.round());
+    }
+}
+
+/// 매 프레임 CPU 쪽 일: 읽어 온 상태로 레이저 발사구와 타는 면을 찾고, 빛과 불꽃을 만든다.
+pub fn tick(e: &mut Engine) {
+    if e.fx.bolt_cool > 0 { e.fx.bolt_cool -= 1; }
+    let (w, h) = (e.w as usize, e.h as usize);
+    let fresh = e.rb.frame != e.fx.last_rb && e.rb.n > 0;
+    if fresh {
+        e.fx.last_rb = e.rb.frame;
+        let laser = e.db.id("LASER"); let fire = e.db.id("FIRE");
+        let n = e.rb.n;
+        let mut occ = vec![0u8; w * h]; // 1 고체·가루·액체, 2 레이저
+        let mut lasers = Vec::new(); let mut burning = Vec::new();
+        for s in 0..n {
+            let q = e.rb.data[s * 8 + 1]; let t = q[0].round() as usize; if t == 0 { continue; }
+            let p = e.rb.data[s * 8];
+            let (x, y) = (p[0] as usize, p[1] as usize); if x >= w || y >= h { continue; }
+            let k = e.db.mats[t].kind;
+            if (1..=3).contains(&k) { occ[y * w + x] = if t == laser { 2 } else { 1 }; }
+            if t == laser { lasers.push((x, y, q[3])); }
+            if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { burning.push((p[0], p[1])); }
+        }
+        e.fx.emitters.clear();
+        for (x, y, aux) in lasers {
+            let d = (aux.round() as i32).rem_euclid(10); let nm = (aux / 10.0).floor().clamp(380.0, 700.0);
+            let (dx, dy) = dir_vec(d);
+            let (fx, fy) = (x as i32 + dx as i32, y as i32 + dy as i32);
+            if fx < 0 || fy < 0 || fx >= w as i32 || fy >= h as i32 { continue; }
+            if occ[fy as usize * w + fx as usize] == 2 { continue; }
+            if e.fx.emitters.len() < 1024 { e.fx.emitters.push((x as f32 + 0.5 + dx * 0.8, y as f32 + 0.5 + dy * 0.8, d, nm)); }
+        }
+        // 타는 면 위로 불꽃이 피어오른다 (위가 비어 있는 타는 입자만). 산소가 모자라면 GPU 쪽에서 바로 연기가 된다.
+        let sub = e.db.sub as f32;
+        let mut made = 0;
+        for (x, y) in burning {
+            if made > 5000 { break; }
+            let (cx, cy) = (x as usize, y as isize - 1);
+            if cy < 0 || occ[cy as usize * w + cx] != 0 { continue; }
+            for _ in 0..2 {
+                if e.fx.rand() > 0.5 { continue; }
+                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((4.0 + e.fx.rand() * 7.0) * sub), ..Default::default() };
+                let (jx, jy) = (e.fx.rand() - 0.5, e.fx.rand() * 0.8);
+                if e.spawn(x + jx, y - 1.0 - jy, fire, o).is_some() { made += 1; }
+            }
+        }
+    }
+    // 레이저: 프레임마다 발사구 하나에 빛 하나 (빛은 한 프레임에 세부 단계 수만큼 나아가니 줄기가 이어진다)
+    let photon = e.db.id("PHOTON");
+    let em = e.fx.emitters.clone();
+    for (x, y, d, nm) in em {
+        let (dx, dy) = dir_vec(d);
+        e.spawn(x, y, photon, SpawnOpt { vx: dx * LIGHT_C, vy: dy * LIGHT_C, temp: Some(nm), aux: Some(6000.0), hp: Some(1.0), ..Default::default() });
+    }
+}
+
+/// 번개: 누른 곳에서 아래로 갈라지며 내려가 처음 닿는 물체(또는 바닥)를 친다.
+pub fn bolt(e: &mut Engine, x: f32, y: f32) {
+    if e.fx.bolt_cool > 0 { return; }
+    e.fx.bolt_cool = 12;
+    let (w, h) = (e.w as usize, e.h as usize);
+    let mut occ = vec![false; w * h];
+    let mut cond = vec![false; w * h];
+    let mtw = e.db.mtw * 4;
+    for s in 0..e.rb.n {
+        let t = e.rb.data[s * 8 + 1][0].round() as usize; if t == 0 { continue; }
+        if !(1..=3).contains(&e.db.mats[t].kind) { continue; }
+        let p = e.rb.data[s * 8]; let (cx, cy) = (p[0] as usize, p[1] as usize);
+        if cx < w && cy < h { occ[cy * w + cx] = true; cond[cy * w + cx] = e.db.table[t * mtw + 15] > 0.5; }
+    }
+    // 번개는 가까운 높은 물체, 특히 전도체(금속·물)로 끌린다: 아래쪽 부채꼴에서 가장 끌리는 칸을 찾는다
+    let lure = |px: f32, py: f32| -> Option<(f32, f32)> {
+        let mut best: Option<(f32, f32, f32)> = None;
+        for dy in (0..36).step_by(2) { for dx in (-36..=36).step_by(2) {
+            let (x, y) = (px as i32 + dx, py as i32 + dy);
+            if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 { continue; }
+            let k = y as usize * w + x as usize; if !occ[k] { continue; }
+            let d = ((dx * dx + dy * dy) as f32).sqrt() / if cond[k] { 2.5 } else { 1.0 };
+            if best.is_none_or(|b| d < b.2) { best = Some((x as f32 + 0.5, y as f32 + 0.5, d)); }
+        } }
+        best.map(|b| (b.0, b.1))
+    };
+    let hit = |px: f32, py: f32| -> bool { let (cx, cy) = (px as isize, py as isize); cx < 0 || cy < 0 || cx >= w as isize || cy >= h as isize || occ[cy as usize * w + cx as usize] };
+    let mut segs: Vec<([f32; 4], f32, f32)> = Vec::new();
+    let mut main_path: Vec<(f32, f32)> = vec![(x, y)];
+    // 줄기 하나를 긋는다: 매 걸음 방향을 조금씩 틀고(아래로 끌림), 닿으면 멈춘다
+    let walk = |fx: &mut Fx, mut p: (f32, f32), mut dir: (f32, f32), steps: usize, width: f32, pull: f32, out: &mut Vec<(f32, f32)>, segs: &mut Vec<([f32; 4], f32, f32)>| -> bool {
+        for _ in 0..steps {
+            let a = (fx.rand() - 0.5) * 1.3;
+            let (c, s) = (a.cos(), a.sin());
+            let mut nd = (dir.0 * c - dir.1 * s, dir.0 * s + dir.1 * c);
+            nd = (nd.0 * (1.0 - pull), nd.1 * (1.0 - pull) + pull);
+            if let Some(t) = lure(p.0, p.1) {
+                let (tx, ty) = (t.0 - p.0, t.1 - p.1); let tl = (tx * tx + ty * ty).sqrt().max(1e-3);
+                nd = (nd.0 * 0.45 + tx / tl * 0.55, nd.1 * 0.45 + ty / tl * 0.55);
+            }
+            let l = (nd.0 * nd.0 + nd.1 * nd.1).sqrt().max(1e-3); nd = (nd.0 / l, nd.1 / l);
+            let len = 2.0 + fx.rand() * 4.0;
+            let mut q = p; let mut stop = false;
+            let mut t = 0.0;
+            while t < len { t += 0.5; let c = (p.0 + nd.0 * t, p.1 + nd.1 * t); if hit(c.0, c.1) { stop = true; break; } q = c; }
+            if q.1 >= h as f32 - 1.0 { stop = true; }
+            segs.push(([p.0, p.1, q.0, q.1], 1.0, width));
+            out.push(q);
+            p = q; dir = nd;
+            if stop { return true; }
+        }
+        false
+    };
+    let mut path = Vec::new();
+    {
+        let f = &mut e.fx;
+        walk(f, (x, y), (0.0, 1.0), 400, 1.4, 0.35, &mut path, &mut segs);
+    }
+    main_path.extend(path.iter().copied());
+    // 가지
+    let n = main_path.len();
+    for k in 1..n.saturating_sub(2) {
+        if e.fx.rand() < 0.12 {
+            let p = main_path[k];
+            let side = if e.fx.rand() < 0.5 { -1.0 } else { 1.0 };
+            let mut br = Vec::new();
+            let steps = 3 + (e.fx.rand() * 10.0) as usize;
+            let f = &mut e.fx;
+            walk(f, p, (0.7 * side, 0.7), steps, 0.7, 0.15, &mut br, &mut segs);
+        }
+    }
+    e.fx.segs.extend(segs.iter().copied());
+    // 계산용 선분(본줄기 우선)
+    e.fx.bolt_pending = segs.iter().take(128).map(|s| s.0).collect();
+    // 본줄기의 공기는 플라스마가 된다
+    let plasma = e.db.id("PLASMA");
+    for win in main_path.windows(2) {
+        let (a, b) = (win[0], win[1]);
+        let l = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let mut t = 0.0;
+        while t < l { let p = (a.0 + (b.0 - a.0) * t / l.max(1e-3), a.1 + (b.1 - a.1) * t / l.max(1e-3)); if !hit(p.0, p.1) { e.spawn(p.0, p.1, plasma, SpawnOpt { temp: Some(9000.0), ..Default::default() }); } t += 1.2; }
+    }
+    // 맞은 곳: 달구고 전기를 흘리고, 길을 따라 천둥(압력파)
+    let end = *main_path.last().unwrap();
+    e.booms.push(Boom { x: end.0, y: end.1, r: 5.0, pow: [12.0, 60.0, 1.0, 0.0] });
+    for k in (0..n).step_by((n / 5).max(1)) { let p = main_path[k]; e.air_point(Boom { x: p.0, y: p.1, r: 4.0, pow: [0.0, 0.0, 4.0, 0.0] }); }
+    e.fx.flash = 1.0;
+}
+
+/// 화면 없이 시험 장면을 돌려 그림으로 저장한다 (FXSHOT=장면 FXOUT=폴더).
+pub fn shot(scene: &str) {
+    let inst = wgpu::Instance::default();
+    let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+    let out = std::env::var("FXOUT").unwrap_or("/tmp".into());
+    let mut e = Engine::new(&dev, &q);
+    let id = |e: &Engine, k: &str| e.db.id(k);
+    let (w, h) = (e.w as i32, e.h as i32);
+    let fill = |e: &mut Engine, t: usize, x0: i32, y0: i32, x1: i32, y1: i32, o: SpawnOpt| { let g = if e.db.mats[t].kind == K_SOLID { e.new_group() } else { 0.0 }; for x in x0..x1 { for y in y0..y1 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, ..o }); } } };
+    let wall = id(&e, "WALL");
+    fill(&mut e, wall, 0, h - 6, w, h, SpawnOpt::default());
+    let frames: Vec<u32> = std::env::var("FXFRAMES").unwrap_or("20,60,120".into()).split(',').map(|v| v.parse().unwrap()).collect();
+    let views: Vec<i32> = std::env::var("FXVIEWS").unwrap_or("1".into()).split(',').map(|v| v.parse().unwrap()).collect();
+    let mut white_beam: Option<(f32, f32, f32, f32)> = None;
+    match scene {
+        "fire" => {
+            let wood = id(&e, "WOOD"); let fire = id(&e, "FIRE"); let coal = id(&e, "COAL");
+            fill(&mut e, wood, 40, h - 16, 120, h - 6, SpawnOpt::default());
+            fill(&mut e, coal, 140, h - 12, 180, h - 6, SpawnOpt::default());
+            fill(&mut e, fire, 50, h - 19, 170, h - 16, SpawnOpt { temp: Some(900.0), ..Default::default() });
+            // 닫힌 상자 안의 나무: 산소가 떨어지면 꺼진다
+            fill(&mut e, wall, 260, h - 70, 264, h - 6, SpawnOpt::default());
+            fill(&mut e, wall, 340, h - 70, 344, h - 6, SpawnOpt::default());
+            fill(&mut e, wall, 260, h - 74, 344, h - 70, SpawnOpt::default());
+            fill(&mut e, wood, 275, h - 16, 330, h - 6, SpawnOpt::default());
+            fill(&mut e, fire, 280, h - 19, 325, h - 16, SpawnOpt { temp: Some(900.0), ..Default::default() });
+            // 열린 쪽 비교용
+            fill(&mut e, wood, 380, h - 16, 435, h - 6, SpawnOpt::default());
+            fill(&mut e, fire, 385, h - 19, 430, h - 16, SpawnOpt { temp: Some(900.0), ..Default::default() });
+        }
+        "light" => {
+            let glass = id(&e, "GLASS"); let steel = id(&e, "STEEL"); let water = id(&e, "WATER"); let laser = id(&e, "LASER"); let wood = id(&e, "WOOD");
+            // 유리 삼각 프리즘
+            let g = e.new_group();
+            for y in 40..100 { let half = (y - 40) / 2; for x in (150 - half)..(150 + half) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, glass, SpawnOpt { group: g, flags: 1, ..Default::default() }); } }
+            white_beam = Some((20.0, 78.0, 1.0, -0.12));
+            // 레이저 → 거울(강철) → 나무
+            e.fx.laser_dir = 0; e.fx.laser_nm = 532.0;
+            fill(&mut e, laser, 20, 150, 26, 153, SpawnOpt { flags: 1, ..Default::default() });
+            let g = e.new_group();
+            for k in 0..30 { for t in 0..3 { e.spawn(300.0 + k as f32 + 0.5 + t as f32, 165.0 - k as f32 + 0.5, steel, SpawnOpt { group: g, flags: 1, ..Default::default() }); } }
+            fill(&mut e, wood, 300, 30, 340, 40, SpawnOpt { flags: 1, ..Default::default() });
+            // 물 웅덩이에 비스듬히 비추는 빛
+            fill(&mut e, wall, 380, 150, 384, h - 6, SpawnOpt::default());
+            fill(&mut e, wall, 470, 150, 474, h - 6, SpawnOpt::default());
+            fill(&mut e, water, 384, 160, 470, h - 6, SpawnOpt::default());
+        }
+        "bolt" => {
+            let steel = id(&e, "STEEL"); let wood = id(&e, "WOOD");
+            fill(&mut e, steel, 100, h - 30, 140, h - 6, SpawnOpt::default());
+            fill(&mut e, wood, 300, h - 20, 360, h - 6, SpawnOpt::default());
+        }
+        "boom" => {
+            let tnt = id(&e, "TNT"); let stone = id(&e, "STONE"); let hex = id(&e, "HEX"); let fire = id(&e, "FIRE");
+            fill(&mut e, stone, 60, h - 40, 200, h - 6, SpawnOpt::default());
+            fill(&mut e, tnt, 120, h - 52, 140, h - 40, SpawnOpt::default());
+            fill(&mut e, fire, 125, h - 55, 135, h - 52, SpawnOpt { temp: Some(900.0), ..Default::default() });
+            fill(&mut e, hex, 330, h - 30, 345, h - 6, SpawnOpt::default());
+        }
+        _ => panic!("장면: fire, light, bolt, boom"),
+    }
+    let last = *frames.iter().max().unwrap();
+    let photon = id(&e, "PHOTON");
+    let (tw, th) = (e.w * crate::engine::DRAW_S, e.h * crate::engine::DRAW_S);
+    let t0 = std::time::Instant::now();
+    for f in 0..=last {
+        if let Some((x, y, dx, dy)) = white_beam { for k in 0..6 { let l = (dx * dx + dy * dy).sqrt(); let nm = 405.0 + 58.0 * k as f32 + 5.0 * (f % 3) as f32; e.spawn(x, y + (f % 2) as f32 * 0.4, photon, SpawnOpt { vx: dx / l * LIGHT_C, vy: dy / l * LIGHT_C, temp: Some(nm), ..Default::default() }); } }
+        if scene == "bolt" && (f == 10 || f == 40) { bolt(&mut e, if f == 10 { 120.0 } else { 330.0 }, 10.0); }
+        if scene == "boom" && f == 30 { e.booms.push(Boom { x: 337.0, y: (h - 32) as f32, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
+        e.frame(true, false);
+        if f % 4 == 0 { e.read_sync(); }
+        for &v in &views {
+            if !frames.contains(&f) && v == 7 { e.view = 7; e.draw(f as f32 / 60.0); continue; }
+            if !frames.contains(&f) { continue; }
+            e.view = v;
+            e.draw(f as f32 / 60.0);
+            let bpr = (tw * 4).div_ceil(256) * 256;
+            let buf = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: (bpr * th) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let mut enc = dev.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(e.target_tex().as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: None } }, wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 });
+            q.submit([enc.finish()]);
+            buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+            let data = buf.slice(..).get_mapped_range().expect("map");
+            let mut ppm = format!("P6\n{tw} {th}\n255\n").into_bytes();
+            for y in 0..th { for x in 0..tw { let o = (y * bpr + x * 4) as usize; ppm.extend_from_slice(&data[o..o + 3]); } }
+            std::fs::write(format!("{out}/{scene}_v{v}_f{f}.ppm"), ppm).unwrap();
+        }
+        if f % 20 == 0 {
+            let mut c = std::collections::BTreeMap::new();
+            for s in 0..e.rb.n { let t = e.rb.data[s * 8 + 1][0].round() as usize; if t > 0 { *c.entry(e.db.mats[t].name.clone()).or_insert(0) += 1; } }
+            println!("f{f} {:.1}s {:?}", t0.elapsed().as_secs_f32(), c);
+        }
+    }
+}

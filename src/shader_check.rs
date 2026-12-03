@@ -4,12 +4,14 @@ mod tests {
     use eframe::wgpu::naga;
     #[test]
     fn shaders_validate() {
-        let db = crate::mats::MatDb::load();
+        let mut db = crate::mats::MatDb::load();
+        crate::fx::extend_mats(&mut db);
         let consts = db.wgsl_consts(crate::engine::GSW) + include_str!("shaders/common.wgsl");
         for (name, src) in [
             ("bin", include_str!("shaders/bin.wgsl")), ("phys", include_str!("shaders/phys.wgsl")), ("shape", include_str!("shaders/shape.wgsl")),
             ("gsum", include_str!("shaders/gsum.wgsl")), ("splat", include_str!("shaders/splat.wgsl")), ("field", include_str!("shaders/field.wgsl")),
             ("nsplat", include_str!("shaders/nsplat.wgsl")), ("draw", include_str!("shaders/draw.wgsl")), ("spawn", include_str!("shaders/spawn.wgsl")),
+            ("fx", include_str!("shaders/fx.wgsl")), ("o2", include_str!("shaders/o2.wgsl")), ("fxdraw", include_str!("shaders/fxdraw.wgsl")),
         ] {
             let full = consts.clone() + src;
             let m = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
