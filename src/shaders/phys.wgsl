@@ -117,6 +117,8 @@ fn pmass(m: i32, aux: f32) -> f32 {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= atomicLoad(&lst[0])) { return; }
   let i = i32(atomicLoad(&lst[1u + gid.x])); let fi = f32(i);
+  // 세부 단계 시간 간격: 빠른 입자 때문에 단계를 쪼개면 1보다 작다. 확률로 일어나는 일(붕괴, 핵분열, 방사화, 화학 반응)도 여기에 비례해야
+  // 단계를 쪼갤수록 더 자주 일어나지 않는다 (핵분열 파편이 빨라 단계가 쪼개지면 분열이 늘어 폭주하던 문제)
   let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
   let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
   var mat = ri(Q.x);
@@ -345,28 +347,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 반응
           if (mj == M_VOID && !fixedMat && !infinite) { die = true; }
           if (mat == M_CLONE && aux < 0.5 && mj != M_CLONE && mj != M_WALL && mj != M_VOID && MT(mj, 7).y < 0.5) { aux = f32(mj); }
-          if (mat == M_SALT && mj == M_WATER && h1(fi + f32(u.step)) < 0.004) { newMat = M_BRINE; }
+          if (mat == M_SALT && mj == M_WATER && h1(fi + f32(u.step)) < 0.004 * dt) { newMat = M_BRINE; }
           if (mat == M_FIRE && (mj == M_WATER || mj == M_BRINE || mj == M_SNOW || mj == M_ICE)) { newMat = M_STEAM; }
           let n10 = MT(mj, 10); let n11 = MT(mj, 11);
           if (n10.w > 0.0 && m10.w <= 0.0 && !(wrE >= 0.3 && mj == M_EL_CL) && mat != M_SALT && mat != M_GLASS && mat != M_SHARD && !infinite && kind <= 2) {
-            hp -= (0.08 + 6.0 / max(HD, 1.0)) * n10.w; if (hp <= 0.0 && h1(fi + 2.0) < 0.5) { die = true; }
+            hp -= (0.08 + 6.0 / max(HD, 1.0)) * n10.w * dt; if (hp <= 0.0 && h1(fi + 2.0) < 0.5) { die = true; }
           }
-          if (m10.w > 0.0 && n10.w <= 0.0 && kj <= 2 && mj != M_GLASS && mj != M_SHARD && n0.z < 1e5) { aux += 0.02; }
+          if (m10.w > 0.0 && n10.w <= 0.0 && kj <= 2 && mj != M_GLASS && mj != M_SHARD && n0.z < 1e5) { aux += 0.02 * dt; }
           if (bio && n11.x > 0.0 && r < 1.4) { dmg += n11.x * 0.003; }
           if (wrE > 0.0 && (mj == M_WATER || mj == M_BRINE || mj == M_ICE || mj == M_SNOW || mj == M_BLOOD) && r < 1.4) {
-            dT += wrE * 0.25; if (wrE >= 0.5 && h1(fi + f32(u.step) * 0.91) < wrE * wrE * 0.004) { wreact = true; }
+            dT += wrE * 0.25; if (wrE >= 0.5 && h1(fi + f32(u.step) * 0.91) < wrE * wrE * 0.004 * dt) { wreact = true; }
           }
           var wrJ = n10.y; if (mj == M_MOLTEN && Qj.w > 0.5 && Qj.w < 999.0) { wrJ = MT(ri(Qj.w), 10).y; }
-          if ((mat == M_WATER || mat == M_BRINE) && wrJ > 0.0 && r < 1.4 && h1(fi + f32(u.step) * 1.7) < wrJ * 0.003) { newMat = M_EL_H; }
-          if (wrE >= 0.3 && mj == M_EL_CL && h1(fi + f32(u.step) * 0.53) < 0.03) { newMat = M_SALT; dT += 40.0; }
-          if (mat == M_EL_CL && wrJ >= 0.3 && h1(fi + f32(u.step) * 0.57) < 0.03) { die = true; }
-          if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02; }
-          if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02) { newMat = M_FIRE; T = max(T, 1200.0); }
+          if ((mat == M_WATER || mat == M_BRINE) && wrJ > 0.0 && r < 1.4 && h1(fi + f32(u.step) * 1.7) < wrJ * 0.003 * dt) { newMat = M_EL_H; }
+          if (wrE >= 0.3 && mj == M_EL_CL && h1(fi + f32(u.step) * 0.53) < 0.03 * dt) { newMat = M_SALT; dT += 40.0; }
+          if (mat == M_EL_CL && wrJ >= 0.3 && h1(fi + f32(u.step) * 0.57) < 0.03 * dt) { die = true; }
+          if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02 * dt; }
+          if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02 * dt) { newMat = M_FIRE; T = max(T, 1200.0); }
           if (mj == M_EL_O) { oxNear = true; }
           if (kj == 3 && r < 1.4) { wetNear = true; }
           if (r < 1.4 && (mj == M_FIRE || (flj & F_BURN) != 0)) { flameNear = true; }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
-          if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002) { newMat = M_BRINE; }
+          if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002 * dt) { newMat = M_BRINE; }
           if (mat == M_CRYO && kj <= 3) { dT -= 2.0; }
           // 본드 후보
           if (solid && kj == 1 && (flj & F_BROKEN) == 0 && !bonded && r < 1.5 && r > 0.3) {
@@ -462,11 +464,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     dT += (nuc.x * m9.y + (nuc.y + nuc.w) * (m9.z + 0.02)) * u.radHeat;
     if (bio) { dmg += (nuc.x + (nuc.y + nuc.w) * 3.0) * u.radDmg; }
-    if (m9.w > 0.0 && nuc.y + nuc.w > 0.0 && hq(i, 17) < m9.w * (nuc.y * 0.25 + nuc.w) * u.fisK) {
+    if (m9.w > 0.0 && nuc.y + nuc.w > 0.0 && hq(i, 17) < m9.w * (nuc.y * 0.25 + nuc.w) * u.fisK * dt) {
       fl |= F_DET | F_FISS | F_BROKEN; aux = 1000.0 + f32(mat); newMat = select(M_EL_KR, M_EL_BA, h1(fi + 77.0) < 0.5); T += 4000.0; pinned = false; fl &= ~F_PIN;
     }
-    if (mat == M_EL_CO && nuc.w > 0.0 && hq(i, 19) < nuc.w * u.actK) { newMat = M_EL_CO60; }
-    if (mat == M_EL_U && nuc.w > 0.0 && hq(i, 23) < nuc.w * u.actK * 0.3) { newMat = M_EL_PU; }
+    if (mat == M_EL_CO && nuc.w > 0.0 && hq(i, 19) < nuc.w * u.actK * dt) { newMat = M_EL_CO60; }
+    if (mat == M_EL_U && nuc.w > 0.0 && hq(i, 23) < nuc.w * u.actK * 0.3 * dt) { newMat = M_EL_PU; }
     let air = smp(tAir, uv);
     // 공기 저항. 기체·불꽃은 공기와 섞이는 끌림(선형). 고체·가루·액체는 실제 항력 ½ρ_air·Cd·A·v² (공기에 드러난 면만):
     // 칸 단위로 a = 6e-4·Cd·v²/질량 (칸 CELL_M 정육면체, 질량 = 표 질량 g/cm³). Cd = m4.z/0.003 (보통 1, 깃털·종이처럼 m4.z가 크면 크다)
@@ -665,8 +667,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // 액체 원소(수은, 브로민)는 녹는점 아래에서 언다
     if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
-    if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
-    T += m8.z;
+    if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0 * dt) { newMat = ri(m8.y); T += 40.0; }
+    T += m8.z * dt;
     // 백린: 공기 중에서 천천히 산화하며 스스로 데워져 발화점(34°C)을 넘는다. 물에 잠겨 있으면 그대로
     if (mat == M_EL_P && !wetNear && !burning) { T += 0.004 * dt; }
     // 녹은 열화 우라늄은 공기 중에서 불티로 흩어져 탄다 (자연 발화성): 튀는 방울은 곧바로, 고인 것은 겉에서 천천히
