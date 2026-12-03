@@ -526,7 +526,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let Cp = max(Ci, 0.05);
       // 대류: 한 단계에 두 쪽 온도가 엇갈리지 않게 (공기 칸은 한 프레임 동안 이 값으로 고정이라 프레임당 몫으로 나눈다)
       var qc = A * select(10.0, 25.0, kind >= 4) * (T - Ta) * ts;
-      let lim = 0.25 * min(Cp, atc.y) * abs(T - Ta) * dt / u.sub;
+      // 한 공기 칸에 입자가 16개까지 들어가니 칸 열용량의 1/16씩만: 입자가 빽빽한 칸(공기가 거의 없는 칸)이 한 프레임에 넘치게 데워지지 않게
+      let lim = 0.25 * min(Cp, atc.y / 16.0) * abs(T - Ta) * dt / u.sub;
       qc = clamp(qc, -lim, lim);
       let qi = i32(round(qc * 1e6));
       if (qi != 0) { atomicAdd(&airAcc[ai], qi); T -= f32(qi) * 1e-6 / Cp; }

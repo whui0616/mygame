@@ -34,6 +34,8 @@ pub struct Stat {
     pub lava_ymean: f32, pub lava_ymin: f32, pub lava_high: usize,
     /// 온도가 고정되지 않은 입자들의 열에너지 합 (J, 0°C 물 기준, 잠열 포함)
     pub energy: f64,
+    /// 증기 평균 y, 물 최고 속력(칸/세부 단계), 처음 물·얼음이 있던 x 범위 밖(±3칸)으로 나간 물 수, 공기 최고 온도·최대 위쪽 바람
+    pub steam_ymean: f32, pub water_vmax: f32, pub water_out: usize, pub air_tmax: f32, pub air_upmax: f32,
 }
 
 /// every 프레임마다, dense 구간에서는 매 프레임 잰다 (새 증기 온도는 생긴 직후일수록 정확)
@@ -48,6 +50,8 @@ pub fn run(e: &mut Engine, key: &str, n: usize, every: usize, dense: std::ops::R
     e.frame(true, false); e.read_sync(); e.read_sync();
     let n0 = e.rb.n;
     let lava: Vec<usize> = (0..n0).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == molten).collect();
+    let (mut wx0, mut wx1) = (f32::MAX, f32::MIN);
+    for s in 0..n0 { let m = e.rb.data[s * 8 + 1][0] as usize; if m == water || m == ice { let x = e.rb.data[s * 8][0]; wx0 = wx0.min(x); wx1 = wx1.max(x); } }
     let mut was_steam: Vec<bool> = (0..n0).map(|s| e.rb.data[s * 8 + 1][0] as usize == steam).collect();
     let mut out = vec![];
     for k in 1..=n {
@@ -60,11 +64,11 @@ pub fn run(e: &mut Engine, key: &str, n: usize, every: usize, dense: std::ops::R
         for s in 0..e.rb.n {
             let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize; if m == 0 { was_steam[s] = false; continue; }
             let (t, aux) = (q[1], q[3]);
-            if m == water { st.water += 1; let p = e.rb.data[s * 8]; st.water_ymean += p[1]; st.water_vy += p[3]; if p[1] < e.h as f32 * 0.5 { st.water_up += 1; } }
+            if m == water { st.water += 1; let p = e.rb.data[s * 8]; st.water_ymean += p[1]; st.water_vmax = st.water_vmax.max((p[2] * p[2] + p[3] * p[3]).sqrt()); if p[0] < wx0 - 3.0 || p[0] > wx1 + 3.0 { st.water_out += 1; } st.water_vy += p[3]; if p[1] < e.h as f32 * 0.5 { st.water_up += 1; } }
             if m == ice { st.ice += 1; }
             if m == glass && (e.rb.data[s * 8 + 2][1] as i32 & crate::engine::F_BROKEN) == 0 { st.glass += 1; } else if m == glass || m == shard { st.shard += 1; }
             if m == steam {
-                st.steam += 1; ts += t as f64; st.steam_tmax = st.steam_tmax.max(t);
+                st.steam += 1; ts += t as f64; st.steam_ymean += e.rb.data[s * 8][1]; st.steam_tmax = st.steam_tmax.max(t);
                 if !was_steam[s] { nst += 1; tn += t as f64; st.new_steam_tmax = st.new_steam_tmax.max(t); }
             }
             was_steam[s] = m == steam;
@@ -79,6 +83,15 @@ pub fn run(e: &mut Engine, key: &str, n: usize, every: usize, dense: std::ops::R
                 else { c * t };
         }
         if st.water > 0 { st.water_ymean /= st.water as f32; st.water_vy /= st.water as f32; }
+        if st.steam > 0 { st.steam_ymean /= st.steam as f32; }
+        for v in &e.rb.air { st.air_tmax = st.air_tmax.max(v[3]); st.air_upmax = st.air_upmax.max(-v[1]); }
+        if std::env::var("PROBE_AIRDBG").is_ok() && !e.rb.air.is_empty() {
+            let aw = (e.w / 4) as usize;
+            let (mut kv, mut kt) = (0usize, 0usize);
+            for (k, v) in e.rb.air.iter().enumerate() { if v[0].abs() + v[1].abs() > e.rb.air[kv][0].abs() + e.rb.air[kv][1].abs() { kv = k; } if v[3] > e.rb.air[kt][3] { kt = k; } }
+            let show = |k: usize| { let v = e.rb.air[k]; format!("({},{}) v=({:.3},{:.3}) p={:.3} T={:.0}", (k % aw) * 4, (k / aw) * 4, v[0], v[1], v[2], v[3]) };
+            println!("   바람 최대 {}  온도 최대 {}", show(kv), show(kt));
+        }
         st.steam_tmean = if st.steam > 0 { (ts / st.steam as f64) as f32 } else { 0.0 };
         st.new_steam = nst; st.new_steam_tmean = if nst > 0 { (tn / nst as f64) as f32 } else { 0.0 };
         let mut ys = 0.0f64;
@@ -91,8 +104,8 @@ pub fn run(e: &mut Engine, key: &str, n: usize, every: usize, dense: std::ops::R
 }
 
 pub fn print(s: &Stat) {
-    println!("{:4}: 유리 {:4}/깨짐 {:4} 물 {:5}(y{:5.1} vy{:+.4} 위{:4}) 증기 {:5} 얼음 {:4} | 새 증기 {:4}개 T평균 {:6.0} 최고 {:6.0} | 증기 T평균 {:6.0} 최고 {:6.0} | 용암 y평균 {:5.1} 최고 y{:5.1} 위쪽 {:4} | 열 {:.3e} J",
-        s.frame, s.glass, s.shard, s.water, s.water_ymean, s.water_vy, s.water_up, s.steam, s.ice, s.new_steam, s.new_steam_tmean, s.new_steam_tmax, s.steam_tmean, s.steam_tmax, s.lava_ymean, s.lava_ymin, s.lava_high, s.energy);
+    println!("{:4}: 유리 {:4}/깨짐 {:4} 물 {:5}(y{:5.1} vy{:+.4} 위{:4}) 증기 {:5} 얼음 {:4} | 새 증기 {:4}개 T평균 {:6.0} 최고 {:6.0} | 증기 T평균 {:6.0} 최고 {:6.0} | 용암 y평균 {:5.1} 최고 y{:5.1} 위쪽 {:4} | 열 {:.3e} J | 증기 y{:5.1} 물 최고속 {:.3} 밖 {} 공기 최고 {:.0}°C 위바람 {:.4}",
+        s.frame, s.glass, s.shard, s.water, s.water_ymean, s.water_vy, s.water_up, s.steam, s.ice, s.new_steam, s.new_steam_tmean, s.new_steam_tmax, s.steam_tmean, s.steam_tmax, s.lava_ymean, s.lava_ymin, s.lava_high, s.energy, s.steam_ymean, s.water_vmax, s.water_out, s.air_tmax, s.air_upmax);
 }
 
 pub fn probe(e: &mut Engine, key: &str) {
