@@ -60,6 +60,8 @@ fn gasLift(m: i32, T: f32, airT: f32) -> f32 {
 // SPH 밀도 커널 (반지름 h)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
+// 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다
+fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 
 fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1: vec4<f32>, L0: vec4<f32>, L1: vec4<f32>, S: vec4<f32>) {
@@ -85,8 +87,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let S = ld(i, 7); var resetS = false;
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
-  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
-  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false;
+  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
+  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
   let kind = ri(m0.x); let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
@@ -280,6 +282,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02; }
           if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02) { newMat = M_FIRE; T = max(T, 1200.0); }
           if (mj == M_EL_O) { oxNear = true; }
+          if (kj == 3 && r < 1.4) { wetNear = true; }
           if (r < 1.4 && (mj == M_FIRE || (flj & F_BURN) != 0)) { flameNear = true; }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
           if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002) { newMat = M_BRINE; }
@@ -513,6 +516,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
     if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
     T += m8.z;
+    // 백린: 공기 중에서 천천히 산화하며 스스로 데워져 발화점(34°C)을 넘는다. 물에 잠겨 있으면 그대로
+    if (mat == M_EL_P && !wetNear && !burning) { T += 0.004 * dt; }
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
     // 성형 작약 분류(F_JET)는 녹는점 근처에서도 늘어나는 금속 줄기로 남는다
     if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
