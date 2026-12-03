@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airwall;
 mod armor;
 mod circuit;
 mod engine;
@@ -403,7 +404,7 @@ fn probe() {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);

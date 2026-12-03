@@ -73,3 +73,10 @@
 - 표적 뒷면 입자는 후면 파편(F_SPALL)으로 원뿔 모양으로 튄다. 구멍 속 입자는 85%가 사라지고 나머지는 옆으로 튄다.
 - 재질 강도표(Y, R, GPa)는 `armor.rs`의 `STRENGTH`. 속도 단위: 1.8 km/s = 세부단계(dt=1)당 0.5칸 (`VREAL_KMS`, `V_REF`).
 - 시험: `ARMOR_PROBE=1 PROBE_CASE=rod|shot|heat|lead PROBE_T=두께 PROBE_ANG=각도 PROBE_V=속도(1.8 km/s 배)`.
+
+## 공기 막힘 (`src/airwall.rs`, `shaders/airwall.wgsl`)
+- 공기 단계(`air_step`) 맨 앞에서: `mark`가 입자마다 자리 화소(2x2)에 막힘 등급을 남기고(`air_mask`, W×H, 3 고체·2 액체·1 가루, 폭약은 빼고), `face`가 공기 칸마다 오른쪽·아래 이웃과의 면 열림(`air_faces`, 0~1)을 구한다. 칸 중심 사이 화소 줄 4개의 투과율 곱(고체 0, 액체 0.5, 가루 0.75)을 평균한다. 그래서 1입자 두께 벽도 막고, 틈은 너비만큼만 연다.
+- 회로 구역 벽 중 막는 벽·액체만·가루만·닫힌 전기 문은 그 칸의 네 면을 닫는다.
+- `field.wgsl` air1(압력 경사·발산·번짐·벽 쪽 흐름)과 air2(벽 너머 바람 실어 오기), `o2.wgsl`(산소 확산)이 `air_faces`를 읽는다. 모든 면이 열려 있으면 예전 식과 같다.
+- `splat.wgsl` 모드 1(폭발·기화 가스 압력)은 `air_mask`의 고체 화소가 가로막는 칸에는 놓지 않는다(벽 너머로 바로 새지 않게).
+- `engine.airwall.on = false`면 모든 면을 연다(예전 동작). 시험: `PROBE=1 PROBE_SCENE=airbox`, `cargo test --release airwall -- --nocapture`.
