@@ -24,3 +24,12 @@ const CELL_M: f32 = 0.0109;
 // [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
 const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW;
+const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
+const VEPS: f32 = 0.0005;   // 이보다 느리면(약 1.6 cm/s) 멈춘 것으로 본다
+const QUIET_N: u32 = 16u;   // 이만큼 연속으로 조용해야 잠든다
+const WAKE_W: u32 = 24u;    // 둘레 구역에 이 단계 안에 움직임·변화가 있었으면 깨어 있는다
+fn blk(p: vec2<f32>) -> i32 { let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1)); return c.y * BW + c.x; }
+// 잠들 수 있는 재질: 고체·가루 가운데 생물·복제·세포·방사성·핵분열성·물과 반응하는 것은 빼고
+fn sleepableMat(mat: i32, kind: i32, m9: vec4<f32>, wrE: f32) -> bool {
+  return (kind == 1 || kind == 2) && !(mat >= M_SKIN && mat <= M_BRAIN) && mat != M_CLONE && mat != M_CELL && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
+}

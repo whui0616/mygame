@@ -131,7 +131,7 @@ pub struct Engine {
     cnt_u: wgpu::Buffer, spawn_cnt_u: wgpu::Buffer,
     phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
-    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, nb: u32,
+    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
@@ -207,6 +207,10 @@ impl Engine {
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
+        let phys_src = include_str!("shaders/phys.wgsl");
+        let pu_at = phys_src.find("struct PU {").expect("PU");
+        let pu_src = &phys_src[pu_at..pu_at + phys_src[pu_at..].find("};").expect("PU end") + 2];
+        let m_wake = module("sleep", &format!("{pu_src}\n{}", include_str!("shaders/sleep.wgsl")));
         let m_shape = module("shape", include_str!("shaders/shape.wgsl"));
         let m_gsum = module("gsum", include_str!("shaders/gsum.wgsl"));
         let m_splat = module("splat", include_str!("shaders/splat.wgsl"));
@@ -239,6 +243,7 @@ impl Engine {
         let imp = buf("imp", NP as u64 * 4, su);
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1) * 4, su);
+        let lst = buf("awake", (1 + NP as u64) * 4, su);
         let canvas_u = buf("canvas_u", 16, uu);
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
@@ -271,6 +276,7 @@ impl Engine {
         use wgpu::PrimitiveTopology::{PointList, TriangleList};
         let p_bin = cp(&m_bin, "bin");
         let p_phys = cp(&m_phys, "phys");
+        let p_wake = cp(&m_wake, "sleep");
         let p_shape = cp(&m_shape, "shape");
         let p_spawn = cp(&m_spawn, "spawn");
         let p_gsum0 = rp(&m_gsum, "vs0", "fs3", &[(GF, add), (GF, add), (GF, add)], PointList, "gsum0");
@@ -296,7 +302,11 @@ impl Engine {
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
             bge(4, tv(&gs[0])), bge(5, tv(&gs[1])), bge(6, tv(&nuc[0])), bge(7, tv(&air[0])), bge(8, tv(&blast)), bge(9, BR::Sampler(&lin)),
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
-            bge(12, slp.as_entire_binding()),
+            bge(12, slp.as_entire_binding()), bge(13, lst.as_entire_binding()),
+        ])).collect();
+        let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
+            bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
+            bge(6, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(7, slp.as_entire_binding()), bge(8, lst.as_entire_binding()),
         ])).collect();
         let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
@@ -333,7 +343,7 @@ impl Engine {
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
-            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, nb: nb as u32, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_splat_blast, p_splat_air, p_air1, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
@@ -523,6 +533,7 @@ impl Engine {
             mk!("pre");
             for s in 0..subs {
                 enc.clear_buffer(&self.grid, 0, None);
+                enc.clear_buffer(&self.lst, 0, Some(4));
                 mk!("grid_clear");
                 {
                     let mut cp = enc.begin_compute_pass(&Default::default());
@@ -530,6 +541,15 @@ impl Engine {
                     if split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
                     if !freeze { self.airwall.gas_save(&mut cp, wg); self.armor.dispatch(&mut cp, s, wg); }
                     if split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
+                    // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
+                    cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                }
+                mk!("sleep");
+                // 잠든 입자는 그대로 넘어가도록 A→B를 통째로 복사해 두고, phys는 깨어 있는 입자만 B에 쓴다
+                enc.copy_buffer_to_buffer(&self.st[0], 0, &self.st[1], 0, nv as u64 * 128);
+                mk!("copy_ab");
+                {
+                    let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 mk!("phys");

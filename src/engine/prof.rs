@@ -49,13 +49,12 @@ impl Prof {
 }
 
 impl Engine {
-    /// 지난 세기 뒤로 48단계마다 센 잠든 입자 수의 합을 읽고 0으로 (시험용, 기다려서 읽는다)
-    pub fn sleep_count(&mut self) -> u32 {
-        let off = self.nb as u64 * 4;
+    /// 마지막 세부단계에 깨어 있던(계산한) 입자 수 (시험용, 기다려서 읽는다)
+    pub fn awake_count(&mut self) -> u32 {
+        let off = 0;
         let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(&self.slp, off, &st, 0, 4);
-        enc.clear_buffer(&self.slp, off, Some(4));
+        enc.copy_buffer_to_buffer(&self.lst, off, &st, 0, 4);
         self.queue.submit([enc.finish()]);
         st.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
