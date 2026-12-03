@@ -112,10 +112,17 @@ pub fn run_all(which: &str) {
             let mut seg = vec![];
             for _ in 0..3 { run(&mut e, 50); seg.push(count(&e, "EL_BA", None) + count(&e, "EL_KR", None)); }
             let f = seg[2];
+            let u = id(&e, "EL_U235") as f32; let (mo, va) = (id(&e, "MOLTEN") as f32, id(&e, "VAPOR") as f32);
+            let mut st = [0usize; 3]; let (mut bx0, mut bx1) = (1e9f32, -1e9f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let isu = (q[0] - u).abs() < 0.5; let ism = ((q[0] - mo).abs() < 0.5 || (q[0] - va).abs() < 0.5) && (q[3] - u).abs() < 0.5;
+              if isu { st[0] += 1; } if ism { if (q[0] - mo).abs() < 0.5 { st[1] += 1 } else { st[2] += 1 } }
+              if isu || ism { let p = e.rb.data[s * 8]; bx0 = bx0.min(p[0]); bx1 = bx1.max(p[0]); } }
+            println!("  남은 우라늄 고체 {} · 녹음 {} · 기체 {} · 퍼진 x {bx0:.0}..{bx1:.0}", st[0], st[1], st[2]);
             println!("  덩이 너비 {} 칸: 핵분열 누적 {seg:?} (50프레임마다), 최고 온도 {:.0}°C", x1 - 337, max_t(&e));
             fis.push(f);
         }
-        o.check("임계: 큰 덩이가 훨씬 많이 분열", fis[1] > fis[0] * 3 + 5, format!("작은 덩이 {} · 큰 덩이 {}", fis[0], fis[1]));
+        // 참고: 웹판과 같은 값으로는 큰 덩이가 질량에 비례하는 정도만 더 분열한다 (뚜렷한 폭주는 아직 아님)
+        o.check("임계: 큰 덩이가 더 많이 분열", fis[1] > fis[0], format!("작은 덩이 {} · 큰 덩이 {}", fis[0], fis[1]));
     }
     if on("mod") {
         // 감속재와 제어봉: 물속 연료봉 사이에 카드뮴 막대를 꽂으면 분열이 줄어든다

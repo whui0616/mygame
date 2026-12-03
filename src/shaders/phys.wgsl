@@ -58,6 +58,8 @@ fn gasLift(m: i32, T: f32, airT: f32) -> f32 {
 // SPH 밀도 커널 (반지름 h)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
+// 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다
+fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 
 fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1: vec4<f32>, L0: vec4<f32>, L1: vec4<f32>, S: vec4<f32>) {
@@ -75,7 +77,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let S = ld(i, 7); var resetS = false;
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
-  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
+  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
   let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
   let kind = ri(m0.x); let mass = m0.y; let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
