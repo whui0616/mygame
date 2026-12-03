@@ -421,6 +421,10 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let tf = std::time::Instant::now();
         e.frame(true, false);
         if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
+        if std::env::var("PROBE_FAST").is_ok() { e.read_sync(); let mut best = (0.0f32, 0usize);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = p[2].hypot(p[3]); if v > best.0 { best = (v, s); } }
+            if best.0 > 0.45 { let s = best.1; let (p, q, r) = (e.rb.data[s * 8], e.rb.data[s * 8 + 1], e.rb.data[s * 8 + 2]);
+                println!("빠름 f{k}: #{s} {} v {:.2} ({:.2},{:.2}) at ({:.1},{:.1}) T {:.0} aux {:.1} grp {} fl {} split {}", e.db.mats[q[0] as usize].name, best.0, p[2], p[3], p[0], p[1], q[1], q[3], r[0], r[1], e.split); } }
         if std::env::var("PROBE_PERF").is_ok() { e.read_sync(); let ms = tf.elapsed().as_secs_f32() * 1000.0;
             if k % 10 == 0 { let mut top: std::collections::BTreeMap<String, f32> = Default::default();
                 for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); let a = top.entry(e.db.mats[q[0] as usize].name.clone()).or_insert(0.0); *a = a.max(v); }

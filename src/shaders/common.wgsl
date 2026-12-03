@@ -30,7 +30,9 @@ const VSLP: f32 = 0.02;    // 이보다 빠르면(약 60 cm/s) 잠들지 않는�
 const QUIET_N: u32 = 16u;   // 이만큼 연속으로 조용해야 잠든다
 const WAKE_W: u32 = 24u;    // 둘레 구역에 이 단계 안에 움직임·변화가 있었으면 깨어 있는다
 fn blk(p: vec2<f32>) -> i32 { let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1)); return c.y * BW + c.x; }
-// 잠들 수 있는 재질: 고체·가루 가운데 생물·복제·세포·방사성·핵분열성·물과 반응하는 것은 빼고
+// 잠들 수 있는 재질: 고체·가루 가운데 생물·복제·세포·방사성·핵분열성·물과 반응하는 것·소금(물에 녹음)은 빼고, 액체는 물·기름만
 fn sleepableMat(mat: i32, kind: i32, m9: vec4<f32>, wrE: f32) -> bool {
-  return (kind == 1 || kind == 2) && !(mat >= M_SKIN && mat <= M_BRAIN) && mat != M_CLONE && mat != M_CELL && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
+  if (kind == 3) { return mat == M_WATER || mat == M_OIL; }
+  return (kind == 1 || kind == 2) && !(mat >= M_SKIN && mat <= M_BRAIN) && mat != M_CLONE && mat != M_CELL && mat != M_SALT && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
 }
+const QUIET_LIQ: u32 = 144u;   // 액체는 세 프레임 내내 0.01칸 안에 머물러야 잠든다 (천천히 수평을 맞추는 흐름을 멈추지 않게)

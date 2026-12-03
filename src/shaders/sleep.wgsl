@@ -33,7 +33,10 @@ fn decide(i: i32) -> bool {
   let P = cur[o]; let R = cur[o + 2];
   let kind = ri(MT(mat, 0).x); let fl = ri(R.y);
   var awake = true;
-  if (q < QUIET_N) { mark(P.xy); }
+  // 최근에 변한 입자는 둘레 구역을 깨운다. 다만 주변 온도의 기체(식은 연기·증기)는 고체·액체에 열도 힘도 거의 주지 않으니 깨우지 않는다
+  let coolGas = kind == 4 && abs(Q.y - AMB) < 1.0;
+  if (q < QUIET_N && !coolGas) { mark(P.xy); }
+  if (q < select(QUIET_N, QUIET_LIQ, kind == 3)) { }
   else if (sleepableMat(mat, kind, MT(nucMat(mat, Q.w), 9), MT(mat, 10).y) && u.freeze < 0.5 && (fl & ~(F_PIN | F_BROKEN)) == 0
       && length(P.zw) < VSLP && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
       && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && u.trectOn == 0) {
