@@ -2,6 +2,8 @@
 
 ## 폴더
 - `src/main.rs`: 창, 패널, 입력(egui). 헤드리스 시험 `PROBE=1` (아래 참고).
+- `src/tools.rs`: 그리기 도구와 조작(붓 모양·크기, 자유·선·사각형·채우기, 포스 도구, 속성 지정, 고정 그리기, 도장, 화면 확대·돋보기). main.rs는 `Tools::panel`, `Tools::canvas`, `Tools::keys`만 부른다.
+- `src/prop.rs` + `shaders/prop.wgsl`: 프레임 전에 A 버퍼에 바로 쓰는 속성 패스(칸 표시로 고른 입자 값 지정·더하기·없애기). 지우개, 덮어 그리기, 채우기, 속성 지정이 쓴다.
 - `src/engine.rs`: GPU 버퍼·파이프라인, 한 프레임 순서, 입자 만들기(`spawn`), 읽어 오기(`read_*`).
 - `src/mats.rs`: `assets/mats.json` 읽기, 셰이더 상수(`W`, `H`, `GSW`, `NM`, `M_<이름>`, `M_EL_<원소>`) 생성.
 - `src/shaders/*.wgsl`: 앞에 `mats.rs` 상수 + `common.wgsl`이 붙어서 컴파일된다.
@@ -26,6 +28,7 @@
 설치형만의 차이(`tools/export_mats.js`): 액체·기체는 2번 칸 x에 녹는점(mp, 음수)을 넣어 얼기에 쓴다. 맨 끝 재질 `FROZEN`(얼어붙은 물질)은 설치형 전용으로, `MOLTEN`·`VAPOR`처럼 Q.w(aux)에 원래 재질 번호를 담는다.
 
 ## 한 프레임 순서 (`Engine::frame`)
+도구 동작은 `op`(매 세부단계) 또는 `tool_q`(세부단계마다 하나씩, 선·사각형용). 일시정지 중에도 `op`/`tool_q`가 있으면 움직임 없는 세부단계를 돌려 도구를 먹인다.
 세부단계마다: 격자 비우기 → bin(칸마다 3개) → phys(A→B) → gsum0/1(덩어리 합) → shape(B→A, 강체 맞춤 겸 복사) → 폭풍 splat → 공기 원천 splat.
 프레임마다: 장치 바람 splat → 공기 air1/air2 → 방사선 nsplat + nuc 반복.
 그리기: 배경 → 입자 → 불 잔광 합성. 보기 1~6은 `draw.wgsl`.

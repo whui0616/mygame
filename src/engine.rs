@@ -124,7 +124,10 @@ pub struct Engine {
     free_list: Vec<u32>, in_free: Vec<bool>, spawned_at: Vec<u64>,
     spawn_recs: Vec<[f32; 4]>,
     pub frame_no: u64, step_count: i32, fiss_clear: bool,
-    pub op: Op, pub launch: Option<Launch>, pub rel: Option<(Vec<f32>, f32)>, pub booms: Vec<Boom>, pub air_tools: Vec<Boom>,
+    pub op: Op,
+    /// 세부단계마다 하나씩 쓰는 도구 동작 (선·사각형). 비면 op를 쓴다
+    pub tool_q: std::collections::VecDeque<Op>,
+    pub launch: Option<Launch>, pub rel: Option<(Vec<f32>, f32)>, pub booms: Vec<Boom>, pub air_tools: Vec<Boom>,
     pub grav_dir: f32, pub edge_mode: i32, pub sub_steps: u32,
     pub group_seq: f32,
     relab_on: bool,
@@ -268,7 +271,7 @@ impl Engine {
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
             frame_no: 0, step_count: 0, fiss_clear: true,
-            op: Op { grab_idx: -1, ..Default::default() }, launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
+            op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
             rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15,
@@ -351,16 +354,19 @@ impl Engine {
         self.flush_spawns(&mut enc);
         let nv = self.high_water;
         self.frame_no += 1;
-        if nv > 0 && (run || freeze_once) {
-            let subs = if run { (self.sub_steps as usize).min(MAX_SUB) } else { 1 };
+        // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
+        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty();
+        if nv > 0 && (run || freeze_once || tools_pending) {
+            let subs = if run { (self.sub_steps as usize).min(MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let freeze = !run;
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
             for s in 0..subs {
                 self.step_count += 1;
+                let qo = self.tool_q.pop_front();
                 let p = &self.phys;
-                let o = &self.op;
+                let o = qo.as_ref().unwrap_or(&self.op);
                 let mut u = PU {
                     grav: p.g0 * self.grav_dir, vmax: p.vmax, sub: self.db.sub as f32, seed: 0.0,
                     freeze: if freeze { 1.0 } else { 0.0 }, edge: self.edge_mode, step: self.step_count, tool: o.tool,
@@ -497,6 +503,9 @@ impl Engine {
         }
         self.queue.submit([enc.finish()]);
     }
+
+    /// 새 셰이더 모듈(도구 등)이 A 버퍼를 직접 다룰 때 쓴다
+    pub fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Buffer) { (&self.device, &self.queue, &self.st[0]) }
 
     pub fn target_view(&self) -> &wgpu::TextureView { &self.target.view }
 
