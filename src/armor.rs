@@ -25,7 +25,7 @@ pub const F_JET: i32 = 1024;
 // ───────────────────────── 재질 강도 ─────────────────────────
 /// (Y 탄으로서의 동적 강도, R 표적으로서의 침투 저항, 깨질 때 열 배율), GPa. 표에 없으면 내구에서 어림한다.
 const STRENGTH: &[(&str, f32, f32, f32)] = &[
-    ("STEEL", 1.5, 4.5, 1.0), ("TUNG", 2.0, 6.5, 1.0), ("TITAN", 1.0, 4.0, 1.2), ("CERAMIC", 4.0, 9.0, 0.6),
+    ("STEEL", 1.8, 4.5, 1.0), ("TUNG", 2.0, 6.5, 1.0), ("TITAN", 1.0, 4.0, 1.2), ("CERAMIC", 4.0, 9.0, 0.6),
     ("CONCRETE", 0.04, 0.35, 0.3), ("STONE", 0.08, 0.6, 0.3), ("LEAD", 0.03, 0.15, 1.0), ("ALUM", 0.3, 1.3, 1.0),
     ("ARAMID", 0.6, 1.0, 0.4), ("COPPER", 0.3, 1.5, 1.0), ("ERA", 0.2, 0.8, 0.5), ("WOOD", 0.05, 0.12, 0.5),
     ("GLASS", 0.4, 1.8, 0.4), ("PLASTIC", 0.05, 0.15, 0.5), ("RUBBER", 0.02, 0.06, 0.3), ("ICE", 0.01, 0.05, 0.2),
@@ -54,7 +54,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32,
     /// 표적이 물러날 확률 U/V에 곱하는 보정 (격자 만남이 탄 머리를 실제보다 자주 깎는 만큼)
     pub kbal: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.2 } } }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
@@ -139,6 +139,8 @@ pub fn probe(e: &mut Engine) {
     e.armor.k.kdec = env("PROBE_KDEC", e.armor.k.kdec);
     e.armor.k.jetlen = env("PROBE_JETLEN", e.armor.k.jetlen);
     e.armor.k.kbal = env("PROBE_KBAL", e.armor.k.kbal);
+    e.armor.k.kric = env("PROBE_KRIC", e.armor.k.kric);
+    e.armor.k.vmin_kms = env("PROBE_VMIN", e.armor.k.vmin_kms);
     let (w, h) = (e.w as i32, e.h as i32);
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
