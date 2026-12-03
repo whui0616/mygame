@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airtemp;
 mod airwall;
 mod armor;
 mod capture;
@@ -422,6 +423,21 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if let Some(nf) = std::env::var("PROBE_DEMO_AIR").ok().and_then(|v| v.parse::<usize>().ok()) {
+        // 시작 장면(demo)에서 공기 기압 장부: 원천 없이 기압이 생기는지
+        demo(&mut e);
+        for f in 0..nf {
+            e.frame(true, false);
+            if (f + 1) % 10 == 0 {
+                let (aw, _, air) = e.read_air();
+                let (mut s, mut sa, mut mx, mut at) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+                for (k, v) in air.iter().enumerate() { s += v[2]; sa += v[2].abs(); if v[2].abs() > mx { mx = v[2].abs(); at = k; } }
+                let w = (air.iter().map(|v| v[0].abs() + v[1].abs()).sum::<f32>()) as f32;
+                println!("demo f{:4}: Σp {s:9.4} Σ|p| {sa:9.4} 최대 {mx:.4} @({},{}) 바람 Σ {w:.4}", f + 1, (at as u32 % aw) * 4, (at as u32 / aw) * 4);
+            }
+        }
+        return;
+    }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }

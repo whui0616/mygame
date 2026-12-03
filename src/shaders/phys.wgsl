@@ -28,6 +28,9 @@ struct PU {
 @group(0) @binding(9) var sLin: sampler;
 @group(0) @binding(10) var<uniform> u: PU;
 @group(0) @binding(11) var<storage, read_write> imp: array<f32>;
+// 공기 온도 (airtemp.rs): 칸마다 (공기 온도 °C, 열용량 J/K), 대류로 공기에 준 열 µJ (받으면 음수)
+@group(0) @binding(12) var<storage, read_write> airAcc: array<atomic<i32>>;
+@group(0) @binding(13) var<storage, read> airTC: array<vec2<f32>>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -508,16 +511,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (condK > 0.85) { condT *= 0.85 / condK; }
   dT += condT;
   T += dT * dt;
-  // 공기로 식기 (복사 εσT⁴ + 대류 h·ΔT): 고체·가루·액체만, 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 식음).
-  // 입자 하나 = CELL_M 정육면체(밀도 = 표 질량 g/cm³), 세부단계 하나 = 1/(60·sub) 초 (중력 척도), 비열 500 J/kg·K. 잃은 열은 주변으로 빠져나간다.
-  if (kind >= 1 && kind <= 3 && !fixedMat && abs(T - AMB) > 0.5 && m5.y <= -9000.0) {
-    let ex = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
-    if (ex > 0.0) {
-      let tk = max(T, -270.0) + 273.15; let ta = AMB + 273.15;
-      let q = ex * 6.0 * CELL_M * CELL_M * (0.8 * 5.67e-8 * (tk * tk * tk * tk - ta * ta * ta * ta) + 10.0 * (T - AMB));
-      let C = max(mass, 0.05) * 1000.0 * CELL_M * CELL_M * CELL_M * 500.0;
-      let dTc = q / C * dt / (60.0 * u.sub);
-      if (T > AMB) { T = max(T - dTc, AMB); } else { T = min(T - dTc, AMB); }
+  // 공기로 식기·데워지기 (복사 εσT⁴ + 대류 h·ΔT): 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 닿음).
+  // 입자 하나 = CELL_M 정육면체, 세부단계 하나 = dt/(60·sub) 초, 열용량 Ci(heatC, J/K).
+  // 복사는 멀리(주변 온도의 세계)로 나가고, 대류는 그 자리 공기 칸(airtemp)과 주고받는다: 입자가 잃은 만큼 공기가 얻는다(µJ 정수로 맞춤).
+  // 기체·불은 공기와 섞여 있으니 드러난 면 전체, 대류 계수도 크게.
+  if (kind >= 1 && !fixedMat && !frozen && m5.y <= -9000.0) {
+    let ac = clamp(vec2<i32>(floor(pos / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+    let ai = ac.y * (W / 4) + ac.x;
+    let atc = airTC[ai]; let Ta = atc.x;
+    let ex = select(clamp(1.0 - nNb / 4.0, 0.0, 1.0), 1.0, kind >= 4);
+    if (ex > 0.0 && (abs(T - Ta) > 0.05 || abs(T - AMB) > 0.5)) {
+      let A = ex * 6.0 * CELL_M * CELL_M;
+      let ts = dt / (60.0 * u.sub);
+      let Cp = max(Ci, 0.05);
+      // 대류: 한 단계에 두 쪽 온도가 엇갈리지 않게 (공기 칸은 한 프레임 동안 이 값으로 고정이라 프레임당 몫으로 나눈다)
+      var qc = A * select(10.0, 25.0, kind >= 4) * (T - Ta) * ts;
+      let lim = 0.25 * min(Cp, atc.y) * abs(T - Ta) * dt / u.sub;
+      qc = clamp(qc, -lim, lim);
+      let qi = i32(round(qc * 1e6));
+      if (qi != 0) { atomicAdd(&airAcc[ai], qi); T -= f32(qi) * 1e-6 / Cp; }
+      if (kind <= 3) {
+        let tk = max(T, -270.0) + 273.15; let ta = AMB + 273.15;
+        let dTr = A * 0.8 * 5.67e-8 * (tk * tk * tk * tk - ta * ta * ta * ta) * ts / Cp;
+        if (T > AMB) { T = max(T - dTr, AMB); } else { T = min(T - dTr, AMB); }
+      }
     }
   }
   if (m5.y > -9000.0) { T = m5.y; }
