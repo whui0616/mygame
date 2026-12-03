@@ -22,7 +22,15 @@ fn fo(c: vec2<i32>) -> vec2<f32> {
 }
 // 공기 온도 (airtemp.wgsl): (°C, 열용량). 더운 공기는 가벼워 떠오른다: 부력 ∝ (T − 주변)/T(K)
 @group(0) @binding(6) var<storage, read> airTC: array<vec2<f32>>;
-const AIR_BUOY: f32 = 0.008;
+// 화면 밖은 열린 바깥 공기: 압력 0(대기압), 속도는 경계 칸 그대로 흘러 나간다.
+// (예전엔 밖 압력을 경계 칸 압력으로 두어, 위로 빠져나가는 흐름이 맨 윗줄 압력을 끝없이 낮추고 그 음압이 다시 흐름을 끌어올렸다)
+fn ldo(c: vec2<i32>) -> vec4<f32> {
+  let sz = vec2<i32>(textureDimensions(tA));
+  let q = textureLoad(tA, clamp(c, vec2<i32>(0), sz - 1), 0);
+  if (c.x < 0 || c.y < 0 || c.x >= sz.x || c.y >= sz.y) { return vec4<f32>(q.xy, 0.0, q.w); }
+  return q;
+}
+const AIR_BUOY: f32 = 0.004; const AIR_VB: f32 = 0.064;
 // 공기 1: 압력과 속도 (tA = 공기, tB = 공기 원천)
 // 막힌 면으로는 압력이 밀지 못하고(경사는 한쪽만), 흐름이 지나가지 못하며(발산은 면 흐름으로), 압력이 번지지 않는다.
 // 모든 면이 열려 있으면 예전 식과 같다.
@@ -30,14 +38,19 @@ const AIR_BUOY: f32 = 0.008;
 fn air1(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   let c = vec2<i32>(fc.xy);
   let a = ld(tA, c) + ld(tB, c);
-  let l = ld(tA, c - vec2<i32>(1, 0)); let r = ld(tA, c + vec2<i32>(1, 0));
-  let up = ld(tA, c - vec2<i32>(0, 1)); let d = ld(tA, c + vec2<i32>(0, 1));
+  let l = ldo(c - vec2<i32>(1, 0)); let r = ldo(c + vec2<i32>(1, 0));
+  let up = ldo(c - vec2<i32>(0, 1)); let d = ldo(c + vec2<i32>(0, 1));
   let f = fo(c); let oR = f.x; let oD = f.y;
   let oL = fo(c - vec2<i32>(1, 0)).x; let oU = fo(c - vec2<i32>(0, 1)).y;
   let g = vec2<f32>((r.z - a.z) * oR + (a.z - l.z) * oL, (d.z - a.z) * oD + (a.z - up.z) * oU);
   var v = a.xy - g * 0.05;
   let Ta = airTC[c.y * i32(textureDimensions(tA).x) + c.x].x;
-  v.y -= AIR_BUOY * (Ta - AMB) / max(Ta + 273.15, 20.0);
+  // 더운 공기 기둥의 속도는 실제로 √(g·L·ΔT/T) 정도(용암 위 1~3 m/s)에서 멈춘다: 그 속도까지만 밀어 올린다.
+  // 0.045칸/세부 단계 ≈ 1.4 m/s (ΔT/T = 0.5). 차가운 공기는 같은 식으로 가라앉는다.
+  let xb = clamp((Ta - AMB) / max(Ta + 273.15, 20.0), -1.0, 3.0);
+  let vb = AIR_VB * sqrt(abs(xb));
+  if (xb > 0.0 && v.y > -vb) { v.y = max(v.y - AIR_BUOY * xb, -vb); }
+  if (xb < 0.0 && v.y < vb) { v.y = min(v.y - AIR_BUOY * xb, vb); }
   let div = ((a.x + r.x) * oR - (l.x + a.x) * oL + (a.y + d.y) * oD - (up.y + a.y) * oU) * 0.5;
   var p = a.z - div;
   p += 0.02 * (oR * (r.z - p) + oL * (l.z - p) + oD * (d.z - p) + oU * (up.z - p));
