@@ -74,14 +74,14 @@ fn gasMw(m: i32) -> f32 {
 }
 fn gasW(m: i32, T: f32) -> f32 { let r = (gasMw(m) / 29.0) * (AMB + 273.15) / max(T + 273.15, 20.0); return (r - 1.0) / (r + 0.5); }
 
-// 둘레 칸에 그 재질이 있는지 (1칸 격자, 칸마다 입자 3개까지)
+// 둘레 칸에 그 재질이 있는지 (1칸 격자, 칸마다 입자 GCAP개까지)
 fn near(p: vec2<f32>, want: i32, self_i: u32) -> bool {
   let c = vec2<i32>(floor(p));
   for (var dy = -1; dy <= 1; dy++) {
     for (var dx = -1; dx <= 1; dx++) {
       let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
-      let cell = (cc.y * W + cc.x) * 4;
-      let cnt = min(grid[cell], 3u);
+      let cell = (cc.y * W + cc.x) * GSTR;
+      let cnt = min(grid[cell], GCAP);
       for (var L = 0u; L < cnt; L++) {
         let gf = grid[cell + 1 + i32(L)]; if (gf == 0u || gf - 1u == self_i) { continue; }
         let j = gf - 1u;

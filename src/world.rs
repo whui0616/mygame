@@ -390,9 +390,8 @@ impl World {
     }
 
     /// 화면 위에 그리기: 블랙홀·화이트홀·포털 표시와 중력 화살표
-    pub fn overlay(&self, painter: &egui::Painter, rect: egui::Rect, scale: f32) {
-        let to = |x: f32, y: f32| rect.min + egui::vec2(x * scale, y * scale);
-        let painter = painter.with_clip_rect(rect);
+    pub fn overlay(&self, painter: &egui::Painter, origin: egui::Pos2, scale: f32) {
+        let to = |x: f32, y: f32| origin + egui::vec2(x * scale, y * scale);
         if self.env.show_field {
             let gref = 0.25 / (48.0f32 * 48.0);
             for cy in 0..self.fh {
@@ -451,5 +450,98 @@ mod tests {
         let full = db.wgsl_consts(crate::engine::GSW) + include_str!("shaders/common.wgsl") + include_str!("shaders/world.wgsl");
         let m = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("world: {}", e.emit_to_string(&full)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("world: {e:?}"));
+    }
+
+    use crate::engine::{Engine, SpawnOpt};
+    use super::*;
+    fn engine() -> Option<Engine> {
+        let inst = wgpu::Instance::default();
+        let ad = pollster::block_on(inst.request_adapter(&Default::default())).ok()?;
+        let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+        let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).ok()?;
+        Some(Engine::new(&dev, &q))
+    }
+    fn blob(e: &mut Engine, k: &str, cx: i32, cy: i32, r: i32, o: SpawnOpt) {
+        let t = e.db.id(k);
+        for dy in -r..=r { for dx in -r..=r { if dx * dx + dy * dy <= r * r { e.spawn((cx + dx) as f32 + 0.5, (cy + dy) as f32 + 0.5, t, o); } } }
+    }
+    /// (개수, 평균 x, 평균 y, 평균 온도, 퍼짐)
+    fn stat(e: &mut Engine, k: &str) -> (usize, f32, f32, f32, f32) {
+        e.frame(false, false);
+        e.read_sync();
+        let t = e.db.id(k) as f32;
+        let mut v = Vec::new();
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] != t { continue; } let p = e.rb.data[s * 8]; v.push((p[0], p[1], q[1])); }
+        let n = v.len().max(1) as f32;
+        let (mx, my, mt) = v.iter().fold((0.0, 0.0, 0.0), |a, b| (a.0 + b.0 / n, a.1 + b.1 / n, a.2 + b.2 / n));
+        let sp = v.iter().map(|p| ((p.0 - mx).powi(2) + (p.1 - my).powi(2)).sqrt()).sum::<f32>() / n;
+        (v.len(), mx, my, mt, sp)
+    }
+    fn run(e: &mut Engine, n: usize) { for _ in 0..n { e.frame(true, false); } }
+
+    #[test]
+    fn world_gpu() {
+        let Some(mut e) = engine() else { eprintln!("GPU 없음: 건너뜀"); return; };
+        e.sub_steps = 16;
+        // 1) 중력 방향: 오른쪽으로
+        e.world.env.grav = GravMode::Angle; e.world.env.grav_ang = 0.0;
+        blob(&mut e, "SAND", 200, 100, 4, SpawnOpt::default());
+        let a = stat(&mut e, "SAND"); run(&mut e, 40); let b = stat(&mut e, "SAND");
+        println!("방향 중력: x {:.1} → {:.1}, y {:.1} → {:.1}", a.1, b.1, a.2, b.2);
+        assert!(b.1 > a.1 + 3.0 && (b.2 - a.2).abs() < 3.0);
+        // 2) 뉴턴 중력 (보통 중력 끔): 모래 구름이 뭉친다
+        e.reset(); e.world.env = Env { grav: GravMode::Off, newton: true, newton_k: 40.0, air: AirMode::Off, ..Default::default() };
+        let t = e.db.id("SAND");
+        for k in 0..600 { let a = k as f32 * 2.399; let r = (k as f32).sqrt() * 1.6; e.spawn(240.0 + a.cos() * r, 104.0 + a.sin() * r, t, SpawnOpt::default()); }
+        let a = stat(&mut e, "SAND"); run(&mut e, 60); let b = stat(&mut e, "SAND");
+        println!("뉴턴 중력: 퍼짐 {:.2} → {:.2}", a.4, b.4);
+        assert!(b.4 < a.4 * 0.9);
+        // 3) 블랙홀이 삼킨다
+        e.reset(); e.world.env = Env { grav: GravMode::Off, ..Default::default() };
+        blob(&mut e, "WATER", 200, 100, 5, SpawnOpt::default());
+        e.world.holes.push(Hole { x: 230.0, y: 100.0, kind: HoleKind::Black, mass: 30.0, eaten: 0 });
+        let a = stat(&mut e, "WATER"); run(&mut e, 80); let b = stat(&mut e, "WATER");
+        for _ in 0..20 { e.frame(true, false); let _ = e.read_poll(); }
+        println!("블랙홀: 물 {} → {}, 삼킴 {} 무게 {:.1}", a.0, b.0, e.world.holes[0].eaten, e.world.holes[0].mass);
+        assert!(b.0 < a.0 / 2);
+        // 4) 화이트홀이 있으면 삼킨 물질이 거기서 나온다
+        e.reset(); e.world.env = Env { grav: GravMode::Off, ..Default::default() };
+        blob(&mut e, "WATER", 200, 100, 5, SpawnOpt::default());
+        e.world.holes.push(Hole { x: 230.0, y: 100.0, kind: HoleKind::Black, mass: 30.0, eaten: 0 });
+        e.world.holes.push(Hole { x: 400.0, y: 100.0, kind: HoleKind::White, mass: 30.0, eaten: 0 });
+        let a = stat(&mut e, "WATER"); run(&mut e, 80); let b = stat(&mut e, "WATER");
+        println!("블랙홀→화이트홀: 물 {} → {}, 평균 x {:.0} → {:.0}", a.0, b.0, a.1, b.1);
+        assert!(b.0 == a.0 && b.1 > 300.0);
+        // 5) 포털: 떨어지는 물이 출구로
+        e.reset(); e.world.env = Env::default();
+        blob(&mut e, "WATER", 100, 95, 4, SpawnOpt::default());
+        e.world.portals.push(Portal { a: [100.0, 120.0], b: Some([380.0, 40.0]), r: 8.0 });
+        let a = stat(&mut e, "WATER"); run(&mut e, 60); let b = stat(&mut e, "WATER");
+        println!("포털: 물 평균 x {:.0} → {:.0}", a.1, b.1);
+        assert!(b.1 > 250.0);
+        // 6) 가장자리 이어짐: 오른쪽으로 날아간 모래가 왼쪽에서 나온다
+        e.reset(); e.world.env = Env { grav: GravMode::Off, edge: 2, ..Default::default() };
+        blob(&mut e, "SAND", 470, 100, 3, SpawnOpt { vx: 0.2, ..Default::default() });
+        run(&mut e, 20); let b = stat(&mut e, "SAND");
+        println!("이어짐: 모래 {}개 평균 x {:.0}", b.0, b.1);
+        assert!(b.0 > 20 && b.1 < 240.0);
+        // 7) 주변 열: 뜨거운 강철이 식는다
+        e.reset(); e.world.env = Env { amb_on: true, amb_t: 22.0, amb_k: 1.0, ..Default::default() };
+        blob(&mut e, "STEEL", 200, 100, 4, SpawnOpt { temp: Some(900.0), flags: crate::engine::F_PIN, ..Default::default() });
+        let a = stat(&mut e, "STEEL"); run(&mut e, 30); let b = stat(&mut e, "STEEL");
+        println!("주변 열: 강철 {:.0}°C → {:.0}°C", a.3, b.3);
+        assert!(b.3 < a.3 - 100.0);
+        // 8) 식물: 씨앗이 물에 닿아 싹트고 물을 빨아들인다
+        e.reset(); e.world.env = Env { grow: 10.0, ..Default::default() };
+        let h = e.h as i32;
+        for x in 150..260 { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, e.db.id("WALL"), SpawnOpt::default()); } }
+        for x in 190..220 { for y in h - 12..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, e.db.id("WATER"), SpawnOpt::default()); } }
+        blob(&mut e, "SEED", 205, h - 20, 2, SpawnOpt::default());
+        let w0 = stat(&mut e, "WATER").0; run(&mut e, 80);
+        let (p1, w1) = (stat(&mut e, "PLANT").0, stat(&mut e, "WATER").0);
+        println!("식물: 물 {w0} → {w1}, 식물 {p1}");
+        assert!(p1 > 5 && w1 < w0);
+        // 9) 공기 끔에서도 돈다
+        e.world.env.air = AirMode::Off; run(&mut e, 3);
     }
 }
