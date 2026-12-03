@@ -280,19 +280,32 @@ impl eframe::App for App {
             } }
             self.scene.overlay(&ctx, cv.rect);
             if let Some((x, y)) = self.hover {
-                if let Some(s) = self.eng.particle_at(x, y) {
-                    let q = self.eng.rb.data[s * 8 + 1];
-                    let m = &self.eng.db.mats[q[0] as usize];
-                    egui::Area::new(egui::Id::new("hover")).fixed_pos(ui.min_rect().left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
+                // 커서 칸 정보: 입자가 있으면 재질·온도, 없으면 '공기'. 어디서나 기압과 방사선. 돋보기가 떠 있으면 그 아래에
+                let e = &self.eng;
+                let mut s = match e.particle_at(x, y) {
+                    Some(p) => {
+                        let q = e.rb.data[p * 8 + 1];
+                        let m = &e.db.mats[q[0] as usize];
                         // 웹판처럼 내구는 처음 대비 %로 (고체만, 부술 수 없는 재질은 빼고)
                         let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
-                        let mut s = format!("{} · {:.0}°C{} · ({:.0}, {:.0})", self.eng.db.state_name(q[0] as usize, q[3]), q[1], dur, x.floor(), y.floor());
-                        // 방사선·중성자 세기 (웹판과 같은 눈금)
-                        let n = self.eng.nuc_at(x, y);
-                        if n[0] > 0.01 || n[1] + n[3] > 0.01 { s += &format!(" · 방사선 {:.0} · 중성자 {:.0}", n[0] * 100.0, (n[1] + n[3]) * 100.0); }
-                        ui.add(egui::Label::new(egui::RichText::new(s).background_color(egui::Color32::from_black_alpha(180))).extend());
+                        format!("{} · {:.0}°C{}", e.db.state_name(q[0] as usize, q[3]), q[1], dur)
+                    }
+                    // 공기 격자에는 아직 온도 칸이 없어서 공기 온도는 그 칸이 들어오면 붙인다
+                    None => "공기".to_string(),
+                };
+                let kpa = engine::cursor_air::p_to_kpa(e.cursor_air_p(x, y));
+                let dp = kpa - engine::cursor_air::ATM_KPA;
+                s += &format!(" · 기압 {:.1} kPa ({:.2} atm{})", kpa, kpa / engine::cursor_air::ATM_KPA, if dp.abs() >= 0.05 { format!(", {:+.1}", dp) } else { String::new() });
+                s += &format!(" · ({:.0}, {:.0})", x.floor(), y.floor());
+                // 방사선·중성자 세기 (웹판과 같은 눈금)
+                let n = e.nuc_at(x, y);
+                if n[0] > 0.01 || n[1] + n[3] > 0.01 { s += &format!(" · 방사선 {:.0} · 중성자 {:.0}", n[0] * 100.0, (n[1] + n[3]) * 100.0); }
+                let at = match self.tools.mag_rect { Some(r) => r.left_bottom() + egui::vec2(-2.0, 10.0), None => self.tools.cv.rect.left_top() + egui::vec2(8.0, 8.0) };
+                egui::Area::new(egui::Id::new("hover")).order(egui::Order::Foreground).fixed_pos(at).interactable(false).show(&ctx, |ui| {
+                    egui::Frame::new().fill(egui::Color32::from_black_alpha(200)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(s).color(egui::Color32::WHITE).size(15.0)).extend());
                     });
-                }
+                });
             }
             });
         });
