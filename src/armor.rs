@@ -155,7 +155,14 @@ pub fn probe(e: &mut Engine) {
         "heat" => { let g = cv.rect(e, 150, y0 - 2, 163, y0 + 2, "STEEL", true, None); cv.rect(e, 164, y0 - 2, 166, y0 + 2, "HEATC", true, Some(g)); g }
         _ => cv.rect(e, 134, y0 - 1, 167, y0 + 1, "TUNG", true, None),
     };
+    // PROBE_WALL=틈: 판 뒤에 고정된 강철 벽(두께 PROBE_WALLT)을 세워 파편이 벽을 넘어가는지 센다
+    let wall_gap = env("PROBE_WALL", -1.0); let wall_t = env("PROBE_WALLT", 10.0);
+    let wall_x0 = (px + th + wall_gap).round() as i32; let wall_x1 = wall_x0 + wall_t as i32 - 1;
+    if wall_gap >= 0.0 { cv.rect(e, wall_x0, y0 - 40, wall_x1, y0 + 40, "STEEL", true, None); }
     cv.finish(e);
+    // 벽 입자 자리 (벽에서 떨어져 나온 조각은 세지 않는다)
+    let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 && p[0] <= wall_x1 as f32 + 1.0 && (p[1] - y0 as f32).abs() <= 41.0 }).collect() } else { Default::default() };
+    let mut wall_cross_max = 0usize;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
     // 탄은 잠깐 고정해 두고 (본드가 생기도록) 한 프레임 돌린다
     e.frame(true, false); e.read_sync(); e.frame(true, false); e.read_sync();
@@ -253,8 +260,21 @@ pub fn probe(e: &mut Engine) {
         let depth = hole;
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu}", (vx * vx + vy * vy).sqrt());
+        if wall_gap >= 0.0 {
+            // 벽 뒷면을 넘어간 입자: 벽 조각과 탄 몸통은 빼고 센다 (넘어가면 안 된다)
+            let mut cross = 0; let mut cross_tan = 0;
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || wall_slots.contains(&s) { continue; }
+                let p = e.rb.data[s * 8]; if p[0] <= wall_x1 as f32 + 1.5 || (p[1] - y0 as f32).abs() > 45.0 { continue; }
+                let r = e.rb.data[s * 8 + 2];
+                if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
+            }
+            wall_cross_max = wall_cross_max.max(cross);
+            println!("      벽 너머: 파편 {cross} · 탄 {cross_tan}");
+        }
         if n == 0 { break; }
     }
+    if wall_gap >= 0.0 { println!("벽 시험: 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함)"); }
     println!("기록: {}", shot_notes(e, g).join(" · "));
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {

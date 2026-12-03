@@ -102,7 +102,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let n0 = MT(mj, 0);
         if (ri(n0.x) != 1) {
           // 녹은 물질·증기(구멍 속 분출물): 표적은 아니지만 빠른 탄 몸이 이것에 붙잡히지 않게 파고듦 표시를 준다
-          if (ri(n0.x) >= 3 && !pinned && sp > u.vmin && length(cur[j * 8].xy - pos) < 1.2) { sideT = true; }
+          if (ri(n0.x) >= 3 && !pinned && length(vel - cur[j * 8].zw) > 3.0 * u.vmin && length(cur[j * 8].xy - pos) < 1.2) { sideT = true; }
           continue;
         }
         let Pj = cur[j * 8]; let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
@@ -113,7 +113,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
         let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 3).y > 0.0;
         if (hard && r < 1.2) { wall = true; }
-        if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4) { sideT = true; }
+        // 떨어져 나간 조각·분출물은 빠르게(1 km/s 넘게) 스칠 때만 흘려보내고, 느리면 보통 접촉으로 밀고 밀린다
+        if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4 && ((flj & F_BROKEN) == 0 || length(vel - Pj.zw) > 3.0 * u.vmin)) { sideT = true; }
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + 0.6 * n0.y * vk * vk; }
