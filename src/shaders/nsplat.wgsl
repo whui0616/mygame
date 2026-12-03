@@ -8,7 +8,9 @@ fn vs(@builtin(vertex_index) vi: u32) -> VO {
   var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.s = vec4<f32>(0.0); o.a = vec4<f32>(0.0);
   let b = i32(vi) * 8; let Q = cur[b + 1]; let mat = ri(Q.x); if (mat == 0) { return o; }
   let R = cur[b + 2]; let fl = ri(R.y); let P = cur[b];
-  let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m11 = MT(mat, 11);
+  // 녹거나 끓은 재질은 원래 원소의 핵 성질을 쓴다 (녹은 우라늄도 계속 분열한다)
+  var nm = mat; if ((mat == M_MOLTEN || mat == M_VAPOR) && Q.w > 0.5 && Q.w < 999.0) { nm = ri(Q.w); }
+  let m8 = MT(nm, 8); let m9 = MT(nm, 9); let m11 = MT(mat, 11);
   let fis = (fl & F_FISS) != 0;
   var fer = 0.0; if (Q.y < m11.z) { fer = m11.y; }
   var mag = 0.0; if (fer >= 2.0) { mag = fer - 2.0; } else if (fer > 0.0 && R.z > 0.5) { mag = fer * 0.6; }

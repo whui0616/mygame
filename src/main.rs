@@ -7,6 +7,7 @@ mod circuit;
 mod engine;
 mod explosives;
 mod fx;
+mod labtest;
 mod mats;
 mod prop;
 mod tools;
@@ -277,7 +278,11 @@ impl eframe::App for App {
                     egui::Area::new(egui::Id::new("hover")).fixed_pos(ui.min_rect().left_top() + egui::vec2(8.0, 8.0)).show(&ctx, |ui| {
                         // 웹판처럼 내구는 처음 대비 %로 (고체만, 부술 수 없는 재질은 빼고)
                         let dur = if m.kind == mats::K_SOLID && m.hp < 1e5 { format!(" · 내구 {:.0}%", (q[2] / m.hp.max(1e-3) * 100.0).max(0.0)) } else { String::new() };
-                        ui.add(egui::Label::new(egui::RichText::new(format!("{} · {:.0}°C{} · ({:.0}, {:.0})", self.eng.db.state_name(q[0] as usize, q[3]), q[1], dur, x.floor(), y.floor())).background_color(egui::Color32::from_black_alpha(180))).extend());
+                        let mut s = format!("{} · {:.0}°C{} · ({:.0}, {:.0})", self.eng.db.state_name(q[0] as usize, q[3]), q[1], dur, x.floor(), y.floor());
+                        // 방사선·중성자 세기 (웹판과 같은 눈금)
+                        let n = self.eng.nuc_at(x, y);
+                        if n[0] > 0.01 || n[1] + n[3] > 0.01 { s += &format!(" · 방사선 {:.0} · 중성자 {:.0}", n[0] * 100.0, (n[1] + n[3]) * 100.0); }
+                        ui.add(egui::Label::new(egui::RichText::new(s).background_color(egui::Color32::from_black_alpha(180))).extend());
                     });
                 }
             }
@@ -455,6 +460,7 @@ fn main() -> eframe::Result {
     if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
+    if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
         c.device_descriptor = Arc::new(|adapter| {

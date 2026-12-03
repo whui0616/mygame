@@ -80,6 +80,8 @@ fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if
 // SPH 밀도 커널 (반지름 h)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
+// 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다
+fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 
 fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1: vec4<f32>, L0: vec4<f32>, L1: vec4<f32>, S: vec4<f32>) {
@@ -105,8 +107,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let S = ld(i, 7); var resetS = false;
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
-  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(mat, 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
-  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false;
+  let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
+  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
   let kind = ri(m0.x); let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
@@ -126,8 +128,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
   var rhoNew = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
-  // 전도: 에너지 보존 (열용량 C로 나눈다). 온도가 고정된 것(불꽃, 가열기, 무한 벽)과의 접촉은 예전처럼 온도 차만 본다
-  let resI = kind == 5 || m5.y > -9000.0 || HD > 1e5;
+  // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
+  let resI = kind == 5 || m5.y > -9000.0;
   let Ci = heatC(mat, kind, mass, Q.w);
   var condT = 0.0; var condK = 0.0;
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
@@ -211,7 +213,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           }
           // 접촉
           // 장갑 관통 중인 탄 머리는 표적과의 접촉을 armor.wgsl이 테이트 식으로 대신 푼다
-          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 2 && kind <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5);
+          // 파고드는 탄(F_PEN)은 구멍 속 녹은 물질·증기와도 서로 밀지 않는다 (초고속 구멍의 분출물이 탄을 세우지 않게)
+          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5);
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
@@ -281,7 +284,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
           let wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4);
           var fq = 1.0;
-          if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0 || n0.z > 1e5)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
+          if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
           condT += wq * fq * (Qj.y - T); condK += wq * fq;
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
@@ -308,6 +311,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02; }
           if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02) { newMat = M_FIRE; T = max(T, 1200.0); }
           if (mj == M_EL_O) { oxNear = true; }
+          if (kj == 3 && r < 1.4) { wetNear = true; }
           if (r < 1.4 && (mj == M_FIRE || (flj & F_BURN) != 0)) { flameNear = true; }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
           if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002) { newMat = M_BRINE; }
@@ -562,6 +566,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
     if (newMat < 0 && m8.x > 0.0 && hq(i, 11) < 0.001 && hq(i, 13) < m8.x * 1000.0) { newMat = ri(m8.y); T += 40.0; }
     T += m8.z;
+    // 백린: 공기 중에서 천천히 산화하며 스스로 데워져 발화점(34°C)을 넘는다. 물에 잠겨 있으면 그대로
+    if (mat == M_EL_P && !wetNear && !burning) { T += 0.004 * dt; }
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
     // 성형 작약 분류(F_JET)는 녹는점 근처에서도 늘어나는 금속 줄기로 남는다
     if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
