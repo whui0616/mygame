@@ -58,3 +58,9 @@
 - 공기 방식은 `air_step` 뒤 `world.after_air`가 공기 칸 채널에 상수를 곱해(혼합 상수) 압력·흐름을 지운다.
 - `add_mats`가 `PLANT`(식물, 고정·가연), `SEED`(씨앗, 가루)와 도구 `blackhole`·`whitehole`·`portal`, 분류 "중력·자연"을 붙인다. 도구 입력은 `tools.rs`의 `paint_at`에서 `world.paint_tool`이 먼저 받는다.
 - 시험: `cargo test --release world_gpu -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).
+## 저장·되돌리기·속도 (`src/snapshot.rs`)
+- 저장 파일 `.shard`: `SHARDLAB` + 판 번호(u32) + JSON 메타 길이(u32) + JSON 메타(`Meta`: 크기, 칸 수, 재질 키 목록, 중력·가장자리·세부 단계, 속도, 미리보기 크기, 구역 벽 크기) + deflate(미리보기 RGB, 버퍼 A 원본 `hw*128` 바이트, 구역 벽 칸).
+  재질 번호는 저장된 키 목록으로 다시 맞춘다(녹은·기체·언 물질의 aux도). 입자 구조나 버퍼 A 뒤에 붙는 새 상태를 바꾸면 `VER`를 올리고 읽기 쪽을 맞춰 주세요.
+- 저장 칸은 실행 파일 옆 `saves/slotN.shard`(못 쓰면 `%APPDATA%\shardlab\saves`). Ctrl+S 창, Ctrl+O 파일 열기, 파일을 창에 끌어 놓기.
+- 되돌리기: 바꾸기 직전에 `save.hist.push(&mut eng)`를 부르면 버퍼 A를 GPU 안에서 복사해 둔다(최대 12개, Ctrl+Z / Ctrl+Y). 그림판 누름, 전부 지우기, 불러오기는 이미 연결돼 있다. 장면 불러오기 등 세계를 바꾸는 새 기능도 그 전에 부르면 된다.
+- 속도 0~200%: `save.time.steps()`가 프레임마다 돌릴 세부 단계 수를 정하고 `snapshot::run_steps`가 64개씩 나눠 `Engine::frame`을 부른다. 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.

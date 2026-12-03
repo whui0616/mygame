@@ -8,6 +8,7 @@ mod prop;
 mod tools;
 mod ptable;
 mod shader_check;
+mod snapshot;
 mod shoot;
 mod world;
 
@@ -30,6 +31,8 @@ struct App {
     hover: Option<(f32, f32)>,
     read_every: u32,
     ptable: ptable::PTable,
+    /// 저장·불러오기, 되돌리기, 속도
+    save: snapshot::SaveLab,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
 }
@@ -45,7 +48,7 @@ impl App {
         let now = std::time::Instant::now();
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), shooter: shoot::Shooter::default() }
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), shooter: shoot::Shooter::default(), save: Default::default() }
     }
 }
 
@@ -95,6 +98,7 @@ impl eframe::App for App {
         if dt > 0.0 { self.fps = self.fps * 0.9 + 0.1 / dt; }
         self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
+        self.save.input(&ctx);
         // 숫자 입력 칸에 글자를 칠 때는 단축키를 쓰지 않는다
         if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
@@ -110,7 +114,9 @@ impl eframe::App for App {
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
+                if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
+                ui.separator();
+                self.save.toolbar(ui);
                 ui.separator();
                 for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
@@ -171,6 +177,9 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ui, |ui| {
             let running = self.running;
+            // 그림판을 누르기 시작하면 되돌리기 기록을 남긴다 (칠하기 전 상태)
+            let (press, pos) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos()));
+            if press && pos.is_some_and(|p| self.tools.cv.rect.contains(p)) && ctx.layer_id_at(pos.unwrap()).is_none_or(|l| l.order == egui::Order::Background) { self.save.hist.push(&mut self.eng); }
             self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
             // 발사·잡기 도구는 누름·끌기·뗌을 따로 다룬다 (그리기 도구는 이 둘을 건너뜀)
             let cv = self.tools.cv;
@@ -201,9 +210,12 @@ impl eframe::App for App {
             }
         });
 
-        let run = self.running;
+        self.save.window(&ctx);
+        if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
+        // 속도(0~200%)만큼 세부 단계를 돌린다. 한 칸(F)은 보통 속도 한 프레임
         let once = std::mem::take(&mut self.step_once);
-        self.eng.frame(run, once);
+        let n = self.save.time.steps(self.eng.sub_steps, self.running) + if once { self.eng.sub_steps } else { 0 };
+        snapshot::run_steps(&mut self.eng, n);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
         if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }
@@ -285,6 +297,7 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
