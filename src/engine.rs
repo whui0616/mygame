@@ -7,7 +7,8 @@ use eframe::wgpu;
 use std::sync::{Arc, Mutex};
 
 mod nuc_read;
-pub mod cursor_air;
+mod air_read;
+pub use air_read::AirAt;
 
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
@@ -100,6 +101,8 @@ pub struct Readback {
     pub n: usize, pub frame: u64, pub alive: usize, pub moving: usize,
     /// 방사선·중성자·자기 마당 (가로 W/4 × 세로 H/4)
     pub nuc: Vec<[f32; 4]>,
+    /// 공기 마당 [속도 x, 속도 y, 기압, 공기 온도 °C] (가로 W/4 × 세로 H/4), 공기가 더 가진 열 합 J
+    pub air: Vec<[f32; 4]>, pub air_heat_j: f64,
 }
 
 struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
@@ -155,7 +158,9 @@ pub struct Engine {
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pending_nuc: Option<nuc_read::NucPending>,
-    cur_air: cursor_air::CursorAir,
+    pending_air: Option<air_read::AirPending>,
+    /// 공기 온도 (airtemp.rs)
+    pub airtemp: crate::airtemp::AirTemp,
     pub rigid: bool,
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
@@ -241,6 +246,7 @@ impl Engine {
         let air = [mk_tex(d, aw, ah, RF, "air0"), mk_tex(d, aw, ah, RF, "air1")];
         let air_src = mk_tex(d, aw, ah, RF, "air_src");
         let air_bufs = crate::airwall::Bufs::new(d, queue, w, h, aw, ah);
+        let at_bufs = crate::airtemp::AirTemp::bufs(d, aw, ah);
         let nuc = [mk_tex(d, aw, ah, RF, "nuc0"), mk_tex(d, aw, ah, RF, "nuc1")];
         let n_src = mk_tex(d, aw, ah, RF, "n_src");
         let n_abs = mk_tex(d, aw, ah, RF, "n_abs");
@@ -291,6 +297,7 @@ impl Engine {
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
             bge(4, tv(&gs[0])), bge(5, tv(&gs[1])), bge(6, tv(&nuc[0])), bge(7, tv(&air[0])), bge(8, tv(&blast)), bge(9, BR::Sampler(&lin)),
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
+            bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
         ])).collect();
         let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
@@ -301,11 +308,11 @@ impl Engine {
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding())]);
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1]))]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
-        let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding())]);
+        let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
         let g_nuc = [0, 1].map(|k| bg(p_nuc.get_bind_group_layout(0), &[bge(0, tv(&nuc[k])), bge(1, tv(&n_src)), bge(2, tv(&n_abs)), bge(4, field_u.as_entire_binding())]));
         let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
-        let g_bg = bg(p_bg.get_bind_group_layout(0), &[bge(2, tv(&air[0])), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding())]);
+        let g_bg = bg(p_bg.get_bind_group_layout(0), &[bge(2, tv(&air[0])), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(8, at_bufs.3.as_entire_binding())]);
         let g_glow = bg(p_glow.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(5, draw_u.as_entire_binding())]);
         let g_fade = [0, 1].map(|k| bg(p_fade.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
         let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
@@ -318,12 +325,13 @@ impl Engine {
         });
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
+        let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs,
+            airwall, air_bufs, airtemp,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
@@ -335,7 +343,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None, cur_air: Default::default(),
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None,
             rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
@@ -415,8 +423,10 @@ impl Engine {
         self.world.reset();
         self.fx.reset();
         self.circuit.reset();
-        self.pending_nuc = None; self.rb.nuc.iter_mut().for_each(|v| *v = [0.0; 4]); self.cursor_air_reset();
+        self.pending_nuc = None; self.rb.nuc.iter_mut().for_each(|v| *v = [0.0; 4]);
         self.air_bufs.open_all(&self.queue, self.aw, self.ah);
+        self.airtemp.reset(&self.queue);
+        self.pending_air = None; self.rb.air.clear(); self.rb.air_heat_j = 0.0;
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
@@ -563,6 +573,8 @@ impl Engine {
         }
         // 고체가 막는 면을 다시 구한다 (공기 1·2와 산소가 읽는다)
         self.airwall.encode(&self.queue, enc, &self.air_bufs);
+        // 공기 온도: 입자가 대류로 준 열을 받고, 바람에 실려 가고, 섞인다 (air1이 더운 공기를 띄운다)
+        self.airtemp.step(&self.queue, enc);
         {
             let mut rp = begin(enc, &[&self.air[1].view], true);
             rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
@@ -628,8 +640,8 @@ impl Engine {
 
     // ---- 읽어 오기 (비동기)
     pub fn read_start(&mut self) {
-        // 공기는 입자가 없어도 읽는다 (빈 곳의 기압)
-        self.cursor_air_start();
+        // 공기는 입자가 없어도 읽는다 (빈 곳의 기압·공기 온도)
+        self.air_read_start();
         if self.pending_rb.is_some() || self.high_water == 0 { return; }
         let n = self.high_water;
         let size = n as u64 * 128;
@@ -646,7 +658,8 @@ impl Engine {
     /// 다 읽혔으면 true
     pub fn read_poll(&mut self) -> bool {
         let _ = self.device.poll(wgpu::PollType::Poll);
-        self.nuc_read_poll(); self.cursor_air_poll();
+        self.nuc_read_poll();
+        self.air_read_poll();
         let done = match &self.pending_rb { Some((_, _, _, f)) => f.lock().unwrap().is_some(), None => return false };
         if !done { return false; }
         let (buf, n, frame, flag) = self.pending_rb.take().unwrap();
@@ -686,7 +699,7 @@ impl Engine {
     }
     pub fn read_sync(&mut self) {
         self.read_start();
-        while self.pending_rb.is_some() {
+        while self.pending_rb.is_some() || self.pending_air.is_some() {
             let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
             self.read_poll();
         }
@@ -725,6 +738,8 @@ impl Engine {
             let fixed_t = self.db.table[(q0 * self.db.mtw + 5) * 4 + 1] > -9000.0;
             if kind != 5 && !fixed_t { t.heat_j += self.heat_c(q0, m) as f64 * (q[1] as f64 - self.db.amb as f64); }
         }
+        // 공기가 주변보다 더 가진 열 (같은 때 읽은 공기 마당)
+        t.heat_j += self.rb.air_heat_j;
         t
     }
     fn after_read(&mut self, n: u32) {

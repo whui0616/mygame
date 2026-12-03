@@ -14,6 +14,8 @@ const MAX_SEG: usize = 512;
 pub const LIGHT_C: f32 = 1.0;
 /// 타는 입자 하나가 연료를 다 태우는 동안 내는 불꽃 입자 수 (불꽃은 연소 기체: 연료 질량을 넘지 않게 1 이하)
 pub const FLAMES_PER_FUEL: f32 = 1.0;
+/// 타는 고체·가루의 열전도 계수 상한 (세부단계당 이웃과 주고받는 비율)
+pub const FUEL_COND: f32 = 0.0005;
 
 // ---- 재질 추가 (네이티브 전용, 웹판 재질 표 뒤에 붙인다)
 struct Row { kind: u32, mass: f32, hp: f32, cond: f32, grav: f32, drag: f32, t0: f32, c: [u8; 3], v: f32, elec: bool, pin: bool, re: f32, fr: f32 }
@@ -34,6 +36,14 @@ fn row(r: &Row) -> Vec<f32> {
 
 pub fn extend_mats(db: &mut MatDb) {
     if db.ids.contains_key("PHOTON") { return; }
+    // 타는 고체·가루(나무, 석탄, 톱밥 등)는 열을 아주 못 전한다 (나무 0.12 W/m·K, 강철의 1/400).
+    // 표의 값(나무 0.018)은 강철(0.099)과 5배 차이뿐이라, 탄 연료의 열로만 타게 하면 그 열이 차가운 이웃으로 금세 빠져 불이 안 붙고,
+    // 반대로 뜨거운 것이 닿으면 덩어리 전체가 고르게 달아오른다. 타는 면만 뜨겁고 불이 이웃으로 천천히 번지게 낮춘다.
+    for m in 1..db.mats.len() {
+        let w = db.mtw * 4;
+        let (burn_t, kind) = (db.table[m * w + 2 * 4 + 3], db.mats[m].kind);
+        if burn_t > 0.0 && (1..=2).contains(&kind) { let c = &mut db.table[m * w + 4 + 1]; *c = c.min(FUEL_COND); }
+    }
     let add = |db: &mut MatDb, key: &str, name: &str, desc: &str, r: Row| {
         let id = db.mats.len();
         assert_eq!(db.table.len(), id * db.mtw * 4);
@@ -511,7 +521,7 @@ pub fn shot(scene: &str) {
     let (w, h) = (e.w as i32, e.h as i32);
     let fill = |e: &mut Engine, t: usize, x0: i32, y0: i32, x1: i32, y1: i32, o: SpawnOpt| { let g = if e.db.mats[t].kind == K_SOLID { e.new_group() } else { 0.0 }; for x in x0..x1 { for y in y0..y1 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, ..o }); } } };
     let wall = id(&e, "WALL");
-    fill(&mut e, wall, 0, h - 6, w, h, SpawnOpt::default());
+    if !scene.starts_with("s:") { fill(&mut e, wall, 0, h - 6, w, h, SpawnOpt::default()); }
     let frames: Vec<u32> = std::env::var("FXFRAMES").unwrap_or("20,60,120".into()).split(',').map(|v| v.parse().unwrap()).collect();
     let views: Vec<i32> = std::env::var("FXVIEWS").unwrap_or("1".into()).split(',').map(|v| v.parse().unwrap()).collect();
     let mut white_beam: Option<(f32, f32, f32, f32)> = None;
@@ -560,6 +570,7 @@ pub fn shot(scene: &str) {
             fill(&mut e, fire, 125, h - 55, 135, h - 52, SpawnOpt { temp: Some(900.0), ..Default::default() });
             fill(&mut e, hex, 330, h - 30, 345, h - 6, SpawnOpt::default());
         }
+        k if k.starts_with("s:") => { let sk = crate::scenes::build(&e.db, &k[2..]).expect("장면"); crate::scenes::commit(&mut e, &sk); }
         _ => panic!("장면: fire, light, bolt, boom"),
     }
     let last = *frames.iter().max().unwrap();
@@ -571,7 +582,16 @@ pub fn shot(scene: &str) {
         if scene == "bolt" && (f == 10 || f == 40) { bolt(&mut e, if f == 10 { 120.0 } else { 330.0 }, 10.0); }
         if scene == "boom" && f == 30 { e.booms.push(Boom { x: 337.0, y: (h - 32) as f32, r: 10.0, pow: [30.0, 20.0, 0.0, 0.0] }); }
         e.frame(true, false);
-        if f % 4 == 0 { e.read_sync(); }
+        if f % 4 == 0 || (scene.starts_with("s:") && frames.contains(&f)) { e.read_sync(); }
+        if scene.starts_with("s:") && frames.contains(&f) && std::env::var("FXPROBE").is_ok() {
+            // 화면 비율 영역 안의 입자 (FXPROBE=x0,y0,x1,y1 은 0~1 비율)
+            let r: Vec<f32> = std::env::var("FXPROBE").unwrap().split(',').map(|v| v.parse().unwrap()).collect();
+            let (x0, y0, x1, y1) = (r[0] * w as f32, r[1] * h as f32, r[2] * w as f32, r[3] * h as f32);
+            let mut acc: std::collections::BTreeMap<String, (usize, f32)> = Default::default(); let mut dead_hot = 0;
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; if p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1 { continue; } let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize;
+                if m == 0 { if q[1] > 100.0 { dead_hot += 1; } continue; } let en = acc.entry(e.db.mats[m].name.clone()).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); }
+            println!("영역 {f}: {acc:?}, 빈 칸인데 뜨거운 것 {dead_hot}");
+        }
         for &v in &views {
             if !frames.contains(&f) && v == 7 { e.view = 7; e.draw(f as f32 / 60.0); continue; }
             if !frames.contains(&f) { continue; }
@@ -600,6 +620,42 @@ pub fn shot(scene: &str) {
 /// 관통 뒤 불난리 시험: 강철판 관통(armor::probe)을 돌린 뒤 더 돌리며 불꽃·연기·불티·플라스마와 '타는 중' 표시가 붙은 입자를 재질별로 센다.
 /// 실행: FIRECHECK=120 PROBE_NF=40 shardlab  (PROBE_CASE, PROBE_PLATE 등은 armor::probe와 같다)
 pub fn firecheck(e: &mut Engine, more: usize) {
+    if std::env::var("FIRECHECK_SCENE").as_deref() == Ok("woodfire") {
+        // 나무 더미 위에 불꽃 한 줄: 불이 붙어 번지고, 연료가 다 타면 꺼지는지 (온도를 붙잡지 않고 탄 연료의 열만으로)
+        let (wall, wood, fire) = (e.db.id("WALL"), e.db.id("WOOD"), e.db.id("FIRE"));
+        let (w, h) = (e.w as i32, e.h as i32);
+        for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        for x in 100..160 { for y in h - 16..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wood, SpawnOpt::default()); } }
+        for x in 105..155 { for y in h - 19..h - 16 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fire, SpawnOpt { temp: Some(900.0), ..Default::default() }); } }
+        let nf: usize = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+        for f in 0..=nf {
+            e.frame(true, false); e.read_sync();
+            if f % 50 != 0 { continue; }
+            let (mut nw, mut nb, mut tm, mut tb, mut nf_) = (0, 0, f32::MIN, 0.0, 0);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize; if m == fire { nf_ += 1; } if m != wood { continue; } nw += 1; tm = tm.max(q[1]);
+                if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { nb += 1; tb += q[1]; } }
+            println!("나무불 {f}: 나무 {nw}개(타는 중 {nb}개, 평균 {:.0}°C), 최고 {tm:.0}°C, 불꽃 {nf_}개, 누계 연료 {:.0} 불꽃 {}", tb / nb.max(1) as f32, e.fx.fuel_burned, e.fx.flames_made);
+        }
+        return;
+    }
+    if std::env::var("FIRECHECK_SCENE").as_deref() == Ok("hotwall") {
+        // 바닥 벽 위의 뜨거운 강철 덩어리 하나 + 멀리 떨어진 나무 블록: 열이 벽을 따라 퍼져 나무에 불이 붙는지
+        let (wall, steel, wood) = (e.db.id("WALL"), e.db.id("STEEL"), e.db.id("WOOD"));
+        let (w, h) = (e.w as i32, e.h as i32);
+        for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let g = e.new_group(); for x in 100..106 { for y in h - 12..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { group: g, temp: Some(900.0), ..Default::default() }); } }
+        let g = e.new_group(); for x in 160..180 { for y in h - 20..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wood, SpawnOpt { group: g, ..Default::default() }); } }
+        for f in 0..=300 {
+            e.frame(true, false);
+            if f % 30 != 0 { continue; }
+            e.read_sync();
+            let mut acc: std::collections::BTreeMap<String, (usize, f32, f64)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize; if m == 0 { continue; } let en = acc.entry(e.db.mats[m].name.clone()).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); en.2 += (q[1] - 22.0) as f64 * e.db.table_mass(m) as f64; }
+            let mut hw = 0; let mut far = 0.0f32; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize == wall && q[1] > 100.0 { hw += 1; far = far.max((e.rb.data[s * 8][0] - 103.0).abs()); } }
+            println!("벽 {f}: {:?} | 100°C 넘는 벽 {hw}개, 가장 먼 것 {far:.0}칸", acc.iter().map(|(k, v)| format!("{k} 최고{:.0} 열{:.0}", v.1, v.2)).collect::<Vec<_>>());
+        }
+        return;
+    }
     if std::env::var("FIRECHECK_SCENE").as_deref() == Ok("ember") {
         // 불씨 하나가 식는 시간과 통과 여부: 공중에 20개, 돌판 위로 떨어지는 20개
         let (em, stone) = (e.db.id("EMBER"), e.db.id("STONE")); let g = e.new_group();
@@ -629,7 +685,7 @@ pub fn firecheck(e: &mut Engine, more: usize) {
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if q[0].round() as usize == bm && p[0] < e.w as f32 * 0.15 { g = e.rb.data[s * 8 + 2][0]; ys = p[1]; break; } }
         let v = std::env::var("PROBE_V").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32) * crate::armor::V_REF;
         println!("장면 {key}: 탄 덩어리 {g} y {ys:.0} 속도 {v}");
-        e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, -0.01] });
+        if std::env::var("PROBE_NOSHOT").is_err() { e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, -0.01] }); }
         let nf = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
         for _ in 0..nf { e.frame(true, false); e.read_sync(); }
     } else { crate::armor::probe(e); }
@@ -647,6 +703,16 @@ pub fn firecheck(e: &mut Engine, more: usize) {
             if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { *burn.entry(e.db.mats[t].name.clone()).or_default() += 1; }
         }
         println!("관통 뒤 {f}프레임: 불꽃 {} 연기 {} 불티 {} 플라스마 {} | 타는 중 {burn:?}", cnt[0], cnt[1], cnt[2], cnt[3]);
+        { let wood = e.db.id("WOOD"); let (mut n, mut tmax, mut hot, mut xs) = (0, f32::MIN, 0, (f32::MAX, f32::MIN));
+          for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize != wood { continue; } n += 1; tmax = tmax.max(q[1]); if q[1] > 150.0 { hot += 1; let x = e.rb.data[s * 8][0]; xs = (xs.0.min(x), xs.1.max(x)); } }
+          println!("   나무 {n}개, 최고 {tmax:.0}°C, 150°C 넘는 것 {hot}개 x {:.0}~{:.0}", xs.0, xs.1); }
+        { let wood = e.db.id("WOOD"); let x0: f32 = std::env::var("PROBE_WX").ok().and_then(|v| v.parse().ok()).unwrap_or(300.0);
+          let (mut n, mut t, mut tm, mut sp, mut spm) = (0, 0.0, f32::MIN, 0.0, 0.0f32);
+          for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if q[0].round() as usize != wood || p[0] < x0 { continue; } n += 1; t += q[1]; tm = tm.max(q[1]); let v = (p[2] * p[2] + p[3] * p[3]).sqrt(); sp += v; spm = spm.max(v); }
+          println!("   x>{x0} 나무 {n}개 평균 {:.0}°C 최고 {tm:.0}°C, 평균 속도 {:.4} 최대 {spm:.4}", t / n.max(1) as f32, sp / n.max(1) as f32); }
+        { let mut hot: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+          for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize; if m == 0 || q[1] < 200.0 { continue; } let en = hot.entry(e.db.mats[m].name.clone()).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); }
+          println!("   200°C 넘는 입자 {hot:?}"); }
         println!("   누계: 탄 연료 {:.1}입자분, 연료로 만든 불꽃 {}개", e.fx.fuel_burned, e.fx.flames_made);
         // 불꽃 수는 탄 연료를 넘지 않아야 한다 (확률 반올림 여유 3σ)
         let lim = e.fx.fuel_burned * FLAMES_PER_FUEL as f64; assert!((e.fx.flames_made as f64) <= lim + 3.0 * lim.sqrt() + 3.0, "불꽃이 탄 연료보다 많다");
