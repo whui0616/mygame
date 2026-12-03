@@ -16,7 +16,7 @@ pub const F_JET: i32 = 1024;
 // ───────────────────────── 재질 강도 ─────────────────────────
 /// (Y 탄으로서의 동적 강도, R 표적으로서의 침투 저항, 깨질 때 열 배율), GPa. 표에 없으면 내구에서 어림한다.
 const STRENGTH: &[(&str, f32, f32, f32)] = &[
-    ("STEEL", 1.5, 5.0, 1.0), ("TUNG", 2.0, 6.5, 1.0), ("TITAN", 1.0, 4.0, 1.2), ("CERAMIC", 4.0, 9.0, 0.6),
+    ("STEEL", 1.5, 4.5, 1.0), ("TUNG", 2.0, 6.5, 1.0), ("TITAN", 1.0, 4.0, 1.2), ("CERAMIC", 4.0, 9.0, 0.6),
     ("CONCRETE", 0.04, 0.35, 0.3), ("STONE", 0.08, 0.6, 0.3), ("LEAD", 0.03, 0.15, 1.0), ("ALUM", 0.3, 1.3, 1.0),
     ("ARAMID", 0.6, 1.0, 0.4), ("COPPER", 0.3, 1.5, 1.0), ("ERA", 0.2, 0.8, 0.5), ("WOOD", 0.05, 0.12, 0.5),
     ("GLASS", 0.4, 1.8, 0.4), ("PLASTIC", 0.05, 0.15, 0.5), ("RUBBER", 0.02, 0.06, 0.3), ("ICE", 0.01, 0.05, 0.2),
@@ -155,14 +155,28 @@ pub fn probe(e: &mut Engine) {
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
     let nf = env("PROBE_NF", 120.0) as i32;
+    let sub1 = std::env::var("PROBE_SUB1").is_ok();
+    if sub1 { e.sub_steps = 1; }
     for f in 0..nf {
         e.frame(true, false);
-        if f > 12 && f % 4 != 3 { continue; }
+        if !sub1 && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
             println!("  tung groups {gs:?}");
+        }
+        if std::env::var("PROBE_MAP").is_ok() && f % 6 == 0 {
+            let mut grid = vec![vec![' '; 40]; 14];
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+                let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32;
+                let (x, y) = ((p[0] - 180.0) as i32, (p[1] - (py - 7.0)) as i32);
+                if !(0..40).contains(&x) || !(0..14).contains(&y) { continue; }
+                let c = if (r[0] - g).abs() < 0.5 { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
+                let cell = &mut grid[y as usize][x as usize]; if *cell == ' ' || c == 'P' { *cell = c; }
+            }
+            for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
         }
         let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
@@ -181,6 +195,17 @@ pub fn probe(e: &mut Engine) {
             if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
             if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
+        // 구멍 깊이: 탄 축 위(±1칸)에서 판 앞면부터 처음 남아 있는 판 입자까지 (0도 판 기준)
+        let pm = e.db.id(&plate_mat);
+        let mut hole = th;
+        for s in 0..e.rb.n {
+            let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm { continue; }
+            let r = e.rb.data[s * 8 + 2]; if (r[1] as i32 & 32) != 0 { continue; }
+            let p = e.rb.data[s * 8];
+            let d = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let lat = -(p[0] - px) * inn[1] + (p[1] - py) * inn[0];
+            if lat.abs() <= 1.0 && d >= 0.0 && d < hole { hole = d; }
+        }
+        let depth = hole;
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen}", (vx * vx + vy * vy).sqrt());
         if n == 0 { break; }
