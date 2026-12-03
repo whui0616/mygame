@@ -180,7 +180,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             acc -= (d / r) * Pj * w / max(mass, 0.3);
           }
           // 접촉
-          if (!bonded && r < 1.0) {
+          // 장갑 관통 중인 탄 머리는 표적과의 접촉을 armor.wgsl이 테이트 식으로 대신 푼다
+          let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 2 && kind <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5);
+          if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
             let delta = 1.0 - r; let mjm = n0.y; let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
