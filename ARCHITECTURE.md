@@ -51,3 +51,10 @@
 - 부품 상태는 입자 상태와 따로 `circuit_dev` 버퍼(입자당 vec4 3개: 재질 꼬리표·설정값·전기 2벌 / 지난 위치·피스톤 원위치 / 지난 속도·타이머). 입자 구조는 바꾸지 않는다.
 - 구역 벽은 4칸(공기 격자) 단위. 장면에서 `engine.circuit.set_wall(cx, cy, W_*)`로 넣을 수 있다.
 - 시험: `cargo test --release circuit -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).
+
+## 중력장과 환경 (`src/world.rs`, `shaders/world.wgsl`)
+- 프레임 시작에 `world.sync`가 `grav_dir`(세로 중력 배수)와 `edge_mode`(0 벽, 1 사라짐, 2 이어짐)를 정한다. 이어짐은 `phys.wgsl` 이동 끝에서 `fmod`로 감는다.
+- 세부단계마다 shape 다음에 `world.step`: A 버퍼의 자기 입자만 고친다(가로·중심 중력, 뉴턴 중력장, 블랙홀·화이트홀, 포털, 주변 열, 식물 자라기). 프레임마다 뉴턴 중력이 켜져 있으면 `wmass`(8칸 격자에 질량 모으기) → `wfield`(칸끼리 1/r² 합).
+- 공기 방식은 `air_step` 뒤 `world.after_air`가 공기 칸 채널에 상수를 곱해(혼합 상수) 압력·흐름을 지운다.
+- `add_mats`가 `PLANT`(식물, 고정·가연), `SEED`(씨앗, 가루)와 도구 `blackhole`·`whitehole`·`portal`, 분류 "중력·자연"을 붙인다. 도구 입력은 `tools.rs`의 `paint_at`에서 `world.paint_tool`이 먼저 받는다.
+- 시험: `cargo test --release world_gpu -- --nocapture` (소프트웨어 GPU면 `apt-get install mesa-vulkan-drivers`).

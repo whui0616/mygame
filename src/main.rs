@@ -9,6 +9,7 @@ mod tools;
 mod ptable;
 mod shader_check;
 mod shoot;
+mod world;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -156,6 +157,7 @@ impl eframe::App for App {
                 ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
                 ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
                 self.eng.circuit.ui(ui);
+                self.eng.world.ui(ui);
                 ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
             });
         });
@@ -181,6 +183,7 @@ impl eframe::App for App {
                 self.shooter.pointer(&mut self.eng, at, held, shoot_tool.as_deref().unwrap_or(""));
             } else if let Some(p) = at { if !held { self.shooter.pointer(&mut self.eng, Some(p), false, ""); } }
             let ov_tool = if self.shooter.is_down() { shoot_tool.clone() } else { match &self.tools.sel { Sel::Tool(t) => Some(t.clone()), _ => None } };
+            self.eng.world.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc);
             self.shooter.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc, &self.eng, ov_tool.as_deref());
             if let Some((m, t0)) = &self.shooter.msg { if t0.elapsed().as_secs_f32() < 4.0 {
                 egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });

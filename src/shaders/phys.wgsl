@@ -384,7 +384,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
     // 화면 가장자리는 부드러운 벽: 딱딱하게 붙이면 입자가 한 줄로 겹쳐 쌓여 힘이 폭주한다
-    if (u.edge != 1) {
+    if (u.edge == 0) {
       let lo = vec2<f32>(1.0); let hi = vec2<f32>(f32(W) - 1.0, f32(H) - 1.0);
       if (pos.x < lo.x) { acc.x += (lo.x - pos.x) * u.kc * 0.5 - min(vel.x, 0.0) * 0.2; }
       if (pos.x > hi.x) { acc.x -= (pos.x - hi.x) * u.kc * 0.5 + max(vel.x, 0.0) * 0.2; }
@@ -394,7 +394,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel += acc;
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
     pos += vel;
-    if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
+    if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
+    else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       if (u.edge == 1) { die = true; }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = abs(vel.x) * 0.3; }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -abs(vel.x) * 0.3; }

@@ -231,6 +231,7 @@ impl Tools {
         match sel {
             Sel::Mat(0) => self.erase_at(cx, cy),
             Sel::Mat(t) => self.paint_mat(eng, cx, cy, *t, free),
+            Sel::Tool(name) if eng.world.paint_tool(name, at) => {}
             Sel::Tool(name) if eng.circuit.paint_tool(name, at, (self.brush - 0.5).max(0.5)) => {}
             Sel::Tool(name) => match name.as_str() {
                 "wind" => {

@@ -134,6 +134,8 @@ pub struct Engine {
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pub rigid: bool,
+    /// 중력장과 환경 설정 (world.rs)
+    pub world: crate::world::World,
     /// 전기 부품과 구역 벽 (circuit.rs)
     pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
@@ -147,6 +149,7 @@ fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu:
 impl Engine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
+        crate::world::add_mats(&mut db);
         crate::circuit::add_mats(&mut db);
         // 재질을 다 붙인 다음 마지막에: 표 끝에 폭약 자료(EX)를 덧붙인다
         crate::explosives::apply(&mut db);
@@ -263,11 +266,13 @@ impl Engine {
         let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
         let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
+        let world = crate::world::World::new(d, queue, &consts, &db, MAX_SUB, crate::world::Bufs { mats: &mat_buf, st_a: &st[0], grid: &grid, air: &air[0].view });
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
+            world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
@@ -350,11 +355,13 @@ impl Engine {
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
+        self.world.reset();
         self.circuit.reset();
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
+        self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.flush_spawns(&mut enc);
         let nv = self.high_water;
@@ -406,6 +413,7 @@ impl Engine {
             if let Some(b) = booms.first() {
                 self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 3, res: 2.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 0.0], pt_pow: b.pow, ..Default::default() }));
             }
+            self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0);
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
             let wg = nv.div_ceil(128);
             for s in 0..subs {
@@ -430,6 +438,7 @@ impl Engine {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
+                self.world.step(&mut enc, s, nv);
                 self.circuit.step(&mut enc, s);
                 {
                     let mut rp = begin(&mut enc, &[&self.blast.view], true);
@@ -442,9 +451,10 @@ impl Engine {
                 }
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
-            if run { self.air_step(&mut enc, nv); }
+            if run { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); }
         }
         self.queue.submit([enc.finish()]);
+        self.world.after_submit();
     }
 
     fn air_step(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32) {
