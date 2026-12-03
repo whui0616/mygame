@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airwall;
 mod armor;
 mod capture;
 mod circuit;
@@ -81,7 +82,8 @@ impl App {
                     if ui.button(if fs { "창 모드 (F11)" } else { "전체 화면 (F11)" }).clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs)); }
                     ui.separator();
                     if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
-                    if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
+                    let fb = ui.button("한 칸 (F)").on_hover_text("누르고 있으면 F 속도로 부드럽게 이어서 가요");
+                    if fb.is_pointer_button_down_on() || fb.clicked() { self.step_once = true; self.running = false; }
                     if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
                     ui.separator();
                     self.save.toolbar(ui);
@@ -222,7 +224,8 @@ impl eframe::App for App {
         if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
-            if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
+            // F: 누르고 있는 동안 아주 느린 속도로 이어서 진행 (떼면 멈춤)
+            if i.key_down(egui::Key::F) { self.step_once = true; self.running = false; }
             if i.key_pressed(egui::Key::B) { self.dock_open = !self.dock_open; }
             for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
         }); }
@@ -297,10 +300,9 @@ impl eframe::App for App {
 
         self.save.window(&ctx);
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
-        // 속도(0.1~200%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히, 빠르면 단계를 더. 한 칸(F)은 지금 속도로 한 프레임
+        // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
         let once = std::mem::take(&mut self.step_once);
-        let (mut n, mut dt) = self.save.time.steps(self.eng.sub_steps, self.running);
-        if once && n == 0 { n = self.eng.sub_steps; let sp = self.save.time.speed; dt = if sp > 0.0 && sp < 100.0 { sp / 100.0 } else { 1.0 }; }
+        let (n, dt) = if once { self.save.time.step_frame(self.eng.sub_steps) } else { self.save.time.steps(self.eng.sub_steps, self.running) };
         self.save.time.run(&mut self.eng, n, dt);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
@@ -409,7 +411,7 @@ fn probe() {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);

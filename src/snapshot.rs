@@ -3,7 +3,7 @@
 // - 저장 파일(.shard): 머리말 "SHARDLAB" + 판 번호 + JSON 메타 + deflate(미리보기 RGB, 입자 상태 원본).
 //   입자 상태는 버퍼 A 그대로(입자당 vec4 8개)라 결합·덩어리·온도·내구가 모두 남는다.
 //   재질 번호는 저장할 때의 재질 키 목록으로 다시 맞추므로 재질 표가 바뀌어도 읽힌다.
-// - 시간 조절: 속도 0~200%. 프레임마다 세부 단계를 속도만큼 나눠 돌린다 (슬로모션).
+// - 시간 조절: 속도 0.1~100%. 프레임마다 세부 단계를 속도만큼 나눠 돌린다 (슬로모션).
 use crate::engine::{Engine, GpuSnap, MAX_SUB};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -193,17 +193,18 @@ impl History {
 }
 
 // ---- 시간 조절
-/// 속도 0~200% (0.1% 단위).
+/// 속도 0.1~100% (0.1% 단위). 100%보다 빠른 재생은 없다 (단계가 거칠어지므로).
 /// - 100% 미만(슬로모션): 화면 프레임마다 세부 단계 수는 그대로 두고 세부 단계 하나의 시간 간격 dt를 속도만큼 줄인다.
 ///   같은 게임 시간을 100/속도 배 많은 단계로 계산하므로 느리게 볼수록 더 정밀해진다 (10%면 10배, 0.1%면 1000배).
-/// - 100% 이상: dt=1 그대로, 세부 단계를 더 돌린다.
+/// - 100%: dt=1, 보통 세부 단계.
 /// 공기·방사선 마당은 게임 시간이 한 프레임만큼 찰 때마다 한 번 돈다.
-pub struct TimeCtl { pub speed: f32, acc: f32, air_acc: f32 }
-impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, acc: 0.0, air_acc: 0.0 } } }
+/// step_speed: F(한 칸)를 누르고 있는 동안 쓰는 속도(%). 화면 프레임마다 이 속도로 이어서 진행한다
+pub struct TimeCtl { pub speed: f32, pub step_speed: f32, acc: f32, air_acc: f32 }
+impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, step_speed: 1.0, acc: 0.0, air_acc: 0.0 } } }
 pub const SPEED_MIN: f32 = 0.1;
-const LADDER: [f32; 15] = [0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 200.0];
+const LADDER: [f32; 13] = [0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0];
 impl TimeCtl {
-    pub fn set(&mut self, v: f32) { self.speed = if v <= 0.0 { 0.0 } else { ((v * 10.0).round() / 10.0).clamp(SPEED_MIN, 200.0) }; }
+    pub fn set(&mut self, v: f32) { self.speed = if v <= 0.0 { 0.0 } else { ((v * 10.0).round() / 10.0).clamp(SPEED_MIN, 100.0) }; }
     /// 이번 프레임: (세부 단계 수, 시간 간격)
     pub fn steps(&mut self, base: u32, running: bool) -> (u32, f32) {
         if !running || self.speed <= 0.0 { self.acc = 0.0; return (0, 1.0); }
@@ -213,10 +214,16 @@ impl TimeCtl {
         self.acc -= n;
         ((n as u32).min(base * 2), 1.0)
     }
+    /// F를 누르고 있는 프레임: (세부 단계 수, 시간 간격). 지금 속도와 F 속도 중 느린 쪽
+    pub fn step_frame(&mut self, base: u32) -> (u32, f32) {
+        self.acc = 0.0;
+        let sp = if self.speed > 0.0 { self.speed.min(self.step_speed) } else { self.step_speed };
+        (base, (sp / 100.0).clamp(0.001, 1.0))
+    }
     /// - / = 키: 눈금 사다리를 한 칸씩
     pub fn nudge(&mut self, up: bool) {
         let s = self.speed;
-        let v = if up { LADDER.iter().copied().find(|&x| x > s + 1e-3).unwrap_or(200.0) } else { LADDER.iter().rev().copied().find(|&x| x < s - 1e-3).unwrap_or(0.0) };
+        let v = if up { LADDER.iter().copied().find(|&x| x > s + 1e-3).unwrap_or(100.0) } else { LADDER.iter().rev().copied().find(|&x| x < s - 1e-3).unwrap_or(0.0) };
         self.set(v);
     }
     /// 세부 단계 n번을 시간 간격 dt로 돌린다. 0이면 움직이지 않고, 도구만 쓰는 중이면 멈춘 채 도구만 적용한다.
@@ -282,13 +289,15 @@ impl SaveLab {
         if ui.add_enabled(self.hist.can_redo(), egui::Button::new("다시")).on_hover_text("Ctrl+Y").clicked() { self.acts.push(Act::Redo); }
         if ui.button("저장·불러오기").on_hover_text("Ctrl+S 저장 창 · Ctrl+O 파일 열기 · .shard 파일을 창에 끌어 놓아도 열려요").clicked() { self.open = !self.open; self.slots.clear(); }
         // 낮은 구간이 넓은 로그 눈금 + 숫자 직접 입력 (0.1% 단위)
-        let tip = "슬로모션은 느릴수록 계산을 더 잘게 나눠서 더 정밀해져요 (10%면 10배, 0.1%면 1000배 촘촘히).\n- / = 키: 0.1·0.2·0.5·1·2·5·10·20·30·50·75·100·150·200%";
+        let tip = "슬로모션은 느릴수록 계산을 더 잘게 나눠서 더 정밀해져요 (10%면 10배, 0.1%면 1000배 촘촘히).\n- / = 키: 0.1·0.2·0.5·1·2·5·10·20·30·50·75·100%";
         let mut v = self.time.speed.max(SPEED_MIN);
-        let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=200.0).logarithmic(true).show_value(false).text("속도")).on_hover_text(tip);
+        let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=100.0).logarithmic(true).show_value(false).text("속도")).on_hover_text(tip);
         if r.changed() { self.time.set(v); }
         let mut d = self.time.speed;
-        if ui.add(egui::DragValue::new(&mut d).range(0.0..=200.0).speed(0.1).max_decimals(1).min_decimals(1).suffix("%")).on_hover_text(tip).changed() { self.time.set(d); }
+        if ui.add(egui::DragValue::new(&mut d).range(0.0..=100.0).speed(0.1).max_decimals(1).min_decimals(1).suffix("%")).on_hover_text(tip).changed() { self.time.set(d); }
         if ui.small_button("100%").clicked() { self.time.set(100.0); }
+        let mut f = self.time.step_speed;
+        if ui.add(egui::DragValue::new(&mut f).range(0.1..=100.0).speed(0.1).max_decimals(1).min_decimals(1).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = ((f * 10.0).round() / 10.0).clamp(0.1, 100.0); }
     }
 
     fn refresh_slots(&mut self, ctx: &egui::Context) {
@@ -460,13 +469,14 @@ pub fn probe(e: &mut Engine) {
     println!("redo 뒤 새로 칠하기: 입자 {}", e.rb.alive);
     // 속도
     let mut t = TimeCtl::default();
-    for sp in [0.0, 0.1, 10.0, 50.0, 100.0, 150.0, 200.0] { t.set(sp); let r: Vec<(u32, f32)> = (0..60).map(|_| t.steps(48, true)).collect(); let n: u32 = r.iter().map(|x| x.0).sum(); let gt: f32 = r.iter().map(|x| x.0 as f32 * x.1).sum::<f32>() / 48.0; println!("속도 {sp}%: 60프레임 세부 단계 {n}, 게임 시간 {gt:.2}프레임"); }
-    for _ in 0..3 { t.nudge(false); } println!("200%에서 - 세 번: {}%", t.speed);
+    for sp in [0.0, 0.1, 10.0, 50.0, 100.0, 200.0] { t.set(sp); let r: Vec<(u32, f32)> = (0..60).map(|_| t.steps(48, true)).collect(); let n: u32 = r.iter().map(|x| x.0).sum(); let gt: f32 = r.iter().map(|x| x.0 as f32 * x.1).sum::<f32>() / 48.0; println!("속도 {sp}%: 60프레임 세부 단계 {n}, 게임 시간 {gt:.2}프레임"); }
+    for _ in 0..3 { t.nudge(false); } println!("100%에서 - 세 번: {}%", t.speed);
     t.set(0.1); t.nudge(false); println!("0.1%에서 -: {}%", t.speed);
     // 슬로모션이 같은 게임 시간에 같은 곳에 도착하는지: 돌 덩어리를 떨어뜨린다
-    let stone = e.db.id("STONE");
-    for sp in [100.0f32, 10.0, 1.0] {
-        e.reset(); let g = e.new_group();
+    let stone = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
+    let sps: Vec<f32> = std::env::var("PROBE_SPEEDS").map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![100.0, 10.0, 1.0]);
+    for sp in sps {
+        e.reset(); let g = e.new_group(); if std::env::var("PROBE_NORIGID").is_ok() { e.rigid = false; } if std::env::var("PROBE_NOAERO").is_ok() { e.shoot.aero = 0.0; }
         for x in 0..6 { for y in 0..6 { e.spawn(240.5 + x as f32, 20.5 + y as f32, stone, crate::engine::SpawnOpt { group: g, ..Default::default() }); } }
         t.set(sp);
         let frames = (20.0 * 100.0 / sp) as usize;

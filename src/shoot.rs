@@ -14,14 +14,16 @@ use std::collections::HashMap;
 fn e(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct OU { kind: i32, count: u32, group: f32, newg: f32, rect: [f32; 4], c: [f32; 2], cs: [f32; 2] }
+struct OU { kind: i32, count: u32, group: f32, newg: f32, rect: [f32; 4], c: [f32; 2], cs: [f32; 2], gl: [f32; 8] }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 struct AU { count: u32, subs: f32, kd: f32, kl: f32, kf: f32, vmin: f32, p0: f32, p1: f32 }
 
 /// 발사 직전 자세 맞추기 요청
 #[derive(Clone, Copy)]
-pub struct Orient { pub kind: i32, pub group: f32, pub new_group: f32, pub rect: [f32; 4], pub c: [f32; 2], pub ang: f32 }
+pub struct Orient { pub kind: i32, pub group: f32, pub new_group: f32, pub rect: [f32; 4], pub c: [f32; 2], pub ang: f32,
+    /// kind 3: 함께 묶을 덩어리 번호들 (최대 8개, 0은 빈칸)
+    pub groups: [f32; 8] }
 
 /// 공기 힘 계수 (세부 단계 하나 기준, 속도 단위는 칸/세부 단계)
 pub const KD: f32 = 0.004;
@@ -58,17 +60,19 @@ impl ShootGpu {
     }
 
     /// 프레임 시작(세부 단계 전)에 A 버퍼에 직접 쓴다. run이 아니면 공기 힘은 건너뛴다.
-    pub fn encode(&mut self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, nv: u32, subs: u32, run: bool) {
+    /// dt는 세부 단계 하나의 시간 간격 (1 = 보통, 슬로모션이면 작다). 공기 힘 충격량은 이번 프레임에 흐른 시간(subs*dt)에 비례한다.
+    pub fn encode(&mut self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, nv: u32, subs: u32, run: bool, dt: f32) {
         let wg = nv.div_ceil(128);
         if let Some(o) = self.orient.take() {
-            let u = OU { kind: o.kind, count: nv, group: o.group, newg: o.new_group, rect: o.rect, c: o.c, cs: [o.ang.cos(), o.ang.sin()] };
+            let u = OU { kind: o.kind, count: nv, group: o.group, newg: o.new_group, rect: o.rect, c: o.c, cs: [o.ang.cos(), o.ang.sin()], gl: o.groups };
             q.write_buffer(&self.ou, 0, bytemuck::bytes_of(&u));
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.p_orient); cp.set_bind_group(0, &self.g_orient, &[]); cp.dispatch_workgroups(wg, 1, 1);
         }
         if run && self.aero > 0.0 {
             let k = self.aero;
-            let u = AU { count: nv, subs: subs as f32, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() };
+            let dt = if dt > 0.0 && dt < 1.0 { dt } else { 1.0 };
+            let u = AU { count: nv, subs: subs as f32 * dt, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() };
             q.write_buffer(&self.au, 0, bytemuck::bytes_of(&u));
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.p_aero); cp.set_bind_group(0, &self.g_aero, &[]); cp.dispatch_workgroups(wg, 1, 1);
@@ -112,6 +116,8 @@ pub struct Ammo { cells: HashMap<(i32, i32), usize>, rad: i32, pub name: String,
 fn make_ammo(e: &Engine, slots: &[usize], c: [f32; 2], nose: f32, round: bool) -> Ammo {
     // 머리 각도만큼 거꾸로 돌린 위치 → 칸에 다시 찍기 (빈칸 없이: 칸마다 가장 가까운 입자)
     let (cs, sn) = ((-nose).cos(), (-nose).sin());
+    // 중심을 입자 칸 가운데에 맞춘다 (무게 중심이 칸 모서리 쪽이면 모든 입자가 칸 중심에서 0.7칸 떨어져 하나도 안 찍힌다)
+    let c = [c[0].floor() + 0.5, c[1].floor() + 0.5];
     let pts: Vec<([f32; 2], usize)> = slots.iter().map(|&s| { let p = rpos(e, s); let (dx, dy) = (p[0] - c[0], p[1] - c[1]); ([cs * dx - sn * dy, sn * dx + cs * dy], rmat(e, s)) }).collect();
     let mut bucket: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     for (k, (q, _)) in pts.iter().enumerate() { bucket.entry((q[0].round() as i32, q[1].round() as i32)).or_default().push(k); }
@@ -129,7 +135,7 @@ fn make_ammo(e: &Engine, slots: &[usize], c: [f32; 2], nose: f32, round: bool) -
     let mut counts: HashMap<usize, usize> = HashMap::new(); let mut mass = 0.0;
     for &t in cells.values() { *counts.entry(t).or_default() += 1; mass += dens(e, t).min(40.0); }
     let mut kinds: Vec<(usize, usize)> = counts.into_iter().collect(); kinds.sort_by(|a, b| b.1.cmp(&a.1));
-    let name = if kinds.len() > 1 { format!("복합 탄({})", kinds.iter().take(3).map(|k| e.db.mats[k.0].name.clone()).collect::<Vec<_>>().join("+")) } else { format!("{} 탄", e.db.mats[kinds[0].0].name) };
+    let name = if kinds.is_empty() { "빈 탄".to_string() } else if kinds.len() > 1 { format!("복합 탄({})", kinds.iter().take(3).map(|k| e.db.mats[k.0].name.clone()).collect::<Vec<_>>().join("+")) } else { format!("{} 탄", e.db.mats[kinds[0].0].name) };
     Ammo { n: cells.len(), cells, rad: rad + 1, name, mass, round, orig: nose }
 }
 
@@ -150,6 +156,8 @@ pub struct Shooter {
     /// 발사 초속 (m/s). 칸 속도로 바꾸는 건 armor::ms_to_cells
     pub speed_ms: f32,
     pub area_mode: bool,
+    /// 누른 물체에 맞닿은 다른 덩어리(다른 재질)도 한 탄으로 묶기
+    pub with_touching: bool,
     pub fixed_speed: bool,
     pub auto: bool,
     /// 쏠 때 머리를 발사 방향으로 돌려 놓기
@@ -170,7 +178,7 @@ pub fn handles(tool: &str) -> bool { tool == "launch" || tool == "grab" }
 
 impl Default for Shooter {
     fn default() -> Self {
-        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, fixed_speed: true, auto: false, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
+        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, with_touching: true, fixed_speed: true, auto: false, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
             lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None }
     }
 }
@@ -283,7 +291,37 @@ impl Shooter {
         (nose, turn, false)
     }
 
+    /// 누른 덩어리와 맞닿아 이어진 덩어리들 (재질이 달라 따로 묶인 피갑·심·작약 등). 고정된 것, 벽, 무한 재질은 뺀다.
+    fn touching_groups(&self, e: &Engine, g: f32) -> Vec<f32> {
+        const MAXG: usize = 8; const MAXN: usize = 8000;
+        let mut by: HashMap<i64, Vec<usize>> = HashMap::new();
+        for s in 0..e.rb.n { let t = rmat(e, s); if t == 0 { continue; } let gg = rgroup(e, s); if gg > 0.5 { by.entry(gg.round() as i64).or_default().push(s); } }
+        let ok = |gk: i64, by: &HashMap<i64, Vec<usize>>| by.get(&gk).is_some_and(|v| v.iter().all(|&s| { let t = rmat(e, s); rflags(e, s) & F_PIN == 0 && e.db.mats[t].kind == K_SOLID && !fixed_mat(e, t) && !infinite(e, t) }));
+        let mut out = vec![g.round() as i64]; let mut total = by.get(&out[0]).map_or(0, |v| v.len()); let mut k = 0;
+        while k < out.len() && out.len() < MAXG {
+            let cur = out[k]; k += 1;
+            let Some(sl) = by.get(&cur) else { continue };
+            let mut found: Vec<i64> = Vec::new();
+            for &s in sl {
+                let p = rpos(e, s); let (cx, cy) = (p[0] as i32, p[1] as i32);
+                for dy in -1..=1 { for dx in -1..=1 {
+                    let Some(o) = self.at_cell(e, cx + dx, cy + dy) else { continue };
+                    let og = rgroup(e, o); if og < 0.5 { continue; }
+                    let ok_ = og.round() as i64; if out.contains(&ok_) || found.contains(&ok_) { continue; }
+                    let q = rpos(e, o); if (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) > 2.3 { continue; }
+                    found.push(ok_);
+                } }
+            }
+            for f in found { if out.len() >= MAXG || !ok(f, &by) { continue; } let n = by[&f].len(); if total + n > MAXN { continue; } total += n; out.push(f); }
+        }
+        out.into_iter().map(|x| x as f32).collect()
+    }
+
     fn launch_object(&mut self, e: &mut Engine, slot: usize, g: f32, dx: f32, dy: f32) {
+        if self.with_touching {
+            let gs = self.touching_groups(e, g);
+            if gs.len() > 1 { return self.launch_groups(e, &gs, dx, dy); }
+        }
         let slots = Self::group_slots(e, g);
         if slots.is_empty() { return; }
         let _ = slot;
@@ -293,7 +331,7 @@ impl Shooter {
         let sh = shape_of(e, &slots);
         let (nose, turn, round) = self.plan(&sh, dir);
         self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
-        if turn.abs() > 0.01 { e.shoot.orient = Some(Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn }); }
+        if turn.abs() > 0.01 { e.shoot.orient = Some(Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn, groups: [0.0; 8] }); }
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, g, name, v, !round);
@@ -309,7 +347,24 @@ impl Shooter {
         self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
         let ng = e.new_group();
         // 상자 안을 새 덩어리로 묶고(용접) 돌린 뒤, 그 덩어리 번호로 쏜다
-        e.shoot.orient = Some(Orient { kind: 2, group: 0.0, new_group: ng, rect: r, c: sh.c, ang: turn });
+        e.shoot.orient = Some(Orient { kind: 2, group: 0.0, new_group: ng, rect: r, c: sh.c, ang: turn, groups: [0.0; 8] });
+        e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
+        let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
+        self.start_shot(e, ng, name, v, !round);
+    }
+
+    /// 맞닿은 여러 덩어리를 새 덩어리 하나로 묶어(용접) 한 탄으로 쏜다. 재질은 입자마다 그대로라 관통 계산도 재질별로 따로 된다.
+    fn launch_groups(&mut self, e: &mut Engine, gs: &[f32], dx: f32, dy: f32) {
+        let slots: Vec<usize> = (0..e.rb.n).filter(|&s| rmat(e, s) != 0 && gs.iter().any(|&g| (rgroup(e, s) - g).abs() < 0.5)).collect();
+        if slots.is_empty() { return; }
+        let sp = self.speed(e, dx, dy); if sp < 0.005 { return; }
+        let l = (dx * dx + dy * dy).sqrt().max(1e-6); let v = [dx / l * sp, dy / l * sp]; let dir = dy.atan2(dx);
+        let sh = shape_of(e, &slots);
+        let (nose, turn, round) = self.plan(&sh, dir);
+        self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
+        let ng = e.new_group();
+        let mut gl = [0.0f32; 8]; for (k, g) in gs.iter().take(8).enumerate() { gl[k] = *g; }
+        e.shoot.orient = Some(Orient { kind: 3, group: 0.0, new_group: ng, rect: [0.0; 4], c: sh.c, ang: turn, groups: gl });
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, ng, name, v, !round);
@@ -438,6 +493,8 @@ impl Shooter {
             ui.selectable_value(&mut self.fixed_speed, true, "항상 이 속도");
             ui.selectable_value(&mut self.fixed_speed, false, "끈 길이만큼");
         });
+        if !self.area_mode { ui.checkbox(&mut self.with_touching, "맞닿은 다른 재질도 한 탄으로").on_hover_text("누른 물체에 붙어 있는 다른 덩어리(피갑, 심, 작약처럼 다른 재질로 그린 부분)까지 묶어서 한 탄으로 쏴요. 고정된 것과 벽은 빠져요."); }
+        ui.checkbox(&mut e.armor.k.marks, "관통 표시").on_hover_text("처음 맞은 자리를 노란 원으로, 판 뒤로 튀는 후면 파편을 빨간 원으로 표시해요.");
         ui.checkbox(&mut self.align, "머리를 발사 방향으로 돌려 놓기").on_hover_text("길쭉한 탄은 긴 축의 발사 쪽 끝을 머리로 삼아 무게 중심을 축으로 돌린 뒤 쏴요.");
         ui.add(egui::Slider::new(&mut e.shoot.aero, 0.0..=4.0).text("공기 힘")).on_hover_text("날아가는 탄의 겉면에 걸리는 항력과 양력의 세기. 무게 중심이 앞이면 진행 방향으로 머리를 돌리고, 뒤면 뒤집혀요. 0이면 꺼요.");
         ui.horizontal(|ui| {
