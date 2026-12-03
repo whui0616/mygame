@@ -139,6 +139,7 @@ pub struct Engine {
     pub rigid: bool,
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
+    pub fx: crate::fx::Fx,
     /// 전기 부품과 구역 벽 (circuit.rs)
     pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
@@ -153,6 +154,7 @@ impl Engine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
         crate::world::add_mats(&mut db);
+        crate::fx::extend_mats(&mut db);
         crate::circuit::add_mats(&mut db);
         // 재질을 다 붙인 다음 마지막에: 표 끝에 폭약 자료(EX)를 덧붙인다
         crate::explosives::apply(&mut db);
@@ -270,6 +272,10 @@ impl Engine {
         let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
         let world = crate::world::World::new(d, queue, &consts, &db, MAX_SUB, crate::world::Bufs { mats: &mat_buf, st_a: &st[0], grid: &grid, air: &air[0].view });
+        let fx = crate::fx::Fx::new(d, queue, crate::fx::Shared {
+            consts: &consts, mat_buf: &mat_buf, st0: &st[0], grid: &grid, air0: &air[0].view, target: &target.view,
+            w, h, aw, ah, tw: w * DRAW_S, th: h * DRAW_S,
+        });
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let n = NP as usize;
@@ -287,7 +293,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
-            rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot,
+            rigid: true, fx, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -307,7 +313,8 @@ impl Engine {
         self.high_water += 1;
         Some(self.high_water - 1)
     }
-    pub fn spawn(&mut self, x: f32, y: f32, t: usize, o: SpawnOpt) -> Option<u32> {
+    pub fn spawn(&mut self, x: f32, y: f32, t: usize, mut o: SpawnOpt) -> Option<u32> {
+        crate::fx::on_spawn(self, t, &mut o);
         let s = self.alloc_slot()?;
         let m = &self.db.mats[t];
         let mut fl = o.flags;
@@ -362,12 +369,14 @@ impl Engine {
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
         self.world.reset();
+        self.fx.reset();
         self.circuit.reset();
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
+        crate::fx::tick(self);
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.flush_spawns(&mut enc);
         let nv = self.high_water;
@@ -380,6 +389,7 @@ impl Engine {
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
+            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze);
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();
@@ -445,6 +455,7 @@ impl Engine {
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 self.world.step(&mut enc, s, nv);
+                self.fx.substep(&mut enc, s, nv);
                 self.circuit.step(&mut enc, s);
                 {
                     let mut rp = begin(&mut enc, &[&self.blast.view], true);
@@ -457,7 +468,7 @@ impl Engine {
                 }
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
-            if run { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); }
+            if run { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); self.fx.frame_end(&mut enc, subs); }
         }
         self.queue.submit([enc.finish()]);
         self.world.after_submit();
@@ -507,7 +518,7 @@ impl Engine {
 
     pub fn draw(&mut self, time: f32) {
         let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
-        let du = DU { view: self.view, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
+        let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
         self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
         let mut enc = self.device.create_command_encoder(&Default::default());
         let (c, n) = (self.fire_cur, 1 - self.fire_cur);
@@ -524,12 +535,14 @@ impl Engine {
             rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);
+        self.fx.post(&self.device, &self.target.view, self.view, self.high_water, self.db.sub as f32, time);
     }
 
     /// 새 셰이더 모듈(도구 등)이 A 버퍼를 직접 다룰 때 쓴다
     pub fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Buffer) { (&self.device, &self.queue, &self.st[0]) }
 
     pub fn target_view(&self) -> &wgpu::TextureView { &self.target.view }
+    pub fn target_tex(&self) -> &wgpu::Texture { &self.target.tex }
 
     // ---- 읽어 오기 (비동기)
     pub fn read_start(&mut self) {

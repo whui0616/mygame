@@ -596,6 +596,7 @@ impl Tools {
                             if n == "boom" {
                                 eng.booms.push(Boom { x: c[0], y: c[1], r: self.boom, pow: [self.boom * 3.0, self.boom * 2.0, 0.0, 0.0] });
                                 if running { eng.air_point(Boom { x: c[0], y: c[1], r: self.boom * 1.4, pow: [0.0, 0.0, self.boom * 0.5, 0.0] }); }
+                            } else if n == "bolt" { crate::fx::bolt(eng, c[0], c[1]);
                             } else if n != "grab" && n != "launch" { self.flash(format!("{}은(는) 아직 설치형에 없어요.", Self::sel_name(&sel, &eng.db))); }
                             return self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered);
                         }

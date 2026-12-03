@@ -3,6 +3,7 @@
 mod circuit;
 mod engine;
 mod explosives;
+mod fx;
 mod mats;
 mod prop;
 mod tools;
@@ -109,7 +110,7 @@ impl eframe::App for App {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
-            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
+            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
         }); }
         self.tools.keys(&ctx, &mut self.eng);
 
@@ -126,7 +127,7 @@ impl eframe::App for App {
                 ui.separator();
                 if let Some(k) = self.scene.bar(ui) { scene_to_load = Some(k); }
                 ui.separator();
-                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
+                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
                 ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
             });
@@ -162,6 +163,15 @@ impl eframe::App for App {
             ui.separator();
             egui::ScrollArea::vertical().id_salt("opts").show(ui, |ui| {
                 self.tools.panel(ui, &mut self.eng);
+                ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
+                let laser = self.eng.db.id("LASER");
+                if self.tools.sel == Sel::Mat(laser) || self.tools.sel_r == Sel::Mat(laser) {
+                    ui.horizontal(|ui| {
+                        ui.label("레이저 방향");
+                        for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut self.eng.fx.laser_dir, d, n); }
+                    });
+                    ui.add(egui::Slider::new(&mut self.eng.fx.laser_nm, 400.0..=700.0).text("레이저 파장 nm"));
+                }
                 if matches!(&self.tools.sel, Sel::Tool(t) if t == "launch") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "launch") {
                     ui.separator();
                     self.shooter.options_ui(ui, &mut self.eng);
@@ -370,6 +380,7 @@ fn shoot_probe() {
 fn main() -> eframe::Result {
     if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
+    if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
