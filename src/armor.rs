@@ -48,6 +48,15 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     for (k, y, r, h) in STRENGTH { if let Some(&id) = db.ids.get(*k) { t[id] = [*y, *r, *h, 0.0]; } }
     // 표에 없는 재질은 열·튀는 몫 1 (금속처럼)
     for row in t.iter_mut() { if row[2] <= 0.0 { row[2] = 1.0; } }
+    // 넷째 칸: 비열 kJ/kg·K (충격열 ΔT = 1000·e[MJ/kg] / c). 고체 대부분은 부피 열용량 ≈ 2.5 J/cm³·K, 물기 많은 조직·젤은 3.5
+    for m in 0..db.mats.len() {
+        let rho = db.table[(m * db.mtw) * 4 + 1].max(0.05);
+        t[m][3] = (2.5 / rho).clamp(0.13, 4.2);
+    }
+    for (k, c) in [("STEEL", 0.49), ("METAL", 0.49), ("TUNG", 0.134), ("LEAD", 0.129), ("COPPER", 0.385), ("ALUM", 0.9), ("TITAN", 0.52),
+                   ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8)] {
+        if let Some(&id) = db.ids.get(k) { t[id][3] = c; }
+    }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.0]; }
     t
 }
@@ -209,6 +218,9 @@ pub fn probe(e: &mut Engine) {
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
     let mut tot0: Option<crate::engine::Totals> = None;
+    // 1.5 km/s 탄은 한 화면 프레임(1/60초)에 화면을 몇 번 건너간다. 기록을 보려면 슬로모션으로 본다 (실제 척도는 그대로, 프레임당 게임 시간만 줄인다)
+    e.dt = env("PROBE_DT", (0.4 / v.max(1e-3)).min(1.0));
+    println!("슬로모션 dt={:.4} (프레임당 {:.2} ms)", e.dt, e.dt * 1000.0 / 60.0);
     let nf = env("PROBE_NF", 120.0) as i32;
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
@@ -255,7 +267,7 @@ pub fn probe(e: &mut Engine) {
             if (r[1] as i32 & 2048) != 0 && (r[0] - g).abs() < 0.5 { pen += 1; }
             if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
             if q[0] as usize == e.db.id("COPPER") { cu += 1; }
-            if (r[0] - g).abs() > 0.5 && q[0] as usize != e.db.id("WALL") { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
+            if q[0] as usize == e.db.id(&plate_mat) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
             if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
             if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
@@ -295,8 +307,8 @@ pub fn probe(e: &mut Engine) {
         println!("보존: 입자 {}→{} · 질량 {:.2}→{:.2} ({:+.2}%) · 운동량 x {:.3}→{:.3} · 운동 에너지 {:.4}→{:.4} · 질량×온도 {:.0}→{:.0}",
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
-        let k2v = (VREAL_KMS / V_REF) as f64; let to_t = k2v * k2v * 2000.0;
-        println!("에너지: 잃은 운동 에너지(열 환산) {:.0} · 늘어난 열 {:.0} · 비율 {:.2}", (a.ke - b.ke) * to_t, b.heat - a.heat, (b.heat - a.heat) / ((a.ke - b.ke) * to_t).max(1e-9));
+        // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
+        println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
@@ -406,14 +418,17 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
     if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
         // 판 뒤로 빠져나와 앞으로 날아가는 탄 입자: 일부가 판에 박혀 남아도(덩어리가 둘로 갈라짐) 빠져나온 쪽의 속도를 잔여 속도로 본다
-        let (mut k, mut vs) = (0usize, 0.0f32);
+        // 빠른 탄은 한 화면 프레임 안에 판을 지나 뒤의 벽에 튕겨 돌아올 수 있다: 판 뒤를 지난 적이 있으면(되돌아오는 중이어도) 관통으로 확정하고,
+        // 그때 앞으로 날아가는 중일 때만 잔여 속도를 잰다 (0이면 "못 잼")
+        let (mut k, mut kf, mut vs) = (0usize, 0usize, 0.0f32);
         for &s in slots {
             let p = e.rb.data[s * 8];
             let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
             let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
-            if d > h.los + 1.0 && vf > 0.01 { k += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); }
+            if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
         }
-        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(vs / k as f32); }
+        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={}", slots.len(), h.at, h.los); }
+        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
@@ -427,7 +442,8 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
         out.push(format!("입사각 {:.0}°", h.ang));
         out.push(format!("{} 시선 두께 {:.0}칸(수직 {:.0}칸)", e.db.mats[h.mat].name, h.los, normal.max(1.0)));
         match sh.exit {
-            Some(v) => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
+            Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
+            Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
             None => out.push("관통 못 함".into()),
         }
     }

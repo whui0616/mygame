@@ -169,7 +169,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 충격 가열: 단위 질량당 에너지 e = ½U² + Rt/ρt (MJ/kg, 구멍 벽을 밀어내는 운동 에너지와 소성 일). 절반쯤이 열이 된다고 보고 비열 약 0.5 kJ/kg·K.
       // 이 온도로 물리 패스가 녹이거나 기화시킨다 (지우지 않는다)
       // 무른 재질(h 작음)은 그 에너지가 대부분 조직을 밀어내는 움직임이 되어 열이 적다
-      T += min(6000.0, HEAT_ETA * st.z * (0.5 * U * U + st.y / rho) * HEAT_K);
+      T += min(6000.0, HEAT_ETA * st.z * (0.5 * U * U + st.y / rho) * 1000.0 / max(st.w, 0.1));
       _ = q;
       let side = vec2<f32>(-hitDir.y, hitDir.x);
       let behind = pos + hitDir * 1.2;
@@ -235,7 +235,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.3 + 0.4 * hq(i, 13));
         // 깎인 탄 머리의 충격 가열: 이 입자가 잃은 운동 에너지의 일부만 열이 된다 (잃은 것보다 많이 데우지 않는다)
         let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;    // MJ/kg
-        T += min(6000.0, HEAT_ETA * max(dke, 0.0) * HEAT_K);
+        T += min(6000.0, HEAT_ETA * max(dke, 0.0) * 1000.0 / max(st.w, 0.1));
         // 깎인 탄 머리도 지우지 않고 일부는 녹은·증기 입자로 바꿔 속도를 유지한 채 날려 보낸다
         if (hq(i, 14) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
       } else {
