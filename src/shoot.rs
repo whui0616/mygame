@@ -453,7 +453,7 @@ impl Shooter {
             let c = e.db.mats[t].c; let o = rect.center() + egui::vec2(x as f32 * sc, y as f32 * sc);
             p.rect_filled(egui::Rect::from_min_size(o - egui::vec2(sc, sc) * 0.5, egui::vec2(sc, sc)), 0.0, egui::Color32::from_rgb(c[0], c[1], c[2]));
         }
-        p.text(rect.right_center() - egui::vec2(4.0, 0.0), egui::Align2::RIGHT_CENTER, "머리 →", egui::FontId::proportional(11.0), egui::Color32::from_gray(160));
+        p.text(rect.right_bottom() - egui::vec2(4.0, 2.0), egui::Align2::RIGHT_BOTTOM, "머리 →", egui::FontId::proportional(11.0), egui::Color32::from_gray(160));
     }
 
     /// 캔버스 위 겹쳐 그리기: 고른 덩어리, 탄 미리보기(돌린 모양), 탄도 예상선, 속도, 잡기 줄
@@ -492,7 +492,7 @@ impl Shooter {
         }
         if l > 2.0 && !matches!(self.press, Press::None | Press::Select) {
             let sp = self.speed(e, dx, dy);
-            let (mut px, mut py, mut qx, mut qy) = (self.start[0], self.start[1], dx / l * sp, dy / l * sp);
+            let (mut px, mut py, qx, mut qy) = (self.start[0], self.start[1], dx / l * sp, dy / l * sp);
             let g = e.phys.g0 * e.grav_dir; let sub = e.sub_steps.max(1) as usize;
             for k in 0..40 * sub { qy += g; px += qx; py += qy; if px < 0.0 || py < 0.0 || px > e.w as f32 || py > e.h as f32 { break; } if k % sub == 0 { p.circle_filled(to(px, py), 2.0, gold); } }
             p.line_segment([to(self.start[0], self.start[1]), to(x, y)], egui::Stroke::new(1.5, gold));
@@ -502,13 +502,18 @@ impl Shooter {
 }
 
 // ───────────────────────── 시험 장면 ─────────────────────────
+// 장면은 칸 지도에 먼저 그리고(뒤에 그린 것이 덮어씀) 마지막에 한꺼번에 만든다. 겹쳐 만들면 서로 밀어내며 터진다.
+thread_local! { static SCN: std::cell::RefCell<HashMap<(i32, i32), (usize, f32, bool)>> = Default::default(); }
+fn put(x: i32, y: i32, t: usize, g: f32, pin: bool) { SCN.with(|m| { m.borrow_mut().insert((x, y), (t, g, pin)); }); }
 fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool, g: Option<f32>) -> f32 {
     let t = e.db.id(k); let solid = e.db.mats[t].kind == K_SOLID && !e.db.mats[t].pin;
     let g = g.unwrap_or_else(|| if solid { e.new_group() } else { 0.0 });
-    for y in y0.max(0)..=y1.min(e.h as i32 - 1) { for x in x0.max(0)..=x1.min(e.w as i32 - 1) {
-        e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() });
-    } }
+    for y in y0.max(0)..=y1.min(e.h as i32 - 1) { for x in x0.max(0)..=x1.min(e.w as i32 - 1) { put(x, y, t, g, pin); } }
     g
+}
+fn scene_end(e: &mut Engine) {
+    let cells: Vec<((i32, i32), (usize, f32, bool))> = SCN.with(|m| m.borrow_mut().drain().collect());
+    for ((x, y), (t, g, pin)) in cells { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() }); }
 }
 
 /// 전차 장갑 시험 (웹판 장면을 옮김): 경사 장갑, 복합 장갑, 반응 장갑, 승무원 인형과 탄약고
@@ -520,7 +525,7 @@ pub fn scene_tank(e: &mut Engine) {
     nr(e, 0, 147, 44, 148, "WALL", false, None); { let g = nr(e, 8, 142, 21, 146, "STEEL", false, None); nr(e, 22, 142, 24, 146, "HEATC", false, Some(g)); }
     nr(e, 0, 172, 44, 173, "WALL", false, None); { let g = nr(e, 8, 165, 23, 171, "STEEL", false, None); nr(e, 10, 167, 21, 169, "TNT", false, Some(g)); }
     let rub = e.db.id("RUBBER");
-    let mut x = 268; while x <= 436 { let g = e.new_group(); for yy in -6..=6 { for dx in -6..=6 { if dx * dx + yy * yy <= 39 { e.spawn((x + dx) as f32 + 0.5, (193 + yy) as f32 + 0.5, rub, SpawnOpt { group: g, flags: F_PIN, ..Default::default() }); } } } x += 28; }
+    let mut x = 268; while x <= 436 { let g = e.new_group(); for yy in -6..=6 { for dx in -6..=6 { if dx * dx + yy * yy <= 39 { put(x + dx, 193 + yy, rub, g, true); } } } x += 28; }
     nr(e, 262, 180, 446, 184, "STEEL", true, None);
     nr(e, 442, 128, 446, 179, "STEEL", true, None);
     nr(e, 300, 128, 441, 131, "STEEL", true, None);
@@ -533,6 +538,7 @@ pub fn scene_tank(e: &mut Engine) {
     nr(e, 330, 104, 337, 127, "STEEL", true, None); nr(e, 338, 104, 420, 106, "STEEL", true, None); nr(e, 416, 107, 420, 127, "STEEL", true, None);
     nr(e, 262, 112, 329, 114, "STEEL", true, None);
     nr(e, 322, 104, 327, 109, "ERA", true, None); nr(e, 322, 118, 327, 123, "ERA", true, None);
+    scene_end(e);
 }
 
 /// 탄 자세 시험: 같은 길이의 막대 세 개 (머리 무거움, 고름, 꼬리 무거움)와 나무판 과녁
@@ -551,6 +557,7 @@ pub fn scene_attitude(e: &mut Engine) {
     }
     // 멀리 있는 나무판 과녁
     nr(e, 430, 30, 433, h - 7, "WOOD", true, None);
+    scene_end(e);
 }
 
 /// 자동 시험 (창 없이): SHOOT_PROBE=1 ./shardlab
@@ -570,6 +577,7 @@ pub fn probe(e: &mut Engine) {
         };
         gs.push(g);
     }
+    scene_end(e);
     for _ in 0..3 { e.frame(true, false); }
     e.read_sync();
     let mut sh = Shooter { power: std::env::var("PROBE_POWER").ok().and_then(|v| v.parse().ok()).unwrap_or(20.0), ..Default::default() };
@@ -589,6 +597,19 @@ pub fn probe(e: &mut Engine) {
         sh.launch_object(e, slot, g, dx, dy);
         e.frame(true, false);
         println!("shot {i} launched");
+    }
+    if let Ok(deg2) = std::env::var("PROBE_AMMO") {
+        // 등록한 탄을 다른 각도로 새로 만들어 쏘고, 놓인 모양을 글자로 찍어 본다
+        let d2: f32 = deg2.parse().unwrap_or(-45.0);
+        e.read_sync(); sh.after_read(e);
+        sh.power = 2.0;
+        sh.fire_ammo(e, [240.0, 60.0], d2.to_radians().cos() * 40.0, d2.to_radians().sin() * 40.0);
+        e.frame(false, true); e.read_sync();
+        let g = e.group_seq;
+        let mut grid = vec![vec!['.'; 50]; 50];
+        for s in Shooter::group_slots(e, g) { let p = rpos(e, s); let (x, y) = ((p[0] - 215.0) as i32, (p[1] - 35.0) as i32); if (0..50).contains(&x) && (0..50).contains(&y) { grid[y as usize][x as usize] = if rmat(e, s) == e.db.id("STEEL") { '#' } else { 'o' }; } }
+        for r in grid { println!("{}", r.into_iter().collect::<String>()); }
+        return;
     }
     let names = ["앞 무거움", "고름", "꼬리 무거움"];
     for f in 0..90 {
