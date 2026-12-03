@@ -255,6 +255,8 @@ impl Fx {
         enc.clear_buffer(&self.energy, 0, None);
     }
     /// 세부 단계 s: 물리(A 버퍼 갱신) 뒤에
+    /// 빛 발사구도 번개도 없음 (모두 잠든 장면을 건너뛸 수 있는지 볼 때)
+    pub fn quiet(&self) -> bool { self.emitters.is_empty() && self.bolt_pending.is_empty() }
     pub fn substep(&self, enc: &mut wgpu::CommandEncoder, s: usize, count: u32) {
         let mut cp = enc.begin_compute_pass(&Default::default());
         cp.set_pipeline(&self.p_fx); cp.set_bind_group(0, &self.g_fx[s][self.o2_cur], &[]); cp.dispatch_workgroups(count.div_ceil(128), 1, 1);

@@ -671,8 +671,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
   if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = vec4<f32>(rhoNew, 0.0, 0.0, 0.0); }
   // 잠자기 장부: 이번 단계에 변한 것이 없으면 조용한 단계 수를 늘리고, 변했으면 0 (0~15면 sleep.wgsl이 둘레 구역을 깨운다)
-  let still = sleepable && mat == ri(Q.x) && length(vel) < VEPS && distance(pos, P.xy) < VEPS && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
+  let ra = SLP_R0 + 2 * i; let rp = vec2<f32>(bitcast<f32>(slp[ra]), bitcast<f32>(slp[ra + 1]));
+  let near = distance(pos, rp) < DEPS;
+  let still = sleepable && near && mat == ri(Q.x) && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
     && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4;
+  if (!still) { slp[ra] = bitcast<u32>(pos.x); slp[ra + 1] = bitcast<u32>(pos.y); }
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 999u) + 1u, still && qn != SLP_DIED);
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));

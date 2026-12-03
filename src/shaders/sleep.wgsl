@@ -35,7 +35,7 @@ fn decide(i: i32) -> bool {
   var awake = true;
   if (q < QUIET_N) { mark(P.xy); }
   else if (sleepableMat(mat, kind, MT(nucMat(mat, Q.w), 9), MT(mat, 10).y) && u.freeze < 0.5 && (fl & ~(F_PIN | F_BROKEN)) == 0
-      && length(P.zw) < VEPS && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
+      && length(P.zw) < VSLP && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
       && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && u.trectOn == 0) {
     let uv = P.xy / vec2<f32>(f32(W), f32(H));
     let bf = smp(tBlast, uv); let nu = smp(tNuc, uv); let ai = smp(tAir, uv);

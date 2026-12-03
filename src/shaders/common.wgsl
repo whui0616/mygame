@@ -23,9 +23,10 @@ const CELL_M: f32 = 0.0109;
 // 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,
 // [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
-const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW;
+const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
 const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
-const VEPS: f32 = 0.0005;   // 이보다 느리면(약 1.6 cm/s) 멈춘 것으로 본다
+const DEPS: f32 = 0.01;    // 조용해지기 시작한 자리에서 이만큼(0.1 mm) 안에 머물면 멈춘 것 (닿은 채 제자리에서 떨리는 것도 멈춘 것으로, 천천히 밀려가면 깨어남)
+const VSLP: f32 = 0.02;    // 이보다 빠르면(약 60 cm/s) 잠들지 않는다
 const QUIET_N: u32 = 16u;   // 이만큼 연속으로 조용해야 잠든다
 const WAKE_W: u32 = 24u;    // 둘레 구역에 이 단계 안에 움직임·변화가 있었으면 깨어 있는다
 fn blk(p: vec2<f32>) -> i32 { let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1)); return c.y * BW + c.x; }

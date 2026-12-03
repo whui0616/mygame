@@ -62,3 +62,19 @@ impl Engine {
         v
     }
 }
+
+impl Engine {
+    /// 마지막 세부단계에 깨어 있던 입자 번호들 (시험용)
+    pub fn awake_list(&mut self) -> Vec<u32> {
+        let n = self.awake_count() as u64;
+        if n == 0 { return vec![]; }
+        let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: n * 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.lst, 4, &st, 0, n * 4);
+        self.queue.submit([enc.finish()]);
+        st.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let m = st.slice(..).get_mapped_range().expect("map");
+        bytemuck::cast_slice::<u8, u32>(&m).to_vec()
+    }
+}

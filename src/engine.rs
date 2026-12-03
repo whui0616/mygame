@@ -159,6 +159,10 @@ pub struct Engine {
     cur_air: cursor_air::CursorAir,
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
+    /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
+    awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, devs_live: bool,
+    /// 이번 프레임을 '모두 잠듦'으로 건너뛰었는지 (화면·시험 표시용)
+    pub idle: bool,
     pub rigid: bool,
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
@@ -242,7 +246,7 @@ impl Engine {
         let draw_u = buf("draw_u", 32, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
-        let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1) * 4, su);
+        let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (1 + NP as u64) * 4, su);
         let canvas_u = buf("canvas_u", 16, uu);
 
@@ -351,7 +355,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None, cur_air: Default::default(), prof: None,
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None, cur_air: Default::default(), prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, idle: false,
             rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
@@ -467,6 +471,20 @@ impl Engine {
     fn frame_chunk(&mut self, run: bool, freeze_once: bool, nsub: usize, pdt: f32) {
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
         crate::fx::tick(self);
+        self.awake_poll();
+        // 모두 잠든 장면: 지난 읽기에서 깨어 있는 입자가 0이고 그 뒤로 사건(새 입자, 도구, 발사, 폭발, 바람 도구, 빛 발사구, 번개,
+        // 회로 벽·장치, 세계 설정; 식물은 물이 있어야 자라는데 물은 잠들지 않으니 따로 안 봄)이 없으면 세부단계 계산을 건너뛴다. 잠든 입자는 어차피 그대로이니 같은 시간 흐름이다.
+        // 공기·산소 마당은 그대로 돌고, 판정 패스만 한 번 돌려 바람 등으로 깨어날 입자가 생기면 다음 프레임부터 다시 계산한다.
+        let w = &self.world.env;
+        let event = !self.spawn_recs.is_empty() || self.op.tool != 0 || !self.tool_q.is_empty() || self.launch.is_some() || self.rel.is_some()
+            || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on || self.circuit.any_walls() || self.devs_live || !self.fx.quiet()
+            || w.newton || w.amb_on || w.grav != crate::world::GravMode::Down || !self.world.holes.is_empty() || !self.world.portals.is_empty();
+        if event || !run { self.ev_frame = self.frame_no + 1; }
+        if std::env::var("IDLE_DBG").is_ok() && self.frame_no % 10 == 0 { eprintln!("idle? spawns {} tool {} tq {} launch {} rel {} booms {} air {} relab {} walls {} devs {} fx {} world {}/{}/{}/{:?}/{}/{} seen {:?} ev {}",
+            self.spawn_recs.len(), self.op.tool, self.tool_q.len(), self.launch.is_some(), self.rel.is_some(), self.booms.len(), self.air_tools.len(), self.relab_on, self.circuit.any_walls(), self.devs_live, !self.fx.quiet(),
+            w.newton, w.plants, w.amb_on, w.grav, self.world.holes.len(), self.world.portals.len(), self.awake_seen, self.ev_frame); }
+        let idle = run && !event && self.awake_seen.1 == 0 && self.awake_seen.0 > self.ev_frame + 1 && std::env::var("NO_IDLE").is_err();
+        self.idle = idle;
         let mut enc = self.device.create_command_encoder(&Default::default());
         macro_rules! mk { ($l:expr) => { if let Some(p) = self.prof.as_mut() { p.mark(&mut enc, $l); } } }
         mk!("-");
@@ -532,6 +550,14 @@ impl Engine {
             let split_pass = self.prof.is_some();
             mk!("pre");
             for s in 0..subs {
+                if idle {
+                    if s == 0 {
+                        enc.clear_buffer(&self.lst, 0, Some(4));
+                        let mut cp = enc.begin_compute_pass(&Default::default());
+                        cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    }
+                    continue;
+                }
                 enc.clear_buffer(&self.grid, 0, None);
                 enc.clear_buffer(&self.lst, 0, Some(4));
                 mk!("grid_clear");
@@ -595,9 +621,24 @@ impl Engine {
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
+        if run && nv > 0 && self.awake_rb.is_none() {
+            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            enc.copy_buffer_to_buffer(&self.lst, 0, &st, 0, 4);
+            self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
+        }
         self.queue.submit([enc.finish()]);
+        if let Some((st, _, f)) = &self.awake_rb { if f.lock().unwrap().is_none() { let f2 = f.clone(); st.slice(..).map_async(wgpu::MapMode::Read, move |r| { *f2.lock().unwrap() = Some(r.is_ok()); }); } }
         if let Some(p) = self.prof.as_mut() { p.collect(&self.device, &self.queue); }
         self.world.after_submit();
+    }
+
+    /// 깨어 있는 입자 수 읽기가 끝났으면 받아 둔다 (기다리지 않음)
+    fn awake_poll(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        let done = match &self.awake_rb { Some((_, _, f)) => *f.lock().unwrap(), None => return };
+        let Some(ok) = done else { return };
+        let (st, fr, _) = self.awake_rb.take().unwrap();
+        if ok { let v = { let m = st.slice(..).get_mapped_range().expect("map"); u32::from_le_bytes([m[0], m[1], m[2], m[3]]) }; st.unmap(); self.awake_seen = (fr, v); }
     }
 
     fn air_step(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32) {
@@ -780,6 +821,8 @@ impl Engine {
     fn after_read(&mut self, n: u32) {
         let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32;
         let lim = n.min(self.high_water) as usize;
+        let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
+        let mut devs = false;
         for s in 0..lim {
             let q = self.rb.data[s * 8 + 1];
             if q[0] < 0.5 {
@@ -787,6 +830,7 @@ impl Engine {
                 continue;
             }
             alive += 1;
+            if (q[0] >= d0 - 0.5 && q[0] <= d1 + 0.5) || (q[0] - ph).abs() < 0.5 { devs = true; }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
             vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt());
@@ -803,7 +847,7 @@ impl Engine {
             let in_free = &mut self.in_free;
             self.free_list.retain(|&s| { if s >= hwu { in_free[s as usize] = false; false } else { true } });
         }
-        self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving;
+        self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs;
         self.find_splits(lim);
     }
 
