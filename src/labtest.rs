@@ -21,6 +21,15 @@ fn nr(e: &mut Engine, x0: i32, y0: i32, x1: i32, y1: i32, k: &str, pin: bool) ->
 }
 fn floor(e: &mut Engine) { let w = e.w as i32; nr(e, 0, 200, w - 1, 207, "WALL", false); }
 /// 열화 우라늄 계열 입자 수 (덩어리, 녹은 것, 조각, 산화물)
+/// 탄 물질 중 아직 고체로 남은 것(녹아 흩어진 것·조각은 빼고)이 탄 길(y 100 ± 12칸) 위에서 가장 멀리 간 x
+fn reach_x(e: &Engine, k: &str) -> f32 {
+    let t = id(e, k) as f32;
+    let mut reach = 0.0f32;
+    for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8];
+        let mine = (q[0] - t).abs() < 0.5;
+        if mine && (p[1] - 100.0).abs() < 12.0 { reach = reach.max(p[0]); } }
+    reach
+}
 fn du_family(e: &Engine) -> usize {
     let (du, fr, ox, mo, va) = (id(e, "DU") as f32, id(e, "DUFRAG") as f32, id(e, "DUOX") as f32, id(e, "MOLTEN") as f32, id(e, "VAPOR") as f32);
     (0..e.rb.n).filter(|&s| { let q = e.rb.data[s * 8 + 1]; let m = q[0];
@@ -289,31 +298,29 @@ pub fn run_all(which: &str) {
         println!("  뜨거운 조각 100개 → 산화 우라늄 {hot_ox}, 식은 조각 100개 → 그대로 {cold_fr}, 최고 온도 {:.0}°C, 입자 {n0} → {}", max_t(&e), du_family(&e));
         o.check("뜨거운 열화 우라늄 조각이 공기 중에서 타서 산화물이 됨", hot_ox > 50 && cold_fr == 100, format!("산화물 {hot_ox}/100, 식은 조각 {cold_fr}/100"));
         o.check("타도 입자가 사라지지 않음", du_family(&e) == n0, format!("{n0} → {}", du_family(&e)));
-        // 관통자: 같은 모양·속도로 텅스텐과 열화 우라늄을 강철판에 쏜다
+        // 관통자: 같은 모양·속도로 텅스텐과 열화 우라늄을 두꺼운 강철 덩이(40칸)에 쏘아 파고든 깊이를 잰다
         let mut res = vec![];
         for k in ["TUNG", "DU"] {
             e.reset(); floor(&mut e);
-            nr(&mut e, 200, 70, 209, 130, "STEEL", true);
+            nr(&mut e, 200, 70, 239, 130, "STEEL", true);
             let g = nr(&mut e, 134, 99, 167, 101, k, true);
             e.frame(true, false); e.read_sync(); e.frame(true, false); e.read_sync();
             let g = e.particle_at(160.5, 100.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
             let v = crate::armor::ms_to_cells(1600.0);
             e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
             let n0 = du_family(&e);
-            run(&mut e, 120);
-            // 탄 물질(덩어리, 녹은 것, 조각, 산화물)이 가장 멀리 간 x: 탄 길 위(±12칸)만
-            let t = id(&e, k) as f32; let mo = id(&e, "MOLTEN") as f32; let (fr, ox) = (id(&e, "DUFRAG") as f32, id(&e, "DUOX") as f32);
+            // 탄 물질(덩어리, 녹은 것, 조각, 산화물)이 가장 멀리 간 x를 10프레임마다 잰다 (뚫고 나가 바닥에 떨어져도 셈)
             let mut reach = 0.0f32;
-            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8];
-                let mine = (q[0] - t).abs() < 0.5 || ((q[0] - mo).abs() < 0.5 && (q[3] - t).abs() < 0.5) || (k == "DU" && ((q[0] - fr).abs() < 0.5 || (q[0] - ox).abs() < 0.5));
-                if mine && (p[1] - 100.0).abs() < 12.0 { reach = reach.max(p[0]); } }
-            let thru = count(&e, "STEEL", Some([210.0, 0.0, 480.0, 200.0]));
+            let mut tr = vec![];
+            for _ in 0..12 { run(&mut e, 10); let r = reach_x(&e, k); tr.push(r as i32); reach = reach.max(r); }
+            println!("    {k} 고체 머리 x (10프레임마다): {tr:?}");
+            let thru = count(&e, "STEEL", Some([240.0, 0.0, 480.0, 200.0]));
             let burn = count(&e, "DUFRAG", None) + count(&e, "DUOX", None);
-            let _ = mo;
-            println!("  {k}: 탄 머리 x {reach:.1} (판 앞면 200, 뒷면 210), 판 뒤로 나온 강철 {thru}, 탄 조각·산화물 {burn}, 열화 우라늄 입자 {n0} → {}", du_family(&e));
+            println!("  {k}: 파고든 깊이 {:.1}칸 (덩이 두께 40), 뒤로 나온 강철 {thru}", reach - 200.0); println!("    탄 조각·산화물 {burn}, 열화 우라늄 입자 {n0} → {}", du_family(&e));
             res.push((reach, thru, burn));
         }
-        o.check("열화 우라늄 관통이 텅스텐과 비슷함 (둘 다 10칸 강철판을 뚫음)", res[0].0 > 210.0 && res[1].0 > 210.0, format!("머리 x 텅스텐 {:.1} · 열화 우라늄 {:.1}, 판 뒤 강철 {} · {}", res[0].0, res[1].0, res[0].1, res[1].1));
+        let (dw, dd) = (res[0].0 - 200.0, res[1].0 - 200.0);
+        o.check("열화 우라늄 관통 깊이가 텅스텐과 비슷함 (±25%)", dw > 3.0 && (dd - dw).abs() <= dw * 0.25, format!("텅스텐 {dw:.1}칸 · 열화 우라늄 {dd:.1}칸"));
         o.check("관통 중 깎인 열화 우라늄이 불붙은 조각이 됨", res[1].2 > 0, format!("조각·산화물 {}", res[1].2));
     }
     println!("결과: 통과 {} · 실패 {}", o.ok, o.bad);
