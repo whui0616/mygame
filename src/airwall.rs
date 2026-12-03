@@ -218,8 +218,54 @@ pub fn bubble_case(e: &mut crate::engine::Engine, frames: usize) -> (usize, usiz
     (up, n0)
 }
 
+/// 기압 장부: 조용한 장면에서 공기 기압 합(Σp)과 |p| 합이 저절로 커지는지 본다.
+/// kind 0 = 바닥·돌벽·모래 더미·물 웅덩이(아무 원천 없음), 1 = 닫힌 벽 상자(빈 것), 2 = 닫힌 상자 안 나무 불, 3 = 바닥 위 물 웅덩이만
+pub fn pressure_case(e: &mut crate::engine::Engine, kind: i32, frames: usize, every: usize) -> Vec<(usize, f32, f32, f32)> {
+    use crate::engine::SpawnOpt;
+    e.reset();
+    let (w, h) = (e.w as i32, e.h as i32);
+    let id = |e: &crate::engine::Engine, k: &str| e.db.id(k);
+    let pin = SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() };
+    let wall = id(e, "WALL");
+    if kind != 1 && kind != 2 { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, pin); } } }
+    if kind == 0 {
+        let stone = id(e, "STONE"); let sand = id(e, "SAND"); let water = id(e, "WATER");
+        for y in h - 60..h - 4 { for x in [60, 61, 200] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, pin); } }
+        for x in 80..140 { for y in h - 30..h - 4 { if (x - 110i32).abs() < (y - (h - 30)) + 2 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, sand, SpawnOpt::default()); } } }
+        for x in 201..300 { for y in h - 24..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+    }
+    if kind == 3 { let water = id(e, "WATER"); for x in 100..300 { for y in h - 30..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } } }
+    if kind == 1 || kind == 2 {
+        for x in 100..=160 { e.spawn(x as f32 + 0.5, 60.5, wall, pin); e.spawn(x as f32 + 0.5, 100.5, wall, pin); }
+        for y in 60..=100 { e.spawn(100.5, y as f32 + 0.5, wall, pin); e.spawn(160.5, y as f32 + 0.5, wall, pin); }
+        if kind == 2 {
+            let wood = id(e, "WOOD"); let fire = id(e, "FIRE"); let g = e.new_group();
+            for x in 120..140 { for y in 92..100 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wood, SpawnOpt { group: g, ..Default::default() }); } }
+            for x in 120..140 { e.spawn(x as f32 + 0.5, 91.5, fire, SpawnOpt { temp: Some(1200.0), ..Default::default() }); }
+        }
+    }
+    let mut out = Vec::new();
+    for f in 0..frames {
+        e.frame(true, false);
+        if (f + 1) % every == 0 {
+            let (_, _, air) = e.read_air();
+            let (mut s, mut sa, mut mx) = (0.0f32, 0.0f32, 0.0f32);
+            for v in &air { if v[2].is_finite() { s += v[2]; sa += v[2].abs(); mx = mx.max(v[2].abs()); } else { sa = f32::INFINITY; } }
+            out.push((f + 1, s, sa, mx));
+        }
+    }
+    out
+}
+
 /// PROBE=1 PROBE_SCENE=airbox: 닫힌 상자 / 구멍 난 상자 / 막힘 끈 상자
 pub fn probe(e: &mut crate::engine::Engine) {
+    if std::env::var("PROBE_PRESSURE").is_ok() {
+        let nf = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        for (k, name) in [(3, "물 웅덩이"), (0, "조용한 장면(돌·모래·물)"), (1, "빈 닫힌 상자"), (2, "닫힌 상자 안 나무 불")] {
+            for (f, s, sa, mx) in pressure_case(e, k, nf, nf / 6) { println!("{name} f{f}: Σp {s:.3}  Σ|p| {sa:.3}  최대 |p| {mx:.4}"); }
+        }
+        return;
+    }
     let nf = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
     for (name, lid, hole, gas) in [("벽 상자 연기", None, 0, true), ("벽 상자 연기 (막기 끔, 예전)", None, 0, false), ("모래 뚜껑 상자 연기", Some("SAND"), 0, true), ("오른쪽 구멍 8칸 연기", None, 8, true)] {
         let rows = std::env::var("PROBE_ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(20);

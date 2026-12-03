@@ -28,6 +28,9 @@ struct PU {
 @group(0) @binding(9) var sLin: sampler;
 @group(0) @binding(10) var<uniform> u: PU;
 @group(0) @binding(11) var<storage, read_write> imp: array<f32>;
+// 공기 온도 (airtemp.rs): 칸마다 (공기 온도 °C, 열용량 J/K), 대류로 공기에 준 열 µJ (받으면 음수)
+@group(0) @binding(12) var<storage, read_write> airAcc: array<atomic<i32>>;
+@group(0) @binding(13) var<storage, read> airTC: array<vec2<f32>>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -78,6 +81,7 @@ const L_VAP: f32 = 2257.0; const L_FUS: f32 = 306.0;
 // 끓는 물 종류의 끓는점 (0 = 해당 없음)
 fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if (m == M_BRINE) { return 102.0; } return 0.0; }
 // SPH 밀도 커널 (반지름 h)
+const LIQ_KC: f32 = 0.15;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 세면 같은 크기 알갱이가 격자로 굳어 비탈이 남는다
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
 // 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다
@@ -88,6 +92,13 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
 
+// 폭약 충격 감도: 이 속도(m/s) 넘게 부딪혀야 충격으로 터진다 (실제 탄·파편 충격 기폭 시험 범위). 느린 충돌로는 깨져도 안 터진다.
+// 니트로글리세린은 아주 예민하고, TNT·성형 작약·수류탄 충전물은 소총탄에도 잘 안 터진다. 불·열·전기·뇌관(F_DET 이웃)은 따로 그대로 터뜨린다
+fn shockV(m: i32) -> f32 {
+  if (m == M_NITRO) { return 3.0; } if (m == M_GUNPOW) { return 60.0; } if (m == M_HEX) { return 700.0; }
+  if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
+  return 1000.0;
+}
 fn sameGrp(a: f32, b: f32) -> bool { return a > 0.5 && abs(a - b) < 0.5; }
 // m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
 fn ms2c(ms: f32) -> f32 { return ms / (CELL_M * 60.0 * u.sub); }
@@ -131,7 +142,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let rhoPrev = L1.x;
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
   var rhoNew = 0.0; var nNb = 0.0;
-  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
+  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0; var vImp = 0.0;
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
   let resI = kind == 5 || m5.y > -9000.0;
   let Ci = heatC(mat, kind, mass, Q.w);
@@ -200,6 +211,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           let jj = f32(j + 1);
+          // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
+          if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
@@ -237,10 +250,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
             let red = select(min(1.3, 2.0 * mjm / (mass + mjm)), 1.3, pinj);
             let rv = Pj.zw - vel; let vn = dot(rv, n);
+            if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             let e = min(m1.z, n1.z);
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
-            if (kind == 3 && kj == 3) { kc *= 0.7; }
+            if (kind == 3 && kj == 3) { kc *= LIQ_KC; }
             // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
             let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat;
             if (fluidPair) { kc *= 0.5; }   // 유체와 알갱이는 서로 조금 물러서 깊이 겹쳐도 튀지 않게
@@ -255,8 +269,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 swapN += 1.0;
               }
             }
-            // 빠르게 다가오는 낱알·조각(9 m/s 넘게)은 스프링 대신 충격량으로 바로 법선 속도를 지운다 (반발 e). 몸 입자는 아래 dpSum 경로
-            let fastHit = !inBody && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;
+            // 빠르게 다가오는 낱알·조각(약 9 m/s 넘게)은 스프링 대신 충격량으로 바로 법선 속도를 지운다 (반발 e). 몸 입자는 아래 dpSum 경로
+            let fastHit = !inBody && ((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2)) && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
@@ -303,16 +317,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           }
           // 열
           // 한 쌍이 주고받는 열 q = k·ΔT 가 양쪽에 같다: 내 온도 변화 = q / C_i. 같은 열용량이면 예전 식과 같다
-          // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
+          // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025~0.08 W/m·K)은 물(0.6)·돌(2)의 1/10~1/30 (레이든프로스트 증기막이 단열하는 까닭). 0.15였을 때는 용암에 닿은 증기가 한 프레임 안에 500°C를 넘었다
+          // 막 끓음(라이덴프로스트): 물 종류가 300°C 넘는 것에 닿으면 사이에 증기막이 생겨 열이 훨씬 느리게 간다 (막 끓음 열전달은 핵 끓음의 수십 분의 1).
+          // 양쪽이 같은 조건으로 보므로 주고받는 열은 같다. 이게 없으면 한 세부단계에 물이 수백 도를 받아 증기가 수백 °C로 태어난다
           // 서로 밀지 않고 스쳐 지나가는 쌍(파고드는 탄과 구멍 속 조각·분출물)은 열도 주고받지 않는다: 닿지 않았으니
-          let wq = select(min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4), 0.0, penI);
+          let film = (boilW(mat) > 0.0 && Qj.y > 300.0) || (boilW(mj) > 0.0 && T > 300.0);
+          var wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.05, kind == 4 || kj == 4) * select(1.0, 0.08, film);
+          // 불꽃(뜨거운 연소 기체)이 닿은 면을 데우는 것은 대류·복사라 고체 쪽 열전도율(나무는 아주 낮다)에 묶이지 않는다
+          if (mat == M_FIRE || mj == M_FIRE) { wq = 0.0027 * clamp(1.6 - r, 0.0, 1.0); }
+          if (penI) { wq = 0.0; }
           var fq = 1.0;
           if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
           condT += wq * fq * (Qj.y - T); condK += wq * fq;
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
           // 액체끼리 같이 흐름
-          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) { acc += normalize(d) * 0.0012 * (1.4 - r); } }
+          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) { acc += normalize(d) * 0.0002 * (1.4 - r); } }
           // 반응
           if (mj == M_VOID && !fixedMat && !infinite) { die = true; }
           if (mat == M_CLONE && aux < 0.5 && mj != M_CLONE && mj != M_WALL && mj != M_VOID && MT(mj, 7).y < 0.5) { aux = f32(mj); }
@@ -439,7 +459,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (mat == M_EL_CO && nuc.w > 0.0 && hq(i, 19) < nuc.w * u.actK) { newMat = M_EL_CO60; }
     if (mat == M_EL_U && nuc.w > 0.0 && hq(i, 23) < nuc.w * u.actK * 0.3) { newMat = M_EL_PU; }
     let air = smp(tAir, uv);
-    acc += (air.xy - vel) * m4.z;
+    // 공기 저항. 기체·불꽃은 공기와 섞이는 끌림(선형). 고체·가루·액체는 실제 항력 ½ρ_air·Cd·A·v² (공기에 드러난 면만):
+    // 칸 단위로 a = 6e-4·Cd·v²/질량 (칸 CELL_M 정육면체, 질량 = 표 질량 g/cm³). Cd = m4.z/0.003 (보통 1, 깃털·종이처럼 m4.z가 크면 크다)
+    // 전에는 모두 선형 0.003/단계라 물·모래가 초속 1 m 남짓에서 멈춘 듯 떨어지고 물이 퍼지지 않았다
+    if (kind >= 4) { acc += (air.xy - vel) * m4.z; }
+    else {
+      let rv = vel - air.xy; let rs = length(rv);
+      let exA = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
+      if (rs > 1e-6 && exA > 0.0) {
+        let a = 6e-4 * (m4.z / 0.003) * rs * rs / max(mass, 0.05) * exA;
+        acc -= rv / rs * min(a, rs / max(dt, 1e-3));
+      }
+    }
     let ddx = 4.0 / f32(W); let ddy = 4.0 / f32(H);
     let pl = smp(tAir, uv - vec2<f32>(ddx, 0.0)).z; let pr = smp(tAir, uv + vec2<f32>(ddx, 0.0)).z;
     let pu = smp(tAir, uv - vec2<f32>(0.0, ddy)).z; let pd = smp(tAir, uv + vec2<f32>(0.0, ddy)).z;
@@ -505,16 +536,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (condK > 0.85) { condT *= 0.85 / condK; }
   dT += condT;
   T += dT * dt;
-  // 공기로 식기 (복사 εσT⁴ + 대류 h·ΔT): 고체·가루·액체만, 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 식음).
-  // 입자 하나 = CELL_M 정육면체(밀도 = 표 질량 g/cm³), 세부단계 하나 = 1/(60·sub) 초 (중력 척도), 비열 500 J/kg·K. 잃은 열은 주변으로 빠져나간다.
-  if (kind >= 1 && kind <= 3 && !fixedMat && abs(T - AMB) > 0.5 && m5.y <= -9000.0) {
-    let ex = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
-    if (ex > 0.0) {
-      let tk = max(T, -270.0) + 273.15; let ta = AMB + 273.15;
-      let q = ex * 6.0 * CELL_M * CELL_M * (0.8 * 5.67e-8 * (tk * tk * tk * tk - ta * ta * ta * ta) + 10.0 * (T - AMB));
-      let C = max(mass, 0.05) * 1000.0 * CELL_M * CELL_M * CELL_M * 500.0;
-      let dTc = q / C * dt / (60.0 * u.sub);
-      if (T > AMB) { T = max(T - dTc, AMB); } else { T = min(T - dTc, AMB); }
+  // 공기로 식기·데워지기 (복사 εσT⁴ + 대류 h·ΔT): 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 닿음).
+  // 입자 하나 = CELL_M 정육면체, 세부단계 하나 = dt/(60·sub) 초, 열용량 Ci(heatC, J/K).
+  // 복사는 멀리(주변 온도의 세계)로 나가고, 대류는 그 자리 공기 칸(airtemp)과 주고받는다: 입자가 잃은 만큼 공기가 얻는다(µJ 정수로 맞춤).
+  // 기체·불은 공기와 섞여 있으니 드러난 면 전체, 대류 계수도 크게.
+  if (kind >= 1 && !fixedMat && !frozen && m5.y <= -9000.0) {
+    let ac = clamp(vec2<i32>(floor(pos / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+    let ai = ac.y * (W / 4) + ac.x;
+    let atc = airTC[ai]; let Ta = atc.x;
+    let ex = select(clamp(1.0 - nNb / 4.0, 0.0, 1.0), 1.0, kind >= 4);
+    if (ex > 0.0 && (abs(T - Ta) > 0.05 || abs(T - AMB) > 0.5)) {
+      let A = ex * 6.0 * CELL_M * CELL_M;
+      let ts = dt / (60.0 * u.sub);
+      let Cp = max(Ci, 0.05);
+      // 대류: 한 단계에 두 쪽 온도가 엇갈리지 않게 (공기 칸은 한 프레임 동안 이 값으로 고정이라 프레임당 몫으로 나눈다)
+      var qc = A * select(10.0, 25.0, kind >= 4) * (T - Ta) * ts;
+      let lim = 0.25 * min(Cp, atc.y) * abs(T - Ta) * dt / u.sub;
+      qc = clamp(qc, -lim, lim);
+      let qi = i32(round(qc * 1e6));
+      if (qi != 0) { atomicAdd(&airAcc[ai], qi); T -= f32(qi) * 1e-6 / Cp; }
+      if (kind <= 3) {
+        let tk = max(T, -270.0) + 273.15; let ta = AMB + 273.15;
+        let dTr = A * 0.8 * 5.67e-8 * (tk * tk * tk * tk - ta * ta * ta * ta) * ts / Cp;
+        if (T > AMB) { T = max(T - dTr, AMB); } else { T = min(T - dTr, AMB); }
+      }
     }
   }
   if (m5.y > -9000.0) { T = m5.y; }
@@ -534,7 +579,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (burnT > 0.0) { burning = true; fl |= F_BURN; aux = burnT * 60.0 * u.sub * (0.6 + h1(fi + 31.0) * 0.8); }
     }
     if (burning && !defl) {
-      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear) * dt;
+      // 탄 연료만큼만 열을 낸다 (온도를 붙잡아 두지 않는다). 연소열/비열: 나무 약 15 MJ/kg ÷ 1.7 kJ/kg·K ≈ 8,800 K 분량을
+      // 연료 전체(burnT초 분량)에 걸쳐 내고, 대부분은 복사·대류·전도로 빠져나간다. 온도는 불꽃 온도(+산소 많으면 300°C)를 넘지 않는다. 연료가 다 타면 열도 끝난다.
+      let tfl = select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear);
+      let df = select(1.0, 3.0, oxNear) * dt;
+      T = max(T, min(T + 8800.0 * df / max(burnT * 60.0 * u.sub, 1.0), tfl)); aux -= df;
       if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
       if (aux <= 0.0) {
         newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
@@ -563,7 +612,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (T < 100.0) { aux += (100.0 - T) * Ci; T = 100.0; } else if (aux > 0.0) { let g = min(aux, (T - 100.0) * Ci); aux -= g; T -= g / Ci; }
       if (aux >= L_VAP) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
     }
-    if (mat == M_FIRE) { T = max(T, 700.0); aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
+    if (mat == M_FIRE) { aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
     else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }
     else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } }
     else if (mat == M_SNOW) { if (T > 2.0) { newMat = M_WATER; } }
@@ -618,18 +667,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (elec < 0.5 && elecHit) { elec = 20.0; }
       else if (elec > 0.5) { elec -= 1.0; if (abs(elec - 16.0) < 0.5) { elec = 6.0; } }
     } else { elec = 0.0; }
+    // 충격 기폭: 감도 속도를 넘게 부딪히면 체력과 상관없이 터진다 (충격파가 폭약을 직접 기폭. 세부단계를 쪼개도 같게)
+    let shockOk = vImp * CELL_M * 60.0 * u.sub >= shockV(mat);
+    if (m3.y > 0.0 && shockOk && !infinite) { detonate = true; }
     // 손상
     if (!infinite) {
       hp -= dmg * dt;
       if (hp <= 0.0) {
-        if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0)) { detonate = true; }
+        // 폭약: 충격으로 부서질 만큼 맞았어도 감도 속도를 넘는 충돌이어야 터진다. 아니면 금만 가고 그대로 남는다
+        if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0) && (shockOk || cdmg <= 0.0)) { detonate = true; }
+        else if (m3.y > 0.0) { hp = 0.01; }
         else if (kind == 1 && !broken) {
           fl |= F_BROKEN; fl &= ~F_PIN; pinned = false;
           let deb = ri(m5.z); if (deb > 0 && (deb != M_BLOOD || h1(fi + 57.0) < 0.35)) { newMat = deb; } hp = 0.0;
         }
       }
     }
-    if (m7.z > 0.5 && cdmg > 4.0) { detonate = true; }
+    if (m7.z > 0.5 && cdmg > 4.0 && shockOk) { detonate = true; }
   }
   // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
   if (detonate && defl && !deflGo && !die) {

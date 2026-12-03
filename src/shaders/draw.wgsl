@@ -1,6 +1,6 @@
 // 그리기: 배경(기압·흐름·방사선 보기), 입자, 열복사 빛과 불꽃(잔광 버퍼), 합성.
 // 보기: 1 평소, 2 기압, 3 온도, 4 충격 강도, 5 흐름, 6 방사선
-struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire: vec2<f32> };
+struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire: vec2<f32>, fade: f32, p0: f32, p1: f32, p2: f32 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var tAir: texture_2d<f32>;
@@ -9,6 +9,8 @@ struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire:
 @group(0) @binding(5) var<uniform> u: DU;
 @group(0) @binding(6) var tFire: texture_2d<f32>;
 @group(0) @binding(7) var<storage, read> imp: array<f32>;
+// 공기 온도 (airtemp.wgsl): (°C, 열용량)
+@group(0) @binding(8) var<storage, read> airTC: array<vec2<f32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn hh(a: f32) -> f32 { return fract(sin(a * 91.345) * 47453.5453); }
 
@@ -61,6 +63,12 @@ fn fs_bg(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   if (u.grid == 1) { let g = abs(fract(cell / 16.0) - 0.5); if (min(g.x, g.y) > 0.485) { c = vec3<f32>(0.06, 0.075, 0.095); } }
   let a = textureSampleLevel(tAir, sLin, w, 0.0);
   if (u.view == 2) { let pr = clamp(a.z / 6.0, -1.0, 1.0); c = mix(c, select(vec3<f32>(0.15, 0.3, 0.85), vec3<f32>(0.8, 0.2, 0.12), pr > 0.0), pow(abs(pr), 0.7)); }
+  if (u.view == 3) {
+    // 온도 보기: 공기 온도를 바탕에 옅게 (주변 온도는 거의 안 보이고, 차이가 클수록 진하게)
+    let ac = clamp(vec2<i32>(cell / 4.0), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+    let ta = airTC[ac.y * (W / 4) + ac.x].x;
+    c = mix(c, heatCol(ta), clamp(abs(ta - AMB) / 60.0, 0.0, 1.0) * 0.55);
+  }
   if (u.view == 5) { let s = clamp(length(a.xy) * 6.0, 0.0, 1.0); let an = atan2(a.y, a.x); c = mix(c, 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.1, 4.2) + an), s * 0.8); }
   if (u.view == 6) {
     let n = textureSampleLevel(tNuc, sLin, w, 0.0);
@@ -158,7 +166,7 @@ fn fs_fade(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   s += textureSampleLevel(tFire, sLin, uv - vec2<f32>(px.x, 0.0), 0.0) * 0.15;
   s += textureSampleLevel(tFire, sLin, uv + vec2<f32>(0.0, px.y), 0.0) * 0.15;
   s += textureSampleLevel(tFire, sLin, uv - vec2<f32>(0.0, px.y), 0.0) * 0.15;
-  return vec4<f32>(s.rgb * 0.86, 0.0);
+  return vec4<f32>(s.rgb * u.fade, 0.0);
 }
 // 합성: 잔광 버퍼를 화면에 더한다 (너무 밝으면 부드럽게 눌러 흰색으로)
 @fragment

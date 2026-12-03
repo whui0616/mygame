@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn phase_lava_water() {
         let Some(mut e) = engine() else { eprintln!("GPU 없음: 건너뜀"); return; };
-        let st = super::run(&mut e, "lava", 200, 10, 55..95, super::print);
+        let st = super::run(&mut e, "lava", 200, 10, 15..95, super::print);   // 촘촘히 보는 구간: 용암이 물에 닿는 때부터 (실제 항력으로 용암이 25프레임 즈음 닿는다)
         let e0 = st[0].energy;
         for s in &st {
             // 한 프레임(세부 단계 48번) 안에 생긴 증기의 평균: 그사이 용암에 닿아 조금 더 데워질 수 있다. 고치기 전에는 760~1500°C
