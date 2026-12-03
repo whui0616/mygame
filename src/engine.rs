@@ -148,6 +148,8 @@ impl Engine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
         crate::circuit::add_mats(&mut db);
+        // 재질을 다 붙인 다음 마지막에: 표 끝에 폭약 자료(EX)를 덧붙인다
+        crate::explosives::apply(&mut db);
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
