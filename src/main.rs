@@ -3,12 +3,18 @@
 mod armor;
 mod circuit;
 mod engine;
+mod explosives;
+mod fx;
 mod mats;
 mod prop;
 mod tools;
 mod ptable;
 mod shader_check;
+mod snapshot;
 mod shoot;
+mod world;
+mod scenes;
+mod scene_ui;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -29,6 +35,10 @@ struct App {
     hover: Option<(f32, f32)>,
     read_every: u32,
     ptable: ptable::PTable,
+    /// 저장·불러오기, 되돌리기, 속도
+    save: snapshot::SaveLab,
+    /// 장면 메뉴 (scene_ui.rs)
+    scene: scene_ui::SceneUi,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
 }
@@ -44,7 +54,8 @@ impl App {
         let now = std::time::Instant::now();
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), shooter: shoot::Shooter::default() }
+        let scene = scene_ui::SceneUi::new(&eng.db);
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save: Default::default() }
     }
 }
 
@@ -94,24 +105,30 @@ impl eframe::App for App {
         if dt > 0.0 { self.fps = self.fps * 0.9 + 0.1 / dt; }
         self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
+        self.save.input(&ctx);
         // 숫자 입력 칸에 글자를 칠 때는 단축키를 쓰지 않는다
         if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::P) { self.ptable.toggle(); }
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
-            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
+            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
         }); }
         self.tools.keys(&ctx, &mut self.eng);
 
+        let mut scene_to_load = None;
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("파편 실험실");
                 ui.separator();
                 if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
-                if ui.button("전부 지우기").clicked() { self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
+                if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
                 ui.separator();
-                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
+                self.save.toolbar(ui);
+                ui.separator();
+                if let Some(k) = self.scene.bar(ui) { scene_to_load = Some(k); }
+                ui.separator();
+                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
                 ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
             });
@@ -147,6 +164,15 @@ impl eframe::App for App {
             ui.separator();
             egui::ScrollArea::vertical().id_salt("opts").show(ui, |ui| {
                 self.tools.panel(ui, &mut self.eng);
+                ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
+                let laser = self.eng.db.id("LASER");
+                if self.tools.sel == Sel::Mat(laser) || self.tools.sel_r == Sel::Mat(laser) {
+                    ui.horizontal(|ui| {
+                        ui.label("레이저 방향");
+                        for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut self.eng.fx.laser_dir, d, n); }
+                    });
+                    ui.add(egui::Slider::new(&mut self.eng.fx.laser_nm, 400.0..=700.0).text("레이저 파장 nm"));
+                }
                 if matches!(&self.tools.sel, Sel::Tool(t) if t == "launch") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "launch") {
                     ui.separator();
                     self.shooter.options_ui(ui, &mut self.eng);
@@ -156,6 +182,7 @@ impl eframe::App for App {
                 ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
                 ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
                 self.eng.circuit.ui(ui);
+                self.eng.world.ui(ui);
                 ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
             });
         });
@@ -167,8 +194,21 @@ impl eframe::App for App {
             None => {}
         }
 
+        if let Some(k) = scene_to_load {
+            self.save.hist.push(&mut self.eng);
+            if let Some((l, r)) = self.scene.load(&mut self.eng, k) {
+                self.tools.clear_occ(); self.shooter.reset();
+                let conv = |p: scenes::Pick| match p { scenes::Pick::Mat(m) => Sel::Mat(m), scenes::Pick::Tool(t) => Sel::Tool(t.to_string()) };
+                if let Some(l) = l { self.tools.sel = conv(l); }
+                if let Some(r) = r { self.tools.sel_r = conv(r); }
+            }
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             let running = self.running;
+            // 그림판을 누르기 시작하면 되돌리기 기록을 남긴다 (칠하기 전 상태)
+            let (press, pos) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos()));
+            if press && pos.is_some_and(|p| self.tools.cv.rect.contains(p)) && ctx.layer_id_at(pos.unwrap()).is_none_or(|l| l.order == egui::Order::Background) { self.save.hist.push(&mut self.eng); }
             self.hover = self.tools.canvas(ui, &ctx, &mut self.eng, self.tex_id, running);
             // 발사·잡기 도구는 누름·끌기·뗌을 따로 다룬다 (그리기 도구는 이 둘을 건너뜀)
             let cv = self.tools.cv;
@@ -181,10 +221,12 @@ impl eframe::App for App {
                 self.shooter.pointer(&mut self.eng, at, held, shoot_tool.as_deref().unwrap_or(""));
             } else if let Some(p) = at { if !held { self.shooter.pointer(&mut self.eng, Some(p), false, ""); } }
             let ov_tool = if self.shooter.is_down() { shoot_tool.clone() } else { match &self.tools.sel { Sel::Tool(t) => Some(t.clone()), _ => None } };
+            self.eng.world.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc);
             self.shooter.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc, &self.eng, ov_tool.as_deref());
             if let Some((m, t0)) = &self.shooter.msg { if t0.elapsed().as_secs_f32() < 4.0 {
                 egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });
             } }
+            self.scene.overlay(&ctx, cv.rect);
             if let Some((x, y)) = self.hover {
                 if let Some(s) = self.eng.particle_at(x, y) {
                     let q = self.eng.rb.data[s * 8 + 1];
@@ -198,9 +240,12 @@ impl eframe::App for App {
             }
         });
 
-        let run = self.running;
+        self.save.window(&ctx);
+        if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
+        // 속도(0~200%)만큼 세부 단계를 돌린다. 한 칸(F)은 보통 속도 한 프레임
         let once = std::mem::take(&mut self.step_once);
-        self.eng.frame(run, once);
+        let n = self.save.time.steps(self.eng.sub_steps, self.running) + if once { self.eng.sub_steps } else { 0 };
+        snapshot::run_steps(&mut self.eng, n);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
         if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }
@@ -289,7 +334,9 @@ fn probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PROBE_DRIFT").is_ok() { probe_drift(&mut e); return; }
+    if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { probe_scene(&mut e, &sc); return; }
+    if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
     for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
@@ -341,7 +388,9 @@ fn armor_probe() {
 }
 
 fn main() -> eframe::Result {
+    if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
+    if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();

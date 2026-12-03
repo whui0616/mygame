@@ -1,0 +1,440 @@
+// 저장·불러오기, 되돌리기, 시간 조절.
+// - 되돌리기: 그리기·지우기·불러오기 직전에 입자 버퍼 A를 GPU 안에서 복사해 둔다 (Ctrl+Z / Ctrl+Y).
+// - 저장 파일(.shard): 머리말 "SHARDLAB" + 판 번호 + JSON 메타 + deflate(미리보기 RGB, 입자 상태 원본).
+//   입자 상태는 버퍼 A 그대로(입자당 vec4 8개)라 결합·덩어리·온도·내구가 모두 남는다.
+//   재질 번호는 저장할 때의 재질 키 목록으로 다시 맞추므로 재질 표가 바뀌어도 읽힌다.
+// - 시간 조절: 속도 0~200%. 프레임마다 세부 단계를 속도만큼 나눠 돌린다 (슬로모션).
+use crate::engine::{Engine, GpuSnap, MAX_SUB};
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+const MAGIC: &[u8; 8] = b"SHARDLAB";
+const VER: u32 = 1;
+pub const EXT: &str = "shard";
+const SLOTS: usize = 8;
+const UNDO_MAX: usize = 12;
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Meta {
+    pub w: u32,
+    pub h: u32,
+    /// 저장한 칸 수 (죽은 칸 포함, 결합 번호가 그대로 맞도록)
+    pub hw: u32,
+    pub alive: u32,
+    pub group_seq: f32,
+    /// 재질 번호 → 재질 키 (assets/mats.json의 ids)
+    pub mats: Vec<String>,
+    pub grav_dir: f32,
+    pub edge_mode: i32,
+    pub sub_steps: u32,
+    #[serde(default)]
+    pub speed: u32,
+    /// 유닉스 시각(초)
+    pub saved_at: u64,
+    pub tw: u32,
+    pub th: u32,
+    /// 구역 벽 칸 (circuit.rs) 가로·세로. 0이면 없음
+    #[serde(default)]
+    pub ww: u32,
+    #[serde(default)]
+    pub wh: u32,
+}
+
+fn mat_keys(e: &Engine) -> Vec<String> {
+    let mut v = vec![String::new(); e.db.mats.len()];
+    for (k, &i) in &e.db.ids { if i < v.len() { v[i] = k.clone(); } }
+    v
+}
+
+/// 읽어 온 상태에서 미리보기 그림 (재질 색, 반 크기)
+fn thumb(e: &Engine, tw: u32, th: u32) -> Vec<u8> {
+    let mut img = vec![0u8; (tw * th * 3) as usize];
+    for p in img.chunks_mut(3) { p.copy_from_slice(&[14, 16, 22]); }
+    let (sx, sy) = (tw as f32 / e.w as f32, th as f32 / e.h as f32);
+    for s in 0..e.rb.n {
+        let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+        let p = e.rb.data[s * 8];
+        let (x, y) = ((p[0] * sx) as i32, (p[1] * sy) as i32);
+        if x < 0 || y < 0 || x >= tw as i32 || y >= th as i32 { continue; }
+        let c = e.db.mats.get(q[0] as usize).map(|m| m.c).unwrap_or([255, 0, 255]);
+        let i = (y as u32 * tw + x as u32) as usize * 3;
+        img[i..i + 3].copy_from_slice(&c);
+    }
+    img
+}
+
+/// 지금 상태를 파일 바이트로
+pub fn encode(e: &mut Engine, speed: u32) -> Vec<u8> {
+    e.sync_spawns();
+    e.read_sync();
+    let hw = e.rb.n.min(e.high_water as usize);
+    let (tw, th) = (e.w / 2, e.h / 2);
+    let meta = Meta {
+        w: e.w, h: e.h, hw: hw as u32, alive: e.rb.alive as u32, group_seq: e.group_seq, mats: mat_keys(e),
+        grav_dir: e.grav_dir, edge_mode: e.edge_mode, sub_steps: e.sub_steps, speed,
+        saved_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0), tw, th,
+        ww: e.circuit.ww, wh: e.circuit.wh,
+    };
+    let js = serde_json::to_vec(&meta).unwrap();
+    let mut out = Vec::with_capacity(hw * 16 + 4096);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&VER.to_le_bytes());
+    out.extend_from_slice(&(js.len() as u32).to_le_bytes());
+    out.extend_from_slice(&js);
+    let mut z = flate2::write::DeflateEncoder::new(out, flate2::Compression::fast());
+    z.write_all(&thumb(e, tw, th)).unwrap();
+    z.write_all(bytemuck::cast_slice(&e.rb.data[..hw * 8])).unwrap();
+    z.write_all(&e.circuit.walls).unwrap();
+    z.finish().unwrap()
+}
+
+fn header(b: &[u8]) -> Result<(Meta, &[u8]), String> {
+    if b.len() < 16 || &b[..8] != MAGIC { return Err("파편 실험실 저장 파일이 아니에요.".into()); }
+    let ver = u32::from_le_bytes(b[8..12].try_into().unwrap());
+    if ver > VER { return Err(format!("더 새 판({ver})에서 저장한 파일이에요. 게임을 업데이트해 주세요.")); }
+    let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+    if b.len() < 16 + n { return Err("파일이 잘려 있어요.".into()); }
+    let meta: Meta = serde_json::from_slice(&b[16..16 + n]).map_err(|_| "저장 정보를 읽지 못했어요.".to_string())?;
+    Ok((meta, &b[16 + n..]))
+}
+
+/// 미리보기만 읽기 (저장 칸 목록용)
+pub fn peek(b: &[u8]) -> Result<(Meta, Vec<u8>), String> {
+    let (meta, body) = header(b)?;
+    let mut img = vec![0u8; (meta.tw * meta.th * 3) as usize];
+    flate2::read::DeflateDecoder::new(body).read_exact(&mut img).map_err(|_| "미리보기가 깨졌어요.".to_string())?;
+    Ok((meta, img))
+}
+
+/// 파일 바이트를 읽어 세계에 넣는다. 돌려주는 값: 알림 글
+pub fn decode(e: &mut Engine, b: &[u8]) -> Result<(Meta, String), String> {
+    let (meta, body) = header(b)?;
+    if meta.w != e.w || meta.h != e.h { return Err(format!("화면 크기가 달라요 (파일 {}×{}, 지금 {}×{}).", meta.w, meta.h, e.w, e.h)); }
+    let mut raw = Vec::new();
+    flate2::read::DeflateDecoder::new(body).read_to_end(&mut raw).map_err(|_| "저장 내용이 깨졌어요.".to_string())?;
+    let skip = (meta.tw * meta.th * 3) as usize;
+    let need = meta.hw as usize * 128;
+    if raw.len() < skip + need { return Err("저장 내용이 잘려 있어요.".into()); }
+    let mut data: Vec<[f32; 4]> = bytemuck::pod_collect_to_vec(&raw[skip..skip + need]);
+    // 재질 번호 다시 맞추기
+    let map: Vec<usize> = meta.mats.iter().map(|k| e.db.ids.get(k).copied().unwrap_or(0)).collect();
+    let same = map.iter().enumerate().all(|(i, &j)| i == j || meta.mats[i].is_empty());
+    let holds = [e.db.ids.get("MOLTEN"), e.db.ids.get("VAPOR"), e.db.ids.get("FROZEN")].map(|x| x.copied().unwrap_or(usize::MAX));
+    let mut lost = 0usize;
+    if !same {
+        for s in 0..meta.hw as usize {
+            let q = &mut data[s * 8 + 1];
+            let t = q[0].round() as usize;
+            if t == 0 { continue; }
+            let nt = map.get(t).copied().unwrap_or(0);
+            if nt == 0 { lost += 1; data[s * 8] = [0.0; 4]; data[s * 8 + 1] = [0.0; 4]; data[s * 8 + 2] = [0.0; 4]; continue; }
+            q[0] = nt as f32;
+            if holds.contains(&nt) { let a = q[3].round() as usize; if a > 0 { q[3] = map.get(a).copied().unwrap_or(0) as f32; } }
+        }
+    }
+    e.load_state(&data, meta.group_seq);
+    let nw = (meta.ww * meta.wh) as usize;
+    if nw > 0 && meta.ww == e.circuit.ww && meta.wh == e.circuit.wh && raw.len() >= skip + need + nw { set_walls(e, &raw[skip + need..skip + need + nw]); }
+    e.grav_dir = meta.grav_dir; e.edge_mode = meta.edge_mode;
+    if meta.sub_steps >= 4 { e.sub_steps = meta.sub_steps.min(MAX_SUB as u32); }
+    let mut msg = format!("입자 {}개를 불러왔어요.", e.rb.alive);
+    if lost > 0 { msg += &format!(" 이 판에 없는 재질 입자 {lost}개는 뺐어요."); }
+    Ok((meta, msg))
+}
+
+/// 저장 칸 폴더: 실행 파일 옆 saves/, 못 쓰면 %APPDATA%\shardlab\saves
+pub fn save_dir() -> PathBuf {
+    let near = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("saves")));
+    if let Some(d) = near && std::fs::create_dir_all(&d).is_ok() && std::fs::metadata(&d).is_ok_and(|m| !m.permissions().readonly()) {
+        let probe = d.join(".w"); if std::fs::write(&probe, b"").is_ok() { let _ = std::fs::remove_file(probe); return d; }
+    }
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))).unwrap_or_else(|| ".".into());
+    let d = base.join("shardlab").join("saves");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+fn slot_path(k: usize) -> PathBuf { save_dir().join(format!("slot{k}.{EXT}")) }
+
+/// 구역 벽 칸을 통째로 바꾼다 (바뀐 칸만 다시 올라간다)
+fn set_walls(e: &mut Engine, w: &[u8]) {
+    let ww = e.circuit.ww.max(1);
+    for (i, &t) in w.iter().enumerate().take(e.circuit.walls.len()) { if e.circuit.walls[i] != t { e.circuit.set_wall(i as u32 % ww, i as u32 / ww, t); } }
+}
+
+// ---- 되돌리기 기록
+#[derive(Default)]
+pub struct History { undo: VecDeque<(GpuSnap, Vec<u8>)>, redo: Vec<(GpuSnap, Vec<u8>)> }
+fn snap(e: &mut Engine) -> (GpuSnap, Vec<u8>) { (e.snap_gpu(), e.circuit.walls.clone()) }
+fn restore(e: &mut Engine, s: &(GpuSnap, Vec<u8>)) { e.restore_gpu(&s.0); set_walls(e, &s.1); }
+impl History {
+    /// 바꾸기 직전에 부른다
+    pub fn push(&mut self, e: &mut Engine) {
+        self.redo.clear();
+        self.undo.push_back(snap(e));
+        while self.undo.len() > UNDO_MAX { self.undo.pop_front(); }
+    }
+    pub fn undo(&mut self, e: &mut Engine) -> bool {
+        let Some(s) = self.undo.pop_back() else { return false };
+        self.redo.push(snap(e));
+        restore(e, &s);
+        true
+    }
+    pub fn redo(&mut self, e: &mut Engine) -> bool {
+        let Some(s) = self.redo.pop() else { return false };
+        self.undo.push_back(snap(e));
+        restore(e, &s);
+        true
+    }
+    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
+    pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+}
+
+// ---- 시간 조절
+pub struct TimeCtl { pub speed: u32, acc: f32 }
+impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100, acc: 0.0 } } }
+impl TimeCtl {
+    /// 이번 프레임에 돌릴 세부 단계 수
+    pub fn steps(&mut self, base: u32, running: bool) -> u32 {
+        if !running { self.acc = 0.0; return 0; }
+        self.acc += base as f32 * self.speed as f32 / 100.0;
+        let n = self.acc.floor();
+        self.acc -= n;
+        (n as u32).min(base * 2)
+    }
+    pub fn nudge(&mut self, d: i32) { self.speed = (self.speed as i32 + d).clamp(0, 200) as u32; }
+}
+
+/// 세부 단계 n번을 돌린다. 0이면 움직이지 않고, 도구만 쓰는 중이면 멈춘 채 도구만 적용한다.
+pub fn run_steps(e: &mut Engine, n: u32) {
+    if n == 0 { let tool = e.op.tool != 0; e.frame(false, tool); return; }
+    let base = e.sub_steps;
+    let mut left = n;
+    while left > 0 {
+        let c = left.min(MAX_SUB as u32);
+        e.sub_steps = c;
+        e.frame(true, false);
+        left -= c;
+    }
+    e.sub_steps = base;
+}
+
+// ---- 화면: 저장 창, 단축키, 위 막대 버튼
+enum Act { Undo, Redo, SaveSlot(usize), LoadSlot(usize), DelSlot(usize), SaveFile, OpenFile, LoadPath(PathBuf) }
+
+struct SlotView { meta: Option<Meta>, tex: Option<egui::TextureHandle>, err: Option<String> }
+
+#[derive(Default)]
+pub struct SaveLab {
+    pub hist: History,
+    pub time: TimeCtl,
+    open: bool,
+    acts: Vec<Act>,
+    slots: Vec<SlotView>,
+    msg: Option<(String, std::time::Instant)>,
+    last_path: Option<PathBuf>,
+}
+
+impl SaveLab {
+    pub fn flash(&mut self, s: impl Into<String>) { self.msg = Some((s.into(), std::time::Instant::now())); }
+    pub fn is_open(&self) -> bool { self.open }
+
+    /// 단축키 (다른 도구보다 먼저 불러서 Ctrl 조합 키를 가져간다)
+    pub fn input(&mut self, ctx: &egui::Context) {
+        let typing = ctx.egui_wants_keyboard_input();
+        ctx.input_mut(|i| {
+            use egui::{Key, Modifiers as M};
+            if i.consume_key(M::COMMAND, Key::Z) { self.acts.push(Act::Undo); }
+            if i.consume_key(M::COMMAND, Key::Y) || i.consume_key(M::COMMAND | M::SHIFT, Key::Z) { self.acts.push(Act::Redo); }
+            if i.consume_key(M::COMMAND, Key::S) { self.open = true; self.slots.clear(); }
+            if i.consume_key(M::COMMAND, Key::O) { self.acts.push(Act::OpenFile); }
+            if !typing {
+                if i.consume_key(M::NONE, Key::Minus) { self.time.nudge(-10); }
+                if i.consume_key(M::NONE, Key::Equals) || i.consume_key(M::SHIFT, Key::Plus) || i.consume_key(M::NONE, Key::Plus) { self.time.nudge(10); }
+            }
+            if self.open && i.consume_key(M::NONE, Key::Escape) { self.open = false; }
+            for f in &i.raw.dropped_files { let p = f.path(); if !p.as_os_str().is_empty() { self.acts.push(Act::LoadPath(p.to_path_buf())); } }
+        });
+    }
+
+    /// 위 막대에 넣는 버튼들
+    pub fn toolbar(&mut self, ui: &mut egui::Ui) {
+        if ui.add_enabled(self.hist.can_undo(), egui::Button::new("되돌리기")).on_hover_text("Ctrl+Z").clicked() { self.acts.push(Act::Undo); }
+        if ui.add_enabled(self.hist.can_redo(), egui::Button::new("다시")).on_hover_text("Ctrl+Y").clicked() { self.acts.push(Act::Redo); }
+        if ui.button("저장·불러오기").on_hover_text("Ctrl+S 저장 창 · Ctrl+O 파일 열기 · .shard 파일을 창에 끌어 놓아도 열려요").clicked() { self.open = !self.open; self.slots.clear(); }
+        ui.add(egui::Slider::new(&mut self.time.speed, 0..=200).suffix("%").text("속도")).on_hover_text("- / = 키로 10%씩. 낮추면 슬로모션");
+    }
+
+    fn refresh_slots(&mut self, ctx: &egui::Context) {
+        self.slots = (1..=SLOTS).map(|k| {
+            match std::fs::read(slot_path(k)) {
+                Err(_) => SlotView { meta: None, tex: None, err: None },
+                Ok(b) => match peek(&b) {
+                    Ok((m, img)) => {
+                        let ci = egui::ColorImage::from_rgb([m.tw as usize, m.th as usize], &img);
+                        let tex = ctx.load_texture(format!("slot{k}"), ci, egui::TextureOptions::NEAREST);
+                        SlotView { meta: Some(m), tex: Some(tex), err: None }
+                    }
+                    Err(e) => SlotView { meta: None, tex: None, err: Some(e) },
+                },
+            }
+        }).collect();
+    }
+
+    /// 저장 창과 알림 글
+    pub fn window(&mut self, ctx: &egui::Context) {
+        if self.open {
+            if self.slots.is_empty() { self.refresh_slots(ctx); }
+            let mut open = self.open;
+            egui::Window::new("저장·불러오기").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+                egui::Grid::new("slots").num_columns(4).spacing([10.0, 10.0]).show(ui, |ui| {
+                    for k in 0..SLOTS {
+                        ui.vertical(|ui| {
+                            let s = &self.slots[k];
+                            let size = egui::vec2(120.0, 52.0);
+                            match &s.tex {
+                                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), size))); }
+                                None => { let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover()); ui.painter().rect_filled(r, 4.0, egui::Color32::from_gray(30)); ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, if s.err.is_some() { "읽기 실패" } else { "빈 칸" }, egui::FontId::proportional(12.0), egui::Color32::GRAY); }
+                            }
+                            let label = match &s.meta { Some(m) => format!("{}번 · {} · 입자 {}", k + 1, when(m.saved_at), m.alive), None => format!("{}번 칸", k + 1) };
+                            ui.label(egui::RichText::new(label).small());
+                            ui.horizontal(|ui| {
+                                if ui.small_button("여기에 저장").clicked() { self.acts.push(Act::SaveSlot(k + 1)); }
+                                if ui.add_enabled(s.meta.is_some(), egui::Button::new("불러오기").small()).clicked() { self.acts.push(Act::LoadSlot(k + 1)); }
+                                if s.meta.is_some() || s.err.is_some() { if ui.small_button("비우기").on_hover_text("이 칸 지우기").clicked() { self.acts.push(Act::DelSlot(k + 1)); } }
+                            });
+                        });
+                        if k % 4 == 3 { ui.end_row(); }
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("파일로 저장…").clicked() { self.acts.push(Act::SaveFile); }
+                    if ui.button("파일 열기… (Ctrl+O)").clicked() { self.acts.push(Act::OpenFile); }
+                });
+                ui.label(egui::RichText::new(format!("저장 칸 위치: {}\n.shard 파일은 다른 컴퓨터로 옮겨서 열 수 있어요. 창에 끌어 놓아도 열려요.", save_dir().display())).small().weak());
+            });
+            if !open { self.open = false; }
+        }
+        if let Some((m, t)) = &self.msg {
+            if t.elapsed().as_secs_f32() > 4.0 { self.msg = None; } else {
+                egui::Area::new(egui::Id::new("save_msg")).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0)).show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| { ui.label(m.as_str()); });
+                });
+            }
+        }
+    }
+
+    /// 쌓인 일을 처리한다. 세계를 통째로 바꿨으면 true (붓 겹침 표시 등을 다시 만들 것)
+    pub fn apply(&mut self, e: &mut Engine) -> bool {
+        let mut changed = false;
+        for a in std::mem::take(&mut self.acts) {
+            match a {
+                Act::Undo => { if self.hist.undo(e) { self.flash("되돌렸어요."); changed = true; } else { self.flash("되돌릴 기록이 없어요."); } }
+                Act::Redo => { if self.hist.redo(e) { self.flash("다시 했어요."); changed = true; } else { self.flash("다시 할 기록이 없어요."); } }
+                Act::SaveSlot(k) => {
+                    let b = encode(e, self.time.speed);
+                    match std::fs::write(slot_path(k), &b) { Ok(_) => self.flash(format!("{k}번 칸에 저장했어요 ({} KB).", b.len() / 1024)), Err(er) => self.flash(format!("저장하지 못했어요: {er}")) }
+                    self.slots.clear();
+                }
+                Act::LoadSlot(k) => { changed |= self.load_file(e, &slot_path(k), &format!("{k}번 칸")); if changed { self.open = false; } }
+                Act::DelSlot(k) => { let _ = std::fs::remove_file(slot_path(k)); self.slots.clear(); }
+                Act::SaveFile => {
+                    let mut d = rfd::FileDialog::new().add_filter("파편 실험실 저장", &[EXT]).set_file_name(format!("실험.{EXT}"));
+                    if let Some(dir) = self.last_path.as_ref().and_then(|p| p.parent()) { d = d.set_directory(dir); }
+                    if let Some(mut p) = d.save_file() {
+                        if p.extension().is_none() { p.set_extension(EXT); }
+                        let b = encode(e, self.time.speed);
+                        match std::fs::write(&p, &b) { Ok(_) => self.flash(format!("{}에 저장했어요.", name(&p))), Err(er) => self.flash(format!("저장하지 못했어요: {er}")) }
+                        self.last_path = Some(p);
+                    }
+                }
+                Act::OpenFile => {
+                    let mut d = rfd::FileDialog::new().add_filter("파편 실험실 저장", &[EXT]);
+                    if let Some(dir) = self.last_path.as_ref().and_then(|p| p.parent()) { d = d.set_directory(dir); }
+                    if let Some(p) = d.pick_file() { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.last_path = Some(p); } }
+                }
+                Act::LoadPath(p) => { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.last_path = Some(p); } }
+            }
+        }
+        changed
+    }
+
+    fn load_file(&mut self, e: &mut Engine, p: &Path, label: &str) -> bool {
+        let b = match std::fs::read(p) { Ok(b) => b, Err(er) => { self.flash(format!("{label}을(를) 열지 못했어요: {er}")); return false; } };
+        if let Err(er) = header(&b) { self.flash(er); return false; }
+        self.hist.push(e);
+        match decode(e, &b) {
+            Ok((m, msg)) => { if m.speed > 0 { self.time.speed = m.speed.min(200); } self.flash(format!("{label}: {msg} Ctrl+Z로 되돌릴 수 있어요.")); true }
+            // 읽기 오류는 모두 세계를 바꾸기 전에 나므로 방금 쌓은 기록만 버린다
+            Err(er) => { self.hist.undo.pop_back(); self.flash(er); false }
+        }
+    }
+}
+
+fn name(p: &Path) -> String { p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
+
+/// 저장 시각을 "12/3 23:40"처럼 (현지 시간대를 몰라 UTC 기준이 아니라 경과 시간으로)
+fn when(t: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let d = now.saturating_sub(t);
+    if d < 60 { "방금".into() } else if d < 3600 { format!("{}분 전", d / 60) } else if d < 86400 { format!("{}시간 전", d / 3600) } else { format!("{}일 전", d / 86400) }
+}
+
+/// 헤드리스 시험 (PROBE=1 PROBE_SAVE=1): 저장→다시 읽기, 되돌리기, 속도
+pub fn probe(e: &mut Engine) {
+    let live = |e: &Engine| -> Vec<[f32; 4]> { e.rb.data[..e.rb.n * 8].to_vec() };
+    let diff = |a: &[[f32; 4]], b: &[[f32; 4]]| -> usize { a.len().max(b.len()) - a.iter().zip(b).filter(|(x, y)| x == y).count() };
+    for _ in 0..20 { e.frame(true, false); }
+    e.sync_spawns(); e.read_sync();
+    let a = live(e); let alive = e.rb.alive;
+    let t0 = std::time::Instant::now();
+    let bytes = encode(e, 100);
+    println!("encode: {} 입자, 칸 {}, {} KB, {:.0} ms", alive, e.rb.n, bytes.len() / 1024, t0.elapsed().as_secs_f32() * 1000.0);
+    let (m, img) = peek(&bytes).unwrap();
+    println!("peek: {}x{} 미리보기 {} B, 재질 {}개", m.tw, m.th, img.len(), m.mats.len());
+    for _ in 0..30 { e.frame(true, false); }
+    e.read_sync();
+    println!("30 프레임 뒤 달라진 vec4: {}", diff(&a, &live(e)));
+    let t0 = std::time::Instant::now();
+    let (_, msg) = decode(e, &bytes).unwrap();
+    println!("decode: {msg} {:.0} ms, 저장 때와 달라진 vec4: {}", t0.elapsed().as_secs_f32() * 1000.0, diff(&a, &live(e)));
+    // 재질 번호가 바뀐 판에서 읽기: 가짜로 두 재질 키를 바꿔 넣는다
+    {
+        let (mut meta, body) = header(&bytes).map(|(m, b)| (m, b.to_vec())).unwrap();
+        let (sa, wa) = (e.db.id("SAND"), e.db.id("WATER"));
+        meta.mats.swap(sa, wa);
+        let js = serde_json::to_vec(&meta).unwrap();
+        let mut b2 = MAGIC.to_vec(); b2.extend_from_slice(&VER.to_le_bytes()); b2.extend_from_slice(&(js.len() as u32).to_le_bytes()); b2.extend_from_slice(&js); b2.extend_from_slice(&body);
+        decode(e, &b2).unwrap();
+        let (mut ns, mut nw) = (0, 0);
+        for s in 0..e.rb.n { let t = e.rb.data[s * 8 + 1][0] as usize; if t == sa { ns += 1; } if t == wa { nw += 1; } }
+        let (mut os, mut ow) = (0, 0);
+        for s in 0..a.len() / 8 { let t = a[s * 8 + 1][0] as usize; if t == sa { os += 1; } if t == wa { ow += 1; } }
+        println!("재질 다시 맞추기: 모래 {os}→{ns}, 물 {ow}→{nw} (서로 바뀌면 정상)");
+        decode(e, &bytes).unwrap();
+    }
+    // 되돌리기
+    let mut h = History::default();
+    let b0 = live(e);
+    h.push(e);
+    let sand = e.db.id("SAND");
+    for x in 0..40 { e.spawn(100.0 + x as f32, 20.5, sand, Default::default()); }
+    for _ in 0..10 { e.frame(true, false); }
+    e.read_sync();
+    let n1 = e.rb.alive;
+    let t0 = std::time::Instant::now();
+    h.undo(e);
+    println!("undo: 입자 {n1} → {} ({:.0} ms), 기록 때와 달라진 vec4: {}", e.rb.alive, t0.elapsed().as_secs_f32() * 1000.0, diff(&b0, &live(e)));
+    h.redo(e);
+    println!("redo: 입자 {}", e.rb.alive);
+    // 다시 칠할 수 있는지 (빈 칸 재사용)
+    for x in 0..10 { e.spawn(200.0 + x as f32, 20.5, sand, Default::default()); }
+    e.frame(true, false); e.read_sync();
+    println!("redo 뒤 새로 칠하기: 입자 {}", e.rb.alive);
+    // 속도
+    let mut t = TimeCtl::default();
+    for sp in [0, 10, 50, 100, 200] { t.speed = sp; let n: u32 = (0..60).map(|_| t.steps(48, true)).sum(); println!("속도 {sp}%: 60프레임 세부 단계 {n}"); }
+}

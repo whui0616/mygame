@@ -14,7 +14,7 @@ struct PU {
   heatK: f32, dmgK: f32, blastK: f32, impD: f32,
   f0: f32, fdmg: f32, restV: f32, cdb: f32,
   magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
-  actK: f32, count: u32, p0: u32, p1: u32,
+  actK: f32, count: u32, dt: f32, p1: u32,   // dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -30,6 +30,8 @@ struct PU {
 @group(0) @binding(11) var<storage, read_write> imp: array<f32>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+// 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
+fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 fn ld(i: i32, k: i32) -> vec4<f32> { return cur[i * 8 + k]; }
 fn gTex(g: f32) -> vec2<i32> { let gi = gIdx(g); return vec2<i32>(gi % GSW, gi / GSW); }
 fn effM(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>) -> f32 {
@@ -68,10 +70,12 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let i = i32(gid.x); let fi = f32(i);
+  let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
   let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
   var mat = ri(Q.x);
   let Z = vec4<f32>(0.0);
   if (mat == 0) { writeAll(i, P, Z, R, Z, Z, Z, Z, Z); return; }
+  if (mat == M_PHOTON) { imp[i] = 0.0; writeAll(i, P, Q, R, Z, Z, Z, Z, ld(i, 7)); return; } // 빛 입자는 불·빛 계산(fx.wgsl)이 움직인다
   let S = ld(i, 7); var resetS = false;
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
@@ -96,7 +100,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
   var rhoNew = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
-  var elecHit = false; var sparkNear = false; var die = false; var detonate = false;
+  var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
   var newMat = -1;
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0);
   var nB0 = vec4<f32>(0.0); var nB1 = vec4<f32>(0.0); var nL0 = vec4<f32>(0.0); var nL1 = vec4<f32>(0.0);
@@ -268,6 +272,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (m10.w > 0.0 && wrJ >= 0.3 && mat == M_EL_CL) { aux -= 0.02; }
           if (mat == M_EL_O && (mj == M_FIRE || (flj & F_BURN) != 0) && h1(fi + f32(u.step) * 0.31) < 0.02) { newMat = M_FIRE; T = max(T, 1200.0); }
           if (mj == M_EL_O) { oxNear = true; }
+          if (r < 1.4 && (mj == M_FIRE || (flj & F_BURN) != 0)) { flameNear = true; }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
           if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002) { newMat = M_BRINE; }
           if (mat == M_CRYO && kj <= 3) { dT -= 2.0; }
@@ -409,12 +414,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
-    vel += acc;
+    vel += acc * dt;
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
-    pos += vel;
-    if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
+    pos += vel * dt;
+    if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
+    else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       if (u.edge == 1) { die = true; }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = abs(vel.x) * 0.3; }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -abs(vel.x) * 0.3; }
@@ -423,11 +429,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응
-  T += dT;
+  T += dT * dt;
   if (m5.y > -9000.0) { T = m5.y; }
   T = clamp(T, -273.0, 9000.0);
   var burning = (fl & F_BURN) != 0;
   let ign = m2.z; let burnT = m2.w;
+  // 폭연 폭약(흑색 화약, 가연 가스, 수소): 불이 붙으면 잠깐 타다가 터진다. 타는 열이 옆으로 번져 줄처럼 탄다
+  let ex0 = EX(mat, 0); let defl = ex0.w > 0.0 && m3.y > 0.0;
+  let lit = defl && burning; var deflGo = false;
+  if (!lit && defl && flameNear && !frozen) { detonate = true; }
+  if (lit && !frozen) { aux -= 1.0; T = max(T, max(ign + 80.0, ex0.x * 0.5)); if (aux <= 0.0) { deflGo = true; detonate = true; } }
   if (!frozen) {
     if (sparkNear && (ign > 0.0 || m3.y > 0.0) && m7.z < 0.5 && mat != M_EL_H) { if (m3.y > 0.0) { detonate = true; } else if (burnT > 0.0 || mat == M_FGAS) { T = max(T, ign + 20.0); } }
     if (ign > 0.0 && T > ign && !burning) {
@@ -435,16 +446,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (mat == M_THERMITE) { newMat = M_MOLTEN; aux = f32(M_STEEL); T = 2800.0; }
       else if (burnT > 0.0) { burning = true; fl |= F_BURN; aux = burnT * 60.0 * u.sub * (0.6 + h1(fi + 31.0) * 0.8); }
     }
-    if (burning) {
-      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear);
+    if (burning && !defl) {
+      T = max(T, select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear)); aux -= select(1.0, 3.0, oxNear) * dt;
       if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
       if (aux <= 0.0) {
         newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
         aux = select((40.0 + h1(fi) * 80.0) * u.sub, (8.0 + h1(fi) * 16.0) * u.sub, newMat == M_FIRE); fl &= ~F_BURN;
       }
     }
-    if (mat == M_FIRE) { T = max(T, 700.0); aux -= 1.0; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
-    else if (mat == M_SMOKE) { aux -= 1.0; if (aux <= 0.0) { die = true; } }
+    if (mat == M_FIRE) { T = max(T, 700.0); aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
+    else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }
     else if (mat == M_WATER) { if (T < 0.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
     else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
     else if (mat == M_ICE) { if (T > 0.0) { newMat = M_WATER; } }
@@ -498,7 +509,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else { elec = 0.0; }
     // 손상
     if (!infinite) {
-      hp -= dmg;
+      hp -= dmg * dt;
       if (hp <= 0.0) {
         if (m3.y > 0.0 && (m7.z < 0.5 || cdmg > 0.0)) { detonate = true; }
         else if (kind == 1 && !broken) {
@@ -510,11 +521,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (m7.z > 0.5 && cdmg > 4.0) { detonate = true; }
   }
   // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
+  if (detonate && defl && !deflGo && !die) {
+    detonate = false;
+    if (!lit) { fl |= F_BURN; aux = max(1.0, ex0.w * 60.0 * u.sub * (0.5 + h1(fi + 91.0))); T = max(T, ign + 80.0); }
+  }
   if (detonate && m3.y > 0.0 && !die) {
-    let k = ri(m3.z);
+    let k = ri(m3.z); let ex1 = EX(mat, 1);
     var so = vec2<f32>(0.0, 1.0); if (length(sameOff) > 0.05) { so = normalize(sameOff); }
     fl |= F_DET; aux = 1000.0 + f32(mat); fl &= ~(F_BURN | F_PIN);
-    if (k == 1) { newMat = M_STEEL; fl |= F_BROKEN; let dd = normalize(-so + vec2<f32>(h1(fi + 5.0) - 0.5, h1(fi + 6.0) - 0.5) * 0.9); vel = dd * u.vmax * 0.9; T = 400.0; }
+    if (k == 1) { newMat = M_STEEL; fl |= F_BROKEN; let dd = normalize(-so + vec2<f32>(h1(fi + 5.0) - 0.5, h1(fi + 6.0) - 0.5) * 0.9); vel = dd * u.vmax * select(0.9, clamp(ex1.x / 1900.0, 0.3, 1.0), ex1.x > 0.0); T = 400.0; }
     else if (k == 4) {
       newMat = M_COPPER; fl |= F_BROKEN;
       var dir = -so; if (length(tgtOff) > 0.05) { dir = normalize(tgtOff); } if (length(vel) > 0.03) { dir = normalize(vel); }
@@ -522,7 +537,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     else if (k == 2) { newMat = M_SMOKE; T = -220.0; vel += -so * 0.1; }
     else if (k == 3) { newMat = M_SMOKE; T = 60.0; }
-    else { newMat = M_FIRE; T = 2600.0; vel += -so * 0.15; }
+    else { newMat = M_FIRE; T = select(2600.0, ex0.x, ex0.x > 0.0); vel += -so * 0.15; }
   }
   // ---- 쓰기
   if (newMat >= 0 && newMat != mat) {

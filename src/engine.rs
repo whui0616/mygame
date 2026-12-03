@@ -96,6 +96,9 @@ fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str)
     Tex { tex, view }
 }
 
+/// 되돌리기 한 칸: GPU 안에 복사해 둔 입자 상태
+pub struct GpuSnap { buf: Option<wgpu::Buffer>, pub hw: u32, pub group_seq: f32, pub bytes: u64 }
+
 pub struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -134,6 +137,9 @@ pub struct Engine {
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pub rigid: bool,
+    /// 중력장과 환경 설정 (world.rs)
+    pub world: crate::world::World,
+    pub fx: crate::fx::Fx,
     /// 전기 부품과 구역 벽 (circuit.rs)
     pub circuit: crate::circuit::Circuit,
     pub view: i32, pub show_grid: bool,
@@ -149,7 +155,11 @@ fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu:
 impl Engine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
+        crate::world::add_mats(&mut db);
+        crate::fx::extend_mats(&mut db);
         crate::circuit::add_mats(&mut db);
+        // 재질을 다 붙인 다음 마지막에: 표 끝에 폭약 자료(EX)를 덧붙인다
+        crate::explosives::apply(&mut db);
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
@@ -263,12 +273,18 @@ impl Engine {
         let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
         let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
+        let world = crate::world::World::new(d, queue, &consts, &db, MAX_SUB, crate::world::Bufs { mats: &mat_buf, st_a: &st[0], grid: &grid, air: &air[0].view });
+        let fx = crate::fx::Fx::new(d, queue, crate::fx::Shared {
+            consts: &consts, mat_buf: &mat_buf, st0: &st[0], grid: &grid, air0: &air[0].view, target: &target.view,
+            w, h, aw, ah, tw: w * DRAW_S, th: h * DRAW_S,
+        });
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
+            world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
@@ -280,7 +296,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
-            rigid: true, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, fx, view: 1, show_grid: true, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -300,7 +316,8 @@ impl Engine {
         self.high_water += 1;
         Some(self.high_water - 1)
     }
-    pub fn spawn(&mut self, x: f32, y: f32, t: usize, o: SpawnOpt) -> Option<u32> {
+    pub fn spawn(&mut self, x: f32, y: f32, t: usize, mut o: SpawnOpt) -> Option<u32> {
+        crate::fx::on_spawn(self, t, &mut o);
         let s = self.alloc_slot()?;
         let m = &self.db.mats[t];
         let mut fl = o.flags;
@@ -331,6 +348,9 @@ impl Engine {
             let rest = self.spawn_recs.split_off(keep);
             self.queue.write_buffer(&self.spawn_buf, 0, bytemuck::cast_slice(&self.spawn_recs));
             self.spawn_recs = rest;
+            // 남은 입자는 다음 프레임에야 들어가니, 그 전에 읽은 결과에서 빈 칸으로 쳐서 잘라 내지 않게 한다
+            let later = self.frame_no + 2;
+            for r in self.spawn_recs.chunks(4) { self.spawned_at[r[0][0] as usize] = later; }
         } else {
             self.queue.write_buffer(&self.spawn_buf, 0, bytemuck::cast_slice(&self.spawn_recs));
             self.spawn_recs.clear();
@@ -351,11 +371,15 @@ impl Engine {
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
+        self.world.reset();
+        self.fx.reset();
         self.circuit.reset();
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
+        self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
+        crate::fx::tick(self);
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.flush_spawns(&mut enc);
         let nv = self.high_water;
@@ -368,6 +392,7 @@ impl Engine {
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
+            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze);
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();
@@ -407,6 +432,7 @@ impl Engine {
             if let Some(b) = booms.first() {
                 self.queue.write_buffer(&self.splat_u[3], 0, bytemuck::bytes_of(&SPU { mode: 3, res: 2.0, br: self.phys.br, count: 1, pt: [b.x, b.y, b.r, 0.0], pt_pow: b.pow, ..Default::default() }));
             }
+            self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0);
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, self.phys.vmax, sd); }
             let wg = nv.div_ceil(128);
@@ -433,6 +459,8 @@ impl Engine {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
+                self.world.step(&mut enc, s, nv);
+                self.fx.substep(&mut enc, s, nv);
                 self.circuit.step(&mut enc, s);
                 {
                     let mut rp = begin(&mut enc, &[&self.blast.view], true);
@@ -445,9 +473,10 @@ impl Engine {
                 }
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
-            if run { self.air_step(&mut enc, nv); }
+            if run { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); self.fx.frame_end(&mut enc, subs); }
         }
         self.queue.submit([enc.finish()]);
+        self.world.after_submit();
     }
 
     fn air_step(&mut self, enc: &mut wgpu::CommandEncoder, nv: u32) {
@@ -494,7 +523,7 @@ impl Engine {
 
     pub fn draw(&mut self, time: f32) {
         let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
-        let du = DU { view: self.view, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
+        let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
         self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
         let mut enc = self.device.create_command_encoder(&Default::default());
         let (c, n) = (self.fire_cur, 1 - self.fire_cur);
@@ -511,12 +540,14 @@ impl Engine {
             rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);
+        self.fx.post(&self.device, &self.target.view, self.view, self.high_water, self.db.sub as f32, time);
     }
 
     /// 새 셰이더 모듈(도구 등)이 A 버퍼를 직접 다룰 때 쓴다
     pub fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Buffer) { (&self.device, &self.queue, &self.st[0]) }
 
     pub fn target_view(&self) -> &wgpu::TextureView { &self.target.view }
+    pub fn target_tex(&self) -> &wgpu::Texture { &self.target.tex }
 
     // ---- 읽어 오기 (비동기)
     pub fn read_start(&mut self) {
@@ -632,6 +663,57 @@ impl Engine {
     }
 
     pub fn new_group(&mut self) -> f32 { self.group_seq += 1.0; self.group_seq }
+
+    // ---- 저장·되돌리기 (src/snapshot.rs가 쓴다)
+    /// 아직 GPU에 안 넣은 새 입자를 바로 넣는다
+    pub fn sync_spawns(&mut self) {
+        if self.spawn_recs.is_empty() { return; }
+        while !self.spawn_recs.is_empty() {
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            self.flush_spawns(&mut enc);
+            self.queue.submit([enc.finish()]);
+        }
+    }
+    /// 되돌리기용: 지금 상태(버퍼 A의 쓰는 부분)를 GPU 안에서 복사해 둔다
+    pub fn snap_gpu(&mut self) -> GpuSnap {
+        self.sync_spawns();
+        let hw = self.high_water;
+        let size = hw as u64 * 128;
+        let buf = (size > 0).then(|| {
+            let b = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("undo"), size, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(&self.st[0], 0, &b, 0, size);
+            self.queue.submit([enc.finish()]);
+            b
+        });
+        GpuSnap { buf, hw, group_seq: self.group_seq, bytes: size }
+    }
+    /// 복사해 둔 상태로 되돌린다 (공기·방사선 마당은 그대로 둔다)
+    pub fn restore_gpu(&mut self, s: &GpuSnap) {
+        self.spawn_recs.clear();
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None);
+        if let Some(b) = &s.buf { enc.copy_buffer_to_buffer(b, 0, &self.st[0], 0, s.bytes); }
+        self.queue.submit([enc.finish()]);
+        self.after_restore(s.hw, s.group_seq);
+    }
+    /// 파일에서 읽은 입자 상태(입자당 vec4 8개)를 통째로 넣는다. 공기 등은 비운다
+    pub fn load_state(&mut self, data: &[[f32; 4]], group_seq: f32) {
+        self.reset();
+        let hw = ((data.len() / 8) as u32).min(NP);
+        if hw > 0 { self.queue.write_buffer(&self.st[0], 0, bytemuck::cast_slice(&data[..hw as usize * 8])); }
+        self.after_restore(hw, group_seq);
+    }
+    fn after_restore(&mut self, hw: u32, group_seq: f32) {
+        self.high_water = hw;
+        self.free_list.clear(); self.in_free.fill(false);
+        self.spawned_at[..hw as usize].fill(0); self.spawned_at[hw as usize..].fill(u64::MAX);
+        self.relab_on = false; self.pending_rb = None; self.fiss_clear = true;
+        self.launch = None; self.rel = None; self.booms.clear();
+        self.group_seq = self.group_seq.max(group_seq);
+        if hw == 0 { self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0; self.rb.moving = 0; }
+        self.read_sync();
+    }
 
     /// 읽어 온 상태에서 한 칸에 있는 입자 (고체 우선)
     pub fn particle_at(&self, x: f32, y: f32) -> Option<usize> {
