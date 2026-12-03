@@ -141,6 +141,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5;
   var dpSum = vec2<f32>(0.0); var dpN = 0.0;
+  var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
@@ -197,8 +198,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               if ((heavy && dyv > 0.2 * r) || (!heavy && dyv < -0.2 * r)) {
                 kc *= 0.02;
                 let dr = (mass - mjm) / (mass + mjm);
-                acc.y += gdir * abs(u.grav) * 20.0 * dr;
-                acc.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
+                swapA.y += gdir * abs(u.grav) * 20.0 * dr;
+                swapA.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
+                swapN += 1.0;
               }
             }
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
@@ -281,6 +283,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
   }
+  if (swapN > 0.0) { acc += swapA / swapN; }
   // 화면 가장자리 = 고정된 벽 입자와 똑같은 접촉. 강체는 충격량(dp)으로 받아 덩어리 전체가 함께 튕긴다
   // (예전에는 가장자리에 닿은 입자만 따로 멈춰서 덩어리가 반으로 갈라져 양쪽 구석으로 날아갔다)
   if (u.edge == 0 && !frozen && !pinned && !fixedMat) {
