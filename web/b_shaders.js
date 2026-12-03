@@ -64,6 +64,9 @@ layout(location = 3) out vec4 oB0; layout(location = 4) out vec4 oB1; layout(loc
 float h1(float a) { return fract(sin(a * 12.9898 + uSeed * 78.233) * 43758.5453); }
 uint pcg(uint v) { uint st = v * 747796405u + 2891336453u; uint w = ((st >> ((st >> 28u) + 4u)) ^ st) * 277803737u; return (w >> 22u) ^ w; }
 float hq(int i, int salt) { return float(pcg(pcg(uint(i) * 3u + uint(salt)) ^ (uint(uStep) * 2654435761u) ^ uint(uSeed * 1000.0))) / 4294967296.0; }
+vec4 msk(int k) { return vec4(equal(ivec4(k), ivec4(0, 1, 2, 3))); }
+float g8(vec4 a, vec4 b, int k) { return dot(a, msk(k)) + dot(b, msk(k - 4)); }
+void s8(inout vec4 a, inout vec4 b, int k, float v) { a = mix(a, vec4(v), msk(k)); b = mix(b, vec4(v), msk(k - 4)); }
 int oct(vec2 d) { int k = int(floor(atan(d.y, d.x) / 0.78539816 + 0.5)); return (k + 8) % 8; }
 void main() {
   ivec2 me = ivec2(gl_FragCoord.xy); int i = me.x + me.y * PW; float fi = float(i);
@@ -95,13 +98,13 @@ void main() {
   // ---- bonds that already exist
 #ifndef NO_BONDS
   if (solid && !frozen) for (int k = 0; k < uNB; k++) {
-    float jf = k < 4 ? B0[k] : B1[k - 4]; if (jf < 0.5) continue;
-    float rest = k < 4 ? L0[k] : L1[k - 4];
+    float jf = g8(B0, B1, k); if (jf < 0.5) continue;
+    float rest = g8(L0, L1, k);
     int j = int(jf + 0.5) - 1; ivec2 tj = tc(j);
     vec4 Qj = texelFetch(uQ, tj, 0); int mj = int(Qj.x + 0.5); if (mj == 0) continue;
     vec4 Rj = texelFetch(uR, tj, 0); vec4 n0 = MT(mj, 0);
     if (int(n0.x + 0.5) != 1 || (int(Rj.y + 0.5) & ${F_BROKEN}) != 0) { if (m7.w > 0.0 && h1(fi + float(k) * 3.7) < m7.w * 0.6) { dmg += HD * 0.7; cdmg += 0.01; } continue; }
-    int ko = (k + 4) % 8; float back = ko < 4 ? texelFetch(uB0, tj, 0)[ko] : texelFetch(uB1, tj, 0)[ko - 4];
+    int ko = (k + 4) % 8; float back = g8(texelFetch(uB0, tj, 0), texelFetch(uB1, tj, 0), ko);
     if (abs(back - (fi + 1.0)) > 0.5) continue;
     vec4 Pj = texelFetch(uP, tj, 0);
     vec2 d = Pj.xy - pos; float r = max(length(d), 1e-4); vec2 n = d / r; float s = (r - rest) / rest;
@@ -114,12 +117,11 @@ void main() {
     float kb = uKB * min(soft, MT(mj, 5).w);
     acc += n * (kb * s + uCB * vn) * red;
     acc += (rv - vn * n) * 0.06 * red;
-    if (k < 4) { nB0[k] = jf; nL0[k] = rest; } else { nB1[k - 4] = jf; nL1[k - 4] = rest; }
+    s8(nB0, nB1, k, jf); s8(nL0, nL1, k, rest);
   } else if (solid) { nB0 = B0; nB1 = B1; nL0 = L0; nL1 = L1; }
 #endif
   // ---- neighbours from the bins
-  float cand[8]; float candD[8];
-  for (int k = 0; k < 8; k++) { cand[k] = 0.0; candD[k] = 9.0; }
+  vec4 cA = vec4(0.0), cB = vec4(0.0), cdA = vec4(9.0), cdB = vec4(9.0);
   ivec2 c = ivec2(floor(pos));
   float liqN = 0.0; vec2 liqV = vec2(0.0);
   float Mme = (solid && !pinned && !fixedMat && grp > 0.5) ? bodyM(grp, mass) : mass; bool inBody = Mme > mass * 1.5;
@@ -220,16 +222,15 @@ void main() {
         bool wI = (fl0 & ${F_WELD}) != 0, wJ = (flj & ${F_WELD}) != 0;
         bool uI = (fl0 & ${F_FUSE}) != 0, uJ = (flj & ${F_FUSE}) != 0;
         if ((sameG && (fI || fJ)) || (wI && wJ) || (mj == mat && (uI || uJ))) {
-          int k = oct(d); if (r < candD[k]) { candD[k] = r; cand[k] = jj; }
+          int k = oct(d); if (r < g8(cdA, cdB, k)) { s8(cdA, cdB, k, r); s8(cA, cB, k, jj); }
         }
       }
     }
   }
 #endif
   if (solid) for (int k = 0; k < 8; k++) {
-    if (cand[k] < 0.5) continue;
-    if (k < 4) { if (nB0[k] < 0.5) { nB0[k] = cand[k]; nL0[k] = candD[k]; } }
-    else { if (nB1[k - 4] < 0.5) { nB1[k - 4] = cand[k]; nL1[k - 4] = candD[k]; } }
+    float ck = g8(cA, cB, k); if (ck < 0.5) continue;
+    if (g8(nB0, nB1, k) < 0.5) { s8(nB0, nB1, k, ck); s8(nL0, nL1, k, g8(cdA, cdB, k)); }
   }
   if (liqN > 0.0) acc += (liqV / liqN - vel) * m4.w;
   if (kind == 3) acc += vec2(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.0006;
