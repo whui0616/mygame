@@ -315,6 +315,7 @@ pub fn probe(e: &mut Engine) {
         if n == 0 { break; }
     }
     if wall_gap >= 0.0 { println!("벽 시험: 벽이 멀쩡할 때 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함){}", if wall_holed { " · 벽이 뚫림" } else { "" }); }
+    { let pm = e.db.id(&plate_mat); let left = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm).count(); println!("남은 표적 재질 입자 {left} / {plate_n0}"); }
     println!("기록: {}", shot_notes(e, g).join(" · "));
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {
