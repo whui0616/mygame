@@ -1,0 +1,19 @@
+// cargo test: GPU 없이 모든 WGSL 셰이더를 naga로 파싱·검증한다
+#[cfg(test)]
+mod tests {
+    use eframe::wgpu::naga;
+    #[test]
+    fn shaders_validate() {
+        let db = crate::mats::MatDb::load();
+        let consts = db.wgsl_consts(crate::engine::GSW) + include_str!("shaders/common.wgsl");
+        for (name, src) in [
+            ("bin", include_str!("shaders/bin.wgsl")), ("phys", include_str!("shaders/phys.wgsl")), ("shape", include_str!("shaders/shape.wgsl")),
+            ("gsum", include_str!("shaders/gsum.wgsl")), ("splat", include_str!("shaders/splat.wgsl")), ("field", include_str!("shaders/field.wgsl")),
+            ("nsplat", include_str!("shaders/nsplat.wgsl")), ("draw", include_str!("shaders/draw.wgsl")), ("spawn", include_str!("shaders/spawn.wgsl")),
+        ] {
+            let full = consts.clone() + src;
+            let m = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+    }
+}

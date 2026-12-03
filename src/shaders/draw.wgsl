@@ -89,6 +89,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   var col = m6.rgb / 255.0 + sh;
   var a = 1.0;
   if (mat == M_MOLTEN) { var om = ri(Q.w); if (om <= 0) { om = M_STONE; } col = MT(om, 6).rgb / 255.0 * 0.55 + sh; }
+  if (mat == M_FROZEN) { let om = ri(Q.w); if (om > 0) { col = mix(MT(om, 6).rgb / 255.0, vec3<f32>(0.8, 0.9, 1.0), 0.35) + sh * 0.5; } }
   if (mat == M_VAPOR) { let om = ri(Q.w); if (om > 0) { col = mix(MT(om, 6).rgb / 255.0, vec3<f32>(1.0), 0.25); } }
   if (mat >= M_SKIN && mat <= M_BRAIN) { col *= 0.5 + 0.5 * clamp(Q.z / max(MT(mat, 0).z, 1.0), 0.0, 1.0); }
   if (R.w > 0.5) { let d = R.w; col = vec3<f32>(fmod(d, 256.0), fmod(floor(d / 256.0), 256.0), floor(d / 65536.0)) / 255.0; }
