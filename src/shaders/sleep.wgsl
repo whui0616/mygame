@@ -57,6 +57,7 @@ fn decide(i: i32) -> bool {
 var<workgroup> wn: atomic<u32>;
 var<workgroup> wbase: u32;
 var<workgroup> wv: atomic<u32>;
+var<workgroup> wk: array<u32, 128>;
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
   if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wv, 0u); }
@@ -66,10 +67,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다
   if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON) { let v = length(cur[o].zw); if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
+  wk[li] = select(0u, 1u, awake || gid.x >= u.count);
   var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
   workgroupBarrier();
   if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); } }
   workgroupBarrier();
   if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
-  else if (gid.x < u.count) { let o = gid.x * 8u; for (var c = 0u; c < 8u; c++) { nxt[o + c] = cur[o + c]; } }
+  // 잠든 입자 A→B: 워크그룹 128개 입자(vec4 1024개)를 스레드들이 나란히 이어서 옮긴다 (한 스레드가 자기 입자 8개를 옮기면 메모리 접근이 흩어져 느림)
+  let base = (gid.x - li) * 8u;
+  for (var c = 0u; c < 8u; c++) { let idx = c * 128u + li; if (wk[idx / 8u] == 0u) { nxt[base + idx] = cur[base + idx]; } }
 }
