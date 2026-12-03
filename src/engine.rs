@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 mod nuc_read;
 pub mod cursor_air;
+pub mod prof;
 
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
@@ -156,6 +157,8 @@ pub struct Engine {
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pending_nuc: Option<nuc_read::NucPending>,
     cur_air: cursor_air::CursorAir,
+    /// GPU 단계별 시간 (PROBE_PROF)
+    pub prof: Option<prof::Prof>,
     pub rigid: bool,
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
@@ -335,7 +338,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None, cur_air: Default::default(),
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new() }, pending_rb: None, pending_nuc: None, cur_air: Default::default(), prof: None,
             rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
@@ -452,7 +455,10 @@ impl Engine {
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
         crate::fx::tick(self);
         let mut enc = self.device.create_command_encoder(&Default::default());
+        macro_rules! mk { ($l:expr) => { if let Some(p) = self.prof.as_mut() { p.mark(&mut enc, $l); } } }
+        mk!("-");
         self.flush_spawns(&mut enc);
+        mk!("spawns");
         let nv = self.high_water;
         self.frame_no += 1;
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
@@ -510,14 +516,20 @@ impl Engine {
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); }
             let wg = nv.div_ceil(128);
+            let split_pass = self.prof.is_some();
+            mk!("pre");
             for s in 0..subs {
                 enc.clear_buffer(&self.grid, 0, None);
+                mk!("grid_clear");
                 {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    if split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
                     if !freeze { self.airwall.gas_save(&mut cp, wg); self.armor.dispatch(&mut cp, s, wg); }
+                    if split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
                     cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
+                mk!("phys");
                 if !freeze && self.rigid {
                     {
                         let mut rp = begin(&mut enc, &[&self.gs[0].view, &self.gs[1].view, &self.gs[2].view], true);
@@ -528,30 +540,39 @@ impl Engine {
                         rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..nv, 0..1);
                     }
                 }
+                mk!("gsum");
                 {
                     // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
                     if !freeze { self.airwall.gas_block(&mut cp, wg); }
                 }
+                mk!("gas_block");
                 self.world.step(&mut enc, s, nv);
+                mk!("world");
                 self.fx.substep(&mut enc, s, nv);
+                mk!("fx");
                 self.circuit.step(&mut enc, s);
+                mk!("circuit");
                 {
                     let mut rp = begin(&mut enc, &[&self.blast.view], true);
                     rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);
                     if s == 0 && !booms.is_empty() { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
                 }
+                mk!("splat_blast");
                 {
                     let mut rp = begin(&mut enc, &[&self.air_src.view], false);
                     rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw(0..6, 0..nv);
                 }
+                mk!("splat_air");
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
-            if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } self.fx.frame_end(&mut enc, subs); }
+            if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         self.queue.submit([enc.finish()]);
+        if let Some(p) = self.prof.as_mut() { p.collect(&self.device, &self.queue); }
         self.world.after_submit();
     }
 
@@ -603,6 +624,8 @@ impl Engine {
         let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
         self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
         let mut enc = self.device.create_command_encoder(&Default::default());
+        macro_rules! mk { ($l:expr) => { if let Some(p) = self.prof.as_mut() { p.mark(&mut enc, $l); } } }
+        mk!("-");
         let (c, n) = (self.fire_cur, 1 - self.fire_cur);
         {
             let mut rp = begin(&mut enc, &[&self.fire[n].view], true);
@@ -610,13 +633,16 @@ impl Engine {
             if self.high_water > 0 { rp.set_pipeline(&self.p_glow); rp.set_bind_group(0, &self.g_glow, &[]); rp.draw(0..6, 0..self.high_water); }
         }
         self.fire_cur = n;
+        mk!("draw_glow");
         {
             let mut rp = begin(&mut enc, &[&self.target.view], true);
             rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
             rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1);
         }
+        mk!("draw_main");
         self.queue.submit([enc.finish()]);
+        if let Some(p) = self.prof.as_mut() { p.collect(&self.device, &self.queue); }
         self.fx.post(&self.device, &self.target.view, self.view, self.high_water, self.db.sub as f32, time);
     }
 
