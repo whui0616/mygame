@@ -8,7 +8,16 @@ use crate::engine::{Engine, SpawnOpt, F_PIN, MAX_SUB};
 use crate::mats::{MatDb, K_SOLID};
 use bytemuck::{Pod, Zeroable};
 use eframe::wgpu;
+use std::cell::RefCell;
 use std::collections::HashMap;
+
+/// 속도 단위: 실제 VREAL_KMS km/s = 세부 단계(dt=1)마다 V_REF칸. (칸 하나 ≈ 1.8 cm, 세부 단계 하나 ≈ 5 µs)
+pub const VREAL_KMS: f32 = 1.8;
+pub const V_REF: f32 = 0.5;
+/// 발사 설정에서 고를 수 있는 가장 빠른 초속 (m/s)
+pub const MAX_MS: f32 = 5000.0;
+pub fn ms_to_cells(ms: f32) -> f32 { ms / 1000.0 / VREAL_KMS * V_REF }
+pub fn cells_to_ms(c: f32) -> f32 { c / V_REF * VREAL_KMS * 1000.0 }
 
 pub const F_SPALL: i32 = 512;
 pub const F_JET: i32 = 1024;
@@ -42,9 +51,9 @@ const AU_STRIDE: u64 = 256;
 
 /// 계수. vreal은 vmax(칸/세부단계)를 실제 km/s로 본 값
 pub struct ArmorK { pub on: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, vreal: 1.8, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 0.15, vanish: 0.85, krig: 6.0 } } }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 0.15, vanish: 0.85, krig: 6.0 } } }
 
-pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32 }
+pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("armor"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/armor.wgsl")).into()) });
@@ -57,10 +66,11 @@ impl ArmorGpu {
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()), e(3, sb.as_entire_binding()),
             e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: s as u64 * AU_STRIDE, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
         ] })).collect();
-        Self { p, g, ub, k: ArmorK::default(), step: 0 }
+        Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default() }
     }
     /// 프레임마다 한 번: 세부 단계별 상수를 올린다
-    pub fn prepare(&mut self, q: &wgpu::Queue, subs: usize, nv: u32, vmax: f32, seed: f32) {
+    pub fn prepare(&mut self, q: &wgpu::Queue, subs: usize, nv: u32, seed: f32) {
+        let vmax = V_REF;
         let k = &self.k;
         let mut bytes = vec![0u8; AU_STRIDE as usize * subs];
         for s in 0..subs {
@@ -146,10 +156,11 @@ pub fn probe(e: &mut Engine) {
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
         println!("tung groups {gs:?} g={g}");
     }
-    let v = e.phys.vmax * vk;
+    let v = V_REF * vk;
     // 탄 입자에 속도를 준다: 다시 만들어 넣지 않고, 발사 요청(덩어리 통째로)을 쓴다
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
     let plate_n0 = count(e, plate);
+    shot_start(e, g, [v, 0.0]);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
     let a = ang.to_radians();
     let inn = [a.cos(), a.sin()];
@@ -179,6 +190,11 @@ pub fn probe(e: &mut Engine) {
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
         }
         let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
+        {
+            let slots: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
+            let fs = slots.iter().copied().max_by(|&a, &b| e.rb.data[a * 8][0].partial_cmp(&e.rb.data[b * 8][0]).unwrap());
+            shot_observe(e, g, &slots, [vx, vy], fs.unwrap_or(usize::MAX));
+        }
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
@@ -210,6 +226,7 @@ pub fn probe(e: &mut Engine) {
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen}", (vx * vx + vy * vy).sqrt());
         if n == 0 { break; }
     }
+    println!("기록: {}", shot_notes(e, g).join(" · "));
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
 fn count(e: &Engine, g: f32) -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).count() }
@@ -224,4 +241,131 @@ fn body(e: &Engine, g: f32) -> (usize, f32, f32, f32, f32, [f32; 2], f32) {
     }
     let k = (n as f32).max(1.0);
     (n, cx / k, cy / k, vx / k, vy / k, [fx, fy], mt)
+}
+
+// ───────────────────────── 발사 기록: 입사각, 시선 두께, 잔여 속도, 후면 파편 ─────────────────────────
+#[derive(Clone, Copy)]
+struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
+#[derive(Default)]
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool }
+#[derive(Default)]
+struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
+
+fn solid_grid(e: &Engine, skip: f32) -> Vec<u16> {
+    // 칸마다 깨지지 않은 고체 재질 (탄 덩어리는 뺌). 0이면 빈칸
+    let (w, h) = (e.w as usize, e.h as usize);
+    let mut g = vec![0u16; w * h];
+    for s in 0..e.rb.n {
+        let q = e.rb.data[s * 8 + 1]; let t = q[0].round() as usize; if t == 0 || e.db.mats[t].kind != K_SOLID { continue; }
+        let r = e.rb.data[s * 8 + 2]; if (r[1] as i32 & crate::engine::F_BROKEN) != 0 || (r[0] - skip).abs() < 0.5 { continue; }
+        let p = e.rb.data[s * 8]; let (x, y) = (p[0] as i32, p[1] as i32);
+        if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h { g[y as usize * w + x as usize] = t as u16; }
+    }
+    g
+}
+fn count_spall(e: &Engine) -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][1] as i32 & F_SPALL) != 0).count() }
+
+/// 탄이 가는 길을 앞질러 보고 처음 맞을 겉면에서 입사각과 시선 두께를 잰다
+fn aim(e: &Engine, g: &[u16], from: [f32; 2], dir: [f32; 2]) -> Option<Impact> {
+    let (w, h) = (e.w as i32, e.h as i32);
+    let at = |x: f32, y: f32| -> u16 { let (X, Y) = (x.floor() as i32, y.floor() as i32); if X < 0 || Y < 0 || X >= w || Y >= h { 0 } else { g[(Y * w + X) as usize] } };
+    let mut t = 0.0;
+    while t < 400.0 {
+        let (x, y) = (from[0] + dir[0] * t, from[1] + dir[1] * t);
+        if x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32 { return None; }
+        let m = at(x, y);
+        if m != 0 {
+            // 겉면 법선: 둘레 빈칸 쪽 평균
+            let (mut nx, mut ny) = (0.0f32, 0.0f32);
+            for dy in -3i32..=3 { for dx in -3i32..=3 { if dx * dx + dy * dy > 10 { continue; } if at(x + dx as f32, y + dy as f32) == 0 { nx += dx as f32; ny += dy as f32; } } }
+            let nl = (nx * nx + ny * ny).sqrt();
+            let ang = if nl > 0.1 { ((-(dir[0] * nx + dir[1] * ny)) / nl).clamp(-1.0, 1.0).acos().to_degrees() } else { 0.0 };
+            // 시선 두께: 빈칸이 2칸 넘게 이어질 때까지
+            let (mut l, mut gap, mut s) = (0.0f32, 0, t);
+            while s < t + 300.0 { let v = at(from[0] + dir[0] * s, from[1] + dir[1] * s); if v != 0 { l = s - t + 0.5; gap = 0; } else { gap += 1; if gap > 4 { break; } } s += 0.5; }
+            return Some(Impact { at: [x, y], ang, los: l, mat: m as usize, dir });
+        }
+        t += 0.5;
+    }
+    None
+}
+
+pub fn shot_start(e: &Engine, group: f32, v0: [f32; 2]) {
+    let mut n = e.armor.notes.borrow_mut();
+    if n.shots.len() > 16 { n.shots.clear(); }
+    n.shots.insert(group.to_bits(), ShotNote { v0: (v0[0] * v0[0] + v0[1] * v0[1]).sqrt(), spall0: count_spall(e), ..Default::default() });
+}
+
+/// 읽어 올 때마다: 맞기 전엔 앞을 내다보고, 맞은 뒤엔 판을 빠져나온 속도를 잰다
+pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front: usize) {
+    let mut nb = e.armor.notes.borrow_mut();
+    let Some(sh) = nb.shots.get_mut(&group.to_bits()) else { return };
+    let sp = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    if slots.is_empty() || front == usize::MAX { return; }
+    let f = e.rb.data[front * 8];
+    let dir = if sp > 1e-4 { [v[0] / sp, v[1] / sp] } else { return };
+    sh.spall = count_spall(e).saturating_sub(sh.spall0);
+    let slowed = sp < sh.v0 * 0.93;
+    if sh.hit.is_none() {
+        let passed = sh.aim.is_some_and(|a| (f[0] - a.at[0]) * a.dir[0] + (f[1] - a.at[1]) * a.dir[1] > -0.5);
+        if slowed || passed { sh.hit = sh.aim; }
+        else {
+            // 이미 바짝 다가갔으면(겉면이 3칸 안) 앞서 잰 값을 그대로 둔다: 닿는 순간엔 구멍 속을 재게 된다
+            let g = solid_grid(e, group);
+            if let Some(a) = aim(e, &g, [f[0], f[1]], dir) {
+                let d = ((a.at[0] - f[0]).powi(2) + (a.at[1] - f[1]).powi(2)).sqrt();
+                if d > 3.0 || sh.aim.is_none() { sh.aim = Some(a); }
+            } else { sh.aim = None; }
+        }
+        if let Some(h) = sh.hit {
+            let mut mk = h.at; mk[0] -= h.dir[0]; mk[1] -= h.dir[1];
+            drop(sh);
+            nb.marks.push((mk, 0, std::time::Instant::now()));
+            return;
+        }
+    } else if sh.exit.is_none() {
+        let h = sh.hit.unwrap();
+        // 탄 꼬리(가장 뒤 입자)까지 판 뒤로 나왔는지
+        let tail = slots.iter().map(|&s| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] }).fold(f32::INFINITY, f32::min);
+        if tail > h.los + 1.0 && slots.len() > 0 { sh.exit = Some(sp); }
+        if sp < 0.01 { sh.stuck = true; }
+    }
+}
+
+pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
+    let mut nb = e.armor.notes.borrow_mut();
+    let Some(sh) = nb.shots.remove(&group.to_bits()) else { return vec![] };
+    let mut out = vec![];
+    if let Some(h) = sh.hit {
+        let normal = h.los * h.ang.to_radians().cos();
+        out.push(format!("입사각 {:.0}°", h.ang));
+        out.push(format!("{} 시선 두께 {:.0}칸(수직 {:.0}칸)", e.db.mats[h.mat].name, h.los, normal.max(1.0)));
+        match sh.exit {
+            Some(v) => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
+            None => out.push("관통 못 함".into()),
+        }
+    }
+    if sh.spall > 0 { out.push(format!("후면 파편 {}개", sh.spall)); }
+    out
+}
+
+/// 화면 표시: 처음 맞은 자리(노란 원), 날아가는 후면 파편(빨간 원)
+pub fn overlay(p: &eframe::egui::Painter, origin: eframe::egui::Pos2, scale: f32, e: &Engine) {
+    use eframe::egui;
+    let to = |x: f32, y: f32| origin + egui::vec2(x, y) * scale;
+    let mut nb = e.armor.notes.borrow_mut();
+    nb.marks.retain(|m| m.2.elapsed().as_secs_f32() < 4.0);
+    for (at, _, t0) in &nb.marks {
+        let a = (1.0 - t0.elapsed().as_secs_f32() / 4.0).clamp(0.0, 1.0);
+        p.circle_stroke(to(at[0], at[1]), 5.0 * scale.max(1.0), egui::Stroke::new(2.0, egui::Color32::from_rgba_unmultiplied(250, 210, 60, (230.0 * a) as u8)));
+    }
+    drop(nb);
+    let red = egui::Color32::from_rgba_unmultiplied(240, 70, 60, 200);
+    let mut k = 0;
+    for s in 0..e.rb.n {
+        let r = e.rb.data[s * 8 + 2]; if (r[1] as i32 & F_SPALL) == 0 || e.rb.data[s * 8 + 1][0] < 0.5 { continue; }
+        let pp = e.rb.data[s * 8]; if pp[2] * pp[2] + pp[3] * pp[3] < 0.0004 { continue; }
+        p.circle_stroke(to(pp[0], pp[1]), 1.6 * scale.max(1.5), egui::Stroke::new(1.2, red));
+        k += 1; if k > 300 { break; }
+    }
 }

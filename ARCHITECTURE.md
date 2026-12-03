@@ -20,7 +20,7 @@
 | 5,6 | L0,L1 | 결합 기준 길이 8개, 고체만. **액체·기체는 L1.x에 지난 단계 밀도(SPH)** |
 | 7 | S | 강체 기준 자세 xy, 충돌 보정 zw |
 
-플래그(`common.wgsl`): PIN 1, BURN 2, FRESH 4, WELD 8, DET 16, BROKEN 32, FUSE 64, FISS 128, VAPOR 256(방금 기화, 한 단계만). 새 플래그는 512부터, 쓰기 전에 물리 코어 스레드에 알려 주세요.
+플래그(`common.wgsl`): PIN 1, BURN 2, FRESH 4, WELD 8, DET 16, BROKEN 32, FUSE 64, FISS 128, VAPOR 256(방금 기화, 한 단계만), SPALL 512(후면 파편), JET 1024(성형 작약 분류), PEN 2048(표적을 파고드는 탄 입자: 물리 접촉을 건너뛰고 armor.wgsl이 푼다). 새 플래그는 4096부터, 쓰기 전에 물리 코어 스레드에 알려 주세요.
 
 ## 재질 표 (재질 하나 = vec4 12개, `MT(m, k)`)
 0: 종류(1 고체, 2 가루, 3 액체, 4 기체, 5 불), 질량, 경도, 파단 / 1: 항복, 열전도, 반발, 마찰 / 2·3: 녹는점·연소·폭발 등 / 4: _, 중력 배수, 공기 끌림, _ / 5: 강체 강성 등 / 7: 압력 파손, 고정 재질 / 8~11: 붕괴·방사선·흡수·핵분열, 끓는점·물반응·연소온도·부식, 독성·강자성·퀴리·감속. 정확한 뜻은 `web/c_engine.js`의 `buildMatTable`.
@@ -64,3 +64,12 @@
 - 저장 칸은 실행 파일 옆 `saves/slotN.shard`(못 쓰면 `%APPDATA%\shardlab\saves`). Ctrl+S 창, Ctrl+O 파일 열기, 파일을 창에 끌어 놓기.
 - 되돌리기: 바꾸기 직전에 `save.hist.push(&mut eng)`를 부르면 버퍼 A를 GPU 안에서 복사해 둔다(최대 12개, Ctrl+Z / Ctrl+Y). 그림판 누름, 전부 지우기, 불러오기는 이미 연결돼 있다. 장면 불러오기 등 세계를 바꾸는 새 기능도 그 전에 부르면 된다.
 - 속도 0~200%: `save.time.steps()`가 프레임마다 돌릴 세부 단계 수를 정하고 `snapshot::run_steps`가 64개씩 나눠 `Engine::frame`을 부른다. 헤드리스 시험 `PROBE=1 PROBE_SAVE=1`.
+
+## 장갑 관통 (`src/armor.rs`, `shaders/armor.wgsl`)
+세부 단계마다 격자(bin) 다음·물리(phys) 앞에 A 버퍼를 제자리에서 고친다. 빠른 고체 입자가 다른 물체의 고체에 들어갈 때:
+- 테이트 식 ½ρp(V−U)² + Yp = ½ρt U² + Rt 로 U를 구하고, 맞닿은 탄·표적 입자 쌍마다 표적이 물러날 확률 U/V, 탄 머리가 깎일 확률 1−U/V (양쪽이 같은 쌍 해시로 같은 결정).
+- 느리고 단단한 탄(½ρtV²+Rt < 6·Yp)은 깎이지 않고 통째로 파고들며 Rt로 감속.
+- 입사각이 임계각보다 크면 도탄: tan³θc = 10.5·ρp V²/Rt.
+- 표적 뒷면 입자는 후면 파편(F_SPALL)으로 원뿔 모양으로 튄다. 구멍 속 입자는 85%가 사라지고 나머지는 옆으로 튄다.
+- 재질 강도표(Y, R, GPa)는 `armor.rs`의 `STRENGTH`. 속도 단위: 1.8 km/s = 세부단계(dt=1)당 0.5칸 (`VREAL_KMS`, `V_REF`).
+- 시험: `ARMOR_PROBE=1 PROBE_CASE=rod|shot|heat|lead PROBE_T=두께 PROBE_ANG=각도 PROBE_V=속도(1.8 km/s 배)`.

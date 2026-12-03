@@ -147,6 +147,8 @@ enum Press { None, Object { slot: usize, group: f32 }, Area, Ammo, Select, Grab 
 pub struct Shooter {
     /// 탄 속도 1~40
     pub power: f32,
+    /// 발사 초속 (m/s). 칸 속도로 바꾸는 건 armor::ms_to_cells
+    pub speed_ms: f32,
     pub area_mode: bool,
     pub fixed_speed: bool,
     pub auto: bool,
@@ -168,7 +170,7 @@ pub fn handles(tool: &str) -> bool { tool == "launch" || tool == "grab" }
 
 impl Default for Shooter {
     fn default() -> Self {
-        Self { power: 40.0, area_mode: false, fixed_speed: true, auto: false, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
+        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, fixed_speed: true, auto: false, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
             lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None }
     }
 }
@@ -176,7 +178,7 @@ impl Default for Shooter {
 impl Shooter {
     fn flash(&mut self, s: &str) { self.msg = Some((s.to_string(), std::time::Instant::now())); }
     pub fn is_down(&self) -> bool { self.down }
-    fn spd_of(&self, e: &Engine) -> f32 { self.power / 40.0 * e.phys.vmax * 0.98 }
+    fn spd_of(&self, _e: &Engine) -> f32 { crate::armor::ms_to_cells(self.speed_ms) }
     pub fn per_sec(e: &Engine, v: f32) -> f32 { v * e.sub_steps as f32 * 60.0 }
     fn speed(&self, e: &Engine, dx: f32, dy: f32) -> f32 {
         let s = self.spd_of(e); if self.fixed_speed { s } else { s.min(s * (dx * dx + dy * dy).sqrt() / 45.0) }
@@ -342,6 +344,7 @@ impl Shooter {
         self.shots.insert(0, Shot { group, name, v0, t0: e.frame_no, n0: 0, x0: 0.0, y0: 0.0, max_t: 0.0, ric: None, touched: Vec::new(), sp, cx: 0.0, cy: 0.0, n: 0, lost: 0,
             nose: [v0[0] / sp.max(1e-6), v0[1] / sp.max(1e-6)], elong, max_aoa: 0.0, flipped: false });
         self.shots.truncate(4);
+        crate::armor::shot_start(e, group, v0);
     }
     fn track(&mut self, e: &Engine) {
         let vmax = e.phys.vmax;
@@ -368,6 +371,7 @@ impl Shooter {
                 sh.sp = sp; sh.cx = cx; sh.cy = cy; sh.n = n; sh.lost = broken;
                 let ang = ((vx * ux + vy * uy) / sp.max(1e-6)).clamp(-1.0, 1.0).acos().to_degrees();
                 if ang > 55.0 && sp > 0.25 * sp0 && sh.ric.is_none() { sh.ric = Some(ang.round() as i32); }
+                crate::armor::shot_observe(e, sh.group, &slots, [vx, vy], front);
                 // 자세: 긴 축을 지난번 머리 방향과 같은 쪽으로 이어 간다
                 if sh.elong && n > 3 && sp > 0.01 {
                     let sp_shape = shape_of(e, &slots);
@@ -396,8 +400,9 @@ impl Shooter {
                 let mut stop = if n == 0 { "화면 밖으로 나갔거나 다 부서짐".to_string() } else { "멈춤".to_string() };
                 if n > 0 && !sh.touched.is_empty() { stop = format!("{}에 막혀 멈춤", e.db.mats[*sh.touched.last().unwrap()].name); }
                 if n > 0 && age > 1200 { stop = "계속 움직이는 중이라 기록 마감".into(); }
-                let mut bits = vec![format!("발사 초속 {:.0}칸", Self::per_sec(e, sp0))];
+                let mut bits = vec![format!("발사 초속 {:.0} m/s", crate::armor::cells_to_ms(sp0))];
                 if !sh.touched.is_empty() { bits.push(format!("닿은 재질 {}", sh.touched.iter().map(|t| e.db.mats[*t].name.clone()).collect::<Vec<_>>().join(" → "))); }
+                bits.extend(crate::armor::shot_notes(e, sh.group));
                 if let Some(r) = sh.ric { bits.push(format!("튕겨 나감(꺾인 각 {r}°)")); }
                 if sh.elong { bits.push(if sh.flipped { "날다가 뒤집힘".to_string() } else { format!("비행 중 최대 받음각 {:.0}°", sh.max_aoa) }); }
                 if n > 0 { bits.push(format!("날아간 거리 {:.0}칸", ((sh.cx - sh.x0).powi(2) + (sh.cy - sh.y0).powi(2)).sqrt())); }
@@ -412,8 +417,17 @@ impl Shooter {
     // ───────── 화면
     pub fn options_ui(&mut self, ui: &mut egui::Ui, e: &mut Engine) {
         ui.label(egui::RichText::new("발사 설정").strong());
-        let sp = self.spd_of(e);
-        ui.add(egui::Slider::new(&mut self.power, 1.0..=40.0).step_by(1.0).text(format!("탄 속도 · 초속 {:.0}칸", Self::per_sec(e, sp))));
+        ui.horizontal(|ui| {
+            ui.label("탄 속도 (초속)");
+            ui.add(egui::DragValue::new(&mut self.speed_ms).range(10.0..=crate::armor::MAX_MS).speed(10.0).suffix(" m/s"));
+        });
+        ui.add(egui::Slider::new(&mut self.speed_ms, 10.0..=crate::armor::MAX_MS).logarithmic(true).show_value(false));
+        ui.horizontal_wrapped(|ui| {
+            for (name, v) in [("권총탄", 350.0), ("소총탄", 850.0), ("전차 철갑탄", 1000.0), ("날개안정 관통자", 1700.0), ("레일건", 3000.0)] {
+                if ui.small_button(name).on_hover_text(format!("{v:.0} m/s")).clicked() { self.speed_ms = v; }
+            }
+        });
+        let _ = e;
         ui.horizontal(|ui| {
             ui.label("고르는 법");
             if ui.selectable_label(!self.area_mode, "누른 물체").clicked() { self.area_mode = false; self.lgroup = None; }
@@ -459,6 +473,7 @@ impl Shooter {
     /// 캔버스 위 겹쳐 그리기: 고른 덩어리, 탄 미리보기(돌린 모양), 탄도 예상선, 속도, 잡기 줄
     pub fn overlay(&self, p: &egui::Painter, origin: egui::Pos2, scale: f32, e: &Engine, tool: Option<&str>) {
         let gold = egui::Color32::from_rgba_unmultiplied(240, 172, 46, 230);
+        crate::armor::overlay(p, origin, scale, e);
         let to = |x: f32, y: f32| origin + egui::vec2(x, y) * scale;
         let cellr = |x: f32, y: f32, c: egui::Color32| p.rect_filled(egui::Rect::from_center_size(to(x, y), egui::vec2(scale, scale)), 0.0, c);
         if let Some(r) = self.lgroup.or(if self.down && self.press == Press::Select { Some([self.start[0].min(self.at[0]), self.start[1].min(self.at[1]), self.start[0].max(self.at[0]), self.start[1].max(self.at[1])]) } else { None }) {
@@ -496,7 +511,7 @@ impl Shooter {
             let g = e.phys.g0 * e.grav_dir; let sub = e.sub_steps.max(1) as usize;
             for k in 0..40 * sub { qy += g; px += qx; py += qy; if px < 0.0 || py < 0.0 || px > e.w as f32 || py > e.h as f32 { break; } if k % sub == 0 { p.circle_filled(to(px, py), 2.0, gold); } }
             p.line_segment([to(self.start[0], self.start[1]), to(x, y)], egui::Stroke::new(1.5, gold));
-            p.text(to(x, y) + egui::vec2(12.0, -10.0), egui::Align2::LEFT_BOTTOM, format!("초속 {:.0}칸", Self::per_sec(e, sp)), egui::FontId::monospace(16.0), gold);
+            p.text(to(x, y) + egui::vec2(12.0, -10.0), egui::Align2::LEFT_BOTTOM, format!("초속 {:.0} m/s", crate::armor::cells_to_ms(sp)), egui::FontId::monospace(16.0), gold);
         }
     }
 }
@@ -581,6 +596,7 @@ pub fn probe(e: &mut Engine) {
     for _ in 0..3 { e.frame(true, false); }
     e.read_sync();
     let mut sh = Shooter { power: std::env::var("PROBE_POWER").ok().and_then(|v| v.parse().ok()).unwrap_or(20.0), ..Default::default() };
+    sh.speed_ms = sh.power / 40.0 * 1764.0;
     sh.after_read(e);
     let deg: f32 = std::env::var("PROBE_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(-30.0);
     let (dx, dy) = (deg.to_radians().cos() * 40.0, deg.to_radians().sin() * 40.0);
@@ -602,7 +618,7 @@ pub fn probe(e: &mut Engine) {
         // 등록한 탄을 다른 각도로 새로 만들어 쏘고, 놓인 모양을 글자로 찍어 본다
         let d2: f32 = deg2.parse().unwrap_or(-45.0);
         e.read_sync(); sh.after_read(e);
-        sh.power = 2.0;
+        sh.power = 2.0; sh.speed_ms = 88.0;
         sh.fire_ammo(e, [240.0, 60.0], d2.to_radians().cos() * 40.0, d2.to_radians().sin() * 40.0);
         e.frame(false, true); e.read_sync();
         let g = e.group_seq;
