@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
-pub const MAX_SUB: usize = 64;
+pub const MAX_SUB: usize = 256;
+/// 속도 상한 (칸/dt=1 세부단계). 5,000 m/s 탄이 깎이지 않게 조금 여유. 한 세부단계에 0.5칸 넘게 움직이지 않도록 세부단계를 자동으로 쪼갠다.
+pub const VCAP: f32 = 1.6;
 pub const DRAW_S: u32 = 3;
 const RF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -48,7 +50,7 @@ pub struct PU {
     pub heat_k: f32, pub dmg_k: f32, pub blast_k: f32, pub imp_d: f32,
     pub f0: f32, pub fdmg: f32, pub rest_v: f32, pub cdb: f32,
     pub mag_k: f32, pub rad_heat: f32, pub rad_dmg: f32, pub fis_k: f32,
-    pub act_k: f32, pub count: u32, pub dt: f32, pub p1: u32,
+    pub act_k: f32, pub count: u32, pub dt: f32, pub vcap: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
@@ -79,6 +81,8 @@ pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
 pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: Option<f32>, pub aux: Option<f32>, pub group: f32, pub flags: i32, pub elec: f32, pub deco: f32 }
 
 /// CPU에서 읽어 온 상태 (화면 정보, 빈 칸, 쪼개진 덩어리 찾기)
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Totals { pub n: usize, pub mass: f64, pub px: f64, pub py: f64, pub ke: f64, pub heat: f64 }
 pub struct Readback {
     pub data: Vec<[f32; 4]>, // 입자당 8개
     pub n: usize, pub frame: u64, pub alive: usize, pub moving: usize,
@@ -149,6 +153,12 @@ pub struct Engine {
     pub air_due: bool,
     /// 세부 단계 하나의 시간 간격 (1 = 보통, 슬로모션이면 작아진다). 속도 단위는 그대로 "dt=1 세부단계당 칸"이고 셰이더가 dt로 적분한다.
     pub dt: f32,
+    /// 지난번 읽기에서 본 가장 빠른 입자 속도(칸/dt=1 세부단계). 새로 만든·발사한 입자 속도도 바로 반영. 세부단계 자동 분할에 쓴다.
+    pub vfast: f32,
+    /// 이번 프레임 실제 세부단계 간격 (슬로모션 dt ÷ 자동 분할 배수). 세부단계마다 힘을 주는 모듈은 이 값을 곱하면 된다.
+    pub sub_dt: f32,
+    /// 이번 프레임 자동 분할 배수 (1이면 보통)
+    pub split: u32,
     rng: u64,
     /// 발사 자세 맞추기와 비행 중 공기 힘 (shoot.rs)
     pub shoot: crate::shoot::ShootGpu,
@@ -305,7 +315,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0 }, pending_rb: None,
-            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -621,8 +631,24 @@ impl Engine {
             self.read_poll();
         }
     }
+    /// 읽어 온 상태의 합계: (입자 수, 질량, 운동량 x·y, 운동 에너지, 열 에너지 근사). 질량은 녹은·증기·언 물질이면 원래 재질 질량.
+    /// 열 에너지는 질량×온도(°C)×재질 비열 대신 1로 둔 근사 (보존 검사에서 운동 에너지가 어디로 갔는지 보는 용도)
+    pub fn totals(&self) -> Totals {
+        let mut t = Totals::default();
+        let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
+        for s in 0..self.rb.n {
+            let q = self.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let mut m = q[0] as usize;
+            if (m == mo || m == va || m == fr) && q[3] > 0.5 && (q[3] as usize) < self.db.mats.len() { m = q[3] as usize; }
+            let ms = self.db.table_mass(m);
+            let p = self.rb.data[s * 8];
+            t.n += 1; t.mass += ms as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
+            t.ke += (0.5 * ms * (p[2] * p[2] + p[3] * p[3])) as f64; t.heat += (ms * q[1]) as f64;
+        }
+        t
+    }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0;
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32;
         let lim = n.min(self.high_water) as usize;
         for s in 0..lim {
             let q = self.rb.data[s * 8 + 1];
@@ -633,7 +659,10 @@ impl Engine {
             alive += 1;
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
+            vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt());
         }
+        // 세부단계 자동 분할용: 읽은 시점의 최고 속도 (읽은 뒤 새로 만든 입자 속도는 spawn·launch가 바로 올린다)
+        self.vfast = vf;
         // 비어 있는 꼬리는 잘라서 계산을 줄인다
         let mut hw = self.high_water as usize;
         while hw > 0 && hw <= lim && self.rb.data[(hw - 1) * 8 + 1][0] < 0.5 && self.spawned_at[hw - 1] <= self.rb.frame { hw -= 1; }
