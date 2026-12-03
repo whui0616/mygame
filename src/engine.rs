@@ -65,6 +65,8 @@ pub struct PU {
     pub f0: f32, pub fdmg: f32, pub rest_v: f32, pub cdb: f32,
     pub mag_k: f32, pub rad_heat: f32, pub rad_dmg: f32, pub fis_k: f32,
     pub act_k: f32, pub count: u32, pub dt: f32, pub vcap: f32,
+    /// 1이면 잠자기를 끈다 (비교 시험용, NO_SLEEP)
+    pub nosleep: f32, pub pad1: f32, pub pad2: f32, pub pad3: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
@@ -90,6 +92,10 @@ pub struct Op {
 pub struct Launch { pub kind: i32, pub rect: [f32; 4], pub group: f32, pub new_group: f32, pub vel: [f32; 2] }
 #[derive(Clone, Copy)]
 pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
+
+/// 단계별 패스가 이 장면에 필요한지 (읽어 온 입자로 정함. 사건 뒤 몇 프레임은 모두 켬)
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool }
 
 #[derive(Clone, Copy, Default)]
 pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: Option<f32>, pub aux: Option<f32>, pub group: f32, pub flags: i32, pub elec: f32, pub deco: f32 }
@@ -165,7 +171,11 @@ pub struct Engine {
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
-    awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, devs_live: bool,
+    awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, devs_live: bool, blast_dirty: bool,
+    /// 잠자기 끄기 (비교 시험용; 환경 변수 NO_SLEEP로도)
+    pub nosleep: bool,
+    /// 지난 읽기로 본 장면에 있는 것: 기체·불·뜨거운 것(기체 막기·불), 폭약·폭발·증발(폭풍·공기 뿌리기), 전기, 씨앗·식물
+    need: Need,
     /// 이번 프레임을 '모두 잠듦'으로 건너뛰었는지 (화면·시험 표시용)
     pub idle: bool,
     pub rigid: bool,
@@ -365,7 +375,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, idle: false, 
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
             rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
@@ -479,6 +489,7 @@ impl Engine {
             self.frame_chunk(true, false, c, pdt);
         }
         self.air_due = air;
+        if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
     }
 
     fn frame_chunk(&mut self, run: bool, freeze_once: bool, nsub: usize, pdt: f32) {
@@ -493,14 +504,16 @@ impl Engine {
             || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on || self.circuit.any_walls() || self.devs_live || !self.fx.quiet()
             || w.newton || w.amb_on || w.grav != crate::world::GravMode::Down || !self.world.holes.is_empty() || !self.world.portals.is_empty();
         if event || !run { self.ev_frame = self.frame_no + 1; }
-        if std::env::var("IDLE_DBG").is_ok() && self.frame_no % 10 == 0 { eprintln!("idle? spawns {} tool {} tq {} launch {} rel {} booms {} air {} relab {} walls {} devs {} fx {} world {}/{}/{}/{:?}/{}/{} seen {:?} ev {}",
+        if std::env::var("IDLE_DBG").is_ok() && self.frame_no % 10 == 0 { eprintln!("idle? spawns {} tool {} tq {} launch {} rel {} booms {} air {} relab {} walls {} devs {} fx {} world {}/{}/{}/{:?}/{}/{} seen {:?} ev {} need {:?} vfast {}",
             self.spawn_recs.len(), self.op.tool, self.tool_q.len(), self.launch.is_some(), self.rel.is_some(), self.booms.len(), self.air_tools.len(), self.relab_on, self.circuit.any_walls(), self.devs_live, !self.fx.quiet(),
-            w.newton, w.plants, w.amb_on, w.grav, self.world.holes.len(), self.world.portals.len(), self.awake_seen, self.ev_frame); }
-        let idle = run && !event && self.awake_seen.1 == 0 && self.awake_seen.0 > self.ev_frame + 1 && std::env::var("NO_IDLE").is_err();
+            w.newton, w.plants, w.amb_on, w.grav, self.world.holes.len(), self.world.portals.len(), self.awake_seen, self.ev_frame, self.need, self.vfast); }
+        let idle = run && !event && self.awake_seen.1 == 0 && self.awake_seen.0 > self.ev_frame + 1 && self.rb.frame > self.ev_frame && std::env::var("NO_IDLE").is_err();
         self.idle = idle;
         let mut enc = self.device.create_command_encoder(&Default::default());
         macro_rules! mk { ($l:expr) => { if let Some(p) = self.prof.as_mut() { p.mark(&mut enc, $l); } } }
         mk!("-");
+        // 새 입자·용접(탄 돌리기·풀기)은 그 첫 세부단계에만 옆 입자와 결합을 맺으니, 그 단계는 모두 깨워 잠든 옆 입자도 결합을 맺게 한다
+        let wake0 = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
         self.flush_spawns(&mut enc);
         mk!("spawns");
         let nv = self.high_water;
@@ -531,7 +544,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -560,6 +573,16 @@ impl Engine {
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); }
             let wg = nv.div_ceil(128);
+            // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
+            let all = self.frame_no < self.ev_frame + 8 || self.rb.frame <= self.ev_frame || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
+            let nd = self.need; let w = &self.world.env;
+            let do_gas = all || nd.gas;
+            let do_splat = all || nd.splat || nd.gas || !booms.is_empty();
+            let do_circ = all || nd.elec || self.devs_live || self.circuit.any_walls();
+            let do_world = all || w.grav != crate::world::GravMode::Down || w.newton || w.amb_on || (w.plants && nd.plants) || !self.world.holes.is_empty() || !self.world.portals.is_empty();
+            let do_armor = all || self.vfast > 0.3;
+            let clear_blast = !do_splat && self.blast_dirty;
+            if do_splat { self.blast_dirty = true; }
             let split_pass = self.prof.is_some();
             mk!("pre");
             for s in 0..subs {
@@ -578,7 +601,7 @@ impl Engine {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
-                    if !freeze { self.airwall.gas_save(&mut cp, wg); self.armor.dispatch(&mut cp, s, wg); }
+                    if !freeze { if do_gas { self.airwall.gas_save(&mut cp, wg); } if do_armor { self.armor.dispatch(&mut cp, s, wg); } }
                     if split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
                     cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
@@ -610,25 +633,27 @@ impl Engine {
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
-                    if !freeze { self.airwall.gas_block(&mut cp, wg); }
+                    if !freeze && do_gas { self.airwall.gas_block(&mut cp, wg); }
                 }
                 mk!("gas_block");
-                self.world.step(&mut enc, s, nv);
+                if do_world { self.world.step(&mut enc, s, nv); }
                 mk!("world");
-                self.fx.substep(&mut enc, s, nv);
+                if do_gas { self.fx.substep(&mut enc, s, nv); }
                 mk!("fx");
-                self.circuit.step(&mut enc, s);
+                if do_circ { self.circuit.step(&mut enc, s); }
                 mk!("circuit");
-                {
-                    let mut rp = begin(&mut enc, &[&self.blast.view], true);
-                    rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);
-                    if s == 0 && !booms.is_empty() { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
-                }
-                mk!("splat_blast");
-                {
-                    let mut rp = begin(&mut enc, &[&self.air_src.view], false);
-                    rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw(0..6, 0..nv);
-                }
+                if do_splat {
+                    {
+                        let mut rp = begin(&mut enc, &[&self.blast.view], true);
+                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw(0..6, 0..nv);
+                        if s == 0 && !booms.is_empty() { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
+                    }
+                    mk!("splat_blast");
+                    {
+                        let mut rp = begin(&mut enc, &[&self.air_src.view], false);
+                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw(0..6, 0..nv);
+                    }
+                } else if clear_blast && s == 0 { clear_tex(&mut enc, &self.blast.view); self.blast_dirty = false; }
                 mk!("splat_air");
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
@@ -844,6 +869,8 @@ impl Engine {
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
+        let (seed, plant) = (self.db.ids.get("SEED").copied().unwrap_or(usize::MAX), self.db.ids.get("PLANT").copied().unwrap_or(usize::MAX));
+        let mut need = Need::default(); let amb = self.db.amb; let mtw = self.db.mtw;
         for s in 0..lim {
             let q = self.rb.data[s * 8 + 1];
             if q[0] < 0.5 {
@@ -852,6 +879,14 @@ impl Engine {
             }
             alive += 1;
             if (q[0] >= d0 - 0.5 && q[0] <= d1 + 0.5) || (q[0] - ph).abs() < 0.5 { devs = true; }
+            {
+                let m = q[0] as usize; let r = self.rb.data[s * 8 + 2]; let fl = r[1] as i32;
+                let kind = self.db.mats.get(m).map(|x| x.kind).unwrap_or(0);
+                if kind >= 4 || (q[0] - ph).abs() < 0.5 || q[1] > amb + 60.0 || fl & (2 | 16 | 256) != 0 { need.gas = true; }
+                if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
+                if r[2].abs() > 1e-4 { need.elec = true; }
+                if m == seed || m == plant { need.plants = true; }
+            }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
             vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt());
@@ -868,7 +903,7 @@ impl Engine {
             let in_free = &mut self.in_free;
             self.free_list.retain(|&s| { if s >= hwu { in_free[s as usize] = false; false } else { true } });
         }
-        self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs;
+        self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
     }
 

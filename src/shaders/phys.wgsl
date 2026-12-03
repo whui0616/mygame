@@ -15,6 +15,7 @@ struct PU {
   f0: f32, fdmg: f32, restV: f32, cdb: f32,
   magK: f32, radHeat: f32, radDmg: f32, fisK: f32,
   actK: f32, count: u32, dt: f32, vcap: f32,   // vcap: 속도 상한(세부단계 자동 분할에 맞춰 엔진이 정함, 0이면 vmax). dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
+  nosleep: f32, pad1: f32, pad2: f32, pad3: f32,
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -84,7 +85,7 @@ const L_VAP: f32 = 2257.0; const L_FUS: f32 = 306.0;
 // 끓는 물 종류의 끓는점 (0 = 해당 없음)
 fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if (m == M_BRINE) { return 102.0; } return 0.0; }
 // SPH 밀도 커널 (반지름 h)
-const LIQ_KC: f32 = 0.15;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 세면 같은 크기 알갱이가 격자로 굳어 비탈이 남는다
+const LIQ_KC: f32 = 0.05;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 0.15면 같은 크기 알갱이가 격자로 굳어 댐 수면이 5칸 비탈로 남았다 (0.05: 2칸 안)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
 // 녹거나 끓은 재질도 원래 원소의 핵 성질(중성자·감마 원천과 흡수, 핵분열성)을 그대로 지닌다
@@ -729,8 +730,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ra = SLP_R0 + 2 * i; let rp = vec2<f32>(bitcast<f32>(slp[ra]), bitcast<f32>(slp[ra + 1]));
   let near = distance(pos, rp) < DEPS;
   let still = sleepable && near && mat == ri(Q.x) && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
-    && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4;
+    && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4
+    && (!keepBonds || (all(nB0 == B0) && all(nB1 == B1) && all(nL0 == L0) && all(nL1 == L1) && all(sxy == S.xy)));   // 결합이 새로 생기거나 바뀐 고체도 아직 조용하지 않다
   if (!still) { slp[ra] = bitcast<u32>(pos.x); slp[ra + 1] = bitcast<u32>(pos.y); }
+  // 이번 단계에 굳은(F_FUSE)·용접된(F_WELD) 입자는 다음 단계에 둘레와 결합을 맺으니 둘레 구역을 미리 깨운다
+  if ((fl & (F_FUSE | F_WELD)) != 0) { slp[blk(pos)] = u32(u.step); }
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 999u) + 1u, still && qn != SLP_DIED);
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
