@@ -298,7 +298,7 @@ impl eframe::App for App {
 
         self.save.window(&ctx);
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
-        // 속도(0.1~200%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히, 빠르면 단계를 더. F를 누르고 있으면 F 속도로 매 프레임 이어서
+        // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
         let once = std::mem::take(&mut self.step_once);
         let (n, dt) = if once { self.save.time.step_frame(self.eng.sub_steps) } else { self.save.time.steps(self.eng.sub_steps, self.running) };
         self.save.time.run(&mut self.eng, n, dt);
