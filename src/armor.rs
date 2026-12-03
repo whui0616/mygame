@@ -46,12 +46,12 @@ fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
 fn e(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32 }
+struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32, dt: f32, p0: f32, p1: f32, p2: f32 }
 const AU_STRIDE: u64 = 256;
 
 /// 계수. vreal은 vmax(칸/세부단계)를 실제 km/s로 본 값
 pub struct ArmorK { pub on: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 0.15, vanish: 0.85, krig: 6.0 } } }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, vreal: VREAL_KMS, kric: 10.5, kdec: 0.077, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.85, krig: 6.0 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
@@ -69,13 +69,15 @@ impl ArmorGpu {
         Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default() }
     }
     /// 프레임마다 한 번: 세부 단계별 상수를 올린다
-    pub fn prepare(&mut self, q: &wgpu::Queue, subs: usize, nv: u32, seed: f32) {
+    /// dt: 물리 세부 단계 시간 간격 (0이거나 1 이상이면 1). 감속과 만남 판정을 dt에 맞춘다
+    pub fn prepare(&mut self, q: &wgpu::Queue, subs: usize, nv: u32, seed: f32, dt: f32) {
         let vmax = V_REF;
+        let dt = if dt <= 0.0 || dt >= 1.0 { 1.0 } else { dt };
         let k = &self.k;
         let mut bytes = vec![0u8; AU_STRIDE as usize * subs];
         for s in 0..subs {
             self.step = self.step.wrapping_add(1);
-            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, ..Default::default() };
+            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, ..Default::default() };
             let o = s * AU_STRIDE as usize; bytes[o..o + std::mem::size_of::<AU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.ub, 0, &bytes);
@@ -132,6 +134,7 @@ pub fn probe(e: &mut Engine) {
     e.armor.k.vanish = env("PROBE_VANISH", e.armor.k.vanish);
     e.armor.k.krig = env("PROBE_KRIG", e.armor.k.krig);
     e.armor.k.kdec = env("PROBE_KDEC", e.armor.k.kdec);
+    e.armor.k.jetlen = env("PROBE_JETLEN", e.armor.k.jetlen);
     let (w, h) = (e.w as i32, e.h as i32);
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
@@ -193,14 +196,14 @@ pub fn probe(e: &mut Engine) {
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
             println!("  tung groups {gs:?}");
         }
-        if std::env::var("PROBE_MAP").is_ok() && f % 6 == 0 {
+        if std::env::var("PROBE_MAP").is_ok() && (f % 6 == 0 || f < 8) {
             let mut grid = vec![vec![' '; 40]; 14];
             for s in 0..e.rb.n {
                 let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
                 let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32;
                 let (x, y) = ((p[0] - 180.0) as i32, (p[1] - (py - 7.0)) as i32);
                 if !(0..40).contains(&x) || !(0..14).contains(&y) { continue; }
-                let c = if (r[0] - g).abs() < 0.5 { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
+                let c = if fl & 1024 != 0 { (b'J') as char } else if (r[0] - g).abs() < 0.5 { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
                 let cell = &mut grid[y as usize][x as usize]; if *cell == ' ' || c == 'P' { *cell = c; }
             }
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
@@ -214,7 +217,7 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
-        let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0;
+        let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0;
         for s in 0..e.rb.n {
             let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let r = e.rb.data[s * 8 + 2]; if (r[0] - plate).abs() > 0.5 && r[0] > 0.5 { /* 다른 덩어리 */ }
@@ -224,6 +227,8 @@ pub fn probe(e: &mut Engine) {
             if (r[1] as i32 & 32) != 0 && (r[0] - g).abs() > 0.5 { broken += 1; }
             if (r[1] as i32 & F_SPALL) != 0 { flagged += 1; }
             if (r[1] as i32 & 2048) != 0 && (r[0] - g).abs() < 0.5 { pen += 1; }
+            if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
+            if q[0] as usize == e.db.id("COPPER") { cu += 1; }
             if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
             if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
@@ -239,7 +244,7 @@ pub fn probe(e: &mut Engine) {
         }
         let depth = hole;
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
-        println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen}", (vx * vx + vy * vy).sqrt());
+        println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu}", (vx * vx + vy * vy).sqrt());
         if n == 0 { break; }
     }
     println!("기록: {}", shot_notes(e, g).join(" · "));

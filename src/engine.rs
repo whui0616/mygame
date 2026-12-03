@@ -438,7 +438,7 @@ impl Engine {
             }
             self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0);
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze);
-            if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd); }
+            if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, self.dt); }
             let wg = nv.div_ceil(128);
             for s in 0..subs {
                 enc.clear_buffer(&self.grid, 0, None);
