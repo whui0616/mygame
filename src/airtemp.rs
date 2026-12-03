@@ -93,7 +93,7 @@ mod tests {
         let inside = mean_t(&e, 104.0, 156.0, 64.0, 96.0); let outside = mean_t(&e, 20.0, 80.0, 64.0, 96.0);
         println!("보존: 열 {h0:.3} J → {h1:.3} J (공기 몫 {:.3} J), 상자 안 공기 {inside:.1}°C, 밖 {outside:.2}°C", e.rb.air_heat_j);
         assert!(h0 > 1.0, "처음 열이 있어야 함");
-        assert!(e.rb.air_heat_j > 0.01 * h0, "공기가 열을 받아야 함");
+        assert!(e.rb.air_heat_j > 1.0, "공기가 열을 받아야 함");
         assert!((h1 - h0).abs() < 0.03 * h0, "열 합이 보존돼야 함: {h0} → {h1}");
         assert!(inside > amb + 5.0, "상자 안 공기가 데워져야 함");
         assert!((outside - amb).abs() < 0.5, "벽 밖 공기는 그대로여야 함: {outside}");

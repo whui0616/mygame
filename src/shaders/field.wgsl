@@ -22,7 +22,7 @@ fn fo(c: vec2<i32>) -> vec2<f32> {
 }
 // 공기 온도 (airtemp.wgsl): (°C, 열용량). 더운 공기는 가벼워 떠오른다: 부력 ∝ (T − 주변)/T(K)
 @group(0) @binding(6) var<storage, read> airTC: array<vec2<f32>>;
-const AIR_BUOY: f32 = 0.002;
+const AIR_BUOY: f32 = 0.008;
 // 공기 1: 압력과 속도 (tA = 공기, tB = 공기 원천)
 // 막힌 면으로는 압력이 밀지 못하고(경사는 한쪽만), 흐름이 지나가지 못하며(발산은 면 흐름으로), 압력이 번지지 않는다.
 // 모든 면이 열려 있으면 예전 식과 같다.
