@@ -600,6 +600,25 @@ pub fn shot(scene: &str) {
 /// 관통 뒤 불난리 시험: 강철판 관통(armor::probe)을 돌린 뒤 더 돌리며 불꽃·연기·불티·플라스마와 '타는 중' 표시가 붙은 입자를 재질별로 센다.
 /// 실행: FIRECHECK=120 PROBE_NF=40 shardlab  (PROBE_CASE, PROBE_PLATE 등은 armor::probe와 같다)
 pub fn firecheck(e: &mut Engine, more: usize) {
+    if std::env::var("FIRECHECK_SCENE").as_deref() == Ok("ember") {
+        // 불씨 하나가 식는 시간과 통과 여부: 공중에 20개, 돌판 위로 떨어지는 20개
+        let (em, stone) = (e.db.id("EMBER"), e.db.id("STONE")); let g = e.new_group();
+        for x in 200..260 { for y in 150..154 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { group: g, flags: 1, ..Default::default() }); } }
+        for k in 0..20 { e.spawn(60.5 + k as f32 * 4.0, 60.5, em, SpawnOpt { temp: Some(1050.0), ..Default::default() }); }
+        for k in 0..20 { e.spawn(205.5 + k as f32 * 2.5, 140.5, em, SpawnOpt { temp: Some(1050.0), vy: 0.3, ..Default::default() }); }
+        let coal = e.db.id("COAL");
+        for f in 0..=180 {
+            e.frame(true, false);
+            if f % 15 != 0 { continue; }
+            e.read_sync();
+            let (mut n, mut t, mut c, mut below) = (0, 0.0, 0, 0);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0].round() as usize; let p = e.rb.data[s * 8];
+                if m == em { n += 1; t += q[1]; } if m == coal { c += 1; }
+                if (m == em || m == coal) && p[0] > 200.0 && p[0] < 260.0 && p[1] > 154.0 { below += 1; } }
+            println!("불씨 {f}프레임: 불씨 {n}개 평균 {:.0}°C, 숯 조각 {c}개, 돌판을 뚫고 아래로 간 것 {below}개", t / n.max(1) as f32);
+        }
+        return;
+    }
     if let Ok(key) = std::env::var("FIRECHECK_SCENE") {
         // 관통 시험장: 왼쪽 선반의 탄(PROBE_BULLET, 기본 STEEL)을 오른쪽으로 쏜다
         let sk = crate::scenes::build(&e.db, &key).expect("장면");
