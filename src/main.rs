@@ -273,6 +273,18 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     } else if sc == "drop" {
         let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
         for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "pour" {
+        for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+        let sand = e.db.id("SAND");
+        let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        for k in 0..n {
+            if k < 60 { for dx in -3i32..=3 { for dy in -3i32..=3 { if dx * dx + dy * dy > 9 { continue; } e.spawn(160.5 + dx as f32 + (k % 7) as f32 * 3.0, 100.5 + dy as f32, sand, SpawnOpt::default()); } } }
+            e.frame(true, false);
+            if k % 20 == 19 { e.read_sync(); let (mut up, mut hi, mut vmax) = (0, 0, 0.0f32);
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m != sand && m != water { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); vmax = vmax.max(sp); if p[3] < -0.05 { up += 1; } if m == water && p[1] < (h - 60) as f32 { hi += 1; } }
+                println!("{k}: 위로 빠른 {up} · 물 위로 튄 물 {hi} · 최대 속도 {vmax:.3}"); }
+        }
+        return;
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
