@@ -35,6 +35,8 @@ impl App {
         let sand = eng.db.id("SAND");
         let (eng_w, eng_h) = (eng.w, eng.h);
         let now = std::time::Instant::now();
+        let mut eng = eng;
+        demo(&mut eng);
         Self { eng, tex_id, cat: 0, sel: Sel::Mat(sand), brush: 4.0, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, occ: vec![false; (eng_w * eng_h) as usize] }
     }
 
@@ -71,6 +73,35 @@ impl App {
     fn mark(&mut self, x: f32, y: f32) { let i = y as usize * self.eng.w as usize + x as usize; if i < self.occ.len() { self.occ[i] = true; } }
 }
 
+/// 첫 화면: 열복사·불·물·모래를 한눈에 볼 수 있는 시험 장면
+fn demo(e: &mut Engine) {
+    let id = |e: &Engine, k: &str| e.db.id(k);
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = id(e, "WALL");
+    for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    // 온도별 강철 막대: 400, 600, 800, 1000, 1200, 1400°C
+    let steel = id(e, "STEEL");
+    for (k, t) in [400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0].iter().enumerate() {
+        let g = e.new_group();
+        let x0 = 30 + k as i32 * 26;
+        for x in x0..x0 + 18 { for y in h - 40..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { temp: Some(*t), group: g, flags: 1, ..Default::default() }); } }
+    }
+    // 같은 온도(1000°C)의 돌: 금속보다 방사율이 높아 더 밝다
+    let stone = id(e, "STONE");
+    let g = e.new_group();
+    for x in 196..214 { for y in h - 40..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { temp: Some(1000.0), group: g, flags: 1, ..Default::default() }); } }
+    // 장작과 불
+    let wood = id(e, "WOOD");
+    let g = e.new_group();
+    for x in 240..300 { for y in h - 14..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wood, SpawnOpt { group: g, ..Default::default() }); } }
+    let fire = id(e, "FIRE");
+    for x in 250..290 { for y in h - 17..h - 14 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fire, SpawnOpt { temp: Some(900.0), ..Default::default() }); } }
+    // 모래 더미와 물
+    let sand = id(e, "SAND"); let water = id(e, "WATER");
+    for x in 330..380 { for y in 60..110 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, sand, SpawnOpt::default()); } }
+    for x in 400..470 { for y in 40..100 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
+}
+
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("plex_kr".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/IBMPlexSansKR-Regular.ttf"))));
@@ -91,7 +122,7 @@ impl eframe::App for App {
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
             if i.key_pressed(egui::Key::F) { self.step_once = true; self.running = false; }
-            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5)] { if i.key_pressed(k) { self.eng.view = v; } }
+            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6)] { if i.key_pressed(k) { self.eng.view = v; } }
         });
 
         egui::Panel::top("top").show(ui, |ui| {
@@ -102,7 +133,7 @@ impl eframe::App for App {
                 if ui.button("한 칸 (F)").clicked() { self.step_once = true; self.running = false; }
                 if ui.button("전부 지우기").clicked() { self.eng.reset(); self.occ.fill(false); }
                 ui.separator();
-                for (v, n) in [(1, "기본"), (2, "압력"), (3, "흐름"), (4, "열"), (5, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
+                for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
                 ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
             });

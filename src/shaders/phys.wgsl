@@ -27,6 +27,7 @@ struct PU {
 @group(0) @binding(8) var tBlast: texture_2d<f32>;
 @group(0) @binding(9) var sLin: sampler;
 @group(0) @binding(10) var<uniform> u: PU;
+@group(0) @binding(11) var<storage, read_write> imp: array<f32>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn ld(i: i32, k: i32) -> vec4<f32> { return cur[i * 8 + k]; }
@@ -73,7 +74,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
   var acc = vec2<f32>(0.0, u.grav * m4.y);
-  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0;
+  var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
   var elecHit = false; var sparkNear = false; var die = false; var detonate = false;
   var newMat = -1;
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0);
@@ -163,12 +164,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let sameBody = grp > 0.5 && abs(Rj.x - grp) < 0.5;
             let share = n0.z / (HD + n0.z);
             let f0k = u.f0 * select(1.0, 3.0, m3.y > 0.0);
+            if (fn_ > u.f0) { impE += (fn_ - u.f0) * 0.5; }
             if (kind <= 2 && kj <= 2 && !sameBody && fn_ > f0k) { let fd = (fn_ - f0k) * share * u.fdmg; dmg += fd; cdmg += fd; }
             if (vn < -u.restV && !sameBody) {
               let eE = select(e, 0.0, vn > -0.02);
               var mud = mu;
               if (min(Mi, select(Mj, 1e9, pinj)) > 0.0) { mud = min(mu, 8.0 * min(mass, select(mjm, mass, pinj))); }
               let Ef = 0.5 * mud * vn * vn * (1.0 - eE * eE); var Eu = Ef; var brk = false;
+              impE += Ef;
               if (vn < -ithr) {
                 if (kj <= 2 && n0.z < 1e5 && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brk = true; }
@@ -248,6 +251,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!pinned && !fixedMat && bl > 0.0) { acc += bf.xy * u.blastK / sqrt(max(mass, 0.05)); }
     dT += bf.z;
     if (kind <= 2 && !infinite) { dmg += bl * 0.35; }
+    impE += bl * 0.05;
     if (bf.w > 0.05 && m3.w > 0.5) { elecHit = true; }
     let nuc = smp(tNuc, uv);
     var fer = 0.0; if (T < m11.z) { fer = min(m11.y, 1.0); }
@@ -417,7 +421,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (nk == 1 && kind != 1 && (fl & F_BROKEN) == 0) { fl |= F_FUSE; }
     mat = newMat;
   }
-  if (die) { writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
+  if (die) { imp[i] = 0.0; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
+  if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;

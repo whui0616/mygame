@@ -61,7 +61,7 @@ struct GU { pass: i32, count: u32, p0: u32, p1: u32 }
 struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: [f32; 4], pt_pow: [f32; 4], target: [f32; 2], p0: f32, p1: f32 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct DU { view: i32, grid: i32, time: f32, half: f32 }
+struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: [f32; 2], fire: [f32; 2] }
 
 /// 한 번의 도구 동작 (UI가 프레임마다 채운다)
 #[derive(Clone, Default)]
@@ -109,7 +109,8 @@ pub struct Engine {
     cnt_u: wgpu::Buffer, spawn_cnt_u: wgpu::Buffer,
     phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
-    pub target: Tex,
+    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer,
+    p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
     p_air1: wgpu::RenderPipeline, p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
@@ -174,7 +175,8 @@ impl Engine {
         let gsum_u = [buf("gsum0", 16, uu), buf("gsum1", 16, uu)];
         let splat_u = [buf("splat0", 64, uu), buf("splat1", 64, uu), buf("splat2", 64, uu), buf("splat3", 64, uu)];
         let field_u = buf("field_u", 16, uu);
-        let draw_u = buf("draw_u", 16, uu);
+        let draw_u = buf("draw_u", 32, uu);
+        let imp = buf("imp", NP as u64 * 4, su);
         let canvas_u = buf("canvas_u", 16, uu);
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
@@ -185,6 +187,7 @@ impl Engine {
         let n_src = mk_tex(d, aw, ah, RF, "n_src");
         let n_abs = mk_tex(d, aw, ah, RF, "n_abs");
         let target = mk_tex(d, w * DRAW_S, h * DRAW_S, wgpu::TextureFormat::Rgba8Unorm, "target");
+        let fire = [mk_tex(d, w * DRAW_S / 2, h * DRAW_S / 2, RF, "fire0"), mk_tex(d, w * DRAW_S / 2, h * DRAW_S / 2, RF, "fire1")];
         let lin = d.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("lin"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
             address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
@@ -215,7 +218,10 @@ impl Engine {
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
         let p_nuc = rp(&m_field, "vs", "nuc", &[(RF, None)], TriangleList, "nuc");
         let p_nsplat = rp(&m_nsplat, "vs", "fs", &[(RF, add), (RF, add)], PointList, "nsplat");
-        let p_bg = rp(&m_draw, "vs_bg", "fs_bg", &[(wgpu::TextureFormat::Rgba8Unorm, None)], TriangleList, "bg");
+        let p_glow = rp(&m_draw, "vs_glow", "fs_glow", &[(RF, add)], TriangleList, "glow");
+        let p_fade = rp(&m_draw, "vs_full", "fs_fade", &[(RF, None)], TriangleList, "fade");
+        let p_comp = rp(&m_draw, "vs_full", "fs_comp", &[(wgpu::TextureFormat::Rgba8Unorm, add)], TriangleList, "comp");
+        let p_bg = rp(&m_draw, "vs_full", "fs_bg", &[(wgpu::TextureFormat::Rgba8Unorm, None)], TriangleList, "bg");
         let p_draw = rp(&m_draw, "vs", "fs", &[(wgpu::TextureFormat::Rgba8Unorm, Some(wgpu::BlendState::ALPHA_BLENDING))], TriangleList, "draw");
 
         let bg = |layout: wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries });
@@ -226,7 +232,7 @@ impl Engine {
         let g_phys: Vec<_> = (0..MAX_SUB).map(|s| bg(p_phys.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
             bge(4, tv(&gs[0])), bge(5, tv(&gs[1])), bge(6, tv(&nuc[0])), bge(7, tv(&air[0])), bge(8, tv(&blast)), bge(9, BR::Sampler(&lin)),
-            bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)),
+            bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
         ])).collect();
         let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
@@ -241,14 +247,17 @@ impl Engine {
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin))]);
         let g_nuc = [0, 1].map(|k| bg(p_nuc.get_bind_group_layout(0), &[bge(0, tv(&nuc[k])), bge(1, tv(&n_src)), bge(2, tv(&n_abs)), bge(4, field_u.as_entire_binding())]));
         let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
-        let g_bg = bg(p_bg.get_bind_group_layout(0), &[bge(2, tv(&air[0])), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, canvas_u.as_entire_binding())]);
-        let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding())]);
+        let g_bg = bg(p_bg.get_bind_group_layout(0), &[bge(2, tv(&air[0])), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding())]);
+        let g_glow = bg(p_glow.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(5, draw_u.as_entire_binding())]);
+        let g_fade = [0, 1].map(|k| bg(p_fade.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
+        let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
+        let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
         let n = NP as usize;
         let mut e = Engine {
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
-            gs, blast, air, air_src, nuc, n_src, n_abs, target,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_splat_blast, p_splat_air, p_air1, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
@@ -321,9 +330,9 @@ impl Engine {
 
     pub fn reset(&mut self) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.relab, 0, None);
+        enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None);
         for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
-        for t in &self.gs { clear_tex(&mut enc, &t.view); }
+        for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
         self.queue.submit([enc.finish()]);
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
@@ -461,15 +470,22 @@ impl Engine {
     }
 
     pub fn draw(&mut self, time: f32) {
-        let du = DU { view: self.view, grid: self.show_grid as i32, time, half: 0.56 };
-        self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
         let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
-        self.queue.write_buffer(&self.canvas_u, 0, bytemuck::cast_slice(&[tw as f32, th as f32, 0.0, 0.0]));
+        let du = DU { view: self.view, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32] };
+        self.queue.write_buffer(&self.draw_u, 0, bytemuck::bytes_of(&du));
         let mut enc = self.device.create_command_encoder(&Default::default());
+        let (c, n) = (self.fire_cur, 1 - self.fire_cur);
+        {
+            let mut rp = begin(&mut enc, &[&self.fire[n].view], true);
+            rp.set_pipeline(&self.p_fade); rp.set_bind_group(0, &self.g_fade[c], &[]); rp.draw(0..3, 0..1);
+            if self.high_water > 0 { rp.set_pipeline(&self.p_glow); rp.set_bind_group(0, &self.g_glow, &[]); rp.draw(0..6, 0..self.high_water); }
+        }
+        self.fire_cur = n;
         {
             let mut rp = begin(&mut enc, &[&self.target.view], true);
             rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
+            rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);
     }
