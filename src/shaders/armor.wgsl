@@ -13,6 +13,20 @@ struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, 
 @group(0) @binding(3) var<storage, read> strT: array<vec4<f32>>; // 재질마다 (Y 탄 강도, R 표적 저항, 깨질 때 열 배율, _)
 @group(0) @binding(4) var<uniform> u: AU;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+// 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
+// 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
+fn shockMelt(o: i32, pos: vec2<f32>, vel: vec2<f32>, T: f32, Q: vec4<f32>, R: vec4<f32>) {
+  let m = ri(Q.x); var nm = m; var t = T; var f = F_BROKEN;
+  if (m != M_MOLTEN && m != M_VAPOR) {
+    let mp = MT(m, 2).x; let bp = MT(m, 10).x;
+    if (mp > 1.0) { t = max(t, mp + 150.0); nm = M_MOLTEN; }
+    if (bp > 0.0 && t > bp) { nm = M_VAPOR; f |= F_VAPOR; }
+  }
+  var aux = Q.w; if (nm != m) { aux = f32(m); }
+  cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(f32(nm), t, Q.z, aux); cur[o + 2] = vec4<f32>(0.0, f32(f), R.z, R.w);
+  for (var k = 3; k < 7; k++) { cur[o + k] = vec4<f32>(0.0); }
+  cur[o + 7] = vec4<f32>(pos, 0.0, 0.0);
+}
 fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 7u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
 
 // 테이트 식에서 U (0..V)
@@ -155,6 +169,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         var sgn = select(-1.0, 1.0, hq(i, 7) < 0.5);
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         vel = vel + side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9));
+        // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
+        if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
       }
       cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
       return;
@@ -198,6 +214,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 깎인 탄 머리의 충격 가열: e = ½(V−U)² + Yp/ρp
         let er = V - U;
         T += min(6000.0, st.z * 0.5 * (0.5 * er * er + st.x / rho) * 2000.0);
+        // 깎인 탄 머리도 지우지 않고 일부는 녹은·증기 입자로 바꿔 속도를 유지한 채 날려 보낸다
+        if (hq(i, 14) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
       } else {
         if (!wall && U > 0.02 * V) { fl |= F_PEN; }
       }

@@ -89,7 +89,7 @@ fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu:
 pub struct Shared<'a> {
     pub consts: &'a str,
     pub mat_buf: &'a wgpu::Buffer, pub st0: &'a wgpu::Buffer, pub grid: &'a wgpu::Buffer,
-    pub air0: &'a wgpu::TextureView, pub target: &'a wgpu::TextureView,
+    pub air0: &'a wgpu::TextureView, pub faces: &'a wgpu::Buffer, pub target: &'a wgpu::TextureView,
     pub w: u32, pub h: u32, pub aw: u32, pub ah: u32, pub tw: u32, pub th: u32,
 }
 
@@ -189,7 +189,7 @@ impl Fx {
             bge(8, ub(&fx_u, k as u64 * fx_stride, std::mem::size_of::<FxU>() as u64)),
         ]))).collect();
         let l_o2 = p_o2.get_bind_group_layout(0);
-        let g_o2 = [0, 1].map(|o| bg(&l_o2, &[bge(0, o2[o].as_entire_binding()), bge(1, o2[1 - o].as_entire_binding()), bge(2, cons.as_entire_binding()), bge(3, occ.as_entire_binding()), bge(4, BR::TextureView(s.air0)), bge(5, o2_u.as_entire_binding())]));
+        let g_o2 = [0, 1].map(|o| bg(&l_o2, &[bge(0, o2[o].as_entire_binding()), bge(1, o2[1 - o].as_entire_binding()), bge(2, cons.as_entire_binding()), bge(3, occ.as_entire_binding()), bge(4, BR::TextureView(s.air0)), bge(5, o2_u.as_entire_binding()), bge(6, s.faces.as_entire_binding())]));
         let g_part = bg(&p_part.get_bind_group_layout(0), &[bge(1, s.st0.as_entire_binding()), bge(5, post_u.as_entire_binding())]);
         let g_smoke = bg(&p_smoke.get_bind_group_layout(0), &[bge(1, s.st0.as_entire_binding())]);
         let g_seg = bg(&p_seg.get_bind_group_layout(0), &[bge(2, seg_buf.as_entire_binding())]);

@@ -185,6 +185,7 @@ pub fn probe(e: &mut Engine) {
     let a = ang.to_radians();
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
+    let mut tot0: Option<crate::engine::Totals> = None;
     let nf = env("PROBE_NF", 120.0) as i32;
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
@@ -192,6 +193,7 @@ pub fn probe(e: &mut Engine) {
         e.frame(true, false);
         if !sub1 && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
+        if tot0.is_none() { tot0 = Some(e.totals()); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
@@ -249,6 +251,12 @@ pub fn probe(e: &mut Engine) {
         if n == 0 { break; }
     }
     println!("기록: {}", shot_notes(e, g).join(" · "));
+    // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
+    if let Some(a) = tot0 {
+        let b = e.totals();
+        println!("보존: 입자 {}→{} · 질량 {:.2}→{:.2} ({:+.2}%) · 운동량 x {:.3}→{:.3} · 운동 에너지 {:.4}→{:.4} · 질량×온도 {:.0}→{:.0}",
+            a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
+    }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
 fn count(e: &Engine, g: f32) -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).count() }

@@ -163,6 +163,10 @@ impl Circuit {
         c
     }
 
+    /// 공기 막힘(airwall.rs)이 구역 벽을 읽는다
+    pub fn wall_buf(&self) -> &wgpu::Buffer { &self.wall_buf }
+    pub fn any_walls(&self) -> bool { self.any_walls }
+
     pub fn reset(&mut self) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.clear_buffer(&self.wall_buf, 0, None); enc.clear_buffer(&self.atom, 0, None); enc.clear_buffer(&self.dev, 0, None);
