@@ -132,9 +132,9 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   let fl_ = hh(f32(i) * 1.7 + floor(u.time * 20.0));
   if (mat == M_FIRE) {
     // 불꽃: 그을음 알갱이의 흑체 빛(방사율 약 0.5) + 뜨거운 바닥의 파란 화학 발광
-    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.15;
+    g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.22;
     if (Q.y > 1300.0) { g += vec3<f32>(0.03, 0.06, 0.25) * clamp((Q.y - 1300.0) / 1500.0, 0.0, 1.0); }
-    rad = 4.2; // 불꽃은 넓고 부드러운 빛 덩어리로 겹쳐 하나의 불길이 된다
+    rad = 2.2; // 불꽃 입자 하나는 작은 빛 덩어리. 여럿이 겹쳐야 불길이 된다 (예전 4.2는 입자 하나가 너무 크게 보였다)
   } else if ((fl & F_BURN) != 0) {
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {

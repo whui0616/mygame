@@ -3,7 +3,7 @@ struct SPU { mode: i32, res: f32, br: f32, count: u32, pt: vec4<f32>, ptPow: vec
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> u: SPU;
-// 공기 막힘 화소 (airwall.wgsl, 지난 공기 단계): 3 = 고체
+// 공기 막힘 화소 (airwall.wgsl, 지난 공기 단계): 비트 4 = 고체
 @group(0) @binding(3) var<storage, read> amask: array<u32>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
@@ -57,7 +57,7 @@ fn blocked(a0: vec2<f32>, a1: vec2<f32>) -> bool {
   for (var k = 1; k <= n; k++) {
     let q = vec2<i32>(floor(a0 + dd * f32(k) / f32(n)));
     if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return false; }
-    if (amask[q.y * W + q.x] >= 3u) { return true; }
+    if ((amask[q.y * W + q.x] & 4u) != 0u) { return true; }
   }
   return false;
 }
