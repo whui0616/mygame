@@ -141,6 +141,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5;
   var dpSum = vec2<f32>(0.0); var dpN = 0.0;
+  var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
@@ -199,8 +200,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               if ((heavy && dyv > 0.2 * r) || (!heavy && dyv < -0.2 * r)) {
                 kc *= 0.02;
                 let dr = (mass - mjm) / (mass + mjm);
-                acc.y += gdir * abs(u.grav) * 20.0 * dr;
-                acc.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
+                swapA.y += gdir * abs(u.grav) * 20.0 * dr;
+                swapA.x += (h1(fi + f32(u.step) * 0.13) - 0.5) * abs(u.grav) * 8.0;
+                swapN += 1.0;
               }
             }
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
@@ -280,6 +282,31 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
           }
         }
+      }
+    }
+  }
+  if (swapN > 0.0) { acc += swapA / swapN; }
+  // 화면 가장자리 = 고정된 벽 입자와 똑같은 접촉. 강체는 충격량(dp)으로 받아 덩어리 전체가 함께 튕긴다
+  // (예전에는 가장자리에 닿은 입자만 따로 멈춰서 덩어리가 반으로 갈라져 양쪽 구석으로 날아갔다)
+  if (u.edge == 0 && !frozen && !pinned && !fixedMat) {
+    for (var e = 0; e < 4; e++) {
+      var n = vec2<f32>(0.0); var dist = 0.0;
+      if (e == 0) { n = vec2<f32>(-1.0, 0.0); dist = pos.x; } else if (e == 1) { n = vec2<f32>(1.0, 0.0); dist = f32(W) - pos.x; }
+      else if (e == 2) { n = vec2<f32>(0.0, -1.0); dist = pos.y; } else { n = vec2<f32>(0.0, 1.0); dist = f32(H) - pos.y; }
+      if (dist >= 0.5) { continue; }
+      let delta = 0.5 - dist; let vn = dot(-vel, n);  // 벽 쪽으로 가면 음수
+      let e2 = m1.z * 0.5;
+      var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e2);
+      let fn_ = u.kc * delta - select(0.0, cdm * vn, vn < 0.0);
+      acc -= n * fn_ * 1.3;
+      let vt = -vel - vn * n; let vtl = length(vt); let muf = m1.w;
+      if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * 1.3, vtl * 0.45); }
+      if (inBody && vn < -u.restV) {
+        let mu = effM(grp, mass, pos, n);
+        let dvn = (1.0 + select(e2, 0.0, vn > -0.02)) * (-vn);
+        var dp = -n * dvn * mu;
+        if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
+        dpSum += dp; dpN += 1.0;
       }
     }
   }
@@ -382,15 +409,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
-    // 화면 가장자리는 부드러운 벽: 딱딱하게 붙이면 입자가 한 줄로 겹쳐 쌓여 힘이 폭주한다
-    if (u.edge != 1) {
-      let lo = vec2<f32>(1.0); let hi = vec2<f32>(f32(W) - 1.0, f32(H) - 1.0);
-      if (pos.x < lo.x) { acc.x += (lo.x - pos.x) * u.kc * 0.5 - min(vel.x, 0.0) * 0.2; }
-      if (pos.x > hi.x) { acc.x -= (pos.x - hi.x) * u.kc * 0.5 + max(vel.x, 0.0) * 0.2; }
-      if (pos.y < lo.y) { acc.y += (lo.y - pos.y) * u.kc * 0.5 - min(vel.y, 0.0) * 0.2; }
-      if (pos.y > hi.y) { acc.y -= (pos.y - hi.y) * u.kc * 0.5 + max(vel.y, 0.0) * 0.2; }
-    }
     vel += acc;
+    // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
+    if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let sp = length(vel); if (sp > u.vmax) { vel *= u.vmax / sp; }
     pos += vel;
     if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
