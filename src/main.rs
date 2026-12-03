@@ -11,6 +11,8 @@ mod shader_check;
 mod snapshot;
 mod shoot;
 mod world;
+mod scenes;
+mod scene_ui;
 
 use eframe::{egui, wgpu};
 use engine::{Engine, SpawnOpt};
@@ -33,6 +35,8 @@ struct App {
     ptable: ptable::PTable,
     /// 저장·불러오기, 되돌리기, 속도
     save: snapshot::SaveLab,
+    /// 장면 메뉴 (scene_ui.rs)
+    scene: scene_ui::SceneUi,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
 }
@@ -48,7 +52,8 @@ impl App {
         let now = std::time::Instant::now();
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), shooter: shoot::Shooter::default(), save: Default::default() }
+        let scene = scene_ui::SceneUi::new(&eng.db);
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save: Default::default() }
     }
 }
 
@@ -108,6 +113,7 @@ impl eframe::App for App {
         }); }
         self.tools.keys(&ctx, &mut self.eng);
 
+        let mut scene_to_load = None;
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("파편 실험실");
@@ -117,6 +123,8 @@ impl eframe::App for App {
                 if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
                 ui.separator();
                 self.save.toolbar(ui);
+                ui.separator();
+                if let Some(k) = self.scene.bar(ui) { scene_to_load = Some(k); }
                 ui.separator();
                 for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선")] { ui.selectable_value(&mut self.eng.view, v, n); }
                 ui.separator();
@@ -175,6 +183,16 @@ impl eframe::App for App {
             None => {}
         }
 
+        if let Some(k) = scene_to_load {
+            self.save.hist.push(&mut self.eng);
+            if let Some((l, r)) = self.scene.load(&mut self.eng, k) {
+                self.tools.clear_occ(); self.shooter.reset();
+                let conv = |p: scenes::Pick| match p { scenes::Pick::Mat(m) => Sel::Mat(m), scenes::Pick::Tool(t) => Sel::Tool(t.to_string()) };
+                if let Some(l) = l { self.tools.sel = conv(l); }
+                if let Some(r) = r { self.tools.sel_r = conv(r); }
+            }
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             let running = self.running;
             // 그림판을 누르기 시작하면 되돌리기 기록을 남긴다 (칠하기 전 상태)
@@ -197,6 +215,7 @@ impl eframe::App for App {
             if let Some((m, t0)) = &self.shooter.msg { if t0.elapsed().as_secs_f32() < 4.0 {
                 egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });
             } }
+            self.scene.overlay(&ctx, cv.rect);
             if let Some((x, y)) = self.hover {
                 if let Some(s) = self.eng.particle_at(x, y) {
                     let q = self.eng.rb.data[s * 8 + 1];
@@ -349,6 +368,7 @@ fn shoot_probe() {
 }
 
 fn main() -> eframe::Result {
+    if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
