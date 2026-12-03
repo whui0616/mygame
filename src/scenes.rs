@@ -231,7 +231,9 @@ pub fn build(db: &MatDb, key: &str) -> Option<Sketch> {
             let (wall, steel, tung, wood, glass, tnt, stone, water) = m!(WALL, STEEL, TUNG, WOOD, GLASS, TNT, STONE, WATER);
             b.r(0, 172, w - 1, h - 1, wall);
             b.r(0, 120, 70, 123, wall);
-            b.r(6, 113, 21, 116, steel); b.r(4, 108, 23, 109, tung); b.r(28, 115, 47, 116, wood); b.disc(56, 115, 2, glass); b.r(63, 113, 67, 116, tnt);
+            b.r(6, 113, 21, 116, steel); b.r(4, 108, 23, 109, tung); b.r(28, 115, 47, 116, wood); b.disc(56, 115, 2, glass);
+            // 폭약 탄은 위쪽 작은 선반에 따로 둔다: 아래 줄 탄을 오른쪽으로 쏠 때 들이받지 않게
+            b.r(58, 104, 70, 105, wall); b.r(63, 100, 67, 103, tnt);
             b.rp(104, 92, 105, 171, glass); b.rp(130, 92, 135, 171, wood); b.rp(160, 92, 163, 171, stone); b.rp(190, 92, 192, 171, steel);
             b.r(212, 158, 225, 171, wood); b.r(227, 158, 240, 171, wood); b.r(219, 144, 232, 157, wood); b.r(222, 134, 229, 143, stone);
             b.rp(250, 14, 318, 17, steel);
