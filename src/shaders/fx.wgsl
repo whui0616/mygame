@@ -215,7 +215,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   } else if (mat == M_EMBER) {
     // 슈테판-볼츠만 복사 냉각: dT ∝ -(T⁴ - T₀⁴)
     let tk = T + 273.15; let ta = u.amb + 273.15;
-    T -= 4.5e-14 * (tk * tk * tk * tk - ta * ta * ta * ta) * 48.0 / u.sub;
+    // 불티는 1 mm 안팎이라 부피에 비해 겉면이 아주 넓다: 복사와 대류로 1초 안팎에 어두워진다
+    T -= 1.8e-13 * (tk * tk * tk * tk - ta * ta * ta * ta) * 48.0 / u.sub;
+    T = u.amb + (T - u.amb) * (1.0 - 0.025 / u.sub);
     vel.y -= 0.00016 * clamp((T - 350.0) / 700.0, 0.0, 1.5);
     vel += curl(pos) * 0.0012;
     aux += 1.0;
