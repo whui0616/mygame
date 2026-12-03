@@ -65,6 +65,18 @@ pub fn stats(e: &mut Engine, k: usize) {
         for (i, a) in air.iter().enumerate() { sum += a[2] as f64; lo = lo.min(a[2]); if a[2] > hi { hi = a[2]; at = (i as u32 % aw, i as u32 / aw); } wmax = wmax.max((a[0] * a[0] + a[1] * a[1]).sqrt()); }
         println!("{k}: 기압 평균 {:.5} 최소 {lo:.4} 최대 {hi:.4}@칸{at:?} · 바람 최대 {wmax:.4}", sum / air.len().max(1) as f64);
     }
+    if std::env::var("PROBE_SURF").is_ok() {
+        // 물 표면 고르기: 칸 열마다 물 입자 수(= 쌓인 높이). 물이 있는 열의 표준편차와 10~90% 범위
+        let water = e.db.id("WATER"); let mut col = vec![0u32; e.w as usize + 1];
+        let mut above = 0;
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != water { continue; } let p = e.rb.data[s * 8]; let x = (p[0].max(0.0) as usize).min(e.w as usize); col[x] += 1; if p[1] < e.h as f32 * 0.5 { above += 1; } }
+        let mut v: Vec<f32> = col.iter().filter(|&&c| c > 2).map(|&c| c as f32).collect();
+        if !v.is_empty() {
+            let m = v.iter().sum::<f32>() / v.len() as f32; let sd = (v.iter().map(|a| (a - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt();
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap()); let p = |f: f32| v[((v.len() - 1) as f32 * f) as usize];
+            println!("{k}: 물 표면 열 {}개 평균 높이 {m:.1} 표준편차 {sd:.2} (10% {:.0} · 90% {:.0}) · 화면 위쪽 절반 물 {above}", v.len(), p(0.1), p(0.9));
+        }
+    }
     let tt = e.totals(); println!("{k}: 열 heat_j {:.0} J · 운동 ke_j {:.1} J", tt.heat_j, tt.ke_j);
     println!("{k}: 합계 질량×온도 {mt:.0} · 운동에너지 {ke:.3}{}", if hot.is_some() { format!(" · 먼 곳 30°C 넘는 입자 {far_n}개 (최고 {far_t:.0}°C) {far_mats:?}") } else { String::new() });
     if let Some(bx) = std::env::var("PROBE_BEYOND").ok().and_then(|v| v.parse::<f32>().ok()) {
