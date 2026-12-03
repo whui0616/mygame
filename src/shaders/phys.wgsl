@@ -31,6 +31,9 @@ struct PU {
 // 공기 온도 (airtemp.rs): 칸마다 (공기 온도 °C, 열용량 J/K), 대류로 공기에 준 열 µJ (받으면 음수)
 @group(0) @binding(12) var<storage, read_write> airAcc: array<atomic<i32>>;
 @group(0) @binding(13) var<storage, read> airTC: array<vec2<f32>>;
+// 잠자기(sleep.wgsl): [SLP_Q0+i] 입자 i가 연속으로 조용했던 단계 수를 여기서 센다. lst = 이번 단계에 계산할(깨어 있는) 입자 번호
+@group(0) @binding(14) var<storage, read_write> slp: array<u32>;
+@group(0) @binding(15) var<storage, read> lst: array<u32>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -111,8 +114,8 @@ fn pmass(m: i32, aux: f32) -> f32 {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= u.count) { return; }
-  let i = i32(gid.x); let fi = f32(i);
+  if (gid.x >= lst[0]) { return; }
+  let i = i32(lst[1u + gid.x]); let fi = f32(i);
   let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);
   let P = ld(i, 0); var Q = ld(i, 1); let R = ld(i, 2);
   var mat = ri(Q.x);
@@ -124,7 +127,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
   let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
-  let kind = ri(m0.x); let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
+  let kind = ri(m0.x);
+  let sleepable = sleepableMat(mat, kind, m9, MT(mat, 10).y);
+  let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
   var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
@@ -714,11 +719,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat == M_STEAM && kind == 3) { fl |= F_VAPOR; vel += vec2<f32>(h1(fi + 31.0) - 0.5, h1(fi + 37.0) - 0.8) * 0.06; }
     mat = newMat;
   }
-  if (die) { imp[i] = 0.0; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
+  if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
   if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = vec4<f32>(rhoNew, 0.0, 0.0, 0.0); }
+  // 잠자기 장부: 이번 단계에 변한 것이 없으면 조용한 단계 수를 늘리고, 변했으면 0 (0~15면 sleep.wgsl이 둘레 구역을 깨운다)
+  let ra = SLP_R0 + 2 * i; let rp = vec2<f32>(bitcast<f32>(slp[ra]), bitcast<f32>(slp[ra + 1]));
+  let near = distance(pos, rp) < DEPS;
+  let still = sleepable && near && mat == ri(Q.x) && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
+    && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4;
+  if (!still) { slp[ra] = bitcast<u32>(pos.x); slp[ra + 1] = bitcast<u32>(pos.y); }
+  let qi = SLP_Q0 + i; let qn = slp[qi];
+  slp[qi] = select(0u, min(qn, 999u) + 1u, still && qn != SLP_DIED);
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
