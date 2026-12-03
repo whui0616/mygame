@@ -57,6 +57,26 @@ fn gasLift(m: i32, T: f32, airT: f32) -> f32 {
   let r = (gasM(m) / 29.0) * (airT + 273.15) / max(T + 273.15, 20.0);
   return (r - 1.0) / (r + 0.5);
 }
+// 입자 하나의 열용량 (J/K). 입자 하나를 1 cm³로 보고 부피 열용량(J/cm³·K)을 쓴다. 고체·액체는 대개 2~4 (뒬롱-프티).
+// 기체 입자는 액체 한 입자가 끓어 된 것이라 같은 질량으로 본다 (증기 1 g × 2.0 J/g·K).
+fn heatC0(m: i32, kind: i32, mass: f32) -> f32 {
+  if (m == M_WATER) { return 4.18; } if (m == M_BRINE) { return 4.0; } if (m == M_BLOOD) { return 3.8; }
+  if (m == M_ICE) { return 1.93; } if (m == M_SNOW) { return 0.6; } if (m == M_STEAM) { return 2.0; }
+  if (m == M_STONE) { return 2.4; } if (m == M_STEEL || m == M_METAL) { return 3.9; }
+  if (m == M_COPPER) { return 3.45; } if (m == M_LEAD) { return 1.45; } if (m == M_ALUM) { return 2.4; } if (m == M_GLASS) { return 2.1; }
+  if (m == M_SAND) { return 1.3; } if (m == M_WOOD) { return 1.0; } if (m == M_OIL) { return 1.7; }
+  if (kind >= 4) { return 1.0; }
+  return clamp(mass * 0.8, 0.5, 3.8);
+}
+// 녹은 것은 원래 재질의 열용량 (굳을 때 열이 생기거나 사라지지 않게)
+fn heatC(m: i32, kind: i32, mass: f32, aux: f32) -> f32 {
+  if (m == M_MOLTEN) { var o = ri(aux); if (o <= 0 || o >= NM) { o = M_STONE; } let mo = MT(o, 0); return heatC0(o, ri(mo.x), mo.y); }
+  return heatC0(m, kind, mass);
+}
+// 잠열 (J, 입자 하나): 물 1 g 기화 2257 J, 얼음 1 cm³(0.917 g) 융해 306 J
+const L_VAP: f32 = 2257.0; const L_FUS: f32 = 306.0;
+// 끓는 물 종류의 끓는점 (0 = 해당 없음)
+fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if (m == M_BRINE) { return 102.0; } return 0.0; }
 // SPH 밀도 커널 (반지름 h)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
@@ -111,6 +131,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
   var rhoNew = 0.0; var nNb = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0;
+  // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
+  let resI = kind == 5 || m5.y > -9000.0;
+  let Ci = heatC(mat, kind, mass, Q.w);
+  var condT = 0.0; var condK = 0.0;
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
   var newMat = -1;
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
@@ -260,10 +284,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
           }
           // 열
-          // 열 보존: 주고받는 열량(질량×온도 변화)이 같도록 상대 질량으로 나눈다. 같은 질량이면 전과 같고,
-          // 무거운 벽에 닿은 가벼운 입자는 빨리 식지만 벽 온도는 조금만 오른다 (전에는 질량을 무시해 벽으로 갈 때 열이 몇 배로 불어났다)
-          let cm = min(m1.y, n1.y); let mjh = pmass(mj, Qj.w);
-          dT += cm * (Qj.y - T) * clamp(1.6 - r, 0.0, 1.0) * (2.0 * mjh / (mass + mjh));
+          // 한 쌍이 주고받는 열 q = k·ΔT 가 양쪽에 같다: 내 온도 변화 = q / C_i. 같은 열용량이면 예전 식과 같다
+          // 기체가 낀 접촉은 더 느리게: 실제 기체 열전도율(증기 0.025 W/m·K)은 물(0.6)·돌(2)보다 수십 배 작다 (레이든프로스트 증기막이 단열하는 까닭)
+          let wq = min(m1.y, n1.y) * clamp(1.6 - r, 0.0, 1.0) * select(1.0, 0.15, kind == 4 || kj == 4);
+          var fq = 1.0;
+          if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
+          condT += wq * fq * (Qj.y - T); condK += wq * fq;
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
           // 액체끼리 같이 흐름
@@ -455,6 +481,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응
+  // 한 단계에 이웃 온도를 넘어서지 않게 (이웃이 많고 열용량 차가 클 때만 줄어든다)
+  if (condK > 0.85) { condT *= 0.85 / condK; }
+  dT += condT;
   T += dT * dt;
   // 공기로 식기 (복사 εσT⁴ + 대류 h·ΔT): 고체·가루·액체만, 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 식음).
   // 입자 하나 = CELL_M 정육면체(밀도 = 표 질량 g/cm³), 세부단계 하나 = 1/(60·sub) 초 (중력 척도), 비열 500 J/kg·K. 잃은 열은 주변으로 빠져나간다.
@@ -492,18 +521,36 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         aux = select((40.0 + h1(fi) * 80.0) * u.sub, (8.0 + h1(fi) * 16.0) * u.sub, newMat == M_FIRE); fl &= ~F_BURN;
       }
     }
+    // 잠열: 끓는점(녹는점)을 넘는 열은 온도 대신 aux에 모은다. 잠열만큼 다 모여야 상태가 바뀌고, 다시 식으면 돌려준다
+    // 물 종류 aux: + = 기화에 받은 열, - = 어는 데 잃은 열(물만. 피·소금물은 예전처럼 어는점에서 바로 언다). 얼음 aux = 녹는 데 받은 열. 증기 aux = 응결하며 잃은 열
+    let bw = boilW(mat);
+    if (bw > 0.0 && (fl & F_DET) == 0) {
+      if (T > bw) { aux += (T - bw) * Ci; T = bw; }
+      else if (aux > 0.0) { let g = min(aux, (bw - T) * Ci); aux -= g; T += g / Ci; }
+      if (mat == M_WATER && T < 0.0) { aux -= (0.0 - T) * Ci; T = 0.0; }
+      else if (aux < 0.0) { let g = min(-aux, T * Ci); aux += g; T -= g / Ci; }
+      if (aux >= L_VAP) { newMat = select(M_STEAM, M_SALT, mat == M_BRINE && h1(fi) < 0.3); T = bw + (aux - L_VAP) / heatC0(M_STEAM, 4, 0.0); aux = 0.0; }
+      else if (aux <= -L_FUS) { newMat = M_ICE; T = (aux + L_FUS) / heatC0(M_ICE, 1, 0.0); aux = 0.0; }
+    }
+    if (mat == M_ICE) {
+      if (T > 0.0) { aux += T * Ci; T = 0.0; } else if (aux > 0.0) { let g = min(aux, -T * Ci); aux -= g; T += g / Ci; }
+      if (aux >= L_FUS) { newMat = M_WATER; T = (aux - L_FUS) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
+    }
+    if (mat == M_STEAM) {
+      // 공기와 섞이며 식는다 (연기보다 느리게): 이 열은 시뮬레이션 밖 공기로 간다
+      T = AMB + (T - AMB) * (1.0 - 0.1 * dt / u.sub);
+      if (T < 100.0) { aux += (100.0 - T) * Ci; T = 100.0; } else if (aux > 0.0) { let g = min(aux, (T - 100.0) * Ci); aux -= g; T -= g / Ci; }
+      if (aux >= L_VAP) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
+    }
     if (mat == M_FIRE) { T = max(T, 700.0); aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
     else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }
-    else if (mat == M_WATER) { if (T < 0.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
-    else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } else if (T > 100.0) { newMat = M_STEAM; } }
-    else if (mat == M_ICE) { if (T > 0.0) { newMat = M_WATER; } }
+    else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } }
     else if (mat == M_SNOW) { if (T > 2.0) { newMat = M_WATER; } }
     else if (mat == M_BRINE) {
-      if (T < -20.0) { newMat = M_ICE; } else if (T > 102.0) { newMat = select(M_STEAM, M_SALT, h1(fi) < 0.3); }
+      if (T < -20.0) { newMat = M_ICE; }
       if (elec >= 16.5 && h1(fi + f32(u.step)) < 0.004) { newMat = M_FGAS; }
     }
     else if (mat == M_CRYO) { if (T > -185.0 && h1(fi + f32(u.step)) < 0.004) { die = true; } }
-    else if (mat == M_STEAM) { if (T < 95.0 && h1(fi + f32(u.step) * 0.7) < 0.003) { newMat = M_WATER; } }
     else if (mat == M_SAND) { if (T > 1600.0) { newMat = M_MOLTEN; aux = f32(M_GLASS); } }
     else if (mat == M_MOLTEN) {
       var o = ri(aux); if (o <= 0) { o = M_STONE; } let ok = ri(MT(o, 0).x); var mt = MT(o, 2).x; let bp = MT(o, 10).x;

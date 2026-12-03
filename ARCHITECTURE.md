@@ -80,3 +80,9 @@
 - `field.wgsl` air1(압력 경사·발산·번짐·벽 쪽 흐름)과 air2(벽 너머 바람 실어 오기), `o2.wgsl`(산소 확산)이 `air_faces`를 읽는다. 모든 면이 열려 있으면 예전 식과 같다.
 - `splat.wgsl` 모드 1(폭발·기화 가스 압력)은 `air_mask`의 고체 화소가 가로막는 칸에는 놓지 않는다(벽 너머로 바로 새지 않게).
 - `engine.airwall.on = false`면 모든 면을 연다(예전 동작). 시험: `PROBE=1 PROBE_SCENE=airbox`, `cargo test --release airwall -- --nocapture`.
+
+## 열전달과 상변화 (`phys.wgsl`, 시험 `src/phase.rs`)
+- 전도는 에너지 보존: 한 쌍이 주고받는 열이 같고, 온도 변화는 입자 열용량 `heatC`(J/K, 입자 = 1 cm³)로 나눈다. 같은 열용량끼리는 예전 식과 같다. 불꽃·가열기처럼 온도가 고정된 것과의 접촉은 예전처럼 온도 차만 본다. 무거운 벽도 열용량대로 데워진다(물리 코어의 질량 비 수정을 열용량 비로 대신함). 기체가 낀 접촉은 0.15배(기체 열전도율이 작다).
+- 잠열은 `aux`에 모은다: 물·소금물·피는 끓는점 위 열을 모아 2257 J가 차야 증기가 되고(증기는 끓는점 근처 온도로 생긴다), 물은 0°C 아래 306 J를 잃어야 언다. 얼음은 306 J를 받아야 녹고, 증기는 2257 J를 잃어야 물이 된다. 다시 반대로 데워지거나 식으면 모은 열을 돌려준다.
+- 증기는 공기와 섞이며 식는다(세부 단계마다 `0.1/sub`). 이 열은 시뮬레이션 밖 공기로 간다.
+- 시험: `PROBE=1 PROBE_SCENE=scene:lava ./target/release/shardlab` (아무 장면 키나 `scene:<키>`, `PROBE_N`, `PROBE_EVERY`, `PROBE_ASCII=1`), `cargo test --release phase -- --nocapture`. 증기 생성 온도, 처음 용암이던 입자 높이, 총 열에너지(0°C 물 기준, 잠열 포함)를 본다. Rust 쪽 `phase::heat_c`는 셰이더 `heatC`와 같은 값을 써야 한다.
