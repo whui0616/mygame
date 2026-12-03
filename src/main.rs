@@ -442,6 +442,8 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let tf = std::time::Instant::now();
         e.frame(true, false);
         if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
+        if let Some(ti) = std::env::var("PROBE_TRACE").ok().and_then(|v| v.parse::<usize>().ok()) { if (25..34).contains(&k) { e.read_sync(); let d = &e.rb.data[ti * 8..ti * 8 + 8]; println!("추적 f{k}: P{:?} Q{:?} R{:?} S{:?}", d[0], d[1], d[2], d[7]);
+            if k == 25 || k == 29 { let mut cols: std::collections::BTreeMap<i32, String> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - 334.0).abs() < 0.5 && p[1] > 160.0 && p[1] < 210.0 { cols.entry(p[1] as i32).or_default().push_str(&format!("{}({}) ", e.db.mats[q[0] as usize].name, e.rb.data[s * 8 + 2][1])); } } println!("  열 334: {:?}", cols); } } }
         if std::env::var("PROBE_FAST").is_ok() { e.read_sync(); let mut best = (0.0f32, 0usize);
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let v = p[2].hypot(p[3]); if v > best.0 { best = (v, s); } }
             if best.0 > 0.45 { let s = best.1; let (p, q, r) = (e.rb.data[s * 8], e.rb.data[s * 8 + 1], e.rb.data[s * 8 + 2]);
