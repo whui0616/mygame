@@ -50,6 +50,9 @@ fn effM(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>) -> f32 {
   let b = textureLoad(tGS1, t, 0); let rb = b.xy / a.x; let I = max(a.w - a.x * dot(rb, rb), 1e-3);
   let p = x - (rb + a.yz / a.x); let pn = p.x * n.y - p.y * n.x; return 1.0 / (1.0 / a.x + pn * pn / I);
 }
+// 탄성 한계 충돌 속도(칸/세부단계): v_el ≈ σ/(ρ·c). 강도를 재질 표 내구(hp)로, 1.2·√(내구/밀도) m/s로 잡는다
+// (돌 약 5.9, 콘크리트 7.3, 얼음 4.9, 유리 1.9 m/s: 1 m 높이에서 떨어진 유리는 깨지고 돌은 튕긴다). 안 부서지는 것은 0
+fn velEl(m: i32) -> f32 { let t = MT(m, 0); if (t.z > 1e5 || t.y <= 0.0) { return 0.0; } return ms2c(1.2 * sqrt(max(t.z, 0.0) / t.y)); }
 fn bodyM(g: f32, m: f32) -> f32 { if (g < 0.5) { return m; } let M = textureLoad(tGS0, gTex(g), 0).x; return max(m, M); }
 fn h1(a: f32) -> f32 { return fract(sin(a * 12.9898 + u.seed * 78.233) * 43758.5453); }
 fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 3u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
@@ -156,7 +159,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let sleepable = sleepableMat(mat, kind, m9, MT(mat, 10).y);
   let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
-  var fl = fl0 & ~(F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1));
+  // 새 입자(F_FRESH)·용접(F_WELD)은 첫 단계에 옆 입자와 결합을 맺는다. 일시정지 중(도구만 먹는 멈춘 단계)에는 결합을 찾지 않으니 표시를 지우지 않고
+  // 재생할 때까지 둔다 (멈춘 채 그리고 도구를 쓰면 결합 없이 표시만 지워져, 핀을 뽑으면 낱알로 흩어졌다)
+  let keepNew = select(0, F_FRESH | F_WELD, u.freeze > 0.5);
+  var fl = fl0 & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | select(0, F_FISS, u.fs == 1)) & ~keepNew);
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
   let fixedMat = m7.y > 0.5; let infinite = HD > 1e5;
   var pos = P.xy; var vel = P.zw;
@@ -352,11 +358,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               if (min(Mi, select(Mj, 1e9, pinj)) > 0.0) { mud = min(mu, 8.0 * min(mass, select(mjm, mass, pinj))); }
               let Ef = 0.5 * mud * vn * vn * (1.0 - eE * eE); var Eu = Ef; var brk = false; var brkI = false;
               impE += Ef;
+              // 탄성 한계 속도: 이보다 느린 충돌의 충격 응력(ρ·c·v)은 재질 강도보다 작아 부서지지 않고 튕기기만 한다 (떨어뜨린 돌 덩어리의 아랫면이 매번 자갈로 부서지지 않게).
+              // 손상에 드는 에너지는 이 속도를 넘는 몫만: ½·μ·(|v| − v_el)²
+              let vElI = velEl(mat); let vElJ = velEl(mj);
+              let EdI = 0.5 * mud * pow(max(-vn - vElI, 0.0), 2.0) * (1.0 - eE * eE);
+              let EdJ = 0.5 * mud * pow(max(-vn - vElJ, 0.0), 2.0) * (1.0 - eE * eE);
               if (vn < -ithr) {
                 // 깨지는 쪽이 상대(j)면 그 자리를 지나간다(충격량은 깨는 데 든 만큼만). 나만 깨지면 지나갈 수 없다: 고정 벽·안 깨지는 상대는 법선 속도를 다 지운다
-                if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && Ef * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
-                if (kind <= 2 && !infinite && !ductI && Ef * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
-                if (kind <= 2 && !ductI) { dmg += Eu * share * u.dmgK; cdmg += Eu * share * u.dmgK; }
+                if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && EdJ * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
+                if (kind <= 2 && !infinite && !ductI && EdI * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
+                if (kind <= 2 && !ductI) { let Ed = min(EdI, Eu); dmg += Ed * share * u.dmgK; cdmg += Ed * share * u.dmgK; }
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
                 // 살·젤처럼 무른 것을 지나는 탄은 여기서 데우지 않는다: 그 열은 armor.wgsl 테이트 식이 구멍 쪽에 준다
