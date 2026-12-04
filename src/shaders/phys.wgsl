@@ -38,6 +38,8 @@ struct PU {
 // 공기 습기 (airvap.wgsl): vpool = 공기 칸 수증기 µg(정수, 넣기만), hum = (수증기 g, 이슬점 °C). 칸 번호는 airTC와 같다
 @group(0) @binding(16) var<storage, read_write> vpool: array<atomic<i32>>;
 @group(0) @binding(17) var<storage, read> hum: array<vec2<f32>>;
+// 덩어리별 합 셋째 장 (gsum.wgsl vs0 v2): x = Σ m·v.y. 닻 하중에 쓴다
+@group(0) @binding(18) var tGS2: texture_2d<f32>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -110,6 +112,19 @@ const BAND_TAU: f32 = 0.021;
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
 // 연성 금속이 덩어리에서 빠져 소성 흐름을 시작하는 충돌 속도 (m/s)
 const DUCT_VHIT: f32 = 50.0;
+// ---- 닻 (F_PIN): 고정은 입자를 세상에 붙든 닻이다. 닻 입자는 제자리에 있고(속도 0), 받아낸 힘이 닻 강도를 넘으면 그 닻만 뽑힌다.
+// 닻 강도 = 재질 강도 R (GPa, armor.rs 표적 저항. 강철 4.5, 돌 0.6, 나무 0.12. GPU 재질표 5행 x) × 단면 1칸².
+// 한 세부단계에 닻이 받아낼 수 있는 충격량 = 강도 × 단면 × 세부단계 시간 (힘 한계). 맞닿은 입자가 직접 주는 충격은 응력파가 한 칸을 지나는 시간(약 2 µs)이
+// 세부단계보다 짧아 그 단계의 힘으로 본다 (연성 금속 접촉의 항복 상한 dpY와 같은 식).
+// 덩어리를 거쳐 오는 하중(매단 물체의 무게, 몸통을 친 충격)은 구조가 휘며 전해지는 시간이 걸리니 ANC_TAU 동안의 평균 힘으로 본다:
+// 슬로모션에서 돌멩이 하나가 매단 간판을 칠 때 한 세부단계 충격으로 핀이 뽑히지 않게 (보통 속도와 같은 결과)
+const ANC_TAU: f32 = 1.0 / 2880.0;
+// 덩어리·폭풍 하중은 닻을 뽑거나 끊는 힘(전단)이라 전단 강도로 받는다: 전단 강도 ≈ 항복의 절반, 테이트 R ≈ 동적 항복의 약 4배 → R/8
+// (강철 약 0.56 GPa, 나무 15 MPa, 돌 75 MPa). 맞은 자리에 직접 오는 충격은 둘레에 갇혀 버티니 R 그대로
+const ANC_SHEAR: f32 = 0.125;
+fn ancCap(m: i32) -> f32 {
+  return MT(m, 5).x * 1e9 * CELL_M * CELL_M * (u.dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);   // g·칸/세부단계
+}
 const LIQ_KC: f32 = 0.05;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 0.15면 같은 크기 알갱이가 격자로 굳어 댐 수면이 5칸 비탈로 남았다 (0.05: 2칸 안)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
@@ -189,7 +204,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var nB0 = vec4<f32>(0.0); var nB1 = vec4<f32>(0.0); var nL0 = vec4<f32>(0.0); var nL1 = vec4<f32>(0.0);
   let soft = m5.w;
   // 연성 금속이 크게 눌리거나 늘어나 항복한 자리: 고정과 덩어리에서 풀려 결합으로만 이어진 소성 영역이 된다 (아래 이동 직전에 적용)
-  var relB = false; var dTpl = 0.0;   // 이번 단계 연성 금속 소성 일 열 (얇은 전단 띠 표시용, 아래)
+  var dTpl = 0.0;
+  var ancJ = vec2<f32>(0.0); var ancA = vec2<f32>(0.0); var ancB = vec2<f32>(0.0);   // 이번 단계에 닻이 대신 받아낸 충격량 (고정된 입자만, g·칸/세부단계)   // 이번 단계 연성 금속 소성 일 열 (얇은 전단 띠 표시용, 아래)
   // ---- 이미 있는 본드
   if (solid && !frozen) {
     for (var k = 0; k < 8; k++) {
@@ -314,6 +330,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let rv = Pj.zw - vel; let vn = dot(rv, n);
             if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             let e = min(m1.z, n1.z);
+            // 닻 하중: 다가오는 낱알·고체가 고정된 입자에 주는 충격량 (같은 덩어리 안은 덩어리 하중으로 따로 센다).
+            // 연성 금속은 닻이 풀리면 소성 영역(결합만)이 되니, 그 자리가 실제로 항복하는 경우만 센다: 단단한 금속이 탄도 속도(DUCT_VHIT)로 직접 칠 때, 접촉 하나씩.
+            // (부서진 조각·느린 충돌까지 더하면 맞은 둘레가 줄줄이 풀려, 400 m/s 텅스텐 막대가 고정된 33 cm 강철을 마개처럼 뚫었다)
+            if (pinned && vn < 0.0 && kj <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)) {
+              if (!ductM(mat)) { ancJ -= n * (1.0 + e) * (-vn) * mu; }
+              // 맞닿는 압력(탄 쪽 ½ρv² + 탄 항복)이 장갑 저항보다 작으면 무른 탄이 표면에서 뭉개질 뿐 장갑은 풀리지 않는다 (400 m/s 납 → 강철: 1.6 < 4.5 GPa)
+              else if (kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT
+                       && 0.5 * n0.y * pow(-vn * CELL_M * 60.0 * u.sub * 1e-3, 2.0) + DUCT_RGPA * n1.x / 0.27 >= DUCT_RGPA * m1.x / 0.27) {
+                let jn = (1.0 + select(e, 0.0, vn > -0.02)) * (-vn) * mu; if (jn > length(ancJ)) { ancJ = -n * jn; }
+              }
+            }
             dvMax = max(dvMax, (1.0 + e) * min(mu / max(mass, 1e-4), 1.0) * max(-vn, 0.0));   // 이 접촉이 줄 수 있는 가장 큰 속도 변화 (반발 e)
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
@@ -383,15 +410,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let vm = vn * CELL_M * 60.0 * u.sub; let muK = mass * mjm / max(mass + mjm, 1e-4) * 1e-3;
                   if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { dT += 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
                 } else if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
-              }
-              if (ductI && pinned && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) {
-                // 고정된 장갑도 세게 맞은 자리는 버티지 못하고 풀린다 (고정점 근처만 버팀): 이 접촉이 줄 충격량이 항복 한계를 넘으면
-                let sY0 = DUCT_RGPA * 1e9 * m1.x / 0.27;
-                let dpY0 = sY0 * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
-                // 맞닿는 압력(탄 쪽 ½ρv² + 탄 항복)이 장갑 저항보다 작으면 무른 탄이 표면에서 뭉개질 뿐 장갑은 풀리지 않는다 (400 m/s 납 → 강철: 1.6 < 4.5 GPa)
-                let vkm = -vn * CELL_M * 60.0 * u.sub * 1e-3;
-                let pJ = 0.5 * n0.y * vkm * vkm + DUCT_RGPA * n1.x / 0.27;
-                if ((1.0 + eE) * (-vn) * mu > dpY0 && pJ >= DUCT_RGPA * m1.x / 0.27) { relB = true; }
               }
               if (fastHit) {
                 var dvn = -(1.0 + eE) * vn;
@@ -548,6 +566,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let exB = select(clamp(1.0 - nNb / 4.0, 0.0, 1.0), 1.0, kind >= 4);
       acc += bf.xy * u.blastK * exB / max(mass, 0.05);
     }
+    // 고정된 입자는 폭풍에 밀리지 않고 그 힘을 닻이 받는다 (센 폭발은 고정된 물체를 뜯어낸다)
+    if (pinned && bl > 0.0) { ancB += bf.xy * u.blastK * clamp(1.0 - nNb / 4.0, 0.0, 1.0) * dt; }
     dT += bf.z;
     if (kind <= 2 && !infinite) { dmg += bl * 0.35; }
     impE += bl * 0.05;
@@ -626,7 +646,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 표시가 남은 조각·탄은 고정되지 않은 물체를 모두 그냥 지나갔다. 느려진(엔진이 armor를 켜는 기준 0.3칸/단계 아래) 입자는 여기서 지운다
   // 녹은 물질·증기로 바뀐 조각(armor.wgsl은 고체만 본다)도 표시를 지운다: 남아 있으면 녹은 탄 조각이 몸·물체를 그냥 지나갔다
   if (length(vel) < 0.3 || kind != 1 || newMat >= 0) { fl &= ~F_PEN; }
-  if (relB && solid && ductM(mat) && !fixedMat && !infinite && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; if (pinned) { pinned = false; fl &= ~F_PIN; } }
+  // ---- 닻이 뽑히는지: 이 입자가 직접 받은 충격량(접촉·폭풍)에 덩어리 몫을 더한 것이 닻 강도를 넘으면 이 닻만 풀린다.
+  // 덩어리 몫: 같은 덩어리에서 고정 안 된 입자들이 지난 단계에 얻은 운동량(Σm·v, gsum)은 형상 맞춤이 닻들로 넘겨 지운다. 그 하중을 닻 수로 나눠 받는다.
+  // 그래서 핀 몇 개로 매단 물체를 세게 치거나 무겁게 누르면 핀이 뽑히고, 남은 핀이 더 많은 몫을 받아 차례로 뽑힌다.
+  // 결합으로 당기는 힘은 세지 않는다: 그건 재질 안의 응력이라 결합 자체가 늘어나 찢어진다 (세면 풀린 이웃이 당겨 닻이 줄줄이 풀려, 400 m/s 막대가 고정된 33 cm 강철을 마개처럼 뚫었다)
+  if (pinned && solid && !frozen && !fixedMat && !infinite) {
+    // 덩어리 몫은 S.zw(고정된 입자는 쓰지 않던 칸)에 ANC_TAU 동안 새는 합으로 모아 평균 힘으로 쓴다
+    let kA = exp(-(u.dt / (60.0 * u.sub)) / ANC_TAU);
+    var A = S.zw * kA;
+    if (grp > 0.5) { let t = gTex(grp); let b = textureLoad(tGS1, t, 0); if (b.z > 0.5) { A += vec2<f32>(b.w, textureLoad(tGS2, t, 0).x) / b.z; } }
+    ancA = A;
+    // 폭풍(ancB)과 덩어리 하중은 전단 강도로, 직접 맞은 충격(ancJ)은 R로 견준다
+    let Js = ancB + A * (1.0 - kA); let cap = ancCap(mat);
+    if (dot(ancJ, ancJ) > cap * cap || dot(Js, Js) > cap * cap * ANC_SHEAR * ANC_SHEAR) {
+      pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
+      // 연성 금속은 덩어리(강체)에서도 빠져 결합으로만 이어진 소성 영역이 된다 (맞은 자리가 휘고 늘어나다 찢어지게)
+      if (ductM(mat) && u.pad1 < 0.5 && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; }
+    }
+  }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
     // 낱알·조각의 접촉(충격량 + 법선 스프링·감쇠)으로 한 단계에 바뀌는 속도는 접촉 하나가 줄 수 있는 가장 큰 값((1+e)·환산 질량/내 질량·다가오던 속도)을 넘지 못한다.
@@ -858,6 +895,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
+  if (pinned) { dpo = ancA; }   // 고정된 입자: S.zw = 덩어리 하중 누적 (gsum은 고정 입자의 dp를 세지 않는다)
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
   if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = vec4<f32>(rhoNew, 0.0, 0.0, 0.0); }
