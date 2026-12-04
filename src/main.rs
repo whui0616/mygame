@@ -601,6 +601,7 @@ fn shoot_drawn() -> bool {
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
+    if std::env::var("PINAPP").is_ok() { pinapp(&mut e); return true; }
     if std::env::var("SHOOT_SCENES").is_ok() { return shoot::probe_scenes(&mut e); }
     shoot::probe_drawn(&mut e)
 }
@@ -637,7 +638,7 @@ fn main() -> eframe::Result {
         let mut e = Engine::new(&dev, &q); fx::firecheck(&mut e, n.parse().unwrap_or(120)); return Ok(());
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
-    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
+    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
@@ -659,4 +660,48 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("파편 실험실", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+/// 앱처럼(비동기 읽기, 붓 획, 도구 줄 tool_q) 고체를 고정해 그리고 핀 뽑기 붓으로 끌어 푼다: PINAPP=1 ./shardlab
+/// PROBE_MAT(돌), PINAPP_MODE=run|pause|slow(뽑는 동안), PINAPP_BR(붓 크기 6), PINAPP_STROKES(획 수 1), PINAPP_HOW=pindraw|pintool(바닥에 그려 핀 박기)|scene
+fn pinapp(e: &mut Engine) {
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let mat = e.db.id(&env("PROBE_MAT", "STONE")); let mode = env("PINAPP_MODE", "run"); let br: f32 = env("PINAPP_BR", "6").parse().unwrap();
+    let strokes: i32 = env("PINAPP_STROKES", "1").parse().unwrap(); let how = env("PINAPP_HOW", "pindraw");
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = e.db.id("WALL");
+    for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    let mut n = 0u32;
+    let mut tick = |e: &mut Engine, m: &str| {
+        match m { "pause" => { let t = e.op.tool != 0; e.frame(false, t); } "slow" => { e.dt = 0.02; e.frame(true, false); e.dt = 1.0; } _ => { e.frame(true, false); } }
+        n += 1; let _ = e.read_poll(); if n % 4 == 0 { e.read_start(); }
+    };
+    let (x0, x1) = (140, 170); let (y0, y1) = if how == "pintool" { (h - 21, h - 7) } else { (60, 74) };
+    for _ in 0..3 { tick(e, "run"); }
+    let rows = (y1 - y0 + 1) / strokes;
+    for s in 0..strokes {
+        let g = e.new_group(); let (ya, yb) = (y0 + s * rows, if s == strokes - 1 { y1 } else { y0 + (s + 1) * rows - 1 });
+        let mut x = x0;
+        while x <= x1 { for xx in x..(x + 3).min(x1 + 1) { for y in ya..=yb { e.spawn(xx as f32 + 0.5, y as f32 + 0.5, mat, SpawnOpt { group: g, flags: engine::F_PIN, ..Default::default() }); } } x += 3; tick(e, "run"); }
+        if how == "pintool" { e.shoot.released.push(g); }
+    }
+    let drag = |e: &mut Engine, tool: i32, m: &str, tick: &mut dyn FnMut(&mut Engine, &str)| {
+        let r = br - 0.5; let step = ((br as i32 / 2).max(1) as f32 * (br * 0.5).max(1.0)).max(1.0);
+        let mut y = y0 as f32 + 0.5;
+        while y < y1 as f32 + br { let mut x = x0 as f32 - 4.0; while x < x1 as f32 + 5.0 {
+            for k in 0..3 { let xx = x + k as f32 * step; e.tool_q.push_back(engine::Op { tool, tp: [xx, y], tr: r, tf: 5.0, grab_idx: -1, ..Default::default() }); }
+            e.op = engine::Op { tool, tp: [x + 2.0 * step, y], tr: r, tf: 5.0, grab_idx: -1, ..Default::default() }; tick(e, m); x += 3.0 * step; }
+            y += br; }
+        e.op = engine::Op { grab_idx: -1, ..Default::default() }; tick(e, m);
+    };
+    if how == "pintool" { for _ in 0..60 { tick(e, "run"); } drag(e, 4, "run", &mut tick); }
+    for _ in 0..20 { tick(e, "run"); }
+    let report = |e: &mut Engine, tag: &str| { e.read_sync(); let (mut c, mut nb, mut br_, mut np, mut ymin, mut ymax) = (0, 0, 0, 0, 1e9f32, -1e9f32); let mut gs: std::collections::BTreeMap<i64, usize> = Default::default();
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != mat { continue; } let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; c += 1; if fl & engine::F_BROKEN != 0 { br_ += 1; } if fl & engine::F_PIN != 0 { np += 1; }
+            for k in 0..4 { if e.rb.data[s * 8 + 3][k] > 0.5 { nb += 1; } if e.rb.data[s * 8 + 4][k] > 0.5 { nb += 1; } } let p = e.rb.data[s * 8]; ymin = ymin.min(p[1]); ymax = ymax.max(p[1]); *gs.entry(r[0] as i64).or_default() += 1; }
+        println!("{tag}: n {c} 결합/입자 {:.2} 부서짐 {br_} 핀 {np} y {ymin:.0}~{ymax:.0} 덩어리 {:?}", nb as f32 / c.max(1) as f32, gs); };
+    report(e, "뽑기 전");
+    drag(e, 5, &mode, &mut tick);
+    report(e, "뽑은 직후");
+    for k in 0..40 { tick(e, "run"); if k % 8 == 7 { report(e, &format!("재생 {k}")); } }
 }
