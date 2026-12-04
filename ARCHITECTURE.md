@@ -96,3 +96,10 @@
 - `field.wgsl` air1: 더운 공기 부력 `AIR_BUOY`·(T − 주변)/T(K). 그리기 온도 보기(3)는 바탕에 공기 온도.
 - CPU: `Engine::air_at(x, y) -> AirAt { p, temp_c, vx, vy }` (read_start/read_poll이 같이 읽는다), `Totals::heat_j`에 공기 몫(`rb.air_heat_j`) 포함.
 - 시험: `cargo test --release airtemp -- --nocapture` (열 보존, 벽 밖 공기 그대로, 뜨거운 덩어리 위 대류).
+
+## 공기 습기 (`src/airvap.rs`, `shaders/airvap.wgsl`)
+- 공기 칸마다 수증기 양을 **정수 µg**으로 둔다. 화면은 깊이 `VAP_DEPTH_M`(1 m) 방의 단면으로 보고, 그 공기 전체가 수증기를 담는다 (깊이 1칸 공기만으로는 칸당 0.35 mg이라 김을 못 담는다).
+- 버퍼: `pool`(i32 µg, atomic)과 `hum`(vec2: 수증기 g, 이슬점 °C). 칸 번호는 airTC와 같은 `cy*(W/4)+cx`. phys 묶음 16·17번 (코어가 셰이더에서 씀).
+- 공기 단계(airtemp 다음): `collect`가 pool을 걷고, `step`이 바람(상류 방식)·섞임을 면마다 같은 정수로 주고받은 뒤 결과를 다시 pool에 둔다. 질량이 정확히 보존되고, 막힌 면으로는 못 지나가며, 하늘·판 앞뒤로 빠지지 않는다.
+- phys 약속: 식은 증기 입자는 질량 µg을 pool에 atomicAdd하고 사라진다(잠열은 수증기가 들고 감). 이슬점보다 차가운 면 입자는 pool에서 음수가 되지 않게 CAS로 가져간다.
+- CPU: `rb.hum`, `rb.air_vapor_g`, `AirAt { vapor_g, dew_c }`, `Engine::vapor_set_cell`. 시험 `cargo test --release airvap`.

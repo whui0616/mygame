@@ -6,7 +6,7 @@ pub type AirPending = (wgpu::Buffer, wgpu::Buffer, u32, Arc<Mutex<Option<bool>>>
 
 /// 한 공기 칸의 값. p: 공기 격자 기압(0 = 주변, 보기 2와 같은 단위), temp_c: 공기 온도 °C, vx·vy: 바람(칸/세부 단계)
 #[derive(Clone, Copy, Debug, Default)]
-pub struct AirAt { pub p: f32, pub temp_c: f32, pub vx: f32, pub vy: f32 }
+pub struct AirAt { pub p: f32, pub temp_c: f32, pub vx: f32, pub vy: f32, pub vapor_g: f32, pub dew_c: f32 }
 
 fn f16(b: u16) -> f32 {
     let s = if b & 0x8000 != 0 { -1.0 } else { 1.0 };
@@ -22,8 +22,8 @@ impl Engine {
         let mk = |l: &str, s: u64| self.device.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: s, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let st_air = mk("air_rb", (row * ah) as u64);
         let n = (aw * ah) as u64;
-        // 공기 열 E(f32) 다음에 (온도, 열용량)(vec2)
-        let st_t = mk("airtemp_rb", n * 12);
+        // 공기 열 E(f32) 다음에 (온도, 열용량)(vec2), 그다음 습기 (수증기 g, 이슬점)(vec2)
+        let st_t = mk("airtemp_rb", n * 20);
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &self.air[0].tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -32,6 +32,7 @@ impl Engine {
         );
         enc.copy_buffer_to_buffer(&self.airtemp.e, 0, &st_t, 0, n * 4);
         enc.copy_buffer_to_buffer(&self.airtemp.tc, 0, &st_t, n * 4, n * 8);
+        enc.copy_buffer_to_buffer(&self.airvap.hum, 0, &st_t, n * 12, n * 8);
         self.queue.submit([enc.finish()]);
         let flag = Arc::new(Mutex::new(None));
         let (f1, f2) = (flag.clone(), flag.clone());
@@ -63,14 +64,22 @@ impl Engine {
                 }
             }
             self.rb.air_heat_j = e.iter().map(|&v| v as f64).sum();
+            let hm: &[[f32; 2]] = bytemuck::cast_slice(&vt[n * 12..n * 20]);
+            self.rb.hum.clear(); self.rb.hum.extend_from_slice(hm);
+            self.rb.air_vapor_g = hm.iter().map(|v| v[0] as f64).sum();
         }
         ba.unmap(); bt.unmap();
     }
+    /// 공기 칸 (cx, cy)의 수증기를 µg으로 정한다 (시험·도구용)
+    #[allow(dead_code)]
+    pub fn vapor_set_cell(&self, cx: u32, cy: u32, ug: i32) { self.airvap.set_cell(&self.queue, cx, cy, ug); }
     /// 화면 좌표(입자 칸)의 공기: 기압, 공기 온도, 바람 (마지막으로 읽어 온 것. 아직 못 읽었으면 주변 값)
     pub fn air_at(&self, x: f32, y: f32) -> AirAt {
-        let amb = AirAt { temp_c: self.db.amb, ..Default::default() };
+        let amb = AirAt { temp_c: self.db.amb, dew_c: -100.0, ..Default::default() };
         let (cx, cy) = ((x / 4.0).floor() as i64, (y / 4.0).floor() as i64);
         if cx < 0 || cy < 0 || cx >= self.aw as i64 || cy >= self.ah as i64 { return amb; }
-        match self.rb.air.get(cy as usize * self.aw as usize + cx as usize) { Some(v) => AirAt { vx: v[0], vy: v[1], p: v[2], temp_c: v[3] }, None => amb }
+        let i = cy as usize * self.aw as usize + cx as usize;
+        let hm = self.rb.hum.get(i).copied().unwrap_or([0.0, -100.0]);
+        match self.rb.air.get(i) { Some(v) => AirAt { vx: v[0], vy: v[1], p: v[2], temp_c: v[3], vapor_g: hm[0], dew_c: hm[1] }, None => amb }
     }
 }
