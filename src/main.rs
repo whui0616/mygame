@@ -172,6 +172,8 @@ impl App {
         ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
         ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
         ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+        let mut pb = self.eng.joint_auto;
+        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("고정된 연성 금속판을 작은 조각으로 나누고, 조각 사이가 한계 힘을 넘으면 휜 채로 남게 한다").changed() { self.eng.set_plate_bend(pb); }
         self.eng.circuit.ui(ui);
         self.eng.world.ui(ui);
     }

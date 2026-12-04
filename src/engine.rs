@@ -194,6 +194,9 @@ pub struct Engine {
     /// 이번 프레임을 '모두 잠듦'으로 건너뛰었는지 (화면·시험 표시용)
     pub idle: bool,
     pub rigid: bool,
+    /// 판 휨(실험): 고정된 연성 금속판을 자동으로 조각내 관절로 잇기
+    pub joint_auto: bool,
+    joint_done: std::collections::HashMap<i64, i64>,   // 조각 덩어리 번호 → 원래 덩어리 번호
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
     pub fx: crate::fx::Fx,
@@ -414,7 +417,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -989,6 +992,49 @@ impl Engine {
         }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
+        self.auto_cluster(lim);
+    }
+
+    /// 판 휨(실험, joint_auto): 닻으로 고정된 연성 금속 덩어리를 조각으로 나눠 조각 사이를 소성 관절로 잇는다.
+    /// 고정되지 않은 덩어리(탄자 등)는 그대로 둔다. 한 번 나눈 덩어리와 그 조각은 다시 나누지 않는다.
+    /// 판 휨 켜고 끄기. 끄면 나눴던 조각을 원래 덩어리로 다시 합친다 (관절 없이 조각만 남으면 결합으로만 이어져 흐물거린다)
+    pub fn set_plate_bend(&mut self, on: bool) {
+        if on { if self.joint.iters == 0 { self.joint.iters = 4; } self.joint_auto = true; return; }
+        self.joint_auto = false; self.joint.iters = 0;
+        if self.joint_done.is_empty() { return; }
+        let d = &self.rb.data; let lim = self.rb.n;
+        let rel: Vec<[f32; 4]> = (0..lim).map(|s| {
+            let g = d[s * 8 + 2][0].round() as i64;
+            match self.joint_done.get(&g) { Some(&o) if d[s * 8 + 1][0] > 0.5 && o != g => [g as f32, o as f32, 0.0, 0.0], _ => [0.0; 4] }
+        }).collect();
+        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true;
+        self.joint_done.clear();
+    }
+    fn auto_cluster(&mut self, lim: usize) {
+        if !self.joint_auto || !self.joint.on() || !self.rigid || self.relab_on { return; }
+        let d = &self.rb.data; let mtw = self.db.mtw * 4;
+        let duct = |m: usize| self.db.table.get(m * mtw + 4).copied().unwrap_or(0.0) > 0.0 && self.db.table.get(m * mtw + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69;
+        let csz = self.joint.csz.max(2.0);
+        let mut info: std::collections::HashMap<i64, (usize, bool, bool)> = Default::default();
+        let mut bb: std::collections::HashMap<i64, [f32; 4]> = Default::default();
+        for s in 0..lim {
+            let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let r = d[s * 8 + 2]; if r[0] < 0.5 { continue; }
+            let g = r[0].round() as i64; if self.joint_done.contains_key(&g) { continue; }
+            let e = info.entry(g).or_insert((0, false, true));
+            e.0 += 1; if (r[1] as i32) & F_PIN != 0 { e.1 = true; } if !duct(q[0] as usize) { e.2 = false; }
+            let p = d[s * 8]; let b = bb.entry(g).or_insert([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+            b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]); b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]);
+        }
+        let min_n = (csz * csz * 3.0) as usize;
+        // 판 두께 ≈ 입자 수 / 긴 변: 조각 한 칸보다 얇으면(막대 탄 등) 나누지 않는다
+        let thick = |g: &i64, n: usize| bb.get(g).map(|b| n as f32 / ((b[2] - b[0]).max(b[3] - b[1]) + 1.0)).unwrap_or(0.0);
+        let Some(g) = info.iter().filter(|e| e.1.1 && e.1.2 && e.1.0 >= min_n && thick(e.0, e.1.0) >= csz).max_by_key(|e| e.1.0).map(|e| *e.0) else { return; };
+        let before = self.group_seq;
+        let k = self.cluster_group(g as f32, csz);
+        self.joint_done.insert(g, g);
+        let mut x = before + 1.0; while x <= self.group_seq { self.joint_done.insert(x.round() as i64, g); x += 1.0; }
+        if k > 1 { eprintln!("판 휨: 덩어리 {g}({}입자, 재질 {:?})을 조각 {k}개로", info[&g].0, (0..lim).find(|&s| (self.rb.data[s * 8 + 2][0] - g as f32).abs() < 0.5).map(|s| self.db.mats[self.rb.data[s * 8 + 1][0] as usize].name.clone())); }
     }
 
     /// 부서진 덩어리: 본드로 이어진 부분을 찾아 부분마다 새 덩어리 번호를 준다.
