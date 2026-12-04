@@ -142,7 +142,9 @@ impl Canvas {
         for y in (cy as i32 - r)..=(cy as i32 + r) { for x in (cx as i32 - r)..=(cx as i32 + r) {
             let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
             let d = px * inn[0] + py * inn[1]; let s = px * along[0] + py * along[1];
-            if d >= 0.0 && d < t && s.abs() <= len * 0.5 && x >= 0 && y >= 0 && x < e.w as i32 && y < e.h as i32 { self.put(x, y, m, g, pin); }
+            // PROBE_PIN=edge: 판 양 끝 3칸만 고정 (가운데는 휘고 밀릴 수 있게)
+            let pin_here = pin && (std::env::var("PROBE_PIN").map(|v| v != "edge").unwrap_or(true) || s.abs() > len * 0.5 - 3.0);
+            if d >= 0.0 && d < t && s.abs() <= len * 0.5 && x >= 0 && y >= 0 && x < e.w as i32 && y < e.h as i32 { self.put(x, y, m, g, pin_here); }
         } }
         g
     }
@@ -175,6 +177,8 @@ pub fn probe(e: &mut Engine) {
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
         "lead" => cv.rect(e, 150, y0 - 3, 165, y0 + 2, "LEAD", true, None),
+        // 큰 포탄: 굵은 강철 몸통 + 뾰족한 머리 (느리고 무거운 탄이 판을 휘고 찢는지 본다)
+        "shell" => { let g = cv.rect(e, 130, y0 - 6, 160, y0 + 5, "STEEL", true, None); for k in 0..6 { cv.rect(e, 161 + k, y0 - 5 + k, 161 + k, y0 + 4 - k, "STEEL", true, Some(g)); } g }
         // 복합 탄: 따로 그린 강철 피갑과 텅스텐 심 (덩어리가 둘). 발사 도구로 누른 물체를 쏘면 하나로 묶여야 한다
         "combo" => { cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", false, None); cv.rect(e, 152, y0 - 1, 167, y0, "TUNG", false, None) }
         "heat" => { let g = cv.rect(e, 150, y0 - 2, 163, y0 + 2, "STEEL", true, None); cv.rect(e, 164, y0 - 2, 166, y0 + 2, "HEATC", true, Some(g)); g }
@@ -259,6 +263,12 @@ pub fn probe(e: &mut Engine) {
                 let cell = &mut grid[y as usize][x as usize]; if *cell == ' ' || c == 'P' { *cell = c; }
             }
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
+        }
+        if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:04}.png")), f as f32 / 60.0); }
+        if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
+                    println!("  #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0} bonds={}", if (r[0] - g).abs() < 0.5 { "탄" } else { "판" }, r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1], b.len()); } }
         }
         let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
         {

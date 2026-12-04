@@ -47,6 +47,9 @@ fn rigidP(Y: f32, rt: f32, R: f32, V: f32, krig: f32) -> bool { return 0.5 * rt 
 // 탄 입자 a와 표적 입자 b가 맞닿은 한 번의 "만남": 양쪽이 같은 값을 계산해서 둘 중 하나만 물러나게 한다
 fn pairH(a: i32, b: i32, salt: u32) -> f32 { return f32(pcg(pcg(u32(a) * 2654435761u + salt) ^ pcg(u32(b) + 7u * salt) ^ (u32(u.step) * 362437u))) / 4294967296.0; }
 fn rot(v: vec2<f32>, a: f32) -> vec2<f32> { let c = cos(a); let s = sin(a); return vec2<f32>(c * v.x - s * v.y, s * v.x + c * v.y); }
+// 연성 금속(재질 표 항복 > 0): 느리고 단단한 탄에 맞으면 깎여 나가지 않고 이어진 판으로 휘고 늘어나다 찢어진다.
+// 그런 만남은 여기서 풀지 않고 보통 접촉 + 결합 소성(phys.wgsl) + 덩어리 소성 흐름(shape.wgsl)에 맡긴다
+fn ductile(m: i32) -> bool { return MT(m, 1).x > 0.0; }
 fn sameBody(ga: f32, gb: f32) -> bool { return ga > 0.5 && abs(ga - gb) < 0.5; }
 // 칸 (x, y)에 깨지지 않은 고체가 있나 (탄 덩어리 g는 빼고)
 fn solidAt(p: vec2<f32>, g: f32) -> bool {
@@ -91,6 +94,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tZ = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
   var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0);
+  var sideDuct = false; var tDuct = 0.0;
   var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~F_PEN;
   for (var dy = -1; dy <= 1; dy++) {
@@ -115,7 +119,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 3).y > 0.0;
         if (hard && r < 1.2) { wall = true; }
         // 떨어져 나간 조각·분출물은 빠르게(1 km/s 넘게) 스칠 때만 흘려보내고, 느리면 보통 접촉으로 밀고 밀린다
-        if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4 && ((flj & F_BROKEN) == 0 || length(vel - Pj.zw) > 3.0 * u.vmin)) { sideT = true; }
+        if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4 && ((flj & F_BROKEN) == 0 || length(vel - Pj.zw) > 3.0 * u.vmin)) {
+          sideT = true;
+          if ((flj & F_BROKEN) == 0 && ductile(mj) && rigidP(st.x, n0.y, strT[mj].y, length(w) * k2v, u.krig)) { sideDuct = true; }
+        }
         // 구멍 속 조각을 탄 몸이 밀고 나갈 때: 물리 접촉(한 점 충격량이 몸 전체를 비틀어 튕겨 낸다) 대신 여기서 진행 방향으로만 운동량을 낸다.
         // 조각은 아래 조각 역할에서 탄 속도로 끌려간다. 탄이 잃는 운동량 = 조각 질량 × 다가간 속도 (비탄성: 에너지는 잃는 쪽)
         if (grp > 0.5 && !broken && !pinned && !hard && sp > u.vmin && (flj & F_BROKEN) != 0 && (flj & F_JET) == 0 && r < 1.0) {
@@ -127,6 +134,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + 0.6 * n0.y * vk * vk; }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
+          if (ductile(mj)) { tDuct += wt; }
           tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
           if (r < tRr) { tRr = r; tJ = j; }
         }
@@ -160,26 +168,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rig = !hitJet && rigidP(hitY, rho, st.y, Vn, u.krig);
     var U = tate(hitRho, rho, hitY, st.y, Vn);
     if (rig) { U = Vn; }
+    // 연성 금속 판이 느리고 단단한 탄에 밀릴 때: 깎아 내지 않는다 (보통 접촉으로 밀리고 휘다가 결합이 찢어진다)
+    let handOff = rig && ductile(mat) && !ric;
     let uc = hitVc * U / max(hitV, 1e-4);              // 칸/단계
     // 맞닿은 만남마다 표적이 물러날 확률 U/V (탄 머리가 깎일 확률은 나머지): 깎인 탄 길이 대비 구멍 깊이가 U/(V−U)가 된다
     var give = false;
     // 구멍 바닥은 U로 나아간다: 탄 머리가 닿아 있는 동안 내 체력을 U·dt 칸만큼 깎고(한 칸 = 체력 전부), 다 깎이면 물러난다.
     // 탄 쪽은 구멍 바닥(이 입자)에 닿으면 깎이므로, 깎인 탄 길이 대비 구멍 깊이가 저절로 U/(V−U)가 된다 (테이트). 확률을 쓰지 않아 실행마다 같다
     var hpN = Q.z;
-    if (hitJ >= 0) {
+    // 구멍 벽 소성 일: 탄 머리가 닿아 있는 동안 깎인 체력만큼 열을 받는다 (다 깎여 떨어져 나가면 나머지를 받는다).
+    // 그래서 끝까지 깎이지 않고 남은 구멍 가장자리도 받은 일만큼 달궈져 빛난다. 열 합계는 예전(떨어질 때 한 번에)과 같다
+    let eHole = min(6000.0, HEAT_ETA * (0.5 * U * U + st.y / rho) * 1000.0 / max(st.w, 0.1));
+    let hp0h = max(m0.z, 1e-3);
+    if (hitJ >= 0 && !handOff) {
       let hp0 = max(m0.z, 1e-3);
       hpN = Q.z - hp0 * uc * u.dt * u.p0 * 1.5;
       give = hpN <= 0.0;
     }
-    if (rig && overlap) { give = true; }
+    if (rig && overlap && !handOff) { give = true; }
     if (ric) { give = hq(i, 3) < uc * 0.15 * u.dt; }
+    if (handOff) { give = false; hpN = Q.z; }
     if (U > 0.0 && give) {
       fl |= F_BROKEN; fl &= ~F_PIN; R.x = 0.0; // 떨어져 나간 조각: 덩어리에서 빠진다
       let q = 0.5 * hitRho * Vn * Vn;
       // 충격 가열: 단위 질량당 에너지 e = ½U² + Rt/ρt (MJ/kg, 구멍 벽을 밀어내는 운동 에너지와 소성 일). 절반쯤이 열이 된다고 보고 비열 약 0.5 kJ/kg·K.
       // 이 온도로 물리 패스가 녹이거나 기화시킨다 (지우지 않는다)
       // 무른 재질과 잘 깨지는 재질은 그 에너지가 대부분 움직임·균열이 되어 열이 적다 (st.w = 비열 ÷ 열이 되는 몫)
-      T += min(6000.0, HEAT_ETA * (0.5 * U * U + st.y / rho) * 1000.0 / max(st.w, 0.1));
+      T += eHole * clamp(Q.z / hp0h, 0.0, 1.0);   // 아직 받지 않은 몫
       _ = q;
       let side = vec2<f32>(-hitDir.y, hitDir.x);
       let behind = pos + hitDir * 1.2;
@@ -199,7 +214,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, 0.0, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
       return;
     }
-    if (hpN != Q.z) { cur[o + 1] = vec4<f32>(Q.x, Q.y, hpN, Q.w); }
+    if (hpN != Q.z) { cur[o + 1] = vec4<f32>(Q.x, Q.y + eHole * clamp((Q.z - max(hpN, 0.0)) / hp0h, 0.0, 1.0), hpN, Q.w); }
   }
 
   // ── 탄 역할 (떨어져 나간 조각은 빼고, 분류는 넣는다)
@@ -219,6 +234,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       T += min(200.0, 20.0 * 0.5 * rho * V * V * cosI);
     } else {
       let rig = !isJet && rigidP(st.x, rt, Rt, V, u.krig);
+      if (rig && tDuct > 0.5 * tgtW) {
+        // 연성 금속 판을 미는 느린 탄: 보통 접촉으로 민다 (파고듦 표시도, 따로 감속도 없음). 판이 휘고 탄도 뭉개진다
+        cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
+        return;
+      }
       var U = tate(rho, rt, st.x, Rt, V);
       if (rig) { U = V; }
       let ec = wc * (1.0 - U / max(V, 1e-4));          // 깎이는 속도 칸/단계
@@ -285,7 +305,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   // 옆면만 구멍 벽에 닿은 탄 입자: 구멍 벽이 몸 전체를 붙잡지 않게 (실제 구멍은 탄보다 넓다)
-  if (sideT && !wall && ((grp > 0.5 && !broken) || isJet)) { fl |= F_PEN; }
+  if (sideT && !sideDuct && !wall && ((grp > 0.5 && !broken) || isJet)) { fl |= F_PEN; }
   // 구멍 속 조각이 빠른 탄과 겹쳐 있으면 서로 밀어내지 않는다 (겹침 밀어내기가 탄을 가속시키지 않게). 조각은 이미 튀는 속도를 받았다
   if (broken && !isJet && nearAtk) { fl |= F_PEN; }
   // 조각 역할: 탄 몸과 겹친 조각은 탄 속도로 끌려가고 탄 축에서 조금 비켜난다 (탄이 그 운동량을 위에서 냈다)
