@@ -268,6 +268,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5;
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var yieldHit = false;
+  var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var gImp = vec2<f32>(0.0); var gImpN = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
@@ -325,6 +326,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let ei = select(mass, effM(grp, mass, pos, n), inBody); let ej = select(mjm, effM(Rj.x, mjm, Pj.xy, n), jBody);
             var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
             let red = select(min(1.3, 2.0 * mjm / (mass + mjm)), 1.3, pinj);
+            if (pinj && r < 0.95) { wallN += n; }
             let rv = Pj.zw - vel; let vn = dot(rv, n);
             if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             let e = min(m1.z, n1.z);
@@ -333,7 +335,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // (부서진 조각·느린 충돌까지 더하면 맞은 둘레가 줄줄이 풀려, 400 m/s 텅스텐 막대가 고정된 33 cm 강철을 마개처럼 뚫었다)
             if (pinned && vn < 0.0 && kj <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)) {
               if (!ductM(mat)) { ancJ -= n * (1.0 + e) * (-vn) * mu; }
-              else if (kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) {
+              // 맞닿는 압력(탄 쪽 ½ρv² + 탄 항복)이 장갑 저항보다 작으면 무른 탄이 표면에서 뭉개질 뿐 장갑은 풀리지 않는다 (400 m/s 납 → 강철: 1.6 < 4.5 GPa)
+              else if (kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT
+                       && 0.5 * n0.y * pow(-vn * CELL_M * 60.0 * u.sub * 1e-3, 2.0) + DUCT_RGPA * n1.x / 0.27 >= DUCT_RGPA * m1.x / 0.27) {
                 let jn = (1.0 + select(e, 0.0, vn > -0.02)) * (-vn) * mu; if (jn > length(ancJ)) { ancJ = -n * jn; }
               }
             }
@@ -667,6 +671,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
     if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvc *= lim / l; } }
     vel += dvc + (acc - accC) * dt;
+    // 고정된 판·벽 쪽으로 남은 법선 속도는 지운다 (조각 무더기가 뒤에서 밀어도, 깨지지 않은 고정 장갑 속으로 스며들지 않는다)
+    if (!inBody && length(wallN) > 0.3) { let wn = normalize(wallN); let vw = dot(vel, wn); if (vw > 0.0) { vel -= wn * vw; } }
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
