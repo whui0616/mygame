@@ -19,6 +19,8 @@ pub const MAX_SUB: usize = 256;
 pub const VCAP: f32 = 170.0;
 /// 실제 척도: 칸 하나의 길이(m)와 화면 프레임(초). 세부단계 dt=1 = FRAME_S / sub 초. 모든 힘이 이 척도를 쓴다
 pub const CELL_M: f32 = 0.0109;
+/// 공기 1(압력·속도)을 한 프레임에 도는 횟수 (shaders/field.wgsl AIR_IT와 같아야 한다)
+const AIR_IT: u32 = 16;
 pub const FRAME_S: f32 = 1.0 / 60.0;
 pub const G_REAL: f32 = 9.81;
 /// dt=1 세부단계 하나의 실제 시간(초)
@@ -151,7 +153,7 @@ pub struct Engine {
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
-    p_air1: wgpu::RenderPipeline, p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
+    p_air1: wgpu::RenderPipeline, p_air1p: wgpu::RenderPipeline, g_air1p: wgpu::BindGroup, p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
     p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
     g_bin: wgpu::BindGroup, g_phys: Vec<wgpu::BindGroup>, g_shape: Vec<wgpu::BindGroup>, g_spawn: wgpu::BindGroup,
     g_gsum0: wgpu::BindGroup, g_gsum1: wgpu::BindGroup, g_splat: [wgpu::BindGroup; 4],
@@ -324,6 +326,7 @@ impl Engine {
         let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
         let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
         let p_air1 = rp(&m_field, "vs", "air1", &[(RF, None)], TriangleList, "air1");
+        let p_air1p = rp(&m_field, "vs", "air1p", &[(RF, None)], TriangleList, "air1p");
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
         let p_nuc = rp(&m_field, "vs", "nuc", &[(RF, None)], TriangleList, "nuc");
         let p_nsplat = rp(&m_nsplat, "vs", "fs", &[(RF, add), (RF, add)], PointList, "nsplat");
@@ -360,6 +363,7 @@ impl Engine {
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
         let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
+        let g_air1p = bg(p_air1p.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
         let g_nuc = [0, 1].map(|k| bg(p_nuc.get_bind_group_layout(0), &[bge(0, tv(&nuc[k])), bge(1, tv(&n_src)), bge(2, tv(&n_abs)), bge(4, field_u.as_entire_binding())]));
         let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
@@ -388,7 +392,7 @@ impl Engine {
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
-            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air1, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air1, p_air1p, g_air1p, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
@@ -727,10 +731,17 @@ impl Engine {
         self.airtemp.step(&self.queue, enc);
         // 공기 습기: 입자가 넣고 가져간 뒤의 수증기를 걷어 바람에 나르고, 이슬점을 구해 다시 pool에 둔다
         self.airvap.step(&self.queue, enc);
-        {
-            let mut rp = begin(enc, &[&self.air[1].view], true);
-            rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
+        // 공기 1을 AIR_IT번: 속도(air[0] + 원천 → air[1]), 압력(air[1] → air[0]). 원천은 첫 번째에만 더한다
+        for k in 0..AIR_IT {
+            {
+                let mut rp = begin(enc, &[&self.air[1].view], true);
+                rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
+            }
+            if k == 0 { clear_tex(enc, &self.air_src.view); }
+            let mut rp = begin(enc, &[&self.air[0].view], true);
+            rp.set_pipeline(&self.p_air1p); rp.set_bind_group(0, &self.g_air1p, &[]); rp.draw(0..3, 0..1);
         }
+        enc.copy_texture_to_texture(self.air[0].tex.as_image_copy(), self.air[1].tex.as_image_copy(), wgpu::Extent3d { width: self.aw, height: self.ah, depth_or_array_layers: 1 });
         {
             let mut rp = begin(enc, &[&self.air[0].view], true);
             rp.set_pipeline(&self.p_air2); rp.set_bind_group(0, &self.g_air2, &[]); rp.draw(0..3, 0..1);

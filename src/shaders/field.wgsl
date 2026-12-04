@@ -22,42 +22,72 @@ fn fo(c: vec2<i32>) -> vec2<f32> {
 }
 // 공기 온도 (airtemp.wgsl): (°C, 열용량). 더운 공기는 가벼워 떠오른다: 부력 ∝ (T − 주변)/T(K)
 @group(0) @binding(6) var<storage, read> airTC: array<vec2<f32>>;
+const AIR_BUOY: f32 = 0.004; const AIR_VB: f32 = 0.064;
+// 공기 1은 한 프레임에 AIR_IT번 돈다 (속도 → 압력, 반쯤 엇갈린 순서라 소리가 빨라도 안정하다).
+// 예전엔 프레임에 한 번, 소리가 프레임당 0.2칸(약 0.6 m/s)으로 기어서 폭발 압력이 몇 초씩 바닥에 고여 있고
+// 그 압력이 만든 센 바람(수백 m/s)이 강철 덩어리까지 밀었다. 이제 AIR_IT × AIR_S배 빠르다(프레임당 약 10칸 ≈ 30 m/s):
+// 열린 곳의 압력은 몇 프레임 안에 퍼져 화면 밖(대기압)으로 빠지고, 닫힌 상자 안 압력은 그대로 남는다.
+// 압력 → 속도(AIR_KG)와 속도 → 압력(AIR_KB)을 같은 배수로 키워 같은 압력이 만드는 바람 세기(임피던스)는 예전과 같다.
+// 빈 공기 칸 하나의 열용량 J/K (airtemp.rs cell_cap)
+const AIR_C0: f32 = 0.0250718;
+const AIR_IT: i32 = 16; const AIR_S: f32 = 3.0;
+const AIR_KG: f32 = 0.05 * AIR_S; const AIR_KB: f32 = 0.5 * AIR_S;
+// 한 번 돌 때의 감쇠 (프레임마다 예전과 같은 0.995·0.993)
+const AIR_DV: f32 = 0.99968676; const AIR_DP: f32 = 0.99956107;
 // 화면 밖은 열린 바깥 공기: 압력 0(대기압), 속도는 경계 칸 그대로 흘러 나간다.
 // (예전엔 밖 압력을 경계 칸 압력으로 두어, 위로 빠져나가는 흐름이 맨 윗줄 압력을 끝없이 낮추고 그 음압이 다시 흐름을 끌어올렸다)
+// 공기 원천(tB)은 첫 번째 돌기에서만 더해지고 그 뒤에는 비워진다
 fn ldo(c: vec2<i32>) -> vec4<f32> {
   let sz = vec2<i32>(textureDimensions(tA));
-  let q = textureLoad(tA, clamp(c, vec2<i32>(0), sz - 1), 0);
+  let cc = clamp(c, vec2<i32>(0), sz - 1);
+  let q = textureLoad(tA, cc, 0) + textureLoad(tB, cc, 0);
   if (c.x < 0 || c.y < 0 || c.x >= sz.x || c.y >= sz.y) { return vec4<f32>(q.xy, 0.0, q.w); }
   return q;
 }
-const AIR_BUOY: f32 = 0.004; const AIR_VB: f32 = 0.064;
-// 공기 1: 압력과 속도 (tA = 공기, tB = 공기 원천)
-// 막힌 면으로는 압력이 밀지 못하고(경사는 한쪽만), 흐름이 지나가지 못하며(발산은 면 흐름으로), 압력이 번지지 않는다.
-// 모든 면이 열려 있으면 예전 식과 같다.
+// 공기 1 (속도): 압력 경사로 바람을 바꾸고, 더운 공기를 띄우고, 벽으로 향하는 흐름을 멈춘다. tA = 공기, tB = 공기 원천
+// 막힌 면으로는 압력이 밀지 못한다(경사는 한쪽만).
 @fragment
 fn air1(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   let c = vec2<i32>(fc.xy);
-  let a = ld(tA, c) + ld(tB, c);
+  let a = ldo(c);
   let l = ldo(c - vec2<i32>(1, 0)); let r = ldo(c + vec2<i32>(1, 0));
   let up = ldo(c - vec2<i32>(0, 1)); let d = ldo(c + vec2<i32>(0, 1));
   let f = fo(c); let oR = f.x; let oD = f.y;
   let oL = fo(c - vec2<i32>(1, 0)).x; let oU = fo(c - vec2<i32>(0, 1)).y;
   let g = vec2<f32>((r.z - a.z) * oR + (a.z - l.z) * oL, (d.z - a.z) * oD + (a.z - up.z) * oU);
-  var v = a.xy - g * 0.05;
+  var v = a.xy - g * AIR_KG;
   let Ta = airTC[c.y * i32(textureDimensions(tA).x) + c.x].x;
   // 더운 공기 기둥의 속도는 실제로 √(g·L·ΔT/T) 정도(용암 위 1~3 m/s)에서 멈춘다: 그 속도까지만 밀어 올린다.
-  // 0.045칸/세부 단계 ≈ 1.4 m/s (ΔT/T = 0.5). 차가운 공기는 같은 식으로 가라앉는다.
+  // 0.045칸/세부 단계 ≈ 1.4 m/s (ΔT/T = 0.5). 차가운 공기는 같은 식으로 가라앉는다. (프레임당 AIR_BUOY, 한 번 돌 때 그 1/AIR_IT)
   let xb = clamp((Ta - AMB) / max(Ta + 273.15, 20.0), -1.0, 3.0);
   let vb = AIR_VB * sqrt(abs(xb));
-  if (xb > 0.0 && v.y > -vb) { v.y = max(v.y - AIR_BUOY * xb, -vb); }
-  if (xb < 0.0 && v.y < vb) { v.y = min(v.y - AIR_BUOY * xb, vb); }
-  let div = ((a.x + r.x) * oR - (l.x + a.x) * oL + (a.y + d.y) * oD - (up.y + a.y) * oU) * 0.5;
-  var p = a.z - div;
-  p += 0.02 * (oR * (r.z - p) + oL * (l.z - p) + oD * (d.z - p) + oU * (up.z - p));
+  let bk = AIR_BUOY / f32(AIR_IT);
+  if (xb > 0.0 && v.y > -vb) { v.y = max(v.y - bk * xb, -vb); }
+  if (xb < 0.0 && v.y < vb) { v.y = min(v.y - bk * xb, vb); }
   // 벽으로 향하는 흐름은 멈춘다 (반쯤 열린 면까지는 그대로)
   v.x *= clamp(select(oL, oR, v.x > 0.0) * 2.0, 0.0, 1.0);
   v.y *= clamp(select(oU, oD, v.y > 0.0) * 2.0, 0.0, 1.0);
-  return vec4<f32>(v * 0.995, p * 0.993, 0.0);
+  return vec4<f32>(v * AIR_DV, a.z, 0.0);
+}
+// 공기 1 (압력): 방금 바뀐 바람의 발산(면 흐름)으로 압력을 바꾼다. tA = 공기 1(속도)의 결과, tB = 비어 있음.
+// 막힌 면으로는 흐름이 지나가지 못하고 압력이 번지지 않는다.
+@fragment
+fn air1p(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
+  let c = vec2<i32>(fc.xy);
+  let a = ld(tA, c);
+  let l = ldo(c - vec2<i32>(1, 0)); let r = ldo(c + vec2<i32>(1, 0));
+  let up = ldo(c - vec2<i32>(0, 1)); let d = ldo(c + vec2<i32>(0, 1));
+  let f = fo(c); let oR = f.x; let oD = f.y;
+  let oL = fo(c - vec2<i32>(1, 0)).x; let oU = fo(c - vec2<i32>(0, 1)).y;
+  let div = ((a.x + r.x) * oR - (l.x + a.x) * oL + (a.y + d.y) * oD - (up.y + a.y) * oU) * 0.5;
+  var p = a.z - div * AIR_KB;
+  p += 0.02 * (oR * (r.z - p) + oL * (l.z - p) + oD * (d.z - p) + oU * (up.z - p));
+  // 반 넘게 입자로 찬 칸(잔해 틈, 덩어리 사이 좁은 틈)은 압력을 담아 두지 못한다: 알갱이 사이 틈으로 판 앞뒤 방 공기와 바로 통한다.
+  // (그대로 두면 폭발 뒤 잔해에 갇힌 한 칸이 수십 단위 압력을 몇 초씩 들고 있었다.) 빈 칸이 대부분인 닫힌 상자 안 압력은 그대로다.
+  // 열용량 tc.y = 빈 칸 비율 × 빈 칸 열용량 (airtemp.wgsl cap)
+  let fr = airTC[c.y * i32(textureDimensions(tA).x) + c.x].y / AIR_C0;
+  if (fr < 0.5) { p *= 0.7; }
+  return vec4<f32>(a.xy, p * AIR_DP, 0.0);
 }
 // c에서 off(칸)만큼 떨어진 곳까지 지나는 면들의 열림 곱
 fn pathOpen(c: vec2<i32>, off: vec2<f32>) -> f32 {
