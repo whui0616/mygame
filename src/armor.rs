@@ -305,10 +305,14 @@ pub fn probe(e: &mut Engine) {
                 let m = q[0] as usize; let rr = e.db.table[(m * e.db.mtw + 5) * 4];
                 if rr <= 0.0 || m != e.db.id(&plate_mat) { continue; }
                 let cap = rr * 1e9 * crate::engine::CELL_M * crate::engine::CELL_M * ts / 1e-3 / (crate::engine::CELL_M * 60.0 * sub);
-                let sv = e.rb.data[s * 8 + 7]; let js = (sv[2] * sv[2] + sv[3] * sv[3]).sqrt() * (1.0 - ka);
+                let sv = e.rb.data[s * 8 + 7]; let js = (sv[2] * sv[2] + sv[3] * sv[3]).sqrt(); let _ = ka;
                 np += 1; let rt = js / (cap * 0.125); mx = mx.max(rt); sum += js * 1e-3 * crate::engine::CELL_M * 60.0 * sub / ts;
             }
-            println!("  닻 f{f}: 고정 {np} · 최대 하중/한계 {mx:.3} · 닻 힘 합 {:.1} kN", sum / 1000.0);
+            let (mut pp, mut pr, mut nfree, mut vmax) = (0.0f32, 0.0f32, 0, 0.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let pv = e.rb.data[s * 8]; let m = e.db.table_mass(q[0] as usize);
+                if (r[0] - g).abs() < 0.5 { pr += m * pv[2]; } else if q[0] as usize == e.db.id(&plate_mat) { pp += m * pv[2]; if (r[1] as i32) & 1 == 0 { nfree += 1; vmax = vmax.max(pv[2].abs()); } } }
+            let ng = { let mut gs: std::collections::BTreeMap<i64, (u32, u32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == e.db.id(&plate_mat) && r[0] > 0.5 { let en = gs.entry(r[0] as i64).or_default(); en.0 += 1; if (r[1] as i32) & 1 != 0 { en.1 += 1; } } } format!("{gs:?}") };
+            println!("  닻 f{f}: 판 덩어리 {ng} · 고정 {np} · 최대 하중/한계 {mx:.3} · 닻 힘 합 {:.1} kN · 운동량 탄 {pr:.0} 판 {pp:.0} · 판 최고 vx {:.1} m/s", sum / 1000.0, cells_to_ms(vmax));
         }
         let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
         if std::env::var("PROBE_FLY").is_ok() { println!("  fly f{f} n={n} c=({cx:.1},{cy:.2}) v=({:.0},{:.1}) m/s", cells_to_ms(vx), cells_to_ms(vy)); }
