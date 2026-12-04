@@ -486,10 +486,12 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
         let pt: usize = std::env::var("PROBE_PINAT").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        if sc == "pin" && std::env::var("PROBE_BRK").is_ok() && (26..32).contains(&k) { e.read_sync(); let mut v: Vec<(f32, f32, f32, f32)> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - 5.0).abs() > 0.1 || q[3] < 1000.0 { continue; } let a = q[3] as f64; let nc = (a / 1e6).floor(); let r = a - nc * 1e6 - 1000.0; let dv = (r / 1000.0).floor(); let d = (r - dv * 1000.0) / 100.0; v.push((e.rb.data[s * 8][1], d as f32, (dv / 100.0) as f32, nc as f32)); }
+            v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()); println!("brk f{k}: {} 개, 예: {:?}", v.len(), v.iter().step_by((v.len() / 8).max(1)).take(10).map(|x| format!("y{:.1} d{:.3} dvB{:.2} nC{}", x.0, x.1, x.2, x.3)).collect::<Vec<_>>()); }
         if sc == "pin" && pt > 0 && k == pt { e.op.tool = 4; e.op.tp = [155.0, 190.0]; e.op.tr = 40.0; }
         if sc == "pin" && pt > 0 && k == pt + 2 { e.op.tool = 0; }
         let ut: usize = std::env::var("PROBE_UNPINAT").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
-        if sc == "pin" && k == ut { e.op.tool = 5; e.op.tp = if pt > 0 { [155.0, 190.0] } else { [155.0, 87.0] }; e.op.tr = 40.0; }
+        if sc == "pin" && k == ut { e.op.tool = 5; e.op.tp = if pt > 0 { [155.0, 190.0] } else { [155.0, std::env::var("PROBE_Y0").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(80.0) + 7.0] }; e.op.tr = 40.0; }
         if sc == "pin" && k == ut + 2 && std::env::var("PROBE_SWEEP").is_err() { e.op.tool = 0; }
         // 핀 뽑기 붓(반지름 PROBE_TR, 기본 4)을 왼쪽에서 오른쪽으로 프레임마다 1칸씩 끌며 조금씩 푼다
         if sc == "pin" && std::env::var("PROBE_SWEEP").is_ok() && k >= ut { let tr: f32 = std::env::var("PROBE_TR").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0); let x = 136.0 + (k - ut) as f32; if x < 175.0 { e.op.tool = 5; e.op.tr = tr; e.op.tp = [x, e.op.tp[1]]; } else { e.op.tool = 0; } }
