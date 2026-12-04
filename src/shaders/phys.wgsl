@@ -335,8 +335,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let projJ = (Rj.x > 0.5 && (flj & F_BROKEN) == 0) || (flj & F_JET) != 0;
           // 부서지지 않는 고정 재질(벽)이나 무한 질량과는 탄 몸통도 언제나 부딪친다
           let unbrkJ = n0.z > 1e5 || MT(mj, 7).y > 0.5;
+          // 못 뚫는 단단한 비금속(세라믹·뼈·돌)에는 파고듦 표시가 있어도 부딪친다: 맞닿는 압력 ½ρV² + 탄 강도(≈0.4·R) < 표적 저항 R 이면 머무름(테이트).
+          // 이게 없으면 세라믹 앞에서 깎인 납 조각이 뒤따르는 탄 몸 때문에 표시를 받아 멀쩡한 세라믹을 그냥 지나갔다
+          let penP = (fl0 & F_PEN) != 0; let mP = select(mj, mat, penP); let mT = select(mat, mj, penP);
+          let vRel = length(vel - Pj.zw) * CELL_M * 60.0 * u.sub * 1e-3;
+          let stopT = kj == 1 && kind == 1 && !ductM(mT) && (select(flj, fl0, !penP) & F_BROKEN) == 0
+            && 0.5 * MT(mP, 0).y * vRel * vRel + 0.4 * MT(mP, 5).x < MT(mT, 5).x && (u32(u.pad2) & 524288u) == 0u;
           let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)
-            && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite;
+            && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite && !stopT;
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
@@ -400,6 +406,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (fn_ > u.f0) { impE += (fn_ - u.f0) * 0.5; }
             // 연성 금속끼리의 세찬 충돌: 충격 에너지로 체력을 깎아 가루로 부수지 않는다. 그 대신 맞은 자리가 밀려 휘고(소성 흐름), 결합이 찢어질 만큼 늘어나야 떨어져 나간다
             let ductI = solid && ductM(mat) && u.pad1 < 0.5;
+            // 상대가 금속이 아니어도 내 항복을 넘길 만큼 단단하면(뼈·돌·세라믹에 맞은 납·구리탄) 나도 무너진다: 표적 저항 R(5행 x)이 내 R의 0.19배(≈ 동적 항복 Y/R) 이상
+            let hardJ = kj == 1 && (flj & F_BROKEN) == 0 && !ductM(mj) && ductM(mat) && MT(mj, 5).x >= 0.19 * MT(mat, 5).x && (u32(u.pad2) & 131072u) == 0u;
             let ductJ = kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && u.pad1 < 0.5;
             if (kind <= 2 && kj <= 2 && !sameBody && fn_ > f0k && !ductI) { let fd = (fn_ - f0k) * share * u.fdmg; dmg += fd; cdmg += fd; }
             if (vn < -u.restV && !sameBody) {
@@ -417,8 +425,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 내가 깨지는 쪽(brkI)이어도 같은 줄인 충격량을 받는다: 상대는 나를 깨며 지나가 줄인 충격량만 받으니, 나만 다 받으면 운동량이 생긴다
                 // (고정 안 된 근육판에 납탄을 쏘면 판 전체가 탄 속도로 날아가 운동량이 2.5배가 됐다)
                 // 깨지는 쪽이 상대(j)면 그 자리를 지나간다(충격량은 깨는 데 든 만큼만). 나만 깨지면 지나갈 수 없다: 고정 벽·안 깨지는 상대는 법선 속도를 다 지운다
-                if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && EdJ * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
-                if (kind <= 2 && !infinite && !ductI && EdI * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
+                // 단단한 표적(저항 0.1 GPa 넘는 뼈·돌·유리·세라믹)은 깨며 지나가는 건 구멍을 낼 수 있을 때만(테이트: ½ρV² + 내 강도(≈0.4·R) ≥ 상대 저항 R). 납탄은 세라믹을 깨며 지나가지 못하고 머문다(깎이고 뭉개진다)
+                let vkH = -vn * CELL_M * 60.0 * u.sub * 1e-3;
+                let holeJ = MT(mj, 5).x < 0.1 || 0.5 * MT(mat, 0).y * vkH * vkH + 0.4 * MT(mat, 5).x >= MT(mj, 5).x || (u32(u.pad2) & 524288u) != 0u;
+                let holeI = MT(mat, 5).x < 0.1 || 0.5 * MT(mj, 0).y * vkH * vkH + 0.4 * MT(mj, 5).x >= MT(mat, 5).x || (u32(u.pad2) & 524288u) != 0u;
+                if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && holeJ && EdJ * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
+                if (kind <= 2 && !infinite && !ductI && holeI && EdI * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
                 if (kind <= 2 && !ductI) { let Ed = min(EdI, Eu); dmg += Ed * share * u.dmgK; cdmg += Ed * share * u.dmgK; }
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
@@ -432,15 +444,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { dT += 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
                 } else if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
+              // 깨뜨리며 지나가도 깨진 입자를 제 속도까지는 밀어야 한다(완전 비탄성 이상, 깨진 질량이 사라지지 않으니 운동량을 나눠야 한다).
+              // 아니면 깨는 일만 잃고 겹쳐 지나가서, 떨어진 납 조각이 뇌를 거의 안 느려지고 가시처럼 뚫고, 납탄이 고정 안 된 세라믹을 멀쩡한 채로 통과했다
               if (fastHit) {
                 var dvn = -(1.0 + eE) * vn;
-                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
+                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
-                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
+                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 var dp = -n * dvn * mu;
                 if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
@@ -451,7 +465,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
                   // 탄도 충돌(맞닿는 속도 약 50 m/s 넘게)에서, 상대도 금속처럼 단단할 때만: 떨어지거나 굴러 부딪치는 보통 충돌은 강체로 받고,
                   // 살·물 같은 무른 것을 지날 때는 탄이 무너지지 않는다 (그 저항은 armor.wgsl 테이트 식이 정한다)
-                  let dl = length(dp); if (dl > dpY && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if (Rj.x > 0.5 || pinj) { yieldHit = true; } }
+                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if (Rj.x > 0.5 || pinj) { yieldHit = true; } }
                 }
                 dpSum += dp; dpN += 1.0;
               }

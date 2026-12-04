@@ -174,6 +174,8 @@ pub fn probe(e: &mut Engine) {
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
     let (px, py) = (200.0f32, (h / 2) as f32);
     let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None);
+    // PROBE_SKULL=n: 판 앞에 뼈 n칸 (머리 단면처럼 두개골 뒤 뇌). PROBE_SKULLMAT로 재질 바꿈
+    let skull = env("PROBE_SKULL", 0.0); if skull > 0.0 { cv.plate(e, px - skull, py, ang, skull, 70.0, &std::env::var("PROBE_SKULLMAT").unwrap_or("BONE".into()), std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None); }
     let y0 = py as i32;
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
@@ -314,6 +316,18 @@ pub fn probe(e: &mut Engine) {
         }
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
+        // PROBE_FRAG: 탄이 아닌 입자(표적 조각)와 탄에서 떨어진 조각이 탄보다 빠르거나 탄 머리보다 앞서 나가는지, 운동 에너지 합
+        if std::env::var("PROBE_FRAG").is_ok() {
+            let vb = (vx * vx + vy * vy).sqrt(); let ke = |m: usize, vv: f32| 0.5 * e.db.table_mass(m) as f64 * 1e-3 * (cells_to_ms(vv) as f64).powi(2);
+            let (mut faster, mut ahead, mut ahead_t, mut vmax, mut ke_t, mut ke_b, mut ke_bf, mut nf) = (0, 0, 0, 0.0f32, 0.0f64, 0.0f64, 0.0f64, 0);
+            let mut amax = -1e9f32; let mut akind: std::collections::BTreeMap<String, i32> = Default::default(); let (mut ymn, mut ymx, mut rel, mut rvm) = (1e9f32, -1e9f32, 0, 0.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt();
+                let r = e.rb.data[s * 8 + 2];
+                if ss.get(s).copied().unwrap_or(false) { ymn = ymn.min(p[1]); ymx = ymx.max(p[1]); if (r[0] - g).abs() > 0.5 { rel += 1; rvm = rvm.max(sp); } ke_b += ke(m, sp); if (r[0] - g).abs() > 0.5 { ke_bf += ke(m, sp); nf += 1; } if (r[0] - g).abs() > 0.5 && p[0] > front[0] + 1.5 { ahead_t += 1; amax = amax.max(p[0] - front[0]); } continue; }
+                if sp < 0.02 { continue; } ke_t += ke(m, sp); vmax = vmax.max(sp);
+                if sp > vb * 1.05 && sp > 0.1 { faster += 1; } if p[0] > front[0] + 1.5 && sp > 0.1 { ahead += 1; amax = amax.max(p[0] - front[0]); *akind.entry(format!("{}/fl{}/g{}/{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32, if sp > vb * 1.05 { "빠름" } else { "-" })).or_insert(0) += 1; } }
+            println!("  파편 f{f}: 탄 높이 {:.1}칸 풀린 {rel}(최고 {:.0} m/s) · 탄 {:.0} m/s · 탄보다 빠른 표적 입자 {faster} (최고 {:.0} m/s) · 탄 머리보다 앞선 빠른 표적 입자 {ahead} · 앞선 탄 조각 {ahead_t} (최대 {:.1}칸) · 운동 에너지 탄 {:.0} J(떨어진 조각 {nf}개 {:.0} J) 표적 {:.0} J {:?}", ymx - ymn + 1.0, cells_to_ms(rvm), cells_to_ms(vb), cells_to_ms(vmax), amax.max(0.0), ke_b, ke_bf, ke_t, akind);
+        }
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
         let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0; let mut pmaxt = -300.0f32; let mut hot = 0;
         for s in 0..e.rb.n {

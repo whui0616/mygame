@@ -34,6 +34,7 @@ run "텅스텐막대 1700 m/s 55° → 고정 강철 10칸" pass PROBE_PIN=full 
 run "텅스텐막대 1500 m/s → 근육 33cm" pass PROBE_PIN=edge PROBE_CASE=rod PROBE_PLATE=MUSCLE PROBE_T=30 PROBE_MS=1500 PROBE_NF=16
 run "열화우라늄 5000 m/s → 근육 33cm" pass PROBE_PIN=edge PROBE_CASE=du PROBE_PLATE=MUSCLE PROBE_T=30 PROBE_MS=5000 PROBE_NF=16
 run "납탄 350 m/s → 근육 33cm" pass PROBE_PIN=edge PROBE_CASE=lead PROBE_PLATE=MUSCLE PROBE_T=30 PROBE_MS=350 PROBE_NF=16
+run "납 권총탄 350 m/s → 양끝고정 세라믹 8칸" stop PROBE_PIN=edge PROBE_CASE=pistol PROBE_PLATE=CERAMIC PROBE_T=8 PROBE_MS=350 PROBE_NF=16
 run_rt "강철막대 400 m/s → 고정 강철 33cm 실시간" PROBE_PIN=full PROBE_CASE=steelrod PROBE_PLATE=STEEL PROBE_T=30 PROBE_MS=400 PROBE_NF=12
 run_rt "텅스텐막대 1000 m/s → 양끝고정 강철 실시간" PROBE_PIN=edge PROBE_CASE=rod PROBE_PLATE=STEEL PROBE_T=30 PROBE_MS=1000 PROBE_NF=12
 exit $fail

@@ -16,6 +16,7 @@ fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
 // 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
 // 충격 가열: 소성 일·충격이 열로 가는 비율, 1 MJ/kg 가 몇 도인지 (비열 약 0.5 kJ/kg·K)
+const PUSH_LAT: f32 = 0.3;   // 탄 몸에 끌려가는 조각이 탄 축에서 비켜나는 속도 (탄 속도 대비, 순간 공동이 벌어지는 빠르기)
 const HEAT_ETA: f32 = 0.35; const HEAT_K: f32 = 2000.0;
 fn shockMelt(o: i32, pos: vec2<f32>, vel: vec2<f32>, T: f32, Q: vec4<f32>, R: vec4<f32>) {
   let m = ri(Q.x); var nm = m; var t = T; var f = F_BROKEN;
@@ -59,7 +60,8 @@ fn solidAt(p: vec2<f32>, g: f32) -> bool {
     let j = i32(grid[gE(cell, L)]) - 1; if (j < 0) { continue; }
     let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
     let Rj = cur[j * 8 + 2];
-    if (ri(MT(mj, 0).x) == 1 && (ri(Rj.y) & F_BROKEN) == 0 && !sameBody(Rj.x, g)) { return true; }
+    // 떨어져 나간 조각도 질량이 그 자리에 있다 (무른 조직 속에서 탄 앞의 으깨진 조각을 빈칸으로 보면 맨 앞 입자가 뒷면 파편처럼 탄보다 빠르게 튀어 조직을 뚫고 나갔다)
+    if (ri(MT(mj, 0).x) == 1 && !sameBody(Rj.x, g)) { return true; }
   }
   return false;
 }
@@ -112,7 +114,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let Pj = cur[j * 8]; let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
         let Rj = cur[j * 8 + 2]; let flj = ri(Rj.y);
-        if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2) { ahead = true; } continue; }
+        if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2 && (grp > 0.5 || (u32(u.p1) & 32u) == 0u)) { ahead = true; } continue; }
         let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
         let dn = d / r;
         // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
@@ -206,12 +208,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 뒷면: 후면 파편. 탄 진행 방향으로 원뿔 모양 (±30°)
         fl |= F_SPALL;
         vel = rot(hitDir, (hq(i, 5) - 0.5) * 1.05) * hitVc * (0.45 + 0.5 * hq(i, 6)) * st.z + vel;
+        // 맞은 표적 입자는 탄보다 빨라질 수 없다 (비탄성: 이미 끌려가던 속도에 또 더하면 탄의 1.5~1.9배가 됐다)
+        { let vmax = max(length(P.zw), 0.95 * hitVc); let sv = length(vel); if (sv > vmax) { vel *= vmax / sv; } }
       } else {
         // 구멍 속: 지우지 않고, 뜨거운 파편(녹으면 용융물, 더 뜨거우면 증기)으로 구멍 벽 바깥과 입구 쪽으로 튄다 (크레이터 분출)
         var sgn = select(-1.0, 1.0, hq(i, 7) < 0.5);
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         // 무른 재질은 옆으로 조금 밀리고 탄을 따라 끌려갈 뿐 멀리 튀지 않는다 (좁은 통로)
         vel = vel + (side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9))) * st.z + hitDir * uc * 0.3 * (1.0 - st.z);
+        { let vmax = max(length(P.zw), 0.95 * hitVc); let sv = length(vel); if (sv > vmax) { vel *= vmax / sv; } }
         // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
         if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
       }
@@ -278,7 +283,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         let uc = wc * U / max(V, 1e-4);
         let v0 = vel;
-        vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.3 + 0.4 * hq(i, 13));
+        // 깎인 탄 머리는 구멍 바닥을 따라 옆으로 흘러나가는데, 그 일 대부분이 소성 변형열이 된다: 옆 속도는 깎이는 속도의 0.15~0.35배 (예전 0.3~0.7배면 납 조각이 탄보다 빨리 사방으로 튀어 조직을 뚫었다)
+        vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.15 + 0.2 * hq(i, 13));
         // 깎인 탄 머리의 충격 가열: 이 입자가 잃은 운동 에너지의 일부만 열이 된다 (잃은 것보다 많이 데우지 않는다)
         // 깎인 탄 머리가 받는 충격열: 탄 쪽 충격 압축 ½(V−U)²와 소성 일 Yp/ρp (MJ/kg). 잃은 운동 에너지의 나머지는 조각의 움직임과 표적 쪽으로 간다
         let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;    // MJ/kg
@@ -331,7 +337,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tgt = length(pushV) * 0.95;
     if (along < tgt) { vel += a * (tgt - along); }
     let lat = pushD - a * dot(pushD, a);
-    if (length(lat) > 1e-3) { vel += normalize(lat) * pushS * 0.05; }
+    // 옆으로 비켜나는 속도는 목표값까지만 (단계마다 더하면 쌓여서 조각이 탄보다 빨라지고 탄 앞으로 튀어 나가 조직을 다 부쉈다)
+    if (length(lat) > 1e-3) { let ln = normalize(lat); let lv = dot(vel, ln); let lt = length(pushV) * PUSH_LAT; if (lv < lt) { vel += ln * (lt - lv); } }
+    // 끌려가는 조각은 탄보다 빠를 수 없다
+    { let vm = length(pushV); let sv = length(vel); if (sv > vm) { vel *= vm / sv; } }
     velOut = true;
   }
   if (velOut) { cur[o] = vec4<f32>(pos, vel); }
