@@ -251,8 +251,9 @@ pub fn probe(e: &mut Engine) {
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
     for f in 0..nf {
+        if f == 1 && std::env::var("PROBE_SUB1_AFTER").is_ok() { e.sub_steps = 1; }
         e.frame(true, false);
-        if !sub1 && f > 12 && f % 4 != 3 { continue; }
+        if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
         if std::env::var("PROBE_TDIFF").is_ok() {
@@ -268,6 +269,13 @@ pub fn probe(e: &mut Engine) {
                 let hot = v.iter().filter(|x| x.0 > 50.0).count(); println!("    50 J 넘게 받은 입자 {hot}");
             }
             *pv = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect();
+        }
+        if std::env::var("PROBE_KTOP").is_ok() {
+            let mut v: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| { let p = e.rb.data[s * 8]; (p[2] * p[2] + p[3] * p[3], s) }).collect();
+            v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            let fast = v.iter().filter(|x| x.0 > 0.01).count();
+            println!("  ktop f{f} 0.1칸 넘게 움직이는 입자 {fast}");
+            for &(_, s) in v.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); println!("    {} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} 결합 {nb}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); }
         }
         if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J", t.heat_j, e.rb.air_heat_j, t.ke_j); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
