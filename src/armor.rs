@@ -40,7 +40,7 @@ const STRENGTH: &[(&str, f32, f32, f32)] = &[
     ("SKIN", 0.01, 0.02, 0.15), ("FAT", 0.001, 0.002, 0.15), ("MUSCLE", 0.002, 0.005, 0.15), ("CART", 0.01, 0.03, 0.3),
     ("TENDON", 0.03, 0.06, 0.3), ("ORGAN", 0.001, 0.002, 0.15), ("BRAIN", 0.0005, 0.001, 0.15),
 ];
-fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
+pub fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     let mut t: Vec<[f32; 4]> = (0..db.mats.len()).map(|m| {
         let hp = db.table[(m * db.mtw) * 4 + 2].min(1000.0).max(1.0);
         let r = hp * 0.02; [r * 0.25, r, 1.0, 0.0]
@@ -173,7 +173,7 @@ pub fn probe(e: &mut Engine) {
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
     let (px, py) = (200.0f32, (h / 2) as f32);
-    let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, true, None);
+    let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None);
     let y0 = py as i32;
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
@@ -314,6 +314,13 @@ pub fn probe(e: &mut Engine) {
             if lat.abs() <= 1.0 && d >= 0.0 && d < hole { hole = d; }
         }
         let depth = hole;
+        if std::env::var("PROBE_PM").is_ok() {
+            let (mut mx, mut np, mut nn, mut mxp) = (0.0f32, 0, 0, 0.0f32); let mut gsm: HashMap<i64, (usize, usize)> = HashMap::new();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                let m = e.db.table[(pm * e.db.mtw) * 4 + 1]; mx += m * p[2]; nn += 1; if r[1] as i32 & 1 != 0 { np += 1; } mxp = mxp.max(p[2]);
+                let en = gsm.entry(r[0] as i64).or_default(); en.0 += 1; if r[1] as i32 & 1 != 0 { en.1 += 1; } }
+            println!("  판 운동량 x {mx:.1} · 입자 {nn} · 고정 {np} · 최고 vx {mxp:.2} · 덩어리 {gsm:?}");
+        }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu} | 표적 최고 {pmaxt:.0}°C 60°C 넘음 {hot}", (vx * vx + vy * vy).sqrt());
         if wall_gap >= 0.0 {
