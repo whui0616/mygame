@@ -92,8 +92,17 @@ fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if
 const DUCT_KV: f32 = 0.11;
 // 연성 금속 결합이 버티는 응력 (GPa, 강철 기준. 재질 표 항복 값에 비례)
 const DUCT_YGPA: f32 = 1.0;
+// 맞은 자리가 버티는 압력: 테이트 식의 표적 저항 Rt (강철 약 4.5 GPa, armor.rs STRENGTH 표와 같은 값). 항복 응력(1 GPa)보다 큰 까닭은 둘레 금속이 옆으로 못 퍼지게 붙잡기 때문(구속)
+const DUCT_RGPA: f32 = 4.5;
 // 연성 금속 결합이 찢어지는 늘어남 (원래 길이의 배수)
 const DUCT_TEAR: f32 = 1.6;
+// 연성 금속 결합의 탄성 한계 변형 (이보다 크면 소성)
+const DUCT_EPS: f32 = 0.02;
+// 연성 금속 소성 일의 온도 상승 (K / 변형 1): 동적 항복 응력 약 1 GPa × 1 cm³ = 1000 J, 강철 열용량 3.9 J/K → 약 256 K. 찢긴 결합의 마지막 늘어남은 두 입자에 반씩
+// 결합 하나는 입자 부피의 약 1/8을 맡는다(이웃 8개): 결합 하나의 소성 변형 열은 그 몫만큼 (예전엔 결합마다 입자 전체 몫을 줘서 열이 잃은 운동 에너지보다 커졌다)
+const DUCT_HEAT: f32 = 256.0;
+// 얇은 전단 띠가 주변으로 식는 시간 (초): δ²/α, δ = 0.5 mm, 강철 α ≈ 1.2e-5 m²/s
+const BAND_TAU: f32 = 0.021;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
 // 연성 금속이 덩어리에서 빠져 소성 흐름을 시작하는 충돌 속도 (m/s)
@@ -173,6 +182,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
   var nB0 = vec4<f32>(0.0); var nB1 = vec4<f32>(0.0); var nL0 = vec4<f32>(0.0); var nL1 = vec4<f32>(0.0);
   let soft = m5.w;
+  // 연성 금속이 크게 눌리거나 늘어나 항복한 자리: 고정과 덩어리에서 풀려 결합으로만 이어진 소성 영역이 된다 (아래 이동 직전에 적용)
+  var relB = false; var dTpl = 0.0;   // 이번 단계 연성 금속 소성 일 열 (얇은 전단 띠 표시용, 아래)
   // ---- 이미 있는 본드
   if (solid && !frozen) {
     for (var k = 0; k < 8; k++) {
@@ -195,9 +206,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let lim = min(strain, n0.w);
       if (s > lim || s < -lim * 2.5) { dT += 30.0 * lim; continue; }
       // 연성 금속: 늘어나며 길이가 바뀐(소성) 결합도 원래 길이(1칸 또는 대각선 1.41칸)의 DUCT_TEAR배를 넘으면 찢어진다 (끝없이 실처럼 늘어나지 않게)
-      if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) { continue; }
-      let yl = min(m1.x, MT(mj, 1).x);
-      if (yl > 0.0 && abs(s) > yl) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; dT += select(abs(ds) * 150.0, 0.0, (u32(u.pad2) & 16u) != 0u); s = (r - rest) / rest; }
+      if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) {
+        // 찢어지기 직전 목(네킹)에 몰린 소성 일: 항복 응력 × 마지막 늘어남(약 0.6)이 찢긴 가장자리 입자를 데운다 (찢긴 가장자리가 달궈져 빛나는 까닭)
+        if (ductM(mj)) { let q = DUCT_HEAT / 8.0 * 0.6 * min(m1.x, MT(mj, 1).x) / 0.27; dT += q; dTpl += q; }
+        continue;
+      }
+      let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
+      // 금속의 탄성 변형은 아주 작다(강철 항복 변형 약 0.1%). 연성 금속끼리의 결합은 DUCT_EPS 넘게 눌리거나 늘면 그 자리에서 길이가 바뀐다 (눌렸다가 용수철처럼 되돌아오지 않게)
+      let yl = select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair);
+      // (결합이 크게 밀린 이웃까지 덩어리에서 풀어 주던 것은 뺐다: 풀린 줄이 마개처럼 통째로 밀려 나가 느린 탄이 33 cm 강철을 뚫었다)
+      if (yl > 0.0 && abs(s) > yl) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; let qy = select(abs(ds) * select(150.0, DUCT_HEAT / 8.0 * min(m1.x, MT(mj, 1).x) / 0.27, dPair), 0.0, (u32(u.pad2) & 16u) != 0u); dT += qy; if (dPair) { dTpl += qy; } s = (r - rest) / rest; }
       let red = min(1.3, 2.0 * n0.y / (mass + n0.y));
       let rv = Pj.zw - vel; let vn = dot(rv, n);
       let kb = u.kb * min(soft, MT(mj, 5).w);
@@ -351,6 +369,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { dT += 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
                 } else if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
+              if (ductI && pinned && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) {
+                // 고정된 장갑도 세게 맞은 자리는 버티지 못하고 풀린다 (고정점 근처만 버팀): 이 접촉이 줄 충격량이 항복 한계를 넘으면
+                let sY0 = DUCT_RGPA * 1e9 * m1.x / 0.27;
+                let dpY0 = sY0 * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
+                if ((1.0 + eE) * (-vn) * mu > dpY0) { relB = true; }
+              }
               if (fastHit) {
                 var dvn = -(1.0 + eE) * vn;
                 if (brk) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
@@ -366,11 +390,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 연성 금속: 맞닿은 한 칸이 한 단계에 버틸 수 있는 충격량은 항복 응력 × 단면 × 시간까지다.
                 // 그보다 세게 맞으면 그만큼만 덩어리에 전하고, 맞은 입자는 덩어리(강체)에서 빠져 소성 영역이 된다 (결합으로만 이웃과 이어져 밀리고 휘고 늘어남)
                 if (ductI && !pinned) {
-                  let sY = DUCT_YGPA * 1e9 * m1.x / 0.27;
+                  let sY = DUCT_RGPA * 1e9 * m1.x / 0.27;
                   let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
                   // 탄도 충돌(맞닿는 속도 약 50 m/s 넘게)에서, 상대도 금속처럼 단단할 때만: 떨어지거나 굴러 부딪치는 보통 충돌은 강체로 받고,
                   // 살·물 같은 무른 것을 지날 때는 탄이 무너지지 않는다 (그 저항은 armor.wgsl 테이트 식이 정한다)
-                  let dl = length(dp); if (dl > dpY && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; yieldHit = true; }
+                  let dl = length(dp); if (dl > dpY && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if (Rj.x > 0.5 || pinj) { yieldHit = true; } }
                 }
                 dpSum += dp; dpN += 1.0;
               }
@@ -580,6 +604,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // 항복할 만큼 세게 맞은 연성 금속 입자는 덩어리에서 빠진다 (shape.wgsl이 더는 강체 자세로 붙잡지 않음, 결합은 그대로)
   if (yieldHit && grp > 0.5 && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; }
+  // 파고듦 표시(F_PEN)는 armor.wgsl이 매 단계 지우고 다시 단다. 그런데 빠른 것이 하나도 없으면 armor가 돌지 않아 표시가 남고,
+  // 표시가 남은 조각·탄은 고정되지 않은 물체를 모두 그냥 지나갔다. 느려진(엔진이 armor를 켜는 기준 0.3칸/단계 아래) 입자는 여기서 지운다
+  // 녹은 물질·증기로 바뀐 조각(armor.wgsl은 고체만 본다)도 표시를 지운다: 남아 있으면 녹은 탄 조각이 몸·물체를 그냥 지나갔다
+  if (length(vel) < 0.3 || kind != 1 || newMat >= 0) { fl &= ~F_PEN; }
+  if (relB && solid && ductM(mat) && !fixedMat && !infinite && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; if (pinned) { pinned = false; fl &= ~F_PIN; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
     // 낱알·조각의 접촉(충격량 + 법선 스프링·감쇠)으로 한 단계에 바뀌는 속도는 접촉 하나가 줄 수 있는 가장 큰 값((1+e)·환산 질량/내 질량·다가오던 속도)을 넘지 못한다.
@@ -607,6 +636,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (condK > 0.85) { condT *= 0.85 / condK; }
   dT += condT;
   T += dT * dt;
+  // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
+  // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
+  // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
+  if (solid && ductM(mat) && deco <= 0.0) {
+    let dts = dt / (60.0 * u.sub);
+    var band = -deco * exp(-dts / BAND_TAU) + dTpl * dt;
+    if (band < 0.3) { band = 0.0; }
+    deco = -band;
+  }
   // 공기로 식기·데워지기 (복사 εσT⁴ + 대류 h·ΔT): 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 닿음).
   // 입자 하나 = CELL_M 정육면체, 세부단계 하나 = dt/(60·sub) 초, 열용량 Ci(heatC, J/K).
   // 복사는 멀리(주변 온도의 세계)로 나가고, 대류는 그 자리 공기 칸(airtemp)과 주고받는다: 입자가 잃은 만큼 공기가 얻는다(µJ 정수로 맞춤).
