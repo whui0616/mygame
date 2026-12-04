@@ -110,6 +110,8 @@ pub struct Readback {
     pub nuc: Vec<[f32; 4]>,
     /// 공기 마당 [속도 x, 속도 y, 기압, 공기 온도 °C] (가로 W/4 × 세로 H/4), 공기가 더 가진 열 합 J
     pub air: Vec<[f32; 4]>, pub air_heat_j: f64,
+    /// 공기 습기 [수증기 g, 이슬점 °C] (공기 칸마다), 수증기 합 g
+    pub hum: Vec<[f32; 2]>, pub air_vapor_g: f64,
 }
 
 struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
@@ -168,6 +170,8 @@ pub struct Engine {
     pending_air: Option<air_read::AirPending>,
     /// 공기 온도 (airtemp.rs)
     pub airtemp: crate::airtemp::AirTemp,
+    /// 공기 습기 (airvap.rs): pool(µg)·hum은 phys 묶음 16·17번
+    pub airvap: crate::airvap::AirVap,
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
@@ -278,6 +282,7 @@ impl Engine {
         let air_src = mk_tex(d, aw, ah, RF, "air_src");
         let air_bufs = crate::airwall::Bufs::new(d, queue, w, h, aw, ah);
         let at_bufs = crate::airtemp::AirTemp::bufs(d, aw, ah);
+        let av_bufs = crate::airvap::AirVap::bufs(d, aw, ah);
         let nuc = [mk_tex(d, aw, ah, RF, "nuc0"), mk_tex(d, aw, ah, RF, "nuc1")];
         let n_src = mk_tex(d, aw, ah, RF, "n_src");
         let n_abs = mk_tex(d, aw, ah, RF, "n_abs");
@@ -364,12 +369,13 @@ impl Engine {
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
+        let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
         let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp,
+            airwall, air_bufs, airtemp, airvap,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
@@ -381,7 +387,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
             rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
@@ -465,7 +471,8 @@ impl Engine {
         self.pending_nuc = None; self.rb.nuc.iter_mut().for_each(|v| *v = [0.0; 4]);
         self.air_bufs.open_all(&self.queue, self.aw, self.ah);
         self.airtemp.reset(&self.queue);
-        self.pending_air = None; self.rb.air.clear(); self.rb.air_heat_j = 0.0;
+        self.airvap.reset(&self.queue);
+        self.pending_air = None; self.rb.air.clear(); self.rb.air_heat_j = 0.0; self.rb.hum.clear(); self.rb.air_vapor_g = 0.0;
     }
 
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
@@ -710,6 +717,8 @@ impl Engine {
         self.airwall.encode(&self.queue, enc, &self.air_bufs);
         // 공기 온도: 입자가 대류로 준 열을 받고, 바람에 실려 가고, 섞인다 (air1이 더운 공기를 띄운다)
         self.airtemp.step(&self.queue, enc);
+        // 공기 습기: 입자가 넣고 가져간 뒤의 수증기를 걷어 바람에 나르고, 이슬점을 구해 다시 pool에 둔다
+        self.airvap.step(&self.queue, enc);
         {
             let mut rp = begin(enc, &[&self.air[1].view], true);
             rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
