@@ -17,6 +17,14 @@ fn hh(a: f32) -> f32 { return fract(sin(a * 91.345) * 47453.5453); }
 // ---- 열복사: 플랑크 법칙으로 빨강(610nm)·초록(550nm)·파랑(465nm) 복사 세기를 구해
 // 색은 세 파장의 비, 밝기는 로그 세기로 정한다. 798K(드레이퍼 점) 아래는 안 보인다.
 fn logPlanck(lam: f32, tk: f32) -> f32 { let c = 14388.0 / (lam * tk); return -5.0 * log(lam) - (c + log(1.0 - exp(-c))); }
+// 얇은 전단 띠(phys.wgsl이 R.w에 음수로 남긴 최근 소성 열): 두께 BAND_D의 띠 온도 = 입자 평균 + 그 몫 × (칸 / BAND_D), 녹는점까지.
+// 띠가 차지하는 넓이 몫(BAND_D / 칸)만큼만 빛나므로 방사율에 그 몫을 곱한다 (빛의 양이 에너지와 맞게)
+const BAND_D: f32 = 0.0005;
+fn bandGlow(mat: i32, T: f32, rw: f32, eps: f32) -> vec3<f32> {
+  if (rw > -0.3) { return vec3<f32>(0.0); }
+  let melt = MT(mat, 2).x; let tb = min(T + (-rw) * (CELL_M / BAND_D), select(1500.0, melt, melt > 0.0));
+  return glowCol(tb, eps * BAND_D / CELL_M);
+}
 fn glowCol(tc: f32, eps: f32) -> vec3<f32> {
   let tk = tc + 273.15;
   if (tk < 760.0) { return vec3<f32>(0.0); }
@@ -114,7 +122,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   if ((fl & F_PIN) != 0 && kind == 1 && MT(mat, 7).y < 0.5 && MT(mat, 0).z < 1e5) { col *= 0.88; }
   // 열복사: 바탕색 위에 빛을 더한다 (뜨거운 물체는 제 색보다 빛이 앞선다)
   if (u.view == 1 && mat != M_FIRE) {
-    let e = vec3<f32>(1.0) - exp(-glowCol(Q.y, emissivity(mat)) * 2.0); let em = max(e.x, max(e.y, e.z));
+    let e = vec3<f32>(1.0) - exp(-max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 2.0); let em = max(e.x, max(e.y, e.z));
     col = col * (1.0 - clamp(em * 1.5, 0.0, 1.0)) + e; if (kind >= 4) { a = max(a, min(em, 0.8)); }
   }
   if (u.view == 3) { col = heatCol(Q.y); a = select(1.0, 0.45, kind >= 4); }
@@ -146,7 +154,7 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   } else if ((fl & F_BURN) != 0) {
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {
-    g = glowCol(Q.y, emissivity(mat)) * 0.06; rad = 1.6;
+    g = max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 0.06; rad = 1.6;
     if (R.z >= 16.5 && MT(mat, 0).x < 3.5) { g += vec3<f32>(0.04, 0.06, 0.1); rad = 1.6; } // 불꽃 튀는 전류
   }
   if (dot(g, g) < 1e-4) { return o; }

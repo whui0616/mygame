@@ -235,7 +235,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else {
       let rig = !isJet && rigidP(st.x, rt, Rt, V, u.krig);
       if (rig && tDuct > 0.5 * tgtW) {
-        // 연성 금속 판을 미는 느린 탄: 보통 접촉으로 민다 (파고듦 표시도, 따로 감속도 없음). 판이 휘고 탄도 뭉개진다
+        // 연성 금속 판을 미는 느린 탄: 보통 접촉으로 민다 (파고듦 표시 없음). 판이 휘고 탄도 뭉개진다.
+        // 그래도 금속을 밀어 헤치는 저항은 받는다: 표적 저항 Rt × 머리 넓이 (풀려난 판 입자가 가볍게 비켜나도 탄은 그만큼 느려진다. 이게 없으면 느린 탄이 두꺼운 강철을 뚫었다)
+        // 구멍 바닥이 단계마다 1.5·V·dt 칸 물러난다고 보고, 그 부피 × Rt 만큼의 일을 탄 머리가 낸다 (강체 맞춤이 몸 전체로 나눈다). 잃은 운동 에너지의 반은 머리가 소성 일로 데워진다(나머지는 판 쪽이 휘며 받는다)
+        if (tJ >= 0 && !ahead && tRr < 1.45 && grp > 0.5) {
+          let E = Rt * min(wc * u.dt * 1.5, 1.0);
+          let dvk = E / (max(rho, 0.05) * max(V, 1e-3));
+          let v0 = vel;
+          vel -= wd * min(dvk / k2v, wc * 0.5);
+          let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
+          T += min(600.0, 0.5 * max(dke, 0.0) * 1000.0 / max(st.w, 0.1));
+          cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w);
+        }
         cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
         return;
       }
