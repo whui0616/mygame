@@ -143,7 +143,9 @@ impl Canvas {
             let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
             let d = px * inn[0] + py * inn[1]; let s = px * along[0] + py * along[1];
             // PROBE_PIN=edge: 판 양 끝 3칸만 고정 (가운데는 휘고 밀릴 수 있게)
-            let pin_here = pin && (std::env::var("PROBE_PIN").map(|v| v != "edge").unwrap_or(true) || s.abs() > len * 0.5 - 3.0);
+            // PROBE_PIN=dot: 판 양 끝 가운데 한 칸씩만 고정 (핀 몇 개로 단 물체)
+            let pp = std::env::var("PROBE_PIN").unwrap_or_default();
+            let pin_here = pin && match pp.as_str() { "edge" => s.abs() > len * 0.5 - 3.0, "dot" => s.abs() > len * 0.5 - 1.5 && (d - t * 0.5).abs() < 0.6, _ => true };
             if d >= 0.0 && d < t && s.abs() <= len * 0.5 && x >= 0 && y >= 0 && x < e.w as i32 && y < e.h as i32 { self.put(x, y, m, g, pin_here); }
         } }
         g
@@ -276,6 +278,20 @@ pub fn probe(e: &mut Engine) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
                     println!("  #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0} bonds={}", if (r[0] - g).abs() < 0.5 { "탄" } else { "판" }, r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1], b.len()); } }
+        }
+        if std::env::var("PROBE_ANC").is_ok() {
+            // 닻 하중: 고정 입자 S.zw(덩어리 하중 새는 합)를 전단 한계와 견준 비율 (phys.wgsl ancCap·ANC_SHEAR·ANC_TAU와 같은 식)
+            let sub = e.db.sub as f32; let ts = e.sub_dt / (60.0 * sub); let ka = (-ts * 2880.0).exp();
+            let (mut np, mut mx, mut sum) = (0, 0.0f32, 0.0f32);
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 1 == 0 { continue; }
+                let m = q[0] as usize; let rr = e.db.table[(m * e.db.mtw + 5) * 4];
+                if rr <= 0.0 || m != e.db.id(&plate_mat) { continue; }
+                let cap = rr * 1e9 * crate::engine::CELL_M * crate::engine::CELL_M * ts / 1e-3 / (crate::engine::CELL_M * 60.0 * sub);
+                let sv = e.rb.data[s * 8 + 7]; let js = (sv[2] * sv[2] + sv[3] * sv[3]).sqrt() * (1.0 - ka);
+                np += 1; let rt = js / (cap * 0.125); mx = mx.max(rt); sum += js * 1e-3 * crate::engine::CELL_M * 60.0 * sub / ts;
+            }
+            println!("  닻 f{f}: 고정 {np} · 최대 하중/한계 {mx:.3} · 닻 힘 합 {:.1} kN", sum / 1000.0);
         }
         let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
         if std::env::var("PROBE_FLY").is_ok() { println!("  fly f{f} n={n} c=({cx:.1},{cy:.2}) v=({:.0},{:.1}) m/s", cells_to_ms(vx), cells_to_ms(vy)); }
