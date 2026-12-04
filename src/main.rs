@@ -483,7 +483,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - so).abs() < 0.5 && e.rb.data[s * 8 + 2][1] as i32 & 1 != 0 { let p = e.rb.data[s * 8]; sx0 = sx0.min(p[0]); sx1 = sx1.max(p[0]); sy0 = sy0.min(p[1]); } }
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let inside = p[0] > sx0 && p[0] < sx1;
                 if (q[0] - wa).abs() < 0.5 { if inside { win += 1; } else { wout += 1; if p[1] < sy0 + 40.0 { wair += 1; } } } if (q[0] - st).abs() < 0.5 { nst += 1; if !inside { stout += 1; } } }
-            println!("용암 {k}: 통 x {sx0:.0}~{sx1:.0} 위 {sy0:.0} | 물 안 {win} 밖 {wout}(공중 {wair}) 증기 {nst}(밖 {stout})"); }
+            let tt = e.totals(); println!("용암 {k}: 통 x {sx0:.0}~{sx1:.0} 위 {sy0:.0} | 물 안 {win} 밖 {wout}(공중 {wair}) 증기 {nst}(밖 {stout}) | 공기 수증기 {:.1} g, 전체 질량 {:.1} g", e.rb.air_vapor_g, tt.mass); }
         if sc == "dam" && k % 100 == 99 { e.read_sync(); let wa = e.db.id("WATER") as f32; let mut top = [1e9f32; 12]; let mut vm = 0.0f32;
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - wa).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; vm = vm.max(p[2].hypot(p[3])); let b = ((p[0] - 102.0) / 10.0) as i32; if (0..12).contains(&b) { top[b as usize] = top[b as usize].min(p[1]); } }
             println!("수면 {k}: {} · 최대 속도 {vm:.4}", top.iter().map(|t| format!("{t:.1}")).collect::<Vec<_>>().join(" ")); }
