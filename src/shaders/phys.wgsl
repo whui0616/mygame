@@ -96,6 +96,8 @@ const DUCT_YGPA: f32 = 1.0;
 const DUCT_TEAR: f32 = 1.6;
 // 연성 금속 결합의 탄성 한계 변형(이보다 크면 소성), 이 변형을 넘게 한 번에 밀리면 그 입자가 고정·덩어리에서 풀린다
 const DUCT_EPS: f32 = 0.02;
+// 연성 금속 소성 일의 온도 상승 (K / 변형 1): 동적 항복 응력 약 1 GPa × 1 cm³ = 1000 J, 강철 열용량 3.9 J/K → 약 256 K. 찢긴 결합의 마지막 늘어남은 두 입자에 반씩
+const DUCT_HEAT: f32 = 256.0;
 const DUCT_RELS: f32 = 0.12;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
@@ -200,7 +202,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let lim = min(strain, n0.w);
       if (s > lim || s < -lim * 2.5) { dT += 30.0 * lim; continue; }
       // 연성 금속: 늘어나며 길이가 바뀐(소성) 결합도 원래 길이(1칸 또는 대각선 1.41칸)의 DUCT_TEAR배를 넘으면 찢어진다 (끝없이 실처럼 늘어나지 않게)
-      if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) { continue; }
+      if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) {
+        // 찢어지기 직전 목(네킹)에 몰린 소성 일: 항복 응력 × 마지막 늘어남(약 0.6)이 찢긴 가장자리 입자를 데운다 (찢긴 가장자리가 달궈져 빛나는 까닭)
+        if (ductM(mj)) { dT += DUCT_HEAT * 0.6 * 0.5 * min(m1.x, MT(mj, 1).x) / 0.27; }
+        continue;
+      }
       let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
       // 금속의 탄성 변형은 아주 작다(강철 항복 변형 약 0.1%). 연성 금속끼리의 결합은 DUCT_EPS 넘게 눌리거나 늘면 그 자리에서 길이가 바뀐다 (눌렸다가 용수철처럼 되돌아오지 않게)
       let yl = select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair);
