@@ -891,13 +891,17 @@ impl Engine {
         let mut t = Totals::default();
         let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
         let pl = self.db.ids.get("PLASMA").copied().unwrap_or(usize::MAX);
+        let (water, ice, snow, steam) = (self.db.id("WATER"), self.db.id("ICE"), self.db.id("SNOW"), self.db.id("STEAM"));
         for s in 0..self.rb.n {
             let q = self.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let mut m = q[0] as usize;
             if (m == mo || m == va || m == fr || m == pl) && q[3] > 0.5 && (q[3] as usize) < self.db.mats.len() { m = q[3] as usize; }
             let ms = self.db.table_mass(m);
             let p = self.rb.data[s * 8];
-            t.n += 1; t.mass += ms as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
+            // 물질 질량: 얼음·눈·김 입자는 물 입자 하나가 얼거나 끓은 것(입자 수가 그대로)이라 물 입자 질량으로 센다.
+            // 표 질량(얼음 0.9, 눈 0.3, 김 0.05 g)은 같은 부피 칸의 밀도라 움직임(관성·부력)에만 쓴다. 그래야 상변화와 공기 습기 사이에 질량 장부가 맞는다
+            let sub_m = if m == ice || m == snow || m == steam { self.db.table_mass(water) } else { ms };
+            t.n += 1; t.mass += sub_m as f64; t.px += (ms * p[2]) as f64; t.py += (ms * p[3]) as f64;
             t.ke += (0.5 * ms * (p[2] * p[2] + p[3] * p[3])) as f64; t.heat += (ms * q[1]) as f64;
             // 실제 단위 J: 입자 하나를 1 cm³로 보고(phys의 열용량 heatC와 같은 약속) 질량 = 표 질량 g, 속도 = cells_to_ms.
             // 열 = 열용량(J/K, phys heatC와 같은 표) × (온도 − 주변). 고정 온도·불꽃은 열원이라 뺀다
