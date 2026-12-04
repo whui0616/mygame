@@ -237,6 +237,7 @@ pub fn probe(e: &mut Engine) {
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
     }
     let plate_n0 = count(e, plate);
+    let shot_n0 = count(e, g);
     shot_start(e, g, [v, 0.0]);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
     let a = ang.to_radians();
@@ -254,6 +255,21 @@ pub fn probe(e: &mut Engine) {
         if !sub1 && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
+        if std::env::var("PROBE_TDIFF").is_ok() {
+            static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+            let mut pv = PREV.lock().unwrap();
+            if pv.len() == e.rb.n {
+                let mut v: Vec<(f32, usize)> = (0..e.rb.n).map(|s| ((e.rb.data[s * 8 + 1][1] - pv[s]) * e.heat_c(e.rb.data[s * 8 + 1][0] as usize, e.rb.data[s * 8 + 1][3] as usize), s)).collect();
+                let tot: f32 = v.iter().map(|x| x.0).sum(); let pos: f32 = v.iter().filter(|x| x.0 > 0.0).map(|x| x.0).sum();
+                let rod: f32 = v.iter().filter(|x| (e.rb.data[x.1 * 8 + 2][0] - g).abs() < 0.5).map(|x| x.0).sum();
+                v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                println!("  tdiff f{f} 합 {tot:.0} J 양수 {pos:.0} 탄 {rod:.0} 상위:");
+                for &(dq, s) in v.iter().take(6) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    {dq:.0} J T {:.0} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} hp {:.0}", e.rb.data[s * 8 + 1][1], p[0], p[1], p[2], p[3], r[0], r[1] as i32, e.rb.data[s * 8 + 1][2]); }
+                let hot = v.iter().filter(|x| x.0 > 50.0).count(); println!("    50 J 넘게 받은 입자 {hot}");
+            }
+            *pv = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect();
+        }
+        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J", t.heat_j, e.rb.air_heat_j, t.ke_j); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
@@ -345,6 +361,7 @@ pub fn probe(e: &mut Engine) {
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
+        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
 }

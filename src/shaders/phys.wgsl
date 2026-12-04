@@ -211,18 +211,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let Pj = ld(j, 0);
       let d = Pj.xy - pos; let r = max(length(d), 1e-4); let n = d / r; var s = (r - rest) / rest;
       let lim = min(strain, n0.w);
-      if (s > lim || s < -lim * 2.5) { dT += 30.0 * lim; continue; }
+      if (s > lim || s < -lim * 2.5) { if ((u32(u.pad2) & 512u) == 0u) { dT += 30.0 * lim; } continue; }
       // 연성 금속: 늘어나며 길이가 바뀐(소성) 결합도 원래 길이(1칸 또는 대각선 1.41칸)의 DUCT_TEAR배를 넘으면 찢어진다 (끝없이 실처럼 늘어나지 않게)
       if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) {
         // 찢어지기 직전 목(네킹)에 몰린 소성 일: 항복 응력 × 마지막 늘어남(약 0.6)이 찢긴 가장자리 입자를 데운다 (찢긴 가장자리가 달궈져 빛나는 까닭)
-        if (ductM(mj)) { let q = DUCT_HEAT / 8.0 * 0.6 * min(m1.x, MT(mj, 1).x) / 0.27; dT += q; dTpl += q; }
+        if (ductM(mj) && (u32(u.pad2) & 1024u) == 0u) { let q = DUCT_HEAT / 8.0 * 0.6 * min(m1.x, MT(mj, 1).x) / 0.27; dT += q; dTpl += q; }
         continue;
       }
       let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
       // 금속의 탄성 변형은 아주 작다(강철 항복 변형 약 0.1%). 연성 금속끼리의 결합은 DUCT_EPS 넘게 눌리거나 늘면 그 자리에서 길이가 바뀐다 (눌렸다가 용수철처럼 되돌아오지 않게)
       let yl = select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair);
       // (결합이 크게 밀린 이웃까지 덩어리에서 풀어 주던 것은 뺐다: 풀린 줄이 마개처럼 통째로 밀려 나가 느린 탄이 33 cm 강철을 뚫었다)
-      if (yl > 0.0 && abs(s) > yl) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; let qy = select(abs(ds) * 150.0, 0.0, dPair || (u32(u.pad2) & 16u) != 0u); dT += qy; if (dPair) { dTpl += qy; } s = (r - rest) / rest; }
+      let yd = yl > 0.0 && abs(s) > yl;   // 이 결합이 이번 단계에 항복(소성 흐름)했나
+      if (yd) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; let qy = select(abs(ds) * 150.0, 0.0, dPair || (u32(u.pad2) & 16u) != 0u); dT += qy; if (dPair) { dTpl += qy; } s = (r - rest) / rest; }
       let red = min(1.3, 2.0 * n0.y / (mass + n0.y));
       let rv = Pj.zw - vel; let vn = dot(rv, n);
       let kb = u.kb * min(soft, MT(mj, 5).w);
@@ -242,8 +243,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 소성 열 = 이 흐름이 실제로 지운 상대 운동 에너지 (두 입자가 반씩): ½·m·(dv·rv − |dv|²). 결합 길이가 바뀐 양으로 세던 열은 떨리는 판이
         // 2% 넘게 늘었다 줄었다 할 때마다 실제 강철 항복 일만큼 데워 운동 에너지보다 수십 배 많은 열을 만들었다 (박힌 뒤 판이 계속 달아오름)
         let vsc = CELL_M * 60.0 * u.sub;
-        let qd = 0.5 * max(mass, 0.05) * 1e-3 * max(dot(dv, rv) - dot(dv, dv), 0.0) * vsc * vsc / max(Ci, 0.1);
-        if ((u32(u.pad2) & 16u) == 0u) { dTe += qd; dTpl += qd / dt; }
+        // 고정되었거나 강체 덩어리에 묶인 입자는 이 속도 변화가 실제로 남지 않으므로(고정·강체 맞춤이 덮어씀) 세지 않는다 (덩어리 몫은 shape.wgsl이 셈).
+        // 상대가 고정이면 내 몫이 전부: m·(dv·rv − ½|dv|²)
+        let pinJ = (ri(Rj.y) & F_PIN) != 0;
+        let freeI = !pinned && grp < 0.5;
+        let qd = select(0.0, select(0.5 * max(dot(dv, rv) - dot(dv, dv), 0.0), max(dot(dv, rv) - 0.5 * dot(dv, dv), 0.0), pinJ), freeI) * max(mass, 0.05) * 1e-3 * vsc * vsc / max(Ci, 0.1);
+        // 항복한 결합의 흐름만 소성 일로 센다 (탄성 범위 떨림을 지우는 감쇠까지 세면 겹쳐 박힌 판이 밀어낸 에너지까지 열이 되어 1을 넘었다)
+        if ((u32(u.pad2) & 16u) == 0u && (yd || (u32(u.pad2) & 32u) != 0u)) { dTe += qd; dTpl += qd / dt; }
       }
       acc += (rv - vn * n) * 0.06 * red;
       if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; }
@@ -437,6 +443,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (penI) { wq = 0.0; }
           var fq = 1.0;
           if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
+          if ((u32(u.pad2) & 128u) != 0u) { wq = 0.0; }
           condT += wq * fq * (Qj.y - T); condK += wq * fq;
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
@@ -659,7 +666,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응
   // 한 단계에 이웃 온도를 넘어서지 않게 (이웃이 많고 열용량 차가 클 때만 줄어든다)
-  if (condK > 0.85) { condT *= 0.85 / condK; }
+  if (condK > 0.85 && (u32(u.pad2) & 256u) == 0u) { condT *= 0.85 / condK; }
   dT += condT;
   T += dT * dt + dTe;
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
