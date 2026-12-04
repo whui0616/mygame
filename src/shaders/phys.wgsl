@@ -35,6 +35,9 @@ struct PU {
 // 잠자기(sleep.wgsl): [SLP_Q0+i] 입자 i가 연속으로 조용했던 단계 수를 여기서 센다. lst = 이번 단계에 계산할(깨어 있는) 입자 번호
 @group(0) @binding(14) var<storage, read_write> slp: array<u32>;
 @group(0) @binding(15) var<storage, read_write> lst: array<atomic<u32>>;
+// 공기 습기 (airvap.wgsl): vpool = 공기 칸 수증기 µg(정수, 넣기만), hum = (수증기 g, 이슬점 °C). 칸 번호는 airTC와 같다
+@group(0) @binding(16) var<storage, read_write> vpool: array<atomic<i32>>;
+@group(0) @binding(17) var<storage, read> hum: array<vec2<f32>>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -624,8 +627,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (mat == M_STEAM) {
       // 공기와 섞이며 식는다 (연기보다 느리게): 이 열은 시뮬레이션 밖 공기로 간다
       T = AMB + (T - AMB) * (1.0 - 0.1 * dt / u.sub);
+      // 100°C 아래로 식기 시작한 김: 그 자리 공기가 포화되지 않았으면(이슬점 < 공기 온도) 물방울이 되지 않고 공기 속 수증기로 섞인다.
+      // 질량은 공기 칸 수증기(vpool, 정수 µg)로 옮기고 입자는 없앤다. 김 입자 하나는 물 입자 하나가 끓은 것이라 물 입자 질량만큼 넣는다 (맺히면 물 입자 하나로 돌아온다). 잠열은 수증기가 들고 있다가 맺힐 때 물방울에 돌아온다.
+      // 포화된 공기에서는 예전처럼 맺혀 물이 된다 (공기가 더 못 담으니 김이 비·안개로 떨어진다)
+      if (T < 100.0 && aux <= 0.0 && !frozen) {
+        let vc = clamp(vec2<i32>(floor(pos / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
+        let vi = vc.y * (W / 4) + vc.x;
+        if (hum[vi].y < airTC[vi].x - 0.5) { atomicAdd(&vpool[vi], i32(round(MT(M_WATER, 0).y * 1e6))); die = true; }
+      }
       if (T < 100.0) { aux += (100.0 - T) * Ci; T = 100.0; } else if (aux > 0.0) { let g = min(aux, (T - 100.0) * Ci); aux -= g; T -= g / Ci; }
-      if (aux >= L_VAP) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
+      if (aux >= L_VAP && !die) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
     }
     if (mat == M_FIRE) { aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
     else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 mod nuc_read;
 mod air_read;
+mod condense;
 pub use air_read::AirAt;
 pub mod prof;
 
@@ -172,6 +173,8 @@ pub struct Engine {
     pub airtemp: crate::airtemp::AirTemp,
     /// 공기 습기 (airvap.rs): pool(µg)·hum은 phys 묶음 16·17번
     pub airvap: crate::airvap::AirVap,
+    /// 과포화 공기 칸의 수증기를 물방울로 맺기 (condense.rs). 칸마다 마지막으로 맺은 프레임
+    pub condense_on: bool, cond_last: Vec<u64>,
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
@@ -337,6 +340,7 @@ impl Engine {
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
+            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
@@ -347,7 +351,7 @@ impl Engine {
             bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, tv(&gs[2])), bge(6, tv(&gs[3])), bge(7, tv(&gs[4])), bge(8, relab.as_entire_binding()),
             bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)),
         ])).collect();
-        let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding())]);
+        let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
@@ -375,7 +379,7 @@ impl Engine {
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp, airvap,
+            airwall, air_bufs, airtemp, airvap, condense_on: true, cond_last: Vec::new(),
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
@@ -811,7 +815,9 @@ impl Engine {
     pub fn read_poll(&mut self) -> bool {
         let _ = self.device.poll(wgpu::PollType::Poll);
         self.nuc_read_poll();
+        let air_was = self.pending_air.is_some();
         self.air_read_poll();
+        if air_was && self.pending_air.is_none() { self.condense(); }
         let done = match &self.pending_rb { Some((_, _, _, f)) => f.lock().unwrap().is_some(), None => return false };
         if !done { return false; }
         let (buf, n, frame, flag) = self.pending_rb.take().unwrap();
@@ -892,6 +898,8 @@ impl Engine {
         }
         // 공기가 주변보다 더 가진 열 (같은 때 읽은 공기 마당)
         t.heat_j += self.rb.air_heat_j;
+        // 공기 속 수증기(식은 김이 섞인 것)도 질량이다
+        t.mass += self.rb.air_vapor_g;
         t
     }
     fn after_read(&mut self, n: u32) {
