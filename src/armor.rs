@@ -562,6 +562,7 @@ pub fn hot_probe(e: &mut Engine, key: &str) {
             }
             let mut v: Vec<_> = hot.into_iter().filter(|x| x.1 .0 > 60.0).collect(); v.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap());
             println!("f{f}: {}", v.iter().map(|(k, (t, c, p))| format!("{k} {t:.0}°C (100°C 넘음 {c}, ({:.0},{:.0}))", p[0], p[1])).collect::<Vec<_>>().join(" · "));
+            { let mut np = 0; let mut npSlow = 0; for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 { continue; } let fl = e.rb.data[s * 8 + 2][1] as i32; if fl & 2048 != 0 { np += 1; let p = e.rb.data[s * 8]; if (p[2] * p[2] + p[3] * p[3]).sqrt() < 0.3 { npSlow += 1; } } } if np > 0 { println!("   파고듦 표시 {np}개 (느린 것 {npSlow})"); if std::env::var("PROBE_PENDBG").is_ok() { for s in 0..e.rb.n { let fl = e.rb.data[s * 8 + 2][1] as i32; if e.rb.data[s * 8 + 1][0] > 0.5 && fl & 2048 != 0 { let p = e.rb.data[s * 8]; println!("     {} p=({:.1},{:.1}) v=({:.2},{:.2}) fl={fl} g={}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, p[0], p[1], p[2], p[3], e.rb.data[s * 8 + 2][0]); } } } } }
             if let Ok(k) = std::env::var("PROBE_VMAT") { let t = e.db.id(&k); let mut vm = 0.0f32; let mut cy = 0.0; let mut n = 0; let mut g0 = 0; for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize != t { continue; } let p = e.rb.data[s * 8]; vm = vm.max((p[2] * p[2] + p[3] * p[3]).sqrt()); cy += p[1]; n += 1; if e.rb.data[s * 8 + 2][0] < 0.5 { g0 += 1; } }
                 println!("   {k}: 최고 속도 {:.1} m/s, 평균 y {:.1}, 덩어리 없는 입자 {g0}/{n}", cells_to_ms(vm), cy / n.max(1) as f32); }
         }

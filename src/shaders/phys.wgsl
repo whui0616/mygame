@@ -94,6 +94,9 @@ const DUCT_KV: f32 = 0.11;
 const DUCT_YGPA: f32 = 1.0;
 // 연성 금속 결합이 찢어지는 늘어남 (원래 길이의 배수)
 const DUCT_TEAR: f32 = 1.6;
+// 연성 금속 결합의 탄성 한계 변형(이보다 크면 소성), 이 변형을 넘게 한 번에 밀리면 그 입자가 고정·덩어리에서 풀린다
+const DUCT_EPS: f32 = 0.02;
+const DUCT_RELS: f32 = 0.12;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
 // 연성 금속이 덩어리에서 빠져 소성 흐름을 시작하는 충돌 속도 (m/s)
@@ -173,6 +176,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
   var nB0 = vec4<f32>(0.0); var nB1 = vec4<f32>(0.0); var nL0 = vec4<f32>(0.0); var nL1 = vec4<f32>(0.0);
   let soft = m5.w;
+  // 연성 금속이 크게 눌리거나 늘어나 항복한 자리: 고정과 덩어리에서 풀려 결합으로만 이어진 소성 영역이 된다 (아래 이동 직전에 적용)
+  var relB = false;
   // ---- 이미 있는 본드
   if (solid && !frozen) {
     for (var k = 0; k < 8; k++) {
@@ -196,7 +201,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (s > lim || s < -lim * 2.5) { dT += 30.0 * lim; continue; }
       // 연성 금속: 늘어나며 길이가 바뀐(소성) 결합도 원래 길이(1칸 또는 대각선 1.41칸)의 DUCT_TEAR배를 넘으면 찢어진다 (끝없이 실처럼 늘어나지 않게)
       if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) { continue; }
-      let yl = min(m1.x, MT(mj, 1).x);
+      let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
+      // 금속의 탄성 변형은 아주 작다(강철 항복 변형 약 0.1%). 연성 금속끼리의 결합은 DUCT_EPS 넘게 눌리거나 늘면 그 자리에서 길이가 바뀐다 (눌렸다가 용수철처럼 되돌아오지 않게)
+      let yl = select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair);
+      // 결합이 크게 눌려 풀리는 건 맞은 쪽(가만히 있던 판·고정된 장갑)만: 빠르게 날아가는 탄은 머리가 깎이며 받는 감속으로 몸통 결합이 눌려도 덩어리째 간다
+      if (dPair && abs(s) > DUCT_RELS && length(vel) * CELL_M * 60.0 * u.sub < DUCT_VHIT) { relB = true; }
       if (yl > 0.0 && abs(s) > yl) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; dT += select(abs(ds) * 150.0, 0.0, (u32(u.pad2) & 16u) != 0u); s = (r - rest) / rest; }
       let red = min(1.3, 2.0 * n0.y / (mass + n0.y));
       let rv = Pj.zw - vel; let vn = dot(rv, n);
@@ -351,6 +360,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { dT += 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
                 } else if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
+              if (ductI && pinned && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) {
+                // 고정된 장갑도 세게 맞은 자리는 버티지 못하고 풀린다 (고정점 근처만 버팀): 이 접촉이 줄 충격량이 항복 한계를 넘으면
+                let sY0 = DUCT_YGPA * 1e9 * m1.x / 0.27;
+                let dpY0 = sY0 * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
+                if ((1.0 + eE) * (-vn) * mu > dpY0) { relB = true; }
+              }
               if (fastHit) {
                 var dvn = -(1.0 + eE) * vn;
                 if (brk) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
@@ -370,7 +385,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
                   // 탄도 충돌(맞닿는 속도 약 50 m/s 넘게)에서, 상대도 금속처럼 단단할 때만: 떨어지거나 굴러 부딪치는 보통 충돌은 강체로 받고,
                   // 살·물 같은 무른 것을 지날 때는 탄이 무너지지 않는다 (그 저항은 armor.wgsl 테이트 식이 정한다)
-                  let dl = length(dp); if (dl > dpY && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; yieldHit = true; }
+                  let dl = length(dp); if (dl > dpY && ductJ && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if (Rj.x > 0.5 || pinj) { yieldHit = true; } }
                 }
                 dpSum += dp; dpN += 1.0;
               }
@@ -580,6 +595,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // 항복할 만큼 세게 맞은 연성 금속 입자는 덩어리에서 빠진다 (shape.wgsl이 더는 강체 자세로 붙잡지 않음, 결합은 그대로)
   if (yieldHit && grp > 0.5 && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; }
+  // 파고듦 표시(F_PEN)는 armor.wgsl이 매 단계 지우고 다시 단다. 그런데 빠른 것이 하나도 없으면 armor가 돌지 않아 표시가 남고,
+  // 표시가 남은 조각·탄은 고정되지 않은 물체를 모두 그냥 지나갔다. 느려진(엔진이 armor를 켜는 기준 0.3칸/단계 아래) 입자는 여기서 지운다
+  // 녹은 물질·증기로 바뀐 조각(armor.wgsl은 고체만 본다)도 표시를 지운다: 남아 있으면 녹은 탄 조각이 몸·물체를 그냥 지나갔다
+  if (length(vel) < 0.3 || kind != 1 || newMat >= 0) { fl &= ~F_PEN; }
+  if (relB && solid && ductM(mat) && !fixedMat && !infinite && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; if (pinned) { pinned = false; fl &= ~F_PIN; } }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
     // 낱알·조각의 접촉(충격량 + 법선 스프링·감쇠)으로 한 단계에 바뀌는 속도는 접촉 하나가 줄 수 있는 가장 큰 값((1+e)·환산 질량/내 질량·다가오던 속도)을 넘지 못한다.
