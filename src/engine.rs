@@ -266,7 +266,10 @@ impl Engine {
         let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
         let st = [buf("stA", NP as u64 * 128, su), buf("stB", NP as u64 * 128, su)];
         let mat_buf = buf("mats", (db.table.len() * 4) as u64, su);
-        queue.write_buffer(&mat_buf, 0, bytemuck::cast_slice(&db.table));
+        // GPU 재질표 5행 x(셰이더에서 안 쓰던 칸)에 닻 강도 R(GPa, armor.rs 표적 저항)을 넣는다: 고정된 입자의 닻이 버티는 힘 = R × 단면 1칸² (phys.wgsl)
+        let mut gtab = db.table.clone();
+        for (m, st) in crate::armor::strength_table(&db).iter().enumerate() { gtab[(m * db.mtw + 5) * 4] = st[1]; }
+        queue.write_buffer(&mat_buf, 0, bytemuck::cast_slice(&gtab));
         let grid = buf("grid", (w * h * 32) as u64, su);
         let relab = buf("relab", NP as u64 * 16, su);
         let spawn_cap = 1u64 << 20;
@@ -351,7 +354,7 @@ impl Engine {
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
-            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()),
+            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
