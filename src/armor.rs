@@ -440,7 +440,7 @@ fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2]
 #[derive(Clone, Copy)]
 struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
 
@@ -537,8 +537,27 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
             if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
         }
-        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={}", slots.len(), h.at, h.los); }
-        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
+
+        // 탄 머리 바로 앞(3칸 안, 탄 길 옆 3칸 안)에 아직 표적 재질이 붙어 있으면 뚫고 나온 게 아니라 표적을 통째로 밀고 가는 중이다
+        // (핀이 뽑혀 판이 탄을 박은 채 날아가면 판 뒤 선을 넘어도 관통이 아니다)
+        let mut ahead = 0;
+        if k >= 3 {
+            let fd = slots.iter().map(|&s| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] }).fold(f32::MIN, f32::max);
+            // 표적 몸통(입자 30개 넘는 덩어리)만 본다: 뚫고 나가며 앞으로 밀어낸 마개·파편은 탄 앞에 있어도 관통이다
+            let mut gn: HashMap<i64, usize> = HashMap::new();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == h.mat && r[0] > 0.5 && (r[1] as i32) & 32 == 0 { *gn.entry(r[0] as i64).or_default() += 1; } }
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; }
+                let r = e.rb.data[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & 32 != 0 || gn.get(&(r[0] as i64)).copied().unwrap_or(0) <= 30 { continue; }
+                let p = e.rb.data[s * 8]; let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]);
+                let d = rx * h.dir[0] + ry * h.dir[1]; let lat = (rx * h.dir[1] - ry * h.dir[0]).abs();
+                if d > fd && d < fd + 3.0 && lat < 3.0 { ahead += 1; }
+            }
+        }
+        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={} ahead={ahead}", slots.len(), h.at, h.los); }
+        // 한 번 통째로 밀고 간 탄은 나중에 표적이 벽에 부딪혀 떨어져도 관통으로 치지 않는다
+        if ahead >= 3 { sh.carried = true; }
+        else if !sh.carried && k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
@@ -554,6 +573,7 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
         match sh.exit {
             Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
             Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
+            None if sh.carried => out.push("관통 못 함 (표적을 통째로 밀고 감: 고정이 뽑혔거나 고정되지 않은 표적)".into()),
             None => out.push("관통 못 함".into()),
         }
     }
