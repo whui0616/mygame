@@ -56,6 +56,7 @@ pub fn run(e: &mut Engine, key: &str, n: usize, every: usize, dense: std::ops::R
     let mut out = vec![];
     for k in 1..=n {
         e.frame(true, false);
+        if std::env::var("PROBE_PNG").is_ok() { crate::capture::tick(e, k); }
         if k % every != 0 && k != n && !dense.contains(&k) { continue; }
         e.read_sync(); e.read_sync();
         let mut st = Stat { frame: k, lava_ymin: 1e9, ..Default::default() };

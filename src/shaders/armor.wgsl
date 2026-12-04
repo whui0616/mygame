@@ -49,7 +49,7 @@ fn pairH(a: i32, b: i32, salt: u32) -> f32 { return f32(pcg(pcg(u32(a) * 2654435
 fn rot(v: vec2<f32>, a: f32) -> vec2<f32> { let c = cos(a); let s = sin(a); return vec2<f32>(c * v.x - s * v.y, s * v.x + c * v.y); }
 // 연성 금속(재질 표 항복 > 0): 느리고 단단한 탄에 맞으면 깎여 나가지 않고 이어진 판으로 휘고 늘어나다 찢어진다.
 // 그런 만남은 여기서 풀지 않고 보통 접촉 + 결합 소성(phys.wgsl) + 덩어리 소성 흐름(shape.wgsl)에 맡긴다
-fn ductile(m: i32) -> bool { return MT(m, 1).x > 0.0; }
+fn ductile(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }   // 연성 금속만 (근육·젤처럼 무른 재질은 빼고)
 fn sameBody(ga: f32, gb: f32) -> bool { return ga > 0.5 && abs(ga - gb) < 0.5; }
 // 칸 (x, y)에 깨지지 않은 고체가 있나 (탄 덩어리 g는 빼고)
 fn solidAt(p: vec2<f32>, g: f32) -> bool {
