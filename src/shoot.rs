@@ -166,6 +166,7 @@ struct Shot {
 
 // ───────────────────────── UI 상태 ─────────────────────────
 #[derive(Clone, Copy, PartialEq)]
+#[derive(Debug)]
 enum Press { None, Object { slot: usize, group: f32 }, Area, Ammo, Select, Grab { slot: usize, group: f32 }, Seek }
 
 pub struct Shooter {
@@ -391,7 +392,9 @@ impl Shooter {
         let slots = Self::group_slots(e, g);
         if slots.is_empty() { return; }
         let _ = slot;
-        if Self::pinned(e, g, &slots) { self.flash("고정된 물체예요(고정 그리기로 그렸거나 핀을 박은 것). 도구 칸의 핀 뽑기로 먼저 풀어 주세요."); return; }
+        // 고정된 물체(장면의 과녁, 고정 그리기, 핀)도 발사 도구로 눌러 끌었으면 쏘겠다는 뜻: 고정을 풀고 쏜다 (발사 패스가 고정 표시를 지운다)
+        let was_pinned = Self::pinned(e, g, &slots);
+        if was_pinned { e.shoot.released.push(g); }
         let sp = self.speed(e, dx, dy); if sp < 0.005 { return; }
         let l = (dx * dx + dy * dy).sqrt().max(1e-6); let v = [dx / l * sp, dy / l * sp]; let dir = dy.atan2(dx);
         let sh = shape_of(e, &slots);
@@ -401,6 +404,7 @@ impl Shooter {
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, g, name, v, !round);
+        if was_pinned { self.flash("고정돼 있던 물체라 고정을 풀고 쐈어요."); }
     }
 
     fn launch_area(&mut self, e: &mut Engine, r: [f32; 4], dx: f32, dy: f32) {
@@ -839,6 +843,85 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
         if two { let wa = a.center("WOOD").unwrap(); let wm = ((wa.0 - wb.unwrap().0).powi(2) + (wa.1 - wb.unwrap().1).powi(2)).sqrt(); extra = format!(", 나무 {wm:.0}칸"); pass &= wm > 20.0; }
         println!("{} {case}: 강철 {moved:.0}칸 이동{extra}{}", if pass { "통과" } else { "실패" }, m.map(|m| format!(" · 안내: {m}")).unwrap_or_default());
         ok &= pass;
+    }
+    // 오래 두어 잠든 물체, 저장했다가 불러온 물체
+    for (case, load, wait) in [("오래 두어 잠든 물체 쏘기", false, 400), ("저장 후 불러온 물체 바로 쏘기", true, 0), ("저장 후 불러와 잠든 뒤 쏘기", true, 400)] {
+        e.reset();
+        let (w, h) = (e.w as i32, e.h as i32);
+        let wall = e.db.id("WALL");
+        for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let mut a = App { e, sh: Shooter::default(), n: 0 };
+        a.sh.speed_ms = 1500.0; a.sh.align = true; a.sh.with_touching = true;
+        for _ in 0..3 { a.tick(true); }
+        a.stroke("STEEL", 60, 90, h - 10, h - 7, true);
+        for _ in 0..20 { a.tick(true); }
+        if load {
+            let bytes = crate::snapshot::encode(a.e, 100.0);
+            a.e.reset(); for _ in 0..3 { a.tick(true); }
+            crate::snapshot::decode(a.e, &bytes).unwrap();
+            a.sh.reset();
+        }
+        for _ in 0..wait { a.tick(true); }
+        if load && wait == 0 { for _ in 0..2 { a.tick(true); } }
+        let before = a.center("STEEL").unwrap();
+        let m = a.shoot((before.0, before.1), (40.0, -20.0), true);
+        for _ in 0..12 { a.tick(true); }
+        let after = a.center("STEEL").unwrap();
+        let moved = ((after.0 - before.0).powi(2) + (after.1 - before.1).powi(2)).sqrt();
+        let pass = moved > 20.0;
+        println!("{} {case}: 강철 {moved:.0}칸 이동{}", if pass { "통과" } else { "실패" }, m.map(|m| format!(" · 안내: {m}")).unwrap_or_default());
+        ok &= pass;
+    }
+    ok
+}
+
+/// 헤드리스 시험 (SHOOT_SCENES=1): 모든 장면을 저장했다가 불러온 뒤 움직일 수 있는 덩어리를 눌러 쏜다
+pub fn probe_scenes(e: &mut Engine) -> bool {
+    let mut ok = true;
+    let only = std::env::var("SHOOT_SCENES").unwrap_or_default();
+    for sc in crate::scenes::LIST.iter() {
+        if !only.is_empty() && only != "1" && only != sc.key { continue; }
+        let Some(s) = crate::scenes::build(&e.db, sc.key) else { continue };
+        for load in [false, true] {
+            e.reset(); crate::scenes::commit(e, &s);
+            let mut sh = Shooter::default(); sh.speed_ms = 300.0; sh.align = true; sh.with_touching = false;
+            let mut n = 0u32;
+            let mut tick = |e: &mut Engine, sh: &mut Shooter, run: bool| { e.frame(run, false); n += 1; if e.read_poll() { sh.after_read(e); } if n % 4 == 0 { e.read_start(); } };
+            for _ in 0..30 { tick(e, &mut sh, true); }
+            if load { let b = crate::snapshot::encode(e, 100.0); e.reset(); crate::snapshot::decode(e, &b).unwrap(); sh.reset(); }
+            for _ in 0..40 { tick(e, &mut sh, true); }
+            e.read_sync(); sh.after_read(e);
+            // 움직일 수 있는 고체 덩어리들 (크기 순)
+            let mut groups: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+            for s in 0..e.rb.n { let t = rmat(e, s); if t == 0 || e.db.mats[t].kind != K_SOLID || fixed_mat(e, t) || infinite(e, t) { continue; } let g = rgroup(e, s); if g < 0.5 { continue; } groups.entry(g as i64).or_default().push(s); }
+            let mut gl: Vec<(i64, Vec<usize>)> = groups.into_iter().filter(|(_, v)| v.len() >= 6).collect();
+            gl.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
+            let (mut good, mut bad) = (0, Vec::new());
+            for (g, slots) in gl.iter().take(4) {
+                e.read_sync(); sh.after_read(e);
+                let now: Vec<usize> = (0..e.rb.n).filter(|&s| rmat(e, s) != 0 && (rgroup(e, s) - *g as f32).abs() < 0.5).collect();
+                if now.len() < 6 { continue; }
+                let c0 = now.iter().fold([0.0f32; 2], |a, &s| { let p = rpos(e, s); [a[0] + p[0], a[1] + p[1]] }); let c0 = [c0[0] / now.len() as f32, c0[1] / now.len() as f32];
+                // 덩어리 중심에 가장 가까운 입자를 누른다
+                let &pick = now.iter().min_by(|&&a, &&b| { let (pa, pb) = (rpos(e, a), rpos(e, b)); ((pa[0]-c0[0]).powi(2)+(pa[1]-c0[1]).powi(2)).partial_cmp(&((pb[0]-c0[0]).powi(2)+(pb[1]-c0[1]).powi(2))).unwrap() }).unwrap();
+                let at = rpos(e, pick);
+                sh.msg = None;
+                sh.pointer(e, Some((at[0], at[1])), true, "launch"); tick(e, &mut sh, true);
+                let pressed = format!("{:?}", sh.press);
+                for k in 1..=4 { sh.pointer(e, Some((at[0] + 10.0 * k as f32, at[1] - 10.0 * k as f32)), true, "launch"); tick(e, &mut sh, true); }
+                sh.pointer(e, None, false, "launch");
+                for _ in 0..10 { tick(e, &mut sh, true); }
+                e.read_sync(); sh.after_read(e);
+                let after: Vec<usize> = (0..e.rb.n).filter(|&s| rmat(e, s) != 0 && (rgroup(e, s) - *g as f32).abs() < 0.5).collect();
+                let c1 = after.iter().fold([0.0f32; 2], |a, &s| { let p = rpos(e, s); [a[0] + p[0], a[1] + p[1]] }); let c1 = [c1[0] / after.len().max(1) as f32, c1[1] / after.len().max(1) as f32];
+                let moved = ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2)).sqrt();
+                let name = &e.db.mats[rmat(e, pick)].name;
+                if moved > 3.0 && sh.msg.as_ref().is_none_or(|m| m.0.starts_with("고정돼 있던")) { good += 1; } else { bad.push(format!("{name}(덩어리 {g}, {}개, 누름 {pressed}, 이동 {moved:.1}{})", now.len(), sh.msg.as_ref().map(|m| format!(", 안내: {}", m.0)).unwrap_or_default())); }
+            }
+            let pass = bad.is_empty();
+            ok &= pass;
+            println!("{} {}{}: {}개 쏨{}", if pass { "통과" } else { "실패" }, sc.name, if load { " (저장→불러오기)" } else { "" }, good, if bad.is_empty() { String::new() } else { format!(" · 못 쏜 것: {}", bad.join("; ")) });
+        }
     }
     ok
 }
