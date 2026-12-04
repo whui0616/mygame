@@ -989,7 +989,17 @@ pub fn probe_scenes(e: &mut Engine) -> bool {
                 let c1 = after.iter().fold([0.0f32; 2], |a, &s| { let p = rpos(e, s); [a[0] + p[0], a[1] + p[1]] }); let c1 = [c1[0] / after.len().max(1) as f32, c1[1] / after.len().max(1) as f32];
                 let moved = ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2)).sqrt();
                 let name = &e.db.mats[rmat(e, pick)].name;
-                if moved > 3.0 && sh.msg.as_ref().is_none_or(|m| m.0.starts_with("고정돼 있던")) { good += 1; } else { bad.push(format!("{name}(덩어리 {g}, {}개, 누름 {pressed}, 이동 {moved:.1}{})", now.len(), sh.msg.as_ref().map(|m| format!(", 안내: {}", m.0)).unwrap_or_default())); }
+                if moved > 3.0 && sh.msg.as_ref().is_none_or(|m| m.0.starts_with("고정돼 있던")) { good += 1; } else {
+                    // 진단: 시작 자리, 고정 입자 수, 맞닿은 이웃(재질·고정 여부)
+                    let pins = now.iter().filter(|&&s| rflags(e, s) & F_PIN != 0).count();
+                    let mut nb: Vec<String> = Vec::new();
+                    for &s in &now { let p = rpos(e, s); for dy in -1..=1 { for dx in -1..=1 {
+                        let Some(o) = sh.at_cell(e, p[0] as i32 + dx, p[1] as i32 + dy) else { continue }; let og = rgroup(e, o); if (og - *g as f32).abs() < 0.5 { continue; }
+                        let t = rmat(e, o); let d = format!("{}{}#{}", e.db.mats[t].name, if rflags(e, o) & F_PIN != 0 { "(고정)" } else { "" }, og as i64);
+                        if !nb.contains(&d) && nb.len() < 8 { nb.push(d); }
+                    } } }
+                    bad.push(format!("{name}(덩어리 {g}, {}개, 고정 {pins}, 중심 ({:.0},{:.0}), 누름 {pressed}, 이동 {moved:.1}{}, 이웃 [{}])", now.len(), c0[0], c0[1], sh.msg.as_ref().map(|m| format!(", 안내: {}", m.0)).unwrap_or_default(), nb.join(", ")));
+                }
             }
             let pass = bad.is_empty();
             ok &= pass;
