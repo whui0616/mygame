@@ -1023,6 +1023,25 @@ impl Engine {
 
     pub fn new_group(&mut self) -> f32 { self.group_seq += 1.0; self.group_seq }
 
+    /// 큰 연성 금속 덩어리를 size칸 크기 조각 덩어리로 나눈다. 조각끼리는 이미 있는 금속 결합(소성 항복, phys.wgsl)으로만 이어져
+    /// 판 전체가 한 강체로 버티지 않고 이음매마다 소성 힌지로 휘어진다 (판째로 휘는 것). 결합은 그대로 두고 덩어리 번호만 바꾼다.
+    /// read_sync 뒤에 부른다
+    pub fn cluster_group(&mut self, g: f32, size: f32) -> usize {
+        let d = &self.rb.data; let lim = self.rb.n;
+        let mut mn = [f32::MAX; 2];
+        let members: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g).abs() < 0.5).collect();
+        for &s in &members { let p = d[s * 8]; mn[0] = mn[0].min(p[0]); mn[1] = mn[1].min(p[1]); }
+        let mut ids: std::collections::HashMap<(i32, i32), f32> = Default::default();
+        let mut rel = vec![[0.0f32; 4]; lim];
+        for &s in &members {
+            let p = d[s * 8]; let key = (((p[0] - mn[0]) / size).floor() as i32, ((p[1] - mn[1]) / size).floor() as i32);
+            let ng = match ids.get(&key) { Some(v) => *v, None => { let v = if ids.is_empty() { g } else { self.group_seq += 1.0; self.group_seq }; ids.insert(key, v); v } };
+            if ng != g { rel[s] = [g, ng, 0.0, 0.0]; }
+        }
+        if ids.len() > 1 { self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true; }
+        ids.len()
+    }
+
     // ---- 저장·되돌리기 (src/snapshot.rs가 쓴다)
     /// 아직 GPU에 안 넣은 새 입자를 바로 넣는다
     pub fn sync_spawns(&mut self) {

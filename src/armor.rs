@@ -212,6 +212,8 @@ pub fn probe(e: &mut Engine) {
     // 덩어리 번호는 첫 단계에서 다시 매겨질 수 있으니 자리로 다시 찾는다
     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
     let plate = e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate);
+    // PROBE_CLUSTER=n: 판을 n칸 조각 덩어리로 나눠 (결합으로만 이어져) 판째로 휘게 하는 실험
+    if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
     if std::env::var("PROBE_DBG").is_ok() {
         let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, usize> = HashMap::new();
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
