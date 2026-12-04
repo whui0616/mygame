@@ -105,7 +105,7 @@ impl ArmorGpu {
         let mut bytes = vec![0u8; AU_STRIDE as usize * subs];
         for s in 0..subs {
             self.step = self.step.wrapping_add(1);
-            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, ..Default::default() };
+            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, p1: std::env::var("ARM_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), ..Default::default() };
             let o = s * AU_STRIDE as usize; bytes[o..o + std::mem::size_of::<AU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.ub, 0, &bytes);
@@ -237,6 +237,7 @@ pub fn probe(e: &mut Engine) {
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
     }
     let plate_n0 = count(e, plate);
+    let shot_n0 = count(e, g);
     shot_start(e, g, [v, 0.0]);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
     let a = ang.to_radians();
@@ -254,6 +255,21 @@ pub fn probe(e: &mut Engine) {
         if !sub1 && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
+        if std::env::var("PROBE_TDIFF").is_ok() {
+            static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+            let mut pv = PREV.lock().unwrap();
+            if pv.len() == e.rb.n {
+                let mut v: Vec<(f32, usize)> = (0..e.rb.n).map(|s| ((e.rb.data[s * 8 + 1][1] - pv[s]) * e.heat_c(e.rb.data[s * 8 + 1][0] as usize, e.rb.data[s * 8 + 1][3] as usize), s)).collect();
+                let tot: f32 = v.iter().map(|x| x.0).sum(); let pos: f32 = v.iter().filter(|x| x.0 > 0.0).map(|x| x.0).sum();
+                let rod: f32 = v.iter().filter(|x| (e.rb.data[x.1 * 8 + 2][0] - g).abs() < 0.5).map(|x| x.0).sum();
+                v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                println!("  tdiff f{f} 합 {tot:.0} J 양수 {pos:.0} 탄 {rod:.0} 상위:");
+                for &(dq, s) in v.iter().take(6) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    {dq:.0} J T {:.0} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} hp {:.0}", e.rb.data[s * 8 + 1][1], p[0], p[1], p[2], p[3], r[0], r[1] as i32, e.rb.data[s * 8 + 1][2]); }
+                let hot = v.iter().filter(|x| x.0 > 50.0).count(); println!("    50 J 넘게 받은 입자 {hot}");
+            }
+            *pv = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect();
+        }
+        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J", t.heat_j, e.rb.air_heat_j, t.ke_j); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
@@ -272,6 +288,7 @@ pub fn probe(e: &mut Engine) {
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
         }
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:04}.png")), f as f32 / 60.0); }
+        if std::env::var("PROBE_LDUMP").is_ok() { let a = ang.to_radians(); let inn = [a.cos(), a.sin()]; let pm = e.db.id(&plate_mat); let wm = e.db.id("WALL"); let mut k = [0; 3]; let mut dh = [0; 14]; let mut unp = 0; let mut g0 = 0; let mut mk: std::collections::BTreeMap<String, i32> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 || m == wm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let d = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let along = -(p[0] - px) * inn[1] + (p[1] - py) * inn[0]; if along.abs() > 34.0 { continue; } if m == pm { if (r[1] as i32) & 1 == 0 { unp += 1; } if r[0] < 0.5 { g0 += 1; } continue; } let z = if d < 0.0 { 0 } else if d < th { 1 } else { 2 }; k[z] += 1; if z == 1 { dh[(d as usize).min(13)] += 1; *mk.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert(0) += 1; } } println!("  f{f} 앞 {} 판속 {} 뒤 {} 깊이별 {:?} | 판 고정풀림 {unp} 덩어리빠짐 {g0} | 판속 종류 {:?}", k[0], k[1], k[2], &dh[..(th as usize).min(14)], mk); }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
@@ -344,6 +361,7 @@ pub fn probe(e: &mut Engine) {
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
+        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
 }
