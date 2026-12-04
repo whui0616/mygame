@@ -226,7 +226,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let Pj = ld(j, 0);
       let d = Pj.xy - pos; let r = max(length(d), 1e-4); let n = d / r; var s = (r - rest) / rest;
       let lim = min(strain, n0.w);
-      if (s > lim || s < -lim * 2.5) { dT += 30.0 * lim; continue; }
+      // 연성 금속끼리는 한 단계 늘어남으로 끊지 않는다: 항복해 쉼 길이가 바뀌며 늘어나다 원래 길이의 DUCT_TEAR배에서 찢어진다(아래).
+      // (빠르게 휘는 판의 이음매가 한 단계에 재질 변형 한계를 넘어 칼로 자른 듯 끊겼다)
+      let dP0 = ductM(mat) && ductM(mj) && u.pad1 < 0.5 && (u32(u.pad2) & 64u) != 0u;   // bondfix가 켜졌을 때만
+      if (!dP0 && (s > lim || s < -lim * 2.5)) { dT += 30.0 * lim; continue; }
       // 연성 금속: 늘어나며 길이가 바뀐(소성) 결합도 원래 길이(1칸 또는 대각선 1.41칸)의 DUCT_TEAR배를 넘으면 찢어진다 (끝없이 실처럼 늘어나지 않게)
       if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) {
         // 찢어지기 직전 목(네킹)에 몰린 소성 일: 항복 응력 × 마지막 늘어남(약 0.6)이 찢긴 가장자리 입자를 데운다 (찢긴 가장자리가 달궈져 빛나는 까닭)
@@ -235,7 +238,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
       let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
       // 금속의 탄성 변형은 아주 작다(강철 항복 변형 약 0.1%). 연성 금속끼리의 결합은 DUCT_EPS 넘게 눌리거나 늘면 그 자리에서 길이가 바뀐다 (눌렸다가 용수철처럼 되돌아오지 않게)
-      let yl = select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair);
+      // 서로 다른 조각 덩어리 사이 연성 금속 이음매는 bondfix.wgsl이 항복 힘 한계로 맡는다: 여기서 2% 늘면 바로 길이를 바꾸면 힘 없이 꺾이는 사슬이 됐다
+      let seamBF = dPair && (u32(u.pad2) & 64u) != 0u && ((grp > 0.5 && Rj.x > 0.5 && abs(Rj.x - grp) > 0.5) || (grp < 0.5 && Rj.x < 0.5));
+      let yl = select(select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair), 0.0, seamBF);
       // (결합이 크게 밀린 이웃까지 덩어리에서 풀어 주던 것은 뺐다: 풀린 줄이 마개처럼 통째로 밀려 나가 느린 탄이 33 cm 강철을 뚫었다)
       if (yl > 0.0 && abs(s) > yl) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; let qy = select(abs(ds) * select(150.0, DUCT_HEAT / 8.0 * min(m1.x, MT(mj, 1).x) / 0.27, dPair), 0.0, (u32(u.pad2) & 16u) != 0u); dT += qy; if (dPair) { dTpl += qy; } s = (r - rest) / rest; }
       let red = min(1.3, 2.0 * n0.y / (mass + n0.y));

@@ -213,6 +213,8 @@ pub fn probe(e: &mut Engine) {
     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
     let plate = e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate);
     // PROBE_CLUSTER=n: 판을 n칸 조각 덩어리로 나눠 (결합으로만 이어져) 판째로 휘게 하는 실험
+    // PROBE_CLUSTER=0: 판을 덩어리 없이 결합으로만 잇는다 (bondfix가 결합 전체를 맞춤)
+    if std::env::var("PROBE_CLUSTER").as_deref() == Ok("0") { e.ungroup(plate); println!("판 덩어리 풀기"); e.frame(true, false); e.read_sync(); } else
     if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
     if std::env::var("PROBE_DBG").is_ok() {
         let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, usize> = HashMap::new();
@@ -320,6 +322,15 @@ pub fn probe(e: &mut Engine) {
                 let m = e.db.table[(pm * e.db.mtw) * 4 + 1]; mx += m * p[2]; nn += 1; if r[1] as i32 & 1 != 0 { np += 1; } mxp = mxp.max(p[2]);
                 let en = gsm.entry(r[0] as i64).or_default(); en.0 += 1; if r[1] as i32 & 1 != 0 { en.1 += 1; } }
             println!("  판 운동량 x {mx:.1} · 입자 {nn} · 고정 {np} · 최고 vx {mxp:.2} · 덩어리 {gsm:?}");
+        }
+        if std::env::var("PROBE_KE").is_ok() {
+            // 탄·판 운동 에너지와 열 (J): 에너지가 어디서 생기는지 보려고
+            let (mut kr, mut kp, mut ko) = (0.0f64, 0.0f64, 0.0f64);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                let ms = e.db.table_mass(q[0] as usize) as f64; let vr = crate::engine::cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt(), e.db.sub) as f64; let k = 0.5 * ms * 1e-3 * vr * vr;
+                if (r[0] - g).abs() < 0.5 { kr += k; } else if q[0] as usize == pm { kp += k; } else { ko += k; } }
+            let t = e.totals();
+            println!("  KE 탄 {kr:.0} · 판 {kp:.0} · 기타 {ko:.0} · 합 {:.0} · 열 {:.0} · 합+열 {:.0}", kr + kp + ko, t.heat_j, kr + kp + ko + t.heat_j);
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu} | 표적 최고 {pmaxt:.0}°C 60°C 넘음 {hot}", (vx * vx + vy * vy).sqrt());

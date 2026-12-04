@@ -3,6 +3,7 @@
 mod airtemp;
 mod airvap;
 mod airwall;
+mod bondfix;
 mod armor;
 mod capture;
 mod circuit;
@@ -512,6 +513,9 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if e.db.mats[q[0] as usize].kind != 1 || e.db.mats[q[0] as usize].pin { continue; } let p = e.rb.data[s * 8]; n += 1; svy += p[3]; let fl = r[1] as i32; if fl & 1 != 0 { npin += 1; } if fl & 32 != 0 { nbr += 1; } gs.insert(r[0] as i32);
                 for k in 0..4 { if e.rb.data[s * 8 + 3][k] > 0.5 { nb += 1; } if e.rb.data[s * 8 + 4][k] > 0.5 { nb += 1; } } y0 = y0.min(p[1]); y1 = y1.max(p[1]); x0 = x0.min(p[0]); x1 = x1.max(p[0]); }
             println!("pin {k}: vy {:.2} m/s n {n} 결합/입자", engine::cells_to_ms(svy / n.max(1) as f32, e.db.sub)); print!("    {:.2} 부서짐 {nbr} 핀 {npin} 덩어리 {:?} 범위 x {x0:.0}~{x1:.0} y {y0:.0}~{y1:.0}", nb as f32 / n.max(1) as f32, gs.iter().take(6).collect::<Vec<_>>()); }
+        // PROBE_HANGFREE=1: 5프레임째에 판 덩어리를 풀어 결합으로만 잇는다 (bondfix 판 휨 시험)
+        if sc == "hang" && k == 5 && std::env::var("PROBE_HANGFREE").is_ok() { e.read_sync(); let m = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("WOOD".into())) as f32;
+            if let Some(s) = (0..e.rb.n).find(|&s| (e.rb.data[s * 8 + 1][0] - m).abs() < 0.5 && e.rb.data[s * 8 + 2][0] > 0.5) { let g = e.rb.data[s * 8 + 2][0]; e.ungroup(g); println!("판 덩어리 {g} 풀기"); } }
         if sc == "hang" && k == 20 { if let Some(b) = std::env::var("PROBE_BOOM").ok().and_then(|v| v.parse::<f32>().ok()) { e.booms.push(engine::Boom { x: 165.0, y: 110.0, r: b, pow: [b * 3.0, b * 2.0, 0.0, 0.0] }); } }
         if sc == "hang" && k == 20 && std::env::var("PROBE_BOOM").is_err() {
             let st = e.db.id("STEEL"); let g = e.new_group(); let sz: i32 = std::env::var("PROBE_SLUG").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
