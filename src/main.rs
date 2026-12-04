@@ -388,7 +388,9 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let m = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
         let g = e.new_group();
         let fresh = std::env::var("PROBE_NOPINDRAW").is_err();
-        let y0: i32 = std::env::var("PROBE_Y0").ok().and_then(|v| v.parse().ok()).unwrap_or(80); for x in 140..170 { for y in y0..y0 + 15 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt { group: g, flags: if fresh { engine::F_PIN } else { 0 }, ..Default::default() }); } }
+        let y0: i32 = std::env::var("PROBE_Y0").ok().and_then(|v| v.parse().ok()).unwrap_or(80); let strips: i32 = std::env::var("PROBE_STRIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1); let gs: Vec<f32> = (0..strips).map(|k| if k == 0 { g } else { e.new_group() }).collect(); let pg = std::env::var("PROBE_NOGROUP").is_err(); for x in 140..170 { let g = if pg { gs[((x - 140) * strips / 30) as usize] } else { 0.0 }; for y in y0..y0 + 15 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt { group: g, flags: if fresh { engine::F_PIN } else { 0 }, ..Default::default() }); } }
+        // 일시정지 중에 그리고(도구가 멈춘 채 한 단계씩 먹는 동안) 재생: 결합이 맺혀야 함
+        if std::env::var("PROBE_PAUSEDRAW").is_ok() { e.op.tool = 1; e.op.tp = [400.0, 20.0]; e.op.tr = 2.0; for _ in 0..3 { e.frame(false, true); } e.op.tool = 0; }
     } else if sc == "wallshot" {
         // 빠른 낱알·녹은 물질·증기를 고정 벽(WALL 4칸)에 쏜다: 벽 뒤로 넘어간 수를 센다 (0이어야 함)
         let wall = e.db.id("WALL"); let steel = e.db.id("STEEL"); let molten = e.db.id("MOLTEN"); let vapor = e.db.id("VAPOR");
@@ -496,6 +498,8 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         let ut: usize = std::env::var("PROBE_UNPINAT").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
         if sc == "pin" && k == ut { e.op.tool = 5; e.op.tp = if pt > 0 { [155.0, 190.0] } else { [155.0, std::env::var("PROBE_Y0").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(80.0) + 7.0] }; e.op.tr = 40.0; }
         if sc == "pin" && k == ut + 2 && std::env::var("PROBE_SWEEP").is_err() { e.op.tool = 0; }
+        // 일시정지 중에 핀 뽑기 (도구만 먹고 움직이지 않는 프레임 3번) 뒤 다시 재생
+        if sc == "pin" && k == ut && std::env::var("PROBE_PAUSE").is_ok() { for _ in 0..3 { e.frame(false, false); } e.op.tool = 0; }
         // 핀 뽑기 붓(반지름 PROBE_TR, 기본 4)을 왼쪽에서 오른쪽으로 프레임마다 1칸씩 끌며 조금씩 푼다
         if sc == "pin" && std::env::var("PROBE_SWEEP").is_ok() && k >= ut { let tr: f32 = std::env::var("PROBE_TR").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0); let x = 136.0 + (k - ut) as f32; if x < 175.0 { e.op.tool = 5; e.op.tr = tr; e.op.tp = [x, e.op.tp[1]]; } else { e.op.tool = 0; } }
         if sc == "pin" && (k % 2 == 1 || k == ut - 1 || k == ut + 1) { e.read_sync(); let (mut n, mut nb, mut nbr, mut npin, mut y0, mut y1, mut x0, mut x1) = (0, 0, 0, 0, 1e9f32, -1e9f32, 1e9f32, -1e9f32); let mut svy = 0.0f32; let mut gs = std::collections::BTreeSet::new();

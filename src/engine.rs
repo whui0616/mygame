@@ -181,6 +181,8 @@ pub struct Engine {
     pub airvap: crate::airvap::AirVap,
     /// 과포화 공기 칸의 수증기를 물방울로 맺기 (condense.rs). 칸마다 마지막으로 맺은 프레임
     pub condense_on: bool, cond_last: Vec<u64>,
+    /// 일시정지 중에 새 입자가 생겨 아직 결합을 못 맺음: 재생하는 첫 세부단계에 모두 깨운다
+    fresh_wait: bool,
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
@@ -389,7 +391,7 @@ impl Engine {
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp, airvap, condense_on: true, cond_last: Vec::new(),
+            airwall, air_bufs, airtemp, airvap, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
@@ -545,7 +547,10 @@ impl Engine {
         macro_rules! mk { ($l:expr) => { if let Some(p) = self.prof.as_mut() { p.mark(&mut enc, $l); } } }
         mk!("-");
         // 새 입자·용접(탄 돌리기·풀기)은 그 첫 세부단계에만 옆 입자와 결합을 맺으니, 그 단계는 모두 깨워 잠든 옆 입자도 결합을 맺게 한다
-        let wake0 = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
+        // 일시정지 중에 생긴 새 입자·용접은 결합을 못 맺은 채 기다리니(F_FRESH 유지), 다시 재생하는 첫 단계에도 모두 깨운다
+        let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
+        let wake0 = wake_new || (run && self.fresh_wait);
+        if run { self.fresh_wait = false; } else if wake_new { self.fresh_wait = true; }
         self.flush_spawns(&mut enc);
         mk!("spawns");
         let nv = self.high_water;
@@ -976,7 +981,8 @@ impl Engine {
         let frame = self.rb.frame;
         let ok = |s: usize| -> bool {
             let t = d[s * 8 + 1][0] as usize; let r = d[s * 8 + 2];
-            t > 0 && self.db.mats[t].kind == K_SOLID && r[0] > 0.5 && (r[1] as i32 & F_BROKEN) == 0 && self.spawned_at[s] <= frame
+            // 아직 결합을 맺지 않은 새 입자(일시정지 중에 그린 것)는 빼고 센다: 낱알로 보고 덩어리에서 떼어 내면 재생해도 결합을 못 맺는다
+            t > 0 && self.db.mats[t].kind == K_SOLID && r[0] > 0.5 && (r[1] as i32 & (F_BROKEN | F_FRESH)) == 0 && self.spawned_at[s] <= frame
         };
         let mut par: Vec<u32> = (0..lim as u32).collect();
         fn find(p: &mut [u32], mut x: u32) -> u32 { while p[x as usize] != x { p[x as usize] = p[p[x as usize] as usize]; x = p[x as usize]; } x }
