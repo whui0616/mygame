@@ -379,6 +379,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               let EdI = 0.5 * mud * pow(max(-vn - vElI, 0.0), 2.0) * (1.0 - eE * eE);
               let EdJ = 0.5 * mud * pow(max(-vn - vElJ, 0.0), 2.0) * (1.0 - eE * eE);
               if (vn < -ithr) {
+                // 내가 깨지는 쪽(brkI)이어도 같은 줄인 충격량을 받는다: 상대는 나를 깨며 지나가 줄인 충격량만 받으니, 나만 다 받으면 운동량이 생긴다
+                // (고정 안 된 근육판에 납탄을 쏘면 판 전체가 탄 속도로 날아가 운동량이 2.5배가 됐다)
                 // 깨지는 쪽이 상대(j)면 그 자리를 지나간다(충격량은 깨는 데 든 만큼만). 나만 깨지면 지나갈 수 없다: 고정 벽·안 깨지는 상대는 법선 속도를 다 지운다
                 if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && EdJ * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && !ductI && EdI * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
@@ -397,13 +399,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               }
               if (fastHit) {
                 var dvn = -(1.0 + eE) * vn;
-                if (brk) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
+                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
                 dvn = max(dvn, 0.0);
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
-                if (brk) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
+                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); }
                 dvn = max(dvn, 0.0);
                 var dp = -n * dvn * mu;
                 if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
