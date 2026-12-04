@@ -329,7 +329,12 @@ pub fn probe(e: &mut Engine) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 let ms = e.db.table_mass(q[0] as usize) as f64; let vr = crate::engine::cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt(), e.db.sub) as f64; let k = 0.5 * ms * 1e-3 * vr * vr;
                 if (r[0] - g).abs() < 0.5 { kr += k; } else if q[0] as usize == pm { kp += k; } else { ko += k; } }
-            let t = e.totals();
+            let t = e.totals(); if std::env::var("JOINT_DBG").is_ok() { println!("    탄 덩어리 {g}"); e.joint_dump(); }
+            if std::env::var("PROBE_KE").as_deref() == Ok("2") {
+                let mut hot: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| (e.rb.data[s * 8 + 1][1], s)).collect();
+                hot.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                for &(t, s) in hot.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    뜨거움 {t:.0}°C ({:.1},{:.1}) 덩어리 {} 깃발 {} 재질 {}", p[0], p[1], r[0], r[1] as i32, e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name); }
+            }
             println!("  KE 탄 {kr:.0} · 판 {kp:.0} · 기타 {ko:.0} · 합 {:.0} · 열 {:.0} · 합+열 {:.0}", kr + kp + ko, t.heat_j, kr + kp + ko + t.heat_j);
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }

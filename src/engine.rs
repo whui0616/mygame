@@ -231,6 +231,8 @@ pub struct Engine {
     pub armor: crate::armor::ArmorGpu,
     /// 연성 금속 결합 길이 맞추기 (bondfix.rs): 세부 단계마다 형상 맞춤 다음
     pub bondfix: crate::bondfix::BondFix,
+    /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
+    pub joint: crate::joint::Joint,
 }
 
 fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
@@ -362,10 +364,11 @@ impl Engine {
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
             bge(6, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(7, slp.as_entire_binding()), bge(8, lst.as_entire_binding()), bge(9, at_bufs.3.as_entire_binding()), bge(10, st[1].as_entire_binding()),
         ])).collect();
+        let joint_jd = crate::joint::Joint::jd_buffer(d, GSW);
         let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
             bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, tv(&gs[2])), bge(6, tv(&gs[3])), bge(7, tv(&gs[4])), bge(8, relab.as_entire_binding()),
-            bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)),
+            bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)), bge(10, joint_jd.as_entire_binding()),
         ])).collect();
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
@@ -389,6 +392,7 @@ impl Engine {
         });
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
+        let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
@@ -410,7 +414,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix,
+            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -587,7 +591,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 }) as f32, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint.on() { 128 } else { 0 }) as f32, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -614,7 +618,8 @@ impl Engine {
             }
             self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0, self.sub_dt);
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
-            if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off()); }
+            if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off());
+                let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off()); }
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
             let all = self.frame_no < self.ev_frame + 8 || self.rb.frame <= self.ev_frame || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
@@ -679,7 +684,11 @@ impl Engine {
                     // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
                     enc.copy_buffer_to_buffer(&self.st[1], 0, &self.st[0], 0, nv as u64 * 128);
                     let mut cp = enc.begin_compute_pass(&Default::default());
+                    let jon = !freeze && self.rigid && self.joint.on();
+                    { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
+                      if jon { self.joint.solve(&mut cp, wg, wgg); } else if self.joint.on() { self.joint.clear(&mut cp, wgg); } }
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    if jon { self.joint.finish(&mut cp, wg); }
                     if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
@@ -887,6 +896,7 @@ impl Engine {
         for y in 0..ah { for x in 0..aw { let o = (y * bpr + x * 8) as usize; for k in 0..4 { out[(y * aw + x) as usize][k] = h2f(u16::from_le_bytes([raw[o + 2 * k], raw[o + 2 * k + 1]])); } } }
         (aw, ah, out)
     }
+    pub fn joint_dump(&self) { self.joint.dump(&self.device, &self.queue); }
     pub fn read_sync(&mut self) {
         self.read_start();
         while self.pending_rb.is_some() || self.pending_air.is_some() {

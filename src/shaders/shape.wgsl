@@ -10,6 +10,7 @@ struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, vcap: f32,
 @group(0) @binding(7) var tGS4: texture_2d<f32>;
 @group(0) @binding(8) var<storage, read> relab: array<vec4<f32>>;
 @group(0) @binding(9) var<uniform> u: SU;
+@group(0) @binding(10) var<storage, read> jd: array<vec4<f32>>;   // 소성 관절(joint.wgsl)이 이번 단계에 바꾼 덩어리 속도·각속도
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 연성 금속 입자가 덩어리에서 빠져 소성 영역이 되는 벗어남 (항복 거리의 배수)
 const DUCT_REL: f32 = 3.0;
@@ -59,10 +60,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rg = sqrt(max(s4.y, 0.0) / M); let sl = length(V) + abs(w) * rg;
     let k = (1.0 - smoothstep(u.sleep * 0.3, u.sleep, sl)) * 0.6; V *= 1.0 - k; w *= 1.0 - k;
   }
+  // 소성 관절이 바꾼 몫: 덩어리 속도에 더하고, 입자 속도에도 같은 몫을 더해 섞음 비율(av)과 상관없이 다 걸리게
+  let jv = jd[g]; V += jv.xy; w += jv.z;
+  let dJ = jv.xy + jv.z * vec2<f32>(-Rq.y, Rq.x);
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
   // 닿아 있을 때는 속도를 강체 속도로 바로 맞춘다: 충돌 충격량(dpSum)이 몸 전체에 한 단계 안에 걸리게 (빠른 탄이 벽을 지나가지 않게)
   let av = select(a, 1.0, s2b.w > 0.5 && length(s2b.yz) / (nC * M) > 0.05);
-  var nv = mix(P.zw, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
+  var nv = mix(P.zw + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
   let vk = select(0.0, u.velK, s2b.w > 0.5);
   nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dev * a * vk * plast);
@@ -71,7 +75,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (duct) {
     let al = av * plast; let cS = CELL_M * 60.0 * max(u.sub, 1.0);
     // 충돌 충격량(dp)으로 덩어리 속도가 바뀐 몫은 빼고 잰다 (그건 충돌 열로 phys가 셈): 입자끼리 서로 다른 속도를 맞추며 지운 몫만
-    let dvm = length(P.zw - (vr - s2b.yz / (nC * M))) * cS;
+    let dvm = length(P.zw + dJ - (vr - s2b.yz / (nC * M))) * cS;   // 관절 몫(dJ)은 관절이 따로 셈
     if (dvm > 5.0 && !noHeat) {
       var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; }
       let E = 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm;
