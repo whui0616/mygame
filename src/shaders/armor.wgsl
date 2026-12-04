@@ -162,7 +162,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // 조각을 밀고 나가는 탄: 진행 방향으로만 감속 (비틀림 없음)
-  if (dvDeb > 0.0 && sp > 1e-4) { vel -= (vel / sp) * min(dvDeb, 0.25 * sp); }
+  if ((u32(u.p1) & 256u) == 0u && dvDeb > 0.0 && sp > 1e-4) { vel -= (vel / sp) * min(dvDeb, 0.25 * sp); }
   // ── 표적 역할: 구멍이 U칸/단계로 파고든다
   if (hitV > 0.0) {
     // 내 겉면 방향 (같은 몸 이웃의 반대쪽) 으로 입사각을 잰다
@@ -305,11 +305,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let es = select(HEAT_ETA * hz * (0.5 * U * U + Rt / max(rt, 0.05)) + kick, Rt / max(rt, 0.05) + 0.6 * V * V, rig);
             let E = rt * es * min(wc * U / max(V, 1e-4) * u.dt * 1.5, 1.0);
             let dvk = E / (max(rho, 0.05) * max(V, 1e-3));
-            vel -= wd * min(dvk / k2v, wc * 0.5);
+            if ((u32(u.p1) & 64u) == 0u) { vel -= wd * min(dvk / k2v, wc * 0.5); }
           }
         }
       }
-      if ((fl & F_BROKEN) == 0 && eOv > 0.0 && (fl & F_PEN) != 0 && rig) {
+      if ((u32(u.p1) & 128u) == 0u && (fl & F_BROKEN) == 0 && eOv > 0.0 && (fl & F_PEN) != 0 && rig) {
         // 통째로 파고들 땐 겹친 표적이 바로 물러나니 밀어낸 일 전부를 낸다 (깎이며 뚫을 땐 구멍 바닥 쪽에서 낸다)
         let dvk = eOv / (max(rho, 0.05) * max(V, 1e-3));
         vel -= wd * min(dvk / k2v, wc * 0.5);
@@ -338,7 +338,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (along < tgt) { vel += a * (tgt - along); }
     let lat = pushD - a * dot(pushD, a);
     // 옆으로 비켜나는 속도는 목표값까지만 (단계마다 더하면 쌓여서 조각이 탄보다 빨라지고 탄 앞으로 튀어 나가 조직을 다 부쉈다)
-    if (length(lat) > 1e-3) { let ln = normalize(lat); let lv = dot(vel, ln); let lt = length(pushV) * PUSH_LAT; if (lv < lt) { vel += ln * (lt - lv); } }
+    if (length(lat) > 1e-3) { let ln = normalize(lat); let lv = dot(vel, ln); let lt = length(pushV) * select(PUSH_LAT, u.p2, u.p2 > 0.0); if (lv < lt) { vel += ln * (lt - lv); } }
     // 끌려가는 조각은 탄보다 빠를 수 없다
     { let vm = length(pushV); let sv = length(vel); if (sv > vm) { vel *= vm / sv; } }
     velOut = true;
