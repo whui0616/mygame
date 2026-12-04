@@ -238,6 +238,9 @@ pub fn probe(e: &mut Engine) {
     }
     let plate_n0 = count(e, plate);
     let shot_n0 = count(e, g);
+    // 연성 금속 탄은 세게 부딪치면 강체에서 풀려(덩어리 번호 0) 덩어리로는 못 센다. 발사 때 탄 자리를 기억해 같이 센다
+    let ss: Vec<bool> = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
+    let ins = |s: usize, rg: f32| (rg - g).abs() < 0.5 || ss.get(s).copied().unwrap_or(false);
     shot_start(e, g, [v, 0.0]);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
     let a = ang.to_radians();
@@ -262,7 +265,7 @@ pub fn probe(e: &mut Engine) {
             if pv.len() == e.rb.n {
                 let mut v: Vec<(f32, usize)> = (0..e.rb.n).map(|s| ((e.rb.data[s * 8 + 1][1] - pv[s]) * e.heat_c(e.rb.data[s * 8 + 1][0] as usize, e.rb.data[s * 8 + 1][3] as usize), s)).collect();
                 let tot: f32 = v.iter().map(|x| x.0).sum(); let pos: f32 = v.iter().filter(|x| x.0 > 0.0).map(|x| x.0).sum();
-                let rod: f32 = v.iter().filter(|x| (e.rb.data[x.1 * 8 + 2][0] - g).abs() < 0.5).map(|x| x.0).sum();
+                let rod: f32 = v.iter().filter(|x| ins(x.1, e.rb.data[x.1 * 8 + 2][0])).map(|x| x.0).sum();
                 v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
                 println!("  tdiff f{f} 합 {tot:.0} J 양수 {pos:.0} 탄 {rod:.0} 상위:");
                 for &(dq, s) in v.iter().take(6) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    {dq:.0} J T {:.0} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} hp {:.0}", e.rb.data[s * 8 + 1][1], p[0], p[1], p[2], p[3], r[0], r[1] as i32, e.rb.data[s * 8 + 1][2]); }
@@ -290,7 +293,7 @@ pub fn probe(e: &mut Engine) {
                 let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32;
                 let (x, y) = ((p[0] - 180.0) as i32, (p[1] - (py - 7.0)) as i32);
                 if !(0..40).contains(&x) || !(0..14).contains(&y) { continue; }
-                let c = if fl & 1024 != 0 { (b'J') as char } else if (r[0] - g).abs() < 0.5 { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
+                let c = if fl & 1024 != 0 { (b'J') as char } else if ins(s, r[0]) { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
                 let cell = &mut grid[y as usize][x as usize]; if *cell == ' ' || c == 'P' { *cell = c; }
             }
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
@@ -300,12 +303,12 @@ pub fn probe(e: &mut Engine) {
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
-                    println!("  #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0} bonds={}", if (r[0] - g).abs() < 0.5 { "탄" } else { "판" }, r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1], b.len()); } }
+                    println!("  #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0} bonds={}", if ins(s, r[0]) { "탄" } else { "판" }, r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1], b.len()); } }
         }
-        let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
+        let (n, cx, cy, vx, vy, front, maxt) = body(e, g, &ss);
         if std::env::var("PROBE_FLY").is_ok() { println!("  fly f{f} n={n} c=({cx:.1},{cy:.2}) v=({:.0},{:.1}) m/s", cells_to_ms(vx), cells_to_ms(vy)); }
         {
-            let slots: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
+            let slots: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && ins(s, e.rb.data[s * 8 + 2][0])).collect();
             let fs = slots.iter().copied().max_by(|&a, &b| e.rb.data[a * 8][0].partial_cmp(&e.rb.data[b * 8][0]).unwrap());
             shot_observe(e, g, &slots, [vx, vy], fs.unwrap_or(usize::MAX));
         }
@@ -319,14 +322,14 @@ pub fn probe(e: &mut Engine) {
             let p = e.rb.data[s * 8];
             let dd = (p[0] - px) * inn[0] + (p[1] - py) * inn[1];
             let is_plate_mat = q[0] as usize == e.db.id(&plate_mat) || (r[1] as i32 & 32) != 0;
-            if (r[1] as i32 & 32) != 0 && (r[0] - g).abs() > 0.5 { broken += 1; }
+            if (r[1] as i32 & 32) != 0 && !ins(s, r[0]) { broken += 1; }
             if (r[1] as i32 & F_SPALL) != 0 { flagged += 1; }
-            if (r[1] as i32 & 2048) != 0 && (r[0] - g).abs() < 0.5 { pen += 1; }
+            if (r[1] as i32 & 2048) != 0 && ins(s, r[0]) { pen += 1; }
             if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
             if q[0] as usize == e.db.id("COPPER") { cu += 1; }
             if q[0] as usize == e.db.id(&plate_mat) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
-            if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
-            if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
+            if ins(s, r[0]) && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
+            if dd > th + 1.5 && !ins(s, r[0]) && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
         // 구멍 깊이: 탄 축 위(±1칸)에서 판 앞면부터 처음 남아 있는 판 입자까지 (0도 판 기준)
         let pm = e.db.id(&plate_mat);
@@ -355,7 +358,7 @@ pub fn probe(e: &mut Engine) {
                 let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || wall_slots.contains(&s) { continue; }
                 let p = e.rb.data[s * 8]; let xr = wall_x1 as f32 + (p[1] - y0 as f32) * wall_diag; if p[0] <= xr + 1.5 { continue; }
                 let r = e.rb.data[s * 8 + 2];
-                if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
+                if ins(s, r[0]) { cross_tan += 1; } else { cross += 1; }
                 if std::env::var("PROBE_WDBG").is_ok() && cross + cross_tan <= 4 { println!("        넘음 {} ({:.1},{:.1}) v=({:.2},{:.2}) fl={} T={:.0}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[1] as i32, q[1]); }
             }
             let wall_brk = wall_slots.iter().filter(|&&s| (e.rb.data[s * 8 + 2][1] as i32 & crate::engine::F_BROKEN) != 0 || e.rb.data[s * 8 + 1][0] < 0.5).count();
@@ -382,11 +385,11 @@ pub fn probe(e: &mut Engine) {
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
 fn count(e: &Engine, g: f32) -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).count() }
-fn body(e: &Engine, g: f32) -> (usize, f32, f32, f32, f32, [f32; 2], f32) {
+fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2], f32) {
     let (mut n, mut cx, mut cy, mut vx, mut vy, mut fx, mut fy, mut mt) = (0, 0.0, 0.0, 0.0, 0.0, -1e9f32, 0.0, -300.0f32);
     for s in 0..e.rb.n {
         let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
-        if (e.rb.data[s * 8 + 2][0] - g).abs() > 0.5 { continue; }
+        if (e.rb.data[s * 8 + 2][0] - g).abs() > 0.5 && !ss.get(s).copied().unwrap_or(false) { continue; }
         let p = e.rb.data[s * 8];
         n += 1; cx += p[0]; cy += p[1]; vx += p[2]; vy += p[3]; mt = mt.max(q[1]);
         if p[0] > fx { fx = p[0]; fy = p[1]; }
