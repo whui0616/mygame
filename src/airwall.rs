@@ -259,6 +259,7 @@ pub fn pressure_case(e: &mut crate::engine::Engine, kind: i32, frames: usize, ev
 
 /// PROBE=1 PROBE_SCENE=airbox: 닫힌 상자 / 구멍 난 상자 / 막힘 끈 상자
 pub fn probe(e: &mut crate::engine::Engine) {
+    if std::env::var("PROBE_BLAST").is_ok() { blast_probe(e); return; }
     if std::env::var("PROBE_PRESSURE").is_ok() {
         let nf = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
         for (k, name) in [(3, "물 웅덩이"), (0, "조용한 장면(돌·모래·물)"), (1, "빈 닫힌 상자"), (2, "닫힌 상자 안 나무 불")] {
@@ -310,7 +311,8 @@ mod tests {
         assert!(o0.abs() < 0.02 * i0, "닫힌 상자 밖으로 새면 안 됨: {o0} / {i0}");
         assert!(i3 > 0.05 && o3.abs() < 0.02 * i3, "칸 가운데를 지나는 얇은 벽도 막아야 함: {o3} / {i3}");
         assert!(o2 > 10.0 * o0.abs().max(1e-4), "막힘을 끄면 새야 함(시험이 의미 있는지)");
-        assert!(r1 > 5.0 * l1.abs().max(1e-4) && r1 > 0.02 * i1, "구멍 쪽으로만 빠져나가야 함: {r1} vs {l1}");
+        // 소리가 빨라져(공기 1을 프레임에 16번) 구멍으로 나간 압력이 상자를 돌아 반대쪽에도 조금 닿는다: 구멍 쪽이 뚜렷이 커야 한다
+        assert!(r1 > 2.5 * l1.abs().max(1e-4) && r1 > 0.02 * i1, "구멍 쪽으로 빠져나가야 함: {r1} vs {l1}");
         assert!(i1 < i0, "구멍 난 상자는 압력이 빠져야 함");
     }
     #[test]
@@ -330,4 +332,59 @@ mod tests {
         assert!(o3 > 0, "구멍으로는 빠져나가야 함");
         assert!(up * 3 > n0, "물속 연기는 떠올라야 함");
     }
+}
+
+/// 열린 바닥 위 TNT 폭발 옆 강철·돌 덩어리: 공기 압력이 얼마나 오래 남는지, 덩어리가 얼마나 빨리 날아가는지.
+/// PROBE=1 PROBE_SCENE=airbox PROBE_BLAST=1 (PROBE_NF 프레임, PROBE_TNT 한 변)
+pub fn blast_probe(e: &mut crate::engine::Engine) {
+    use crate::engine::{SpawnOpt, F_PIN};
+    e.reset();
+    let (w, h) = (e.w as i32, e.h as i32);
+    let nf: usize = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(240);
+    let tn: i32 = std::env::var("PROBE_TNT").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let wall = e.db.id("WALL"); let tnt = e.db.id("TNT"); let steel = e.db.id("STEEL"); let stone = e.db.id("STONE");
+    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt { flags: F_PIN, ..Default::default() }); } }
+    let gs = e.new_group(); let gr = e.new_group();
+    let cx = w / 2;
+    for x in cx + 10..cx + 40 { for y in h - 19..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { group: gs, ..Default::default() }); } }
+    for x in cx - 40..cx - 10 { for y in h - 19..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { group: gr, ..Default::default() }); } }
+    for x in cx - tn / 2..cx + tn / 2 { for y in h - 4 - tn..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tnt, SpawnOpt::default()); } }
+    e.frame(false, false);
+    e.spawn(cx as f32 + 0.5, (h - 5) as f32 + 0.5, tnt, SpawnOpt { temp: Some(3000.0), ..Default::default() });
+    let sub = e.db.sub;
+    let mut vmax = [0.0f32; 2];
+    for f in 1..=nf {
+        e.frame(true, false);
+        if f % 5 != 0 && f > 20 && f % 30 != 0 { continue; }
+        e.read_sync();
+        let (aw, ah, air) = e.read_air();
+        let (mut pm, mut ps) = (0.0f32, 0.0f64);
+        let mut am = 0usize;
+        for (i, v) in air.iter().take((aw * ah) as usize).enumerate() { if v[2].abs() > pm { pm = v[2].abs(); am = i; } ps += v[2].abs() as f64; }
+        if std::env::var("PROBE_WHERE").is_ok() && f % 30 == 0 {
+            let (x, y) = ((am as u32 % aw) as f32 * 4.0 + 2.0, (am as u32 / aw) as f32 * 4.0 + 2.0);
+            let a = e.air_at(x, y);
+            let neg = air.iter().filter(|v| v[2] < -1.0).count(); let pos = air.iter().filter(|v| v[2] > 1.0).count();
+            println!("   최대 칸 ({x},{y}) {:?}  |p|>1 칸: 양 {pos} 음 {neg}, 이웃 p: {:?}", a, [-1i32, 1].map(|d| air[(am as i32 + d) as usize][2]));
+        }
+        let mut acc = [[0.0f64; 5]; 2]; // n, Σvx, Σvy, Σx, max|v|
+        for s in 0..e.rb.n {
+            let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if q[0] < 0.5 { continue; }
+            let k = if m == steel { 0 } else if m == stone { 1 } else { continue };
+            let p = e.rb.data[s * 8];
+            let a = &mut acc[k]; a[0] += 1.0; a[1] += p[2] as f64; a[2] += p[3] as f64; a[3] += p[0] as f64;
+            a[4] = a[4].max(((p[2] * p[2] + p[3] * p[3]).sqrt()) as f64);
+        }
+        let ms = |c: f64| crate::engine::cells_to_ms(c as f32, sub);
+        let wmax = air.iter().take((aw * ah) as usize).map(|v| (v[0] * v[0] + v[1] * v[1]).sqrt()).fold(0.0f32, f32::max);
+        let mut line = format!("f{f:4}: 공기 최대 |p| {pm:7.3} Σ|p| {ps:9.2} 바람 최고 {:6.1} m/s", crate::engine::cells_to_ms(wmax, sub));
+        for (k, name) in [(0, "강철"), (1, "돌")] {
+            let a = acc[k]; let n = a[0].max(1.0);
+            let vm = ms(((a[1] / n).powi(2) + (a[2] / n).powi(2)).sqrt());
+            vmax[k] = vmax[k].max(vm);
+            line += &format!(" | {name} {:.0}개 덩어리 속도 {vm:6.2} m/s 최고 입자 {:6.2} m/s x이동 {:6.1}", a[0], ms(a[4]), a[3] / n - if k == 0 { (cx + 25) as f64 } else { (cx - 25) as f64 });
+        }
+        println!("{line}");
+    }
+    println!("최고 덩어리 속도: 강철 {:.2} m/s, 돌 {:.2} m/s", vmax[0], vmax[1]);
 }

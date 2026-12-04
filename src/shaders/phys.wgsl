@@ -453,7 +453,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (!frozen) {
     let bf = smp(tBlast, uv);
     let bl = length(bf.xy);
-    if (!pinned && !fixedMat && bl > 0.0) { acc += bf.xy * u.blastK / sqrt(max(mass, 0.05)); }
+    // 폭풍은 드러난 면을 미는 압력이다: 가속 = 압력 × 드러난 넓이 / 질량. 덩어리 속 입자는 이웃에 가려 직접 밀리지 않고(묶음이 나눠 받는다),
+    // 무거운 재질일수록 덜 밀린다(1/질량). 예전엔 모든 입자가 1/√질량으로 밀려, 강철 덩어리가 부피 전체로 받아 돌보다 겨우 2배 덜 날아갔다
+    if (!pinned && !fixedMat && bl > 0.0) {
+      let exB = select(clamp(1.0 - nNb / 4.0, 0.0, 1.0), 1.0, kind >= 4);
+      acc += bf.xy * u.blastK * exB / max(mass, 0.05);
+    }
     dT += bf.z;
     if (kind <= 2 && !infinite) { dmg += bl * 0.35; }
     impE += bl * 0.05;
