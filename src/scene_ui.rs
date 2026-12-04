@@ -1,4 +1,4 @@
-// 장면 고르기 메뉴와 장면 안내 문구. 불러오기 자체는 main이 load()를 불러 한다 (되돌리기 기록을 먼저 남길 수 있게).
+// 기본 장면 목록(저장 창에 들어감)과 장면 안내 문구. 불러오기 자체는 main이 load()를 불러 한다 (되돌리기 기록을 먼저 남길 수 있게).
 use crate::engine::Engine;
 use crate::scenes::{self, Pick};
 use eframe::egui;
@@ -12,19 +12,9 @@ pub struct SceneUi {
 impl SceneUi {
     pub fn new(db: &crate::mats::MatDb) -> Self { SceneUi { cur: 0, missing: scenes::availability(db), hint: None } }
 
-    /// 위쪽 줄 메뉴. 불러올 장면 번호를 돌려준다.
-    pub fn bar(&mut self, ui: &mut egui::Ui) -> Option<usize> {
-        let mut want = None;
-        egui::ComboBox::from_id_salt("scene").selected_text(scenes::LIST[self.cur].name).show_ui(ui, |ui| {
-            for (k, sc) in scenes::LIST.iter().enumerate() {
-                let miss = &self.missing[k];
-                let r = ui.add_enabled(miss.is_empty(), egui::Button::selectable(self.cur == k, sc.name));
-                let r = if miss.is_empty() { r } else { r.on_disabled_hover_text(format!("아직 설치형에 없는 재질: {}", miss.join(", "))) };
-                if r.clicked() { want = Some(k); }
-            }
-        });
-        if ui.button("장면 다시").on_hover_text("지금 장면을 처음 상태로").clicked() { want = Some(self.cur); }
-        want
+    /// 저장 창의 기본 장면 목록: (이름, 지금 쓸 수 있는지, 못 쓰면 빠진 재질)
+    pub fn choices(&self) -> Vec<(&'static str, Option<String>)> {
+        scenes::LIST.iter().enumerate().map(|(k, sc)| (sc.name, if self.missing[k].is_empty() { None } else { Some(self.missing[k].join(", ")) })).collect()
     }
 
     /// 엔진을 비우고 장면을 넣는다. 장면이 골라 둔 왼쪽·오른쪽 항목을 돌려준다.

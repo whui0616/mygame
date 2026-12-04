@@ -72,6 +72,8 @@ pub struct Tools {
     spawn_log: Vec<(usize, u16, u64)>,
     stamp_mode: Option<StampMode>,
     clip: Option<Stamp>,
+    /// Ctrl+C / Ctrl+X로 고른 영역: 복사만 하고 붙이기는 Ctrl+V를 누를 때 (S·X 단독은 바로 붙이기 모드)
+    clip_hold: bool,
     pub stamps: Vec<Stamp>,
     stamp_seq: u32,
     /// 화면 확대 배율과 가운데 (칸 좌표)
@@ -118,7 +120,7 @@ impl Tools {
             prop_k: 0, prop_v: PROPS.map(|p| p.3), prop_add: false, prop_done: false,
             stroke: None, release: 0.0, press: None, cv: CanvasInfo::default(), pan: None, erase_mat: -1, dv: [0.0; 2],
             occ: vec![0; w * h], spawn_log: Vec::new(),
-            stamp_mode: None, clip: None, stamps: Vec::new(), stamp_seq: 0,
+            stamp_mode: None, clip: None, clip_hold: false, stamps: Vec::new(), stamp_seq: 0,
             zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_rect: None, mag_tex,
             prop: PropPass::new(eng), msg: None, w, h, full: false,
         }
@@ -373,11 +375,14 @@ impl Tools {
         let n = cells.len();
         let st = Stamp { name: format!("도장 {} ({}×{})", self.stamp_seq, w, h), w, h, cells, tex: None };
         if cut { for y in ay..=by { for x in ax..=bx { self.prop.mark(x, y); self.occ[y as usize * self.w + x as usize] = 0; } } }
-        self.flash(format!("{}×{} 영역(입자 {}개)을 {}. 붙이기 모드예요: 클릭해서 놓기 · R 회전 · H/V 뒤집기 · Esc 끝내기", w, h, n, if cut { "잘라냈어요" } else { "복사했어요" }));
+        let what = if cut { "잘라냈어요" } else { "복사했어요" };
+        if self.clip_hold { self.flash(format!("{}×{} 영역(입자 {}개)을 {}. Ctrl+V로 붙이기 (온도·결합·고정 상태도 같이 가요)", w, h, n, what)); }
+        else { self.flash(format!("{}×{} 영역(입자 {}개)을 {}. 붙이기 모드예요: 클릭해서 놓기 · R 회전 · H/V 뒤집기 · Esc 끝내기", w, h, n, what)); }
         self.stamps.push(Stamp { name: st.name.clone(), w, h, cells: st.cells.clone(), tex: None });
         if self.stamps.len() > 16 { self.stamps.remove(0); }
         self.clip = Some(st);
-        self.stamp_mode = Some(StampMode::Place);
+        self.stamp_mode = if self.clip_hold { None } else { Some(StampMode::Place) };
+        self.clip_hold = false;
     }
     fn transform_clip(&mut self, k: u8) {
         let Some(c) = self.clip.as_mut() else { return };
@@ -439,6 +444,11 @@ impl Tools {
     pub fn keys(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         if ctx.egui_wants_keyboard_input() { return; }
         use egui::Key;
+        // Ctrl+C / Ctrl+X: 영역을 끌어서 복사·잘라내기, Ctrl+V: 붙이기 모드 (클릭해서 놓기). 단독 X·V 키보다 먼저 가져간다
+        let (cc, cx, cv) = ctx.input_mut(|i| (i.consume_key(egui::Modifiers::COMMAND, Key::C), i.consume_key(egui::Modifiers::COMMAND, Key::X), i.consume_key(egui::Modifiers::COMMAND, Key::V)));
+        if cc { self.stamp_mode = Some(StampMode::Select); self.clip_hold = true; self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
+        if cx { self.stamp_mode = Some(StampMode::Cut); self.clip_hold = true; self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
+        if cv { if self.clip.is_some() { self.stamp_mode = Some(StampMode::Place); self.flash("클릭해서 놓기 · R 회전 · H/V 뒤집기 · Esc 끝내기"); } else { self.flash("먼저 Ctrl+C를 누르고 영역을 끌어서 복사하세요."); } }
         let (pressed, z) = ctx.input(|i| {
             let ks = [Key::Tab, Key::OpenBracket, Key::CloseBracket, Key::Q, Key::S, Key::X, Key::L, Key::R, Key::H, Key::V, Key::Escape, Key::Num0, Key::Home];
             // Z 단독 (누르고 있을 때의 반복 입력과 Ctrl+Z 되돌리기·Ctrl+Shift+Z 다시 하기는 빼고)
@@ -455,13 +465,13 @@ impl Tools {
                 Key::OpenBracket => self.brush = (self.brush - 1.0).max(1.0),
                 Key::CloseBracket => self.brush = (self.brush + 1.0).min(40.0),
                 Key::Q => { self.pin_mode = !self.pin_mode; self.flash(if self.pin_mode { "고정 그리기 켬: 새로 그린 고체가 그 자리에 고정돼요." } else { "고정 그리기 끔" }); }
-                Key::S => { self.stamp_mode = Some(StampMode::Select); self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
-                Key::X => { self.stamp_mode = Some(StampMode::Cut); self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
+                Key::S => { self.stamp_mode = Some(StampMode::Select); self.clip_hold = false; self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
+                Key::X => { self.stamp_mode = Some(StampMode::Cut); self.clip_hold = false; self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
                 Key::L => if self.clip.is_some() { self.stamp_mode = Some(StampMode::Place); } else { self.flash("먼저 S를 누르고 영역을 끌어서 복사하세요."); },
                 Key::R => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(0); },
                 Key::H => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(1); },
                 Key::V => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(2); },
-                Key::Escape => { self.mag = Mag::Off; self.mag_eat = false; self.stamp_mode = None; self.press = None; self.end_stroke(eng); }
+                Key::Escape => { self.clip_hold = false; self.mag = Mag::Off; self.mag_eat = false; self.stamp_mode = None; self.press = None; self.end_stroke(eng); }
                 Key::Num0 | Key::Home => { self.zoom = 1.0; }
                 _ => {}
             }
@@ -534,9 +544,9 @@ impl Tools {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.label("도장");
-            if ui.button("복사 (S)").clicked() { self.stamp_mode = Some(StampMode::Select); self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
-            if ui.button("잘라내기 (X)").clicked() { self.stamp_mode = Some(StampMode::Cut); self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
-            if ui.add_enabled(self.clip.is_some(), egui::Button::new("붙이기 (L)")).clicked() { self.stamp_mode = Some(StampMode::Place); }
+            if ui.button("복사 (S · Ctrl+C)").clicked() { self.stamp_mode = Some(StampMode::Select); self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
+            if ui.button("잘라내기 (X · Ctrl+X)").clicked() { self.stamp_mode = Some(StampMode::Cut); self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
+            if ui.add_enabled(self.clip.is_some(), egui::Button::new("붙이기 (L · Ctrl+V)")).clicked() { self.stamp_mode = Some(StampMode::Place); }
             if ui.add_enabled(self.clip.is_some(), egui::Button::new("회전 (R)")).clicked() { self.transform_clip(0); }
             if ui.add_enabled(self.clip.is_some(), egui::Button::new("↔ (H)")).clicked() { self.transform_clip(1); }
             if ui.add_enabled(self.clip.is_some(), egui::Button::new("↕ (V)")).clicked() { self.transform_clip(2); }

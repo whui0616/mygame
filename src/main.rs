@@ -51,6 +51,8 @@ struct App {
     shooter: shoot::Shooter,
     /// 오른쪽 패널을 펼쳤는지 (B로 접기)
     dock_open: bool,
+    /// 단축키 모음 창 (F1)
+    help: bool,
 }
 
 impl App {
@@ -65,27 +67,20 @@ impl App {
         demo(&mut eng);
         let tools = Tools::new(&eng, mag_id);
         let scene = scene_ui::SceneUi::new(&eng.db);
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save: Default::default(), dock_open: true }
+        let mut save = snapshot::SaveLab::default();
+        save.scenes = scene.choices();
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save, dock_open: true, help: false }
     }
 }
 
-/// 위 막대(실행·저장·장면·보기) + 오른쪽 패널(재질, 도구, 설정). B로 오른쪽 패널을 접으면 시뮬레이션 화면이 넓어진다.
+/// 위 막대(재생 속도·보기 전환. 나머지는 단축키) + 오른쪽 패널(재질, 도구, 설정). B로 오른쪽 패널을 접으면 시뮬레이션 화면이 넓어진다.
 impl App {
-    fn dock(&mut self, ui: &mut egui::Ui, scene_to_load: &mut Option<usize>) {
+    fn dock(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top").show(ui, |ui| {
             egui::ScrollArea::horizontal().id_salt("bar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let fold = if self.dock_open { "패널 접기 ▶ (B)" } else { "◀ 패널 펼치기 (B)" };
-                    if ui.button(fold).on_hover_text("오른쪽 패널을 접어 시뮬레이션 화면을 더 크게").clicked() { self.dock_open = !self.dock_open; }
-                    let fs = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    if ui.button(if fs { "창 모드 (F11)" } else { "전체 화면 (F11)" }).clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs)); }
-                    ui.separator();
-                    if ui.button(if self.running { "일시정지 (Space)" } else { "계속 (Space)" }).clicked() { self.running = !self.running; }
-                    let fb = ui.button("한 칸 (F)").on_hover_text("누르고 있으면 F 속도로 부드럽게 이어서 가요");
-                    if fb.is_pointer_button_down_on() || fb.clicked() { self.step_once = true; self.running = false; }
-                    if ui.button("전부 지우기").clicked() { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); }
-                    ui.separator();
-                    self.save.toolbar(ui);
+                    // 위쪽 띠에는 재생 속도와 보기 전환만. 나머지는 단축키 (F1 단축키 창)
+                    self.save.speed_bar(ui);
                     // 빠른 탄 때문에 세부단계가 예산을 넘으면 게임 시간이 실제보다 느리게 흐른다: 그때만 보인다
                     // 실제 시간 대비 속도: 한 화면 프레임에 게임 시간 1/60초 × time_scale이 흐른다. 화면이 60fps보다 느리면 그만큼 더 느리다
                     let rt = self.eng.time_scale * (self.fps / 60.0).min(1.0);
@@ -95,14 +90,9 @@ impl App {
                             .on_hover_text(format!("{why} 지금은 실제 시간보다 느리게 흐르고 있어요. 물리 계산은 그대로 정확해요."));
                     }
                     ui.separator();
-                    // 게임 안에서 흐른 시간 (슬로모션에서도 실제 물리 시간)
-                    ui.label(egui::RichText::new(format!("t = {}", crate::shoot::fmt_time(self.eng.sim_t))).monospace())
-                        .on_hover_text("게임 안에서 흐른 시간이에요. 슬로모션이면 천천히, 일시정지 중엔 멈춰요. 장면을 바꾸거나 전부 지우거나 불러오면 0부터 다시 세요.");
-                    if let Some(k) = self.scene.bar(ui) { *scene_to_load = Some(k); }
+                    for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n).on_hover_text(format!("{v} 키")); }
                     ui.separator();
-                    for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
-                    ui.separator();
-                    ui.label(format!("입자 {} · 움직임 {} · {:.0} fps", self.eng.rb.alive, self.eng.rb.moving, self.fps));
+                    if ui.add(egui::Button::new(egui::RichText::new("단축키 (F1)").weak()).frame(false)).on_hover_text("단축키 모음 보기").clicked() { self.help = !self.help; }
                 });
             });
         });
@@ -118,6 +108,33 @@ impl App {
                 self.settings(ui);
             });
         });
+    }
+
+    /// 단축키 모음 (F1). 위쪽 띠의 버튼을 뺀 대신 여기서 찾는다
+    fn help_window(&mut self, ctx: &egui::Context) {
+        if !self.help { return; }
+        let mut open = true;
+        const KEYS: &[(&str, &[(&str, &str)])] = &[
+            ("실행", &[("Space", "일시정지 / 계속"), ("F (누르고 있기)", "한 칸씩 천천히 진행"), ("- / =", "재생 속도 한 단계 느리게 / 빠르게"), ("1 ~ 8", "보기 전환 (평소, 기압, 온도, 충격 강도, 공기 흐름, 방사선, 잔상, 산소)")]),
+            ("저장·장면", &[("Ctrl+S", "저장·불러오기 창 (기본 장면도 여기)"), ("Ctrl+O", "파일 열기"), ("Ctrl+Z", "되돌리기"), ("Ctrl+Y", "다시 하기 (Ctrl+Shift+Z도 됨)"), ("Ctrl+R / F5", "마지막으로 불러오거나 저장한 상태로 리셋"), ("Ctrl+Delete", "전부 지우기 (Ctrl+Z로 되돌릴 수 있음)")]),
+            ("화면", &[("B", "오른쪽 패널 접기 / 펼치기"), ("F11", "전체 화면 / 창 모드"), ("P", "주기율표"), ("Z", "돋보기 켜기 / 끄기"), ("0 / Home", "확대 원래대로"), ("F1", "이 창 열기 / 닫기")]),
+            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("[ / ]", "붓 크기 줄이기 / 키우기"), ("Tab", "붓 모양 바꾸기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
+        ];
+        egui::Window::new("단축키").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.horizontal_top(|ui| {
+                for (gi, (title, rows)) in KEYS.iter().enumerate() {
+                    if gi > 0 { ui.separator(); }
+                    ui.vertical(|ui| {
+                        ui.strong(*title);
+                        egui::Grid::new(("help", gi)).num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                            for (k, d) in rows.iter() { ui.label(egui::RichText::new(*k).monospace().color(egui::Color32::from_rgb(140, 200, 255))); ui.label(*d); ui.end_row(); }
+                        });
+                    });
+                }
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
+        if !open { self.help = false; }
     }
 
     /// 재질·도구 고르기: 분류 탭 + 버튼 (가로로 흘려 채움)
@@ -222,6 +239,14 @@ impl eframe::App for App {
         self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
         self.save.input(&ctx);
+        // 위쪽 띠에서 뺀 버튼들의 단축키 (Ctrl 조합은 붓 단축키 R보다 먼저 가져간다)
+        let mut clear_all = false;
+        ctx.input_mut(|i| {
+            use egui::{Key, Modifiers as M};
+            if i.consume_key(M::COMMAND, Key::Delete) || i.consume_key(M::COMMAND, Key::Backspace) { clear_all = true; }
+            if i.consume_key(M::NONE, Key::F1) { self.help = !self.help; }
+        });
+        if clear_all { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); self.save.flash("전부 지웠어요. Ctrl+Z로 되돌릴 수 있어요."); }
         // 숫자 입력 칸에 글자를 칠 때는 단축키를 쓰지 않는다
         if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
@@ -237,24 +262,14 @@ impl eframe::App for App {
         }
         self.tools.keys(&ctx, &mut self.eng);
 
-        let mut scene_to_load = None;
-        self.dock(ui, &mut scene_to_load);
+        self.dock(ui);
+        self.help_window(&ctx);
 
         let cur = |s: &Sel| if let Sel::Mat(m) = s { Some(*m) } else { None };
         match self.ptable.show(&ctx, &self.eng.db, cur(&self.tools.sel), cur(&self.tools.sel_r)) {
             Some(ptable::Pick::Left(t)) => self.tools.sel = Sel::Mat(t),
             Some(ptable::Pick::Right(t)) => self.tools.sel_r = Sel::Mat(t),
             None => {}
-        }
-
-        if let Some(k) = scene_to_load {
-            self.save.hist.push(&mut self.eng);
-            if let Some((l, r)) = self.scene.load(&mut self.eng, k) {
-                self.tools.clear_occ(); self.shooter.reset();
-                let conv = |p: scenes::Pick| match p { scenes::Pick::Mat(m) => Sel::Mat(m), scenes::Pick::Tool(t) => Sel::Tool(t.to_string()) };
-                if let Some(l) = l { self.tools.sel = conv(l); }
-                if let Some(r) = r { self.tools.sel_r = conv(r); }
-            }
         }
 
         // 시뮬레이션 영역: 여백 없이 남은 자리를 다 쓰고, 그림은 가운데에 (비율 유지)
@@ -286,6 +301,13 @@ impl eframe::App for App {
                 egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });
             } }
             self.scene.overlay(&ctx, cv.rect);
+            // 오른쪽 아래 작은 상태 글: 위쪽 띠에서 뺀 시간·입자 수·fps와 일시정지
+            {
+                let pause = if self.running { String::new() } else { "일시정지 (Space) · ".into() };
+                let txt = format!("{pause}t = {} · 입자 {} · 움직임 {} · {:.0} fps", crate::shoot::fmt_time(self.eng.sim_t), self.eng.rb.alive, self.eng.rb.moving, self.fps);
+                let col = if self.running { egui::Color32::from_white_alpha(110) } else { egui::Color32::from_rgb(255, 200, 90) };
+                ui.painter_at(cv.rect).text(cv.rect.right_bottom() + egui::vec2(-8.0, -6.0), egui::Align2::RIGHT_BOTTOM, txt, egui::FontId::monospace(12.0), col);
+            }
             if let Some((x, y)) = self.hover {
                 // 커서 칸 정보: 입자가 있으면 재질·온도, 어디서나 그 칸의 공기 온도·기압과 방사선. 돋보기가 떠 있으면 그 아래에
                 let e = &self.eng;
@@ -323,6 +345,18 @@ impl eframe::App for App {
 
         self.save.window(&ctx);
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
+        // 저장 창에서 고른 기본 장면, 또는 기본 장면으로 리셋(Ctrl+R)
+        if let Some(k) = self.save.scene_req.take() {
+            self.save.hist.push(&mut self.eng);
+            if let Some((l, r)) = self.scene.load(&mut self.eng, k) {
+                self.tools.clear_occ(); self.shooter.reset();
+                let conv = |p: scenes::Pick| match p { scenes::Pick::Mat(m) => Sel::Mat(m), scenes::Pick::Tool(t) => Sel::Tool(t.to_string()) };
+                if let Some(l) = l { self.tools.sel = conv(l); }
+                if let Some(r) = r { self.tools.sel_r = conv(r); }
+            }
+        }
+
+
         // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
         let once = std::mem::take(&mut self.step_once);
         let (n, dt) = if once { self.save.time.step_frame(self.eng.sub_steps) } else { self.save.time.steps(self.eng.sub_steps, self.running) };
@@ -657,6 +691,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1500.0, 860.0]).with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options,
+        // Ctrl+C·X·V를 글자 복사가 아니라 격자 복사·잘라내기·붙이기로 쓴다 (tools.rs)
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native("파편 실험실", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
