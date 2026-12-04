@@ -179,6 +179,9 @@ pub struct Shooter {
     pub with_touching: bool,
     pub fixed_speed: bool,
     pub auto: bool,
+    /// 연사 속도 (발/분, 게임 시간 기준: 슬로모션이면 그만큼 느리게 나간다)
+    pub rpm: f32,
+    next_t: f64,
     /// 쏠 때 머리를 발사 방향으로 돌려 놓기
     pub align: bool,
     pub ammo: Option<Ammo>,
@@ -197,7 +200,7 @@ pub fn handles(tool: &str) -> bool { tool == "launch" || tool == "grab" }
 
 impl Default for Shooter {
     fn default() -> Self {
-        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, with_touching: true, fixed_speed: true, auto: false, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
+        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, with_touching: true, fixed_speed: true, auto: false, rpm: 600.0, next_t: 0.0, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
             lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None }
     }
 }
@@ -299,7 +302,22 @@ impl Shooter {
             Press::Grab { slot, group } => { e.op.grab_idx = slot as i32; e.op.grab_t = [x, y]; e.op.grab_group = group; }
             Press::Ammo if self.auto => {
                 let (dx, dy) = (x - self.start[0], y - self.start[1]);
-                if (dx * dx + dy * dy).sqrt() > 3.0 { if self.auto_t % 8 == 0 { self.fire_ammo(e, self.start, dx, dy); } self.auto_t += 1; }
+                if (dx * dx + dy * dy).sqrt() > 3.0 {
+                    // 게임 시간으로 간격을 잰다. 한 화면 프레임에 여러 발이 몰리면 먼저 나갔어야 할 탄을 그만큼 앞에 놓는다
+                    let period = 60.0 / self.rpm.max(1.0) as f64;
+                    if self.auto_t == 0 { self.fire_ammo(e, self.start, dx, dy); self.next_t = e.sim_t + period; self.auto_t = 1; }
+                    else {
+                        let l = (dx * dx + dy * dy).sqrt().max(1e-6);
+                        let cells_per_s = self.speed(e, dx, dy) as f64 / (crate::engine::FRAME_S as f64 / e.db.sub.max(1) as f64);
+                        let mut k = 0;
+                        while e.sim_t >= self.next_t && k < 6 {
+                            let lead = ((e.sim_t - self.next_t) * cells_per_s) as f32;
+                            if lead < (e.w + e.h) as f32 { self.fire_ammo(e, [self.start[0] + dx / l * lead, self.start[1] + dy / l * lead], dx, dy); }
+                            self.next_t += period; k += 1;
+                        }
+                        if e.sim_t >= self.next_t { self.next_t = e.sim_t + period; }
+                    }
+                }
             }
             _ => {}
         }
@@ -338,8 +356,9 @@ impl Shooter {
     }
 
     /// 돌린 모양이 바닥·벽·다른 물체에 파묻히면 발사 쪽이나 위로 조금씩 옮겨 빈자리를 찾는다
-    fn clear_offset(&self, e: &Engine, slots: &[usize], c: [f32; 2], turn: f32, dir: f32) -> [f32; 2] {
-        if turn.abs() < 0.01 { return [0.0; 2]; }
+    /// 빈자리를 못 찾으면 None: 그때는 돌리지 않고 지금 자세 그대로 쏜다 (긴 전선처럼 돌리면 바닥·벽에 파묻히는 경우)
+    fn clear_offset(&self, e: &Engine, slots: &[usize], c: [f32; 2], turn: f32, dir: f32) -> Option<[f32; 2]> {
+        if turn.abs() < 0.01 { return Some([0.0; 2]); }
         let own: std::collections::HashSet<usize> = slots.iter().copied().collect();
         let (cs, sn) = (turn.cos(), turn.sin());
         let pts: Vec<[f32; 2]> = slots.iter().map(|&s| { let p = rpos(e, s); let (dx, dy) = (p[0] - c[0], p[1] - c[1]); [c[0] + cs * dx - sn * dy, c[1] + sn * dx + cs * dy] }).collect();
@@ -352,9 +371,25 @@ impl Shooter {
         let up = { let (a, b) = (ux * 0.5, uy * 0.5 - 0.87); let l = (a * a + b * b).sqrt().max(1e-6); (a / l, b / l) };
         for k in 0..=60 {
             let r = k as f32 * 0.5;
-            for (a, b) in [(0.0, -1.0), up, (ux, uy)] { let o = [a * r, b * r]; if !hit(o) { return o; } }
+            for (a, b) in [(0.0, -1.0), up, (ux, uy)] { let o = [a * r, b * r]; if !hit(o) { return Some(o); } }
         }
-        [0.0; 2]
+        None
+    }
+
+    /// 덩어리에 맞닿은(1.5칸 안) 다른 고정 덩어리들. 움직이지 않는 재질은 뺀다
+    fn pinned_neighbors(&self, e: &Engine, slots: &[usize], g: f32) -> Vec<f32> {
+        let mut out: Vec<f32> = Vec::new();
+        for &s in slots {
+            let p = rpos(e, s); let (cx, cy) = (p[0] as i32, p[1] as i32);
+            for dy in -1..=1 { for dx in -1..=1 {
+                let Some(o) = self.at_cell(e, cx + dx, cy + dy) else { continue };
+                let og = rgroup(e, o); if og < 0.5 || (og - g).abs() < 0.5 || out.iter().any(|x| (x - og).abs() < 0.5) { continue; }
+                let t = rmat(e, o); if rflags(e, o) & F_PIN == 0 || fixed_mat(e, t) || infinite(e, t) || e.db.mats[t].kind != K_SOLID { continue; }
+                let q = rpos(e, o); if (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) > 2.3 { continue; }
+                out.push(og);
+            } }
+        }
+        out
     }
 
     /// 누른 덩어리와 맞닿아 이어진 덩어리들 (재질이 달라 따로 묶인 피갑·심·작약 등). 고정된 것, 벽, 무한 재질은 뺀다.
@@ -394,13 +429,18 @@ impl Shooter {
         let _ = slot;
         // 고정된 물체(장면의 과녁, 고정 그리기, 핀)도 발사 도구로 눌러 끌었으면 쏘겠다는 뜻: 고정을 풀고 쏜다 (발사 패스가 고정 표시를 지운다)
         let was_pinned = Self::pinned(e, g, &slots);
-        if was_pinned { e.shoot.released.push(g); }
+        if was_pinned {
+            e.shoot.released.push(g);
+            // 구조물에 박혀 있던 물체: 맞닿아 고정된 이웃(다리 상판, 전극 등)이 그대로면 그 자리에서 막혀 1~2칸밖에 못 간다.
+            // 뽑아내는 것이니 맞닿은 고정 이웃의 고정도 함께 푼다 (같이 날리지는 않고 밀려나게). 벽 같은 움직이지 않는 재질은 그대로.
+            for ng in self.pinned_neighbors(e, &slots, g) { if !e.shoot.released.iter().any(|r| (r - ng).abs() < 0.5) { e.shoot.released.push(ng); } }
+        }
         let sp = self.speed(e, dx, dy); if sp < 0.005 { return; }
         let l = (dx * dx + dy * dy).sqrt().max(1e-6); let v = [dx / l * sp, dy / l * sp]; let dir = dy.atan2(dx);
         let sh = shape_of(e, &slots);
         let (nose, turn, round) = self.plan(&sh, dir);
         self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
-        if turn.abs() > 0.01 { let off = self.clear_offset(e, &slots, sh.c, turn, dir); e.shoot.orient = Some(Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn, groups: [0.0; 8], off }); }
+        if turn.abs() > 0.01 && let Some(off) = self.clear_offset(e, &slots, sh.c, turn, dir) { e.shoot.orient = Some(Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn, groups: [0.0; 8], off }); }
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, g, name, v, !round);
@@ -417,7 +457,7 @@ impl Shooter {
         self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
         let ng = e.new_group();
         // 상자 안을 새 덩어리로 묶고(용접) 돌린 뒤, 그 덩어리 번호로 쏜다
-        let off = self.clear_offset(e, &slots, sh.c, turn, dir);
+        let (off, turn) = match self.clear_offset(e, &slots, sh.c, turn, dir) { Some(o) => (o, turn), None => ([0.0; 2], 0.0) };
         e.shoot.orient = Some(Orient { kind: 2, group: 0.0, new_group: ng, rect: r, c: sh.c, ang: turn, groups: [0.0; 8], off });
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
@@ -435,7 +475,7 @@ impl Shooter {
         self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
         let ng = e.new_group();
         let mut gl = [0.0f32; 8]; for (k, g) in gs.iter().take(8).enumerate() { gl[k] = *g; }
-        let off = self.clear_offset(e, &slots, sh.c, turn, dir);
+        let (off, turn) = match self.clear_offset(e, &slots, sh.c, turn, dir) { Some(o) => (o, turn), None => ([0.0; 2], 0.0) };
         e.shoot.orient = Some(Orient { kind: 3, group: 0.0, new_group: ng, rect: [0.0; 4], c: sh.c, ang: turn, groups: gl, off });
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
@@ -573,6 +613,11 @@ impl Shooter {
             ui.checkbox(&mut self.auto, "등록한 탄 연사");
             if ui.small_button("탄 비우기").clicked() { self.ammo = None; }
         });
+        if self.auto {
+            ui.add(egui::Slider::new(&mut self.rpm, 10.0..=6000.0).logarithmic(true).suffix(" 발/분").text("연사 속도"))
+                .on_hover_text("게임 시간 기준이에요. 슬로모션이면 화면에서는 그만큼 느리게 나가요. 소총 600~900, 기관총 1,000~1,200, 기관포 6,000 정도.");
+            ui.weak(format!("한 발 간격 {}", fmt_time(60.0 / self.rpm.max(1.0) as f64)));
+        }
         match &self.ammo {
             Some(a) => { ui.label(format!("등록한 탄: {} · 입자 {}개 · 질량 {:.0}", a.name, a.n, a.mass)); self.ammo_preview(ui, e); }
             None => { ui.weak("등록된 탄 없음. 그린 물체를 한 번 쏘면 그 모양이 탄이 돼요."); }
@@ -844,6 +889,33 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
         println!("{} {case}: 강철 {moved:.0}칸 이동{extra}{}", if pass { "통과" } else { "실패" }, m.map(|m| format!(" · 안내: {m}")).unwrap_or_default());
         ok &= pass;
     }
+    // 연사: 정한 발/분대로 게임 시간에 맞춰 나가는지 (보통 속도와 슬로모션 둘 다)
+    for (rpm, dt) in [(600.0f32, 1.0f32), (3000.0, 1.0), (600.0, 0.1)] {
+        e.reset();
+        let (w, h) = (e.w as i32, e.h as i32);
+        let wall = e.db.id("WALL");
+        for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let mut a = App { e, sh: Shooter::default(), n: 0 };
+        a.sh.speed_ms = 300.0; a.sh.auto = true; a.sh.rpm = rpm;
+        for _ in 0..3 { a.tick(true); }
+        a.stroke("STEEL", 60, 66, h - 9, h - 8, true);
+        for _ in 0..4 { a.tick(true); }
+        let c = a.center("STEEL").unwrap();
+        a.shoot((c.0, c.1), (30.0, -20.0), true);
+        if a.sh.ammo.is_none() { println!("실패 연사 {rpm}: 탄 등록 안 됨"); ok = false; continue; }
+        let (sx, sy) = (40.0, 60.0);
+        a.sh.pointer(a.e, Some((sx, sy)), true, "launch"); a.tick(true);
+        let g0 = a.e.group_seq; let t0 = a.e.sim_t;
+        a.e.dt = dt;
+        for k in 0..60 { a.sh.pointer(a.e, Some((sx + 30.0, sy - 10.0 - (k % 2) as f32 * 0.1)), true, "launch"); a.tick(true); }
+        a.sh.pointer(a.e, None, false, "launch");
+        let shots = (a.e.group_seq - g0).round() as i32; let el = a.e.sim_t - t0;
+        a.e.dt = 1.0;
+        let want = el * rpm as f64 / 60.0;
+        let pass = (shots as f64 - want).abs() <= 1.5 + want * 0.1;
+        println!("{} 연사 {rpm} 발/분, 속도 {:.0}%: 게임 {} 동안 {shots}발 (기대 {want:.1})", if pass { "통과" } else { "실패" }, dt * 100.0, fmt_time(el));
+        ok &= pass;
+    }
     // 오래 두어 잠든 물체, 저장했다가 불러온 물체
     for (case, load, wait) in [("오래 두어 잠든 물체 쏘기", false, 400), ("저장 후 불러온 물체 바로 쏘기", true, 0), ("저장 후 불러와 잠든 뒤 쏘기", true, 400)] {
         e.reset();
@@ -883,8 +955,9 @@ pub fn probe_scenes(e: &mut Engine) -> bool {
         if !only.is_empty() && only != "1" && only != sc.key { continue; }
         let Some(s) = crate::scenes::build(&e.db, sc.key) else { continue };
         for load in [false, true] {
+            if std::env::var("NOLOAD").is_ok() && load { continue; }
             e.reset(); crate::scenes::commit(e, &s);
-            let mut sh = Shooter::default(); sh.speed_ms = 300.0; sh.align = true; sh.with_touching = false;
+            let mut sh = Shooter::default(); sh.speed_ms = 300.0; sh.align = std::env::var("NOALIGN").is_err(); sh.with_touching = std::env::var("TOUCH").is_ok();
             let mut n = 0u32;
             let mut tick = |e: &mut Engine, sh: &mut Shooter, run: bool| { e.frame(run, false); n += 1; if e.read_poll() { sh.after_read(e); } if n % 4 == 0 { e.read_start(); } };
             for _ in 0..30 { tick(e, &mut sh, true); }
@@ -908,7 +981,7 @@ pub fn probe_scenes(e: &mut Engine) -> bool {
                 sh.msg = None;
                 sh.pointer(e, Some((at[0], at[1])), true, "launch"); tick(e, &mut sh, true);
                 let pressed = format!("{:?}", sh.press);
-                for k in 1..=4 { sh.pointer(e, Some((at[0] + 10.0 * k as f32, at[1] - 10.0 * k as f32)), true, "launch"); tick(e, &mut sh, true); }
+                for k in 1..=4 { let (ddx, ddy) = std::env::var("DIR").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap()))).unwrap_or((10.0, -10.0)); sh.pointer(e, Some((at[0] + ddx * k as f32, at[1] + ddy * k as f32)), true, "launch"); tick(e, &mut sh, true); }
                 sh.pointer(e, None, false, "launch");
                 for _ in 0..10 { tick(e, &mut sh, true); }
                 e.read_sync(); sh.after_read(e);
@@ -924,4 +997,9 @@ pub fn probe_scenes(e: &mut Engine) -> bool {
         }
     }
     ok
+}
+
+/// 시간을 읽기 좋은 단위로: 1초 이상은 초, 그 아래는 ms, 1 ms 아래는 µs
+pub fn fmt_time(t: f64) -> String {
+    if t >= 1.0 { format!("{t:.3} s") } else if t >= 1e-3 { format!("{:.3} ms", t * 1e3) } else { format!("{:.1} µs", t * 1e6) }
 }
