@@ -220,6 +220,8 @@ pub struct Engine {
     vbump: f32, vbump_frame: u64,
     /// 지난 프레임 게임 시간 / 실제 시간 (1이면 실제 속도, 계산 한계로 느려지면 1보다 작다. 슬로모션은 따로)
     pub time_scale: f32,
+    /// 게임 안에서 흐른 시간(초). 장면을 비우거나 불러오면 0부터 (화면 위 시간 표시)
+    pub sim_t: f64,
     rng: u64,
     /// 발사 자세 맞추기와 비행 중 공기 힘 (shoot.rs)
     pub shoot: crate::shoot::ShootGpu,
@@ -400,7 +402,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
+            rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -474,6 +476,7 @@ impl Engine {
         for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
         for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
         self.queue.submit([enc.finish()]);
+        self.sim_t = 0.0;
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -504,6 +507,8 @@ impl Engine {
         if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(0.5 / self.vfast.max(1e-6)); }
         self.time_scale = (total as f32 * sdt) / (base as f32 * dt0);
         self.split = need as u32; self.sub_dt = sdt;
+        // 세부 단계 dt=1 하나 = FRAME_S / db.sub 초 (물리 상수가 이 척도로 정해져 있다)
+        self.sim_t += total as f64 * sdt as f64 * (FRAME_S as f64 / self.db.sub.max(1) as f64);
         if std::env::var("SPLIT_DBG").is_ok() && need > 1 { eprintln!("split f{} {} vfast {:.3}", self.frame_no, need, self.vfast); }
         let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만

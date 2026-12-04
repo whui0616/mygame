@@ -95,6 +95,9 @@ impl App {
                             .on_hover_text(format!("{why} 지금은 실제 시간보다 느리게 흐르고 있어요. 물리 계산은 그대로 정확해요."));
                     }
                     ui.separator();
+                    // 게임 안에서 흐른 시간 (슬로모션에서도 실제 물리 시간)
+                    ui.label(egui::RichText::new(format!("t = {}", crate::shoot::fmt_time(self.eng.sim_t))).monospace())
+                        .on_hover_text("게임 안에서 흐른 시간이에요. 슬로모션이면 천천히, 일시정지 중엔 멈춰요. 장면을 바꾸거나 전부 지우거나 불러오면 0부터 다시 세요.");
                     if let Some(k) = self.scene.bar(ui) { *scene_to_load = Some(k); }
                     ui.separator();
                     for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n); }
@@ -553,6 +556,7 @@ fn probe() {
 fn shoot_drawn() -> bool {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
@@ -563,6 +567,7 @@ fn shoot_drawn() -> bool {
 fn shoot_probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
@@ -572,6 +577,7 @@ fn shoot_probe() {
 fn armor_probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+    { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
