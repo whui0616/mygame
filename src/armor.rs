@@ -316,8 +316,10 @@ pub fn probe(e: &mut Engine) {
         }
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
+        // PROBE_THIST: 표적 재질 입자 온도 분포 (열이 몇 입자에 몰렸는지)
+        if std::env::var("PROBE_THIST").is_ok() { let pm = e.db.id(&plate_mat); let mut b = [0; 7]; let mut ex = 0.0f64; let mut top = 0.0f64; let mut ts: Vec<f32> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm || ss.get(s).copied().unwrap_or(false) { continue; } let t = q[1]; ts.push(t); let k = if t < 60.0 { 0 } else if t < 100.0 { 1 } else if t < 200.0 { 2 } else if t < 300.0 { 3 } else if t < 400.0 { 4 } else if t < 600.0 { 5 } else { 6 }; b[k] += 1; let hc = e.heat_c(pm, q[3] as usize) as f64; ex += (t as f64 - 22.0).max(0.0) * hc; } ts.sort_by(|a, b| b.partial_cmp(a).unwrap()); for t in ts.iter().take(10) { let hc = e.heat_c(pm, 0) as f64; top += (*t as f64 - 22.0).max(0.0) * hc; } println!("  thist f{f}: <60 {} | 60~100 {} | 100~200 {} | 200~300 {} | 300~400 {} | 400~600 {} | 600+ {} · 판(탄 빼고) 열 {:.0} J 중 상위 10입자 {:.0} J · 판 최고 {:.0}°C", b[0], b[1], b[2], b[3], b[4], b[5], b[6], ex, top, ts.first().copied().unwrap_or(0.0)); }
         // PROBE_SPIKE: 탄 축에서 6칸 넘게 벗어나 빠르게 움직이는 입자 종류 (가시 자국을 긋는 것)
-        if std::env::var("PROBE_SPIKE").is_ok() { let mut k: std::collections::BTreeMap<String, (i32, f32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if (p[1] - py).abs() < 6.0 || sp < 1.5 || p[0] < px - 6.0 { continue; } let en = k.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert((0, 0.0)); en.0 += 1; en.1 = en.1.max(cells_to_ms(sp)); } println!("  가시 f{f}: {:?}", k); }
+        if std::env::var("PROBE_SPIKE").is_ok() { let mut k: std::collections::BTreeMap<String, (i32, f32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if (p[1] - py).abs() < 6.0 || sp < 1.5 || p[0] < px - 6.0 { continue; } let en = k.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert((0, 0.0)); en.0 += 1; en.1 = en.1.max(cells_to_ms(sp)); if cells_to_ms(sp) > 200.0 && en.0 <= 3 { println!("    가시 {} ({:.1},{:.1}) v ({:.2},{:.2}) g {} fl {}", e.db.mats[m].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); } } println!("  가시 f{f}: {:?}", k); }
         // PROBE_FRAG: 탄이 아닌 입자(표적 조각)와 탄에서 떨어진 조각이 탄보다 빠르거나 탄 머리보다 앞서 나가는지, 운동 에너지 합
         if std::env::var("PROBE_FRAG").is_ok() {
             let vb = (vx * vx + vy * vy).sqrt(); let ke = |m: usize, vv: f32| 0.5 * e.db.table_mass(m) as f64 * 1e-3 * (cells_to_ms(vv) as f64).powi(2);
@@ -343,7 +345,7 @@ pub fn probe(e: &mut Engine) {
             if (r[1] as i32 & 2048) != 0 && ins(s, r[0]) { pen += 1; }
             if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
             if q[0] as usize == e.db.id("COPPER") { cu += 1; }
-            if q[0] as usize == e.db.id(&plate_mat) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
+            if q[0] as usize == e.db.id(&plate_mat) && !ss.get(s).copied().unwrap_or(false) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
             if ins(s, r[0]) && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
             if dd > th + 1.5 && !ins(s, r[0]) && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
@@ -386,7 +388,7 @@ pub fn probe(e: &mut Engine) {
         if n == 0 { break; }
     }
     if wall_gap >= 0.0 { println!("벽 시험: 벽이 멀쩡할 때 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함){}", if wall_holed { " · 벽이 뚫림" } else { "" }); }
-    { let pm = e.db.id(&plate_mat); let left = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm).count(); println!("남은 표적 재질 입자 {left} / {plate_n0}"); }
+    { let pm = e.db.id(&plate_mat); let left = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm && !ss.get(s).copied().unwrap_or(false)).count(); println!("남은 표적 재질 입자 {left} / {plate_n0}"); }
     println!("기록: {}", shot_notes(e, g).join(" · "));
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {
