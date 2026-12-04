@@ -316,6 +316,8 @@ pub fn probe(e: &mut Engine) {
         }
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
+        // PROBE_SPIKE: 탄 축에서 6칸 넘게 벗어나 빠르게 움직이는 입자 종류 (가시 자국을 긋는 것)
+        if std::env::var("PROBE_SPIKE").is_ok() { let mut k: std::collections::BTreeMap<String, (i32, f32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if (p[1] - py).abs() < 6.0 || sp < 1.5 || p[0] < px - 6.0 { continue; } let en = k.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert((0, 0.0)); en.0 += 1; en.1 = en.1.max(cells_to_ms(sp)); } println!("  가시 f{f}: {:?}", k); }
         // PROBE_FRAG: 탄이 아닌 입자(표적 조각)와 탄에서 떨어진 조각이 탄보다 빠르거나 탄 머리보다 앞서 나가는지, 운동 에너지 합
         if std::env::var("PROBE_FRAG").is_ok() {
             let vb = (vx * vx + vy * vy).sqrt(); let ke = |m: usize, vv: f32| 0.5 * e.db.table_mass(m) as f64 * 1e-3 * (cells_to_ms(vv) as f64).powi(2);

@@ -425,10 +425,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 내가 깨지는 쪽(brkI)이어도 같은 줄인 충격량을 받는다: 상대는 나를 깨며 지나가 줄인 충격량만 받으니, 나만 다 받으면 운동량이 생긴다
                 // (고정 안 된 근육판에 납탄을 쏘면 판 전체가 탄 속도로 날아가 운동량이 2.5배가 됐다)
                 // 깨지는 쪽이 상대(j)면 그 자리를 지나간다(충격량은 깨는 데 든 만큼만). 나만 깨지면 지나갈 수 없다: 고정 벽·안 깨지는 상대는 법선 속도를 다 지운다
-                // 단단한 표적(저항 0.1 GPa 넘는 뼈·돌·유리·세라믹)은 깨며 지나가는 건 구멍을 낼 수 있을 때만(테이트: ½ρV² + 내 강도(≈0.4·R) ≥ 상대 저항 R). 납탄은 세라믹을 깨며 지나가지 못하고 머문다(깎이고 뭉개진다)
+                // 아주 단단한 표적(저항 1 GPa 넘는 세라믹·유리)은 구멍 낼 수 있을 때만(½ρV² + 내 강도(≈0.4·R) ≥ 상대 R) 깨며 지나간다. 아니면 납 덩어리가 멀쩡한 세라믹을 겹쳐 지나갔다.
+                // 뼈·돌까지 걸면 겹친 채 갑자기 밀어내 뼛조각이 탄 속도로 튀어 뇌에 가시 자국을 냈다 (열도 잃은 운동 에너지의 1.5배)
                 let vkH = -vn * CELL_M * 60.0 * u.sub * 1e-3;
-                let holeJ = MT(mj, 5).x < 0.1 || 0.5 * MT(mat, 0).y * vkH * vkH + 0.4 * MT(mat, 5).x >= MT(mj, 5).x || (u32(u.pad2) & 524288u) != 0u;
-                let holeI = MT(mat, 5).x < 0.1 || 0.5 * MT(mj, 0).y * vkH * vkH + 0.4 * MT(mj, 5).x >= MT(mat, 5).x || (u32(u.pad2) & 524288u) != 0u;
+                let holeJ = MT(mj, 5).x < 1.0 || 0.5 * MT(mat, 0).y * vkH * vkH + 0.4 * MT(mat, 5).x >= MT(mj, 5).x || (u32(u.pad2) & 2097152u) != 0u;
+                let holeI = MT(mat, 5).x < 1.0 || 0.5 * MT(mj, 0).y * vkH * vkH + 0.4 * MT(mj, 5).x >= MT(mat, 5).x || (u32(u.pad2) & 2097152u) != 0u;
                 if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && holeJ && EdJ * (1.0 - share) * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(1.0 - share, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && !ductI && holeI && EdI * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
                 if (kind <= 2 && !ductI) { let Ed = min(EdI, Eu); dmg += Ed * share * u.dmgK; cdmg += Ed * share * u.dmgK; }
