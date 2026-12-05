@@ -16,7 +16,7 @@ pub struct Lsm {
     pub levels: Vec<(i32, i32)>,
     pub iters: u32, pub w: i32, pub alpha: f32, pub beta: f32, pub heat: f32, pub tear: f32, pub yld: f32, pub velk: f32, pub amax: f32, pub amax_w: i32, pub frac: f32, pub plug: f32,
     /// 이번 프레임 conv 버퍼에 요청을 적었나
-    pub conv_on: std::cell::Cell<bool>,
+    pub conv_on: std::sync::atomic::AtomicBool,
     /// 판 입자로 바꾼 적이 있나 (없으면 패스를 건너뜀)
     pub live: bool,
     /// 격자 자리 나누기: 다음 판을 놓을 x, 지금 줄의 y, 줄 높이
@@ -74,7 +74,7 @@ impl Lsm {
         self.edbg.unmap(); r
     }
     /// 장면을 지울 때
-    pub fn reset(&mut self) { self.cur = [0; 3]; self.live = false; self.conv_on.set(false); }
+    pub fn reset(&mut self) { self.cur = [0; 3]; self.live = false; self.conv_on.store(false, std::sync::atomic::Ordering::Relaxed); }
     pub fn prepare(&self, q: &wgpu::Queue, nv: u32, sub_dt: f32, sub: f32) {
         let dt = if sub_dt <= 0.0 || sub_dt >= 1.0 { 1.0 } else { sub_dt };
         for (k, (ub, l)) in self.ub.iter().zip(&self.levels).enumerate() {
@@ -83,9 +83,9 @@ impl Lsm {
     }
     /// shape 다음. first: 이 프레임 첫 세부 단계 (바꾸기 요청은 그때만)
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, first: bool) {
-        if !self.live && !self.conv_on.get() { return; }
+        if !self.live && !self.conv_on.load(std::sync::atomic::Ordering::Relaxed) { return; }
         cp.set_bind_group(0, &self.g[self.g.len() - 1], &[]);
-        if first && self.conv_on.get() { cp.set_pipeline(&self.p_conv); cp.dispatch_workgroups(wg, 1, 1); self.conv_on.set(false); }
+        if first && self.conv_on.load(std::sync::atomic::Ordering::Relaxed) { cp.set_pipeline(&self.p_conv); cp.dispatch_workgroups(wg, 1, 1); self.conv_on.store(false, std::sync::atomic::Ordering::Relaxed); }
         if !self.live { return; }
         for _ in 0..self.iters.max(1) { for g in &self.g {
             cp.set_bind_group(0, g, &[]);
