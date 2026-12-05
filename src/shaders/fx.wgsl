@@ -8,7 +8,7 @@
 struct FxU {
   sub: f32, step: i32, seed: f32, flags: i32,
   nbolt: i32, amb: f32, count: u32, c: f32,
-  aw: i32, ah: i32, p0: f32, p1: f32,
+  aw: i32, ah: i32, dt: f32, p1: f32,
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> st: array<vec4<f32>>;
@@ -181,10 +181,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // ---- 타는 고체·가루·액체
   // 타는 중 표시가 탈 수 없는 재질에 남아 있으면 지운다 (타던 입자가 파편·녹은 것 등으로 바뀐 경우). 폭연 폭약은 이 표시로 불붙음을 센다
   if ((fl & F_BURN) != 0 && MT(mat, 2).w <= 0.0 && MT(mat, 3).y <= 0.0) { fl &= ~F_BURN; }
-  if ((fl & F_BURN) != 0) {
+  // 폭연 폭약(흑색 화약·가연 가스·수소)은 산화제(또는 섞인 공기)를 품고 있어 바깥 산소와 상관없이 탄다: 되돌리기·꺼짐을 하지 않는다.
+  // (예전엔 여기서 타는 시간을 세부 단계마다 0.9씩 되돌려, 슬로모션(dt 0.1)에선 phys가 줄이는 0.1보다 커서 화약이 영영 안 터지고
+  //  연소열을 거두는 몫이 쌓여 온도가 −273 °C까지 떨어졌다)
+  if ((fl & F_BURN) != 0 && MT(mat, 3).y <= 0.0) {
     atomicAdd(&cons[ac], 1u);
     // 산소가 모자라면 덜 탄다: phys가 이번 세부단계에 태운 연료 일부를 되돌리고, 그 연료가 낸 연소열(phys와 같은 8,800 K 분량)도 함께 거둔다
-    let back = (1.0 - ox) * 0.9;
+    // phys가 태운 양이 dt에 비례하니 되돌리는 양도 dt에 비례 (게임 시간 척도)
+    let back = (1.0 - ox) * 0.9 * u.dt;
     aux += back;
     T -= 8800.0 * back / max(MT(mat, 2).w * 60.0 * u.sub, 1.0);
     if (ox < 0.42 && rnd(i, 7u) < 0.02) { fl &= ~F_BURN; T = min(T, MT(mat, 2).z - 40.0); } // 숨 막혀 꺼짐 (불씨는 남는다)
