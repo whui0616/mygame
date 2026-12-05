@@ -827,61 +827,6 @@ pub fn probe(e: &mut Engine) {
     if let Some(l) = &sh.last { println!("기록: {l}"); }
 }
 
-/// 그린 강철 블록에 그린 강철 탄을 발사 도구로 쏘는 시험 (창 없이): SHOOT_BLOCK=1 SB_MS=2000 SB_PIN=1 SB_PNG=폴더 ./shardlab
-/// 탄이 블록 입자와 겹친 채 박히는지(겹친 블록 입자 수)를 찍는다
-pub fn probe_block(e: &mut Engine) {
-    let ms: f32 = std::env::var("SB_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000.0);
-    let pin = std::env::var("SB_PIN").map(|v| v != "0").unwrap_or(true);
-    let bm = std::env::var("SB_BLOCK").unwrap_or("STEEL".into()); let am = std::env::var("SB_AMMO").unwrap_or("STEEL".into());
-    let png = std::env::var("SB_PNG").ok();
-    let paused = std::env::var("SB_PAUSE").is_ok();
-    let bfl: i32 = std::env::var("SB_FL").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let al: i32 = std::env::var("SB_AL").ok().and_then(|v| v.parse().ok()).unwrap_or(9); let ah: i32 = std::env::var("SB_AH").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
-    let (w, h) = (e.w as i32, e.h as i32);
-    let wall = e.db.id("WALL");
-    for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
-    let mut sh = Shooter::default(); sh.speed_ms = ms; sh.align = true; sh.with_touching = true;
-    let mut n = 0u32;
-    let mut tick = |e: &mut Engine, sh: &mut Shooter, run: bool| { e.frame(run, false); n += 1; if e.read_poll() { sh.after_read(e); } if n % 4 == 0 { e.read_start(); } };
-    for _ in 0..3 { tick(e, &mut sh, true); }
-    let yb = h - 40;
-    // 블록: 붓으로 그린 것처럼 한 덩어리 (SB_PIN이면 고정한 채로 둔다)
-    let tb = e.db.id(&bm); let gb = e.new_group();
-    for x in 150..170 { for y in yb..h - 6 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tb, SpawnOpt { group: if bfl & 32 != 0 { 0.0 } else { gb }, flags: if pin { F_PIN } else { 0 } | bfl, ..Default::default() }); } }
-    tick(e, &mut sh, true);
-    if !pin { e.shoot.released.push(gb); }
-    // 탄: 공중에 고정해 그린 강철 막대 (7×3)
-    let ta = e.db.id(&am); let ga = e.new_group(); let ya = yb + 10;
-    for x in 100..100 + al { for y in ya..ya + ah { e.spawn(x as f32 + 0.5, y as f32 + 0.5, ta, SpawnOpt { group: ga, flags: F_PIN, ..Default::default() }); } }
-    tick(e, &mut sh, !paused);
-    e.shoot.released.push(ga);
-    for _ in 0..4 { tick(e, &mut sh, !paused); }
-    e.read_sync(); sh.after_read(e);
-    let at = (100.0 + al as f32 * 0.5, ya as f32 + ah as f32 * 0.5);
-    sh.pointer(e, Some(at), true, "launch"); tick(e, &mut sh, !paused);
-    for k in 1..=4 { sh.pointer(e, Some((at.0 + 10.0 * k as f32, at.1)), true, "launch"); tick(e, &mut sh, !paused); }
-    sh.pointer(e, None, false, "launch");
-    if paused { for _ in 0..3 { tick(e, &mut sh, false); } }
-    if let Some(m) = &sh.msg { println!("안내: {}", m.0); }
-    for f in 0..40 {
-        tick(e, &mut sh, true);
-        if f % 4 == 3 {
-            e.read_sync();
-            let ab: Vec<usize> = (0..e.rb.n).filter(|&s| rmat(e, s) == ta && rpos(e, s)[0] < 150.0 + 40.0 && (rpos(e, s)[1] - (ya as f32 + 1.5)).abs() < 12.0 && (rgroup(e, s) - gb).abs() > 0.5).collect();
-            let blk: Vec<usize> = (0..e.rb.n).filter(|&s| (rgroup(e, s) - gb).abs() < 0.5 || (rmat(e, s) == tb && rpos(e, s)[0] >= 149.0 && !ab.contains(&s))).collect();
-            let mut ov = 0; let mut tmax = 0.0f32;
-            for &s in &blk { let p = rpos(e, s); if ab.iter().any(|&q| { let b = rpos(e, q); (b[0]-p[0]).powi(2) + (b[1]-p[1]).powi(2) < 0.36 }) { ov += 1; } tmax = tmax.max(e.rb.data[s * 8 + 1][1]); }
-            let (mut cx, mut vx) = (0.0, 0.0); for &q in &ab { cx += rpos(e, q)[0]; vx += rvel(e, q)[0]; } let na = ab.len().max(1) as f32;
-            let broken = blk.iter().filter(|&&s| rflags(e, s) & 32 != 0 || rgroup(e, s) < 0.5).count();
-            let pinn = (0..e.rb.n).filter(|&s| rmat(e, s) == tb && rflags(e, s) & 1 != 0 && rpos(e, s)[0] >= 149.0).count();
-            let brk = (0..e.rb.n).filter(|&s| rmat(e, s) == tb && rflags(e, s) & 32 != 0 && rpos(e, s)[0] >= 149.0).count();
-            print!("[고정 {pinn} 깨짐표시 {brk}] ");
-            println!("f{f:2} 탄 {} x {:.1} v {:.0} m/s | 블록 입자 {} 겹침 {ov} 빠짐·깨짐 {broken} 최고 {tmax:.0}°C", ab.len(), cx / na, Shooter::per_sec(e, vx / na) * crate::engine::CELL_M, blk.len());
-            if let Some(d) = &png { let _ = std::fs::create_dir_all(d); crate::capture::save_png(e, &std::path::Path::new(d).join(format!("f{f:02}.png")), f as f32 / 60.0); }
-        }
-    }
-}
-
 /// 그린 물체 발사 자동 시험 (창 없이): SHOOT_DRAWN=1 ./shardlab
 /// 앱처럼 프레임마다 비동기로 읽어 오며, 붓으로 그린 것처럼(획 동안 고정, 끝나면 풀기) 만든 물체를 발사 도구로 누르고 끌어 쏜다.
 pub fn probe_drawn(e: &mut Engine) -> bool {
