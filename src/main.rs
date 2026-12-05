@@ -7,6 +7,7 @@ mod airwave;
 mod armor;
 mod capture;
 mod circuit;
+mod detspread;
 mod du;
 mod engine;
 mod explosives;
@@ -624,7 +625,7 @@ fn probe() {
         return;
     }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if sc == "det" { detspread::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);

@@ -112,3 +112,8 @@
 - 측정: `PROBE=1 PROBE_SCENE=airwave` (PROBE_SPEED %, PROBE_LONG=1 오래, PROBE_LINE=길이 줄 장약, PROBE_SUB1=n 세부 단계 하나씩). 비교용 `AIR_C=29 AIR_FRAME=1`이면 예전처럼 느리게, 프레임마다.
 - 반 넘게 입자로 찬 칸(잔해 틈)은 압력을 담지 못한다(air1p에서 한 번 돌 때마다 ×0.7). 빈 칸이 대부분인 닫힌 상자는 압력을 그대로 지킨다.
 - 폭풍(phys.wgsl)은 드러난 면만 1/질량으로 민다 (`exB`). 측정: `PROBE=1 PROBE_SCENE=airbox PROBE_BLAST=1`.
+
+## 폭굉 번짐 (`src/detspread.rs`, `shaders/detspread.wgsl`, 2026-12-05)
+- 고폭약(폭속 > 0, 폭연 지연 없음)의 반응 면이 실제 폭속으로 번진다. 세부 단계마다 phys·shape 다음에, 이번 단계에 터진(F_DET) 고폭약 입자마다 광선 32개를 쏘아 이어진 폭약(빈 칸 2칸까지)을 따라 폭속 × 단계 시간만큼 떨어진 곳까지 `F_DETGO`(16384)를 붙이고 그 구역을 깨운다. phys는 `F_DETGO`가 붙은 폭약을 다음 단계에 터뜨리고 표시를 지운다(phys 수정은 이 두 줄뿐).
+- phys가 폭발·기화 입자를 쓴 단계에만(lst[LST_A+1] > 0) 간접 디스패치로 돈다. `DET_RAYS=0`이면 예전 동작(이웃 1.5칸만, 세부 단계마다 1~2칸).
+- 측정: `PROBE=1 PROBE_SCENE=det` (PROBE_DT 세부 단계 간격, PROBE_LINE 길이, PROBE_EXM 재질, PROBE_SETTLE 잠재우기).
