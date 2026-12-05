@@ -205,7 +205,7 @@ impl Circuit {
     }
 
     /// 세부 단계 하나 (강체 단계 다음)
-    pub fn step(&mut self, enc: &mut wgpu::CommandEncoder, s: usize) {
+    pub fn step(&self, enc: &mut wgpu::CommandEncoder, s: usize) {
         if !self.active || s >= self.subs { return; }
         let step = self.step_no - self.subs as i32 + 1 + s as i32;
         {

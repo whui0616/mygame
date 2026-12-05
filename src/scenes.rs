@@ -9,7 +9,7 @@ pub enum Pick { Mat(usize), Tool(&'static str) }
 
 pub struct Scene { pub key: &'static str, pub name: &'static str }
 
-pub const LIST: [Scene; 13] = [
+pub const LIST: [Scene; 14] = [
     Scene { key: "range", name: "관통 시험장" },
     Scene { key: "bridge", name: "무너지는 다리" },
     Scene { key: "tank", name: "유리 수조" },
@@ -22,6 +22,7 @@ pub const LIST: [Scene; 13] = [
     Scene { key: "chem", name: "원소 반응" },
     Scene { key: "armor", name: "장갑 시험" },
     Scene { key: "bombs", name: "폭약 시험장" },
+    Scene { key: "cannon", name: "화약 대포" },
     Scene { key: "empty", name: "빈 실험대" },
 ];
 
@@ -36,6 +37,8 @@ pub struct Sketch {
     pub missing: Vec<String>,
     w: i32, h: i32,
     t: Vec<usize>, pin: Vec<bool>, oid: Vec<u32>, aux: Vec<f32>,
+    /// 칸 안 세로 비낌 (칸 단위, 대개 0): 대포 안쪽 벽 줄을 바깥으로 조금 밀어 포탄이 벽 입자 턱에 걸리지 않게
+    off: Vec<f32>,
 }
 
 impl Sketch { pub fn cells(&self) -> usize { self.t.iter().filter(|&&t| t > 0).count() } }
@@ -58,7 +61,7 @@ impl<'a> B<'a> {
         let stone = db.ids.get("STONE").copied().unwrap_or(0);
         B {
             db, gseq: 0, kx: w as f32 / 320.0, dy: h - 180, molten, stone,
-            s: Sketch { title: "", msg: "", left: None, right: None, view: None, missing: vec![], w, h, t: vec![0; n], pin: vec![false; n], oid: vec![0; n], aux: vec![0.0; n] },
+            s: Sketch { title: "", msg: "", left: None, right: None, view: None, missing: vec![], w, h, t: vec![0; n], pin: vec![false; n], oid: vec![0; n], aux: vec![0.0; n], off: vec![0.0; n] },
         }
     }
     /// 재질 이름 (웹판 상수 이름, 원소는 EL 이름). 없으면 기록하고 0(빈 칸)
@@ -361,6 +364,34 @@ pub fn build(db: &MatDb, key: &str) -> Option<Sketch> {
             b.tools(tl("fire"), ERASE);
             b.text("폭약 시험장", "왼쪽부터 폭약, 고성능 폭약, 파편 폭약, 냉기 폭탄, 전자기 폭탄이에요. 점화 도구로 하나씩 눌러 보세요. 고성능 폭약은 불로는 안 터지니 옆 폭약을 먼저 터뜨리거나 전기를 흘려야 해요. 오른쪽 강철판 위 테르밋도 점화해 보세요. 속도를 10%쯤으로 낮추면 슬로모션으로 볼 수 있어요.");
         }
+        "cannon" => {
+            // 화약 대포 (src/cannon.rs 시험과 같은 꼴): 안지름 6칸(6.5 cm) 강철 포신 140칸(1.5 m), 벽 4칸, 뒤는 막힘.
+            // 약실에 흑색 화약 12×6칸(86 g), 그 앞에 포신에 꼭 맞는 강철 포탄 8×6칸(374 g). 약실 위 점화 구멍에 화약을 채워 두었다
+            let (wall, steel, gp, wood, concrete) = m!(WALL, STEEL, GUNPOW, WOOD, CONCRETE);
+            b.n(0, 200, w - 1, h - 1, wall);
+            let (x0, yc, bore, thick, len) = (40, 180, 6, 4, 140);
+            let (y0, y1) = (yc - bore / 2, yc - bore / 2 + bore);
+            let gb = b.grp();
+            for x in x0 - thick..x0 + len { for y in y0 - thick..y1 + thick {
+                if x >= x0 && y >= y0 && y < y1 { continue; }
+                b.nr(x, y, x, y, steel, true, Some(gb));
+                // 안쪽 면 줄을 0.1칸 바깥으로 (같은 화소라 가스는 못 샌다): 포탄이 벽 입자 줄 턱에 걸려 멈추지 않게
+                if x >= x0 { if let Some(i) = b.idx(x, y) { b.s.off[i] = if y == y0 - 1 { -0.1 } else if y == y1 { 0.1 } else { 0.0 }; } }
+            } }
+            // 받침
+            b.np(x0 + 10, y1 + thick, x0 + 14, 199, steel); b.np(x0 + len - 30, y1 + thick, x0 + len - 26, 199, steel);
+            // 점화 구멍 (약실 위, 화약으로 채움)
+            let vx = x0 + 3;
+            for y in y0 - thick..y0 { b.nr(vx, y, vx, y, gp, false, Some(0)); }
+            b.n(x0 + 1, y0, x0 + 12, y1 - 1, gp);
+            b.nr(x0, y0, x0, y1 - 1, gp, false, Some(0));
+            b.n(x0 + 13, y0, x0 + 20, y1 - 1, steel);
+            // 과녁: 나무 판과 콘크리트 벽
+            b.np(330, 150, 335, 199, wood);
+            b.np(420, 120, 431, 199, concrete);
+            b.tools(tl("fire"), ERASE);
+            b.text("화약 대포", "점화 도구로 포신 뒤쪽 위의 점화 구멍(화약)을 누르면 약실 화약이 타면서 가스 압력으로 포탄이 날아가요. 슬로모션(1~10%)으로 보면 포신 안에서 빨라지는 게 보여요. 직접 만들 때는 고정한 강철로 한쪽이 막힌 포신을 그리고, 안에 화약, 그 앞에 구멍을 꽉 채우는 포탄을 넣고, 화약까지 이어지는 점화 구멍을 남겨 두세요.");
+        }
         "empty" => {
             let (wall, stone) = m!(WALL, STONE);
             b.r(0, 172, w - 1, h - 1, wall);
@@ -380,7 +411,7 @@ pub fn commit(e: &mut Engine, s: &Sketch) -> usize {
         let t = s.t[i]; if t == 0 { continue; }
         let solid = e.db.mats[t].kind == K_SOLID;
         let g = if solid && s.oid[i] > 0 { *gmap.entry(s.oid[i]).or_insert_with(|| e.new_group()) } else { 0.0 };
-        let (x, y) = ((i as i32 % s.w) as f32 + 0.5, (i as i32 / s.w) as f32 + 0.5);
+        let (x, y) = ((i as i32 % s.w) as f32 + 0.5, (i as i32 / s.w) as f32 + 0.5 + s.off[i]);
         let o = SpawnOpt { group: g, flags: if s.pin[i] { engine::F_PIN } else { 0 }, aux: (s.aux[i] != 0.0).then_some(s.aux[i]), ..Default::default() };
         if e.spawn(x, y, t, o).is_some() { n += 1; }
     }

@@ -32,7 +32,10 @@ pub const DRAW_S: u32 = 3;
 /// 비교 시험용: DUCT_OFF=1 이면 연성 금속의 소성 흐름(shape.wgsl)을 끄고 예전처럼 자세에서 벗어나면 바로 부서진다
 fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| if std::env::var("DUCT_OFF").is_ok() { 1.0 } else { 0.0 }) }
 /// 시험용 비트: DUCT_DBG=2 강체 맞춤 열 끔, 4 충돌 열 끔
-fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0").unwrap_or(true)) }
+/// armor 이웃 읽기 방식 (ARM_SNAP): 기본은 고친 값을 옆 버퍼에 썼다 옮기기(arm_out), =copy면 예전 통째 복사 사본, =0이면 제자리(실행마다 다름)
+fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v == "copy").unwrap_or(false)) }
+pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0" && v != "copy").unwrap_or(true)) }
+fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 /// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
 fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -112,7 +115,7 @@ pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
 
 /// 단계별 패스가 이 장면에 필요한지 (읽어 온 입자로 정함. 사건 뒤 몇 프레임은 모두 켬)
 #[derive(Default, Clone, Copy, Debug)]
-pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool }
+pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool, pub pgas: bool }
 
 #[derive(Clone, Copy, Default)]
 pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: Option<f32>, pub aux: Option<f32>, pub group: f32, pub flags: i32, pub elec: f32, pub deco: f32 }
@@ -164,7 +167,8 @@ pub struct Engine {
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
-    p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
+    p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
+    p_sclr: wgpu::ComputePipeline, p_scpy: wgpu::ComputePipeline, g_sclr: wgpu::BindGroup, g_scpy: wgpu::BindGroup, sclr_u: wgpu::Buffer,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gsum1b: wgpu::RenderPipeline, g_gsum1b: wgpu::BindGroup, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
     p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
     p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
@@ -200,6 +204,8 @@ pub struct Engine {
     pub airwave: crate::airwave::AirWave,
     /// 폭굉 번짐 (실제 폭속, 세부 단계마다)
     pub detspread: crate::detspread::DetSpread,
+    /// 화약 연소 가스 압력 (propgas.rs)
+    pub propgas: crate::propgas::PropGas,
     /// 과포화 공기 칸의 수증기를 물방울로 맺기 (condense.rs). 칸마다 마지막으로 맺은 프레임
     pub condense_on: bool, cond_last: Vec<u64>,
     /// 일시정지 중에 새 입자가 생겨 아직 결합을 못 맺음: 재생하는 첫 세부단계에 모두 깨운다
@@ -253,6 +259,8 @@ pub struct Engine {
     pub sub_dt: f32,
     /// 이번 프레임 자동 분할 배수 (1이면 보통)
     pub split: u32,
+    /// 시험용: 명령 기록(제출 전까지)·제출에 쓴 CPU 시간 누적 (초)
+    pub t_enc: f64, pub t_submit: f64,
     /// 한 화면 프레임에 돌릴 수 있는 세부단계 최대 수 (성능 예산). 넘으면 게임 시간이 느려진다
     pub sub_budget: u32,
     vbump: f32, vbump_frame: u64,
@@ -266,7 +274,7 @@ pub struct Engine {
     /// 장갑 관통 (armor.rs): 세부 단계마다 격자 다음·물리 앞
     pub armor: crate::armor::ArmorGpu,
     pub xfer_buf: wgpu::Buffer,
-    pub dbg_st: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer)>,
+    pub dbg_st: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer)>,
     /// 연성 금속 결합 길이 맞추기 (bondfix.rs): 세부 단계마다 형상 맞춤 다음
     pub bondfix: crate::bondfix::BondFix,
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
@@ -292,7 +300,9 @@ impl Engine {
         let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
-        let consts = consts + &format!("const DUCT_LED: bool = {};\nconst WALL_HEAT: bool = {};\n", std::env::var("DUCT_LED_OLD").is_err(), std::env::var("WALL_HEAT_OLD").is_err()) + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst ARM_SNAP: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("ARM_SNAP").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
+        let consts = consts + &format!("const CAV_NOHEAT: bool = {};\n", std::env::var("CAV_NOHEAT").is_ok()) + &format!("const SOFT_CAV: bool = {};\nconst CAV_R: f32 = {:.4};\nconst CAV_K: f32 = {:.3};\nconst CAV_V: f32 = {:.3};\nconst CAV_AX: f32 = {:.3};\nconst CAV_LAT: f32 = {:.3};\n", std::env::var("SOFT_CAV_OFF").is_err(), ev("CAV_R", 0.05), ev("CAV_K", 1.0), ev("CAV_V", 100.0), ev("CAV_AX", 0.5), ev("CAV_LAT", 0.3));
+        let consts = consts + &format!("const DUCT_LED: bool = {};\nconst DUCT_LED_V: f32 = {:.1};\nconst WALL_HEAT: bool = {};\n", std::env::var("DUCT_LED_OLD").is_err(), std::env::var("DUCT_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(500.0), std::env::var("WALL_HEAT_OLD").is_err());
+        let consts = consts + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst WALL_S5: bool = {};\nconst WALL_KE: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("WALL_S5").is_ok(), std::env::var("WALL_KE").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -307,6 +317,7 @@ impl Engine {
         let m_nsplat = module("nsplat", include_str!("shaders/nsplat.wgsl"));
         let m_draw = module("draw", include_str!("shaders/draw.wgsl"));
         let m_spawn = module("spawn", include_str!("shaders/spawn.wgsl"));
+        let m_sclr = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("sclr"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sclr.wgsl").into()) });
 
         let buf = |label: &str, size: u64, usage: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let su = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
@@ -370,16 +381,29 @@ impl Engine {
                 depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
             })
         };
+        // 쓰기 마스크를 목표마다 정하는 판 (한 패스에서 목표 일부만 섞는 그리기)
+        let rpm = |m: &wgpu::ShaderModule, vs: &str, fs: &str, masks: &[bool], blend: Option<wgpu::BlendState>, topo: wgpu::PrimitiveTopology, label: &str| {
+            let ts: Vec<Option<wgpu::ColorTargetState>> = masks.iter().map(|on| Some(wgpu::ColorTargetState { format: GF, blend, write_mask: if *on { wgpu::ColorWrites::ALL } else { wgpu::ColorWrites::empty() } })).collect();
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label), layout: None,
+                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState { module: m, entry_point: Some(fs), compilation_options: Default::default(), targets: &ts }),
+                primitive: wgpu::PrimitiveState { topology: topo, ..Default::default() },
+                depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
+            })
+        };
         use wgpu::PrimitiveTopology::{PointList, TriangleList};
         let p_bin = cp(&m_bin, "bin");
         let p_phys = cp(&m_phys, "phys");
         let p_wake = cp(&m_wake, "sleep");
         let p_shape = cp(&m_shape, "shape");
         let p_spawn = cp(&m_spawn, "spawn");
+        let cpe = |m: &wgpu::ShaderModule, e: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: None, module: m, entry_point: Some(e), compilation_options: Default::default(), cache: None });
+        let p_sclr = cpe(&m_sclr, "clr"); let p_scpy = cpe(&m_sclr, "cpy");
         let p_gsum0 = rp(&m_gsum, "vs0", "fs3", &[(GF, add), (GF, add), (GF, add)], PointList, "gsum0");
-        let p_gsum1 = rp(&m_gsum, "vs1", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1");
-        let p_gsum1b = rp(&m_gsum, "vs1b", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1b");
-        let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr2", &[(GF, None), (GF, None)], TriangleList, "gsum_clr2")];
+        let p_gsum1 = rpm(&m_gsum, "vs1", "fs1m", &[true, true, false, false], add, PointList, "gsum1");
+        let p_gsum1b = rpm(&m_gsum, "vs1b", "fs1bm", &[false, false, true, true], add, PointList, "gsum1b");
+        let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr4", &[(GF, None), (GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr4")];
         let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
         let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
@@ -395,7 +419,15 @@ impl Engine {
         use wgpu::BindingResource as BR;
         fn tv(t: &Tex) -> wgpu::BindingResource<'_> { wgpu::BindingResource::TextureView(&t.view) }
         let detspread = crate::detspread::DetSpread::new(d, &consts, &st[0], &grid, &mat_buf, &slp, &lst);
-        let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
+        let propgas = crate::propgas::PropGas::new(d, &consts, &mat_buf, &st[0], w, h, NP);
+        let bdrop = buf("bdrop", NP as u64 * 4, su);
+        let bin_ovf = std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true);
+        let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding()), bge(3, bdrop.as_entire_binding())]);
+        // 넘친 칸 다시 넣기 (BIN_OVF=0이면 끔): 칸에 남는 입자가 실행마다 같게
+        let p_bovf = if bin_ovf {
+            let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("bin_ovf"), layout: None, module: &m_bin, entry_point: Some("ovf"), compilation_options: Default::default(), cache: None });
+            let g = bg(p.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding()), bge(3, bdrop.as_entire_binding())]);
+            Some((p, g)) } else { None };
         // 칸 안 입자 순서 정렬 (BIN_SORT=0이면 끔): 실행마다 같은 결과
         let p_bsort = if std::env::var("BIN_SORT").map(|v| v != "0").unwrap_or(true) {
             let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("bin_sort"), layout: None, module: &m_bin, entry_point: Some("sortc"), compilation_options: Default::default(), cache: None });
@@ -409,6 +441,7 @@ impl Engine {
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
             bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
+            bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
@@ -420,6 +453,9 @@ impl Engine {
             bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, tv(&gs[2])), bge(6, tv(&gs[3])), bge(7, tv(&gs[4])), bge(8, relab.as_entire_binding()),
             bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)), bge(10, joint_jd.as_entire_binding()), bge(11, tv(&gs[5])), bge(12, tv(&gs[6])),
         ])).collect();
+        let sclr_u = buf("sclr_u", 16, uu);
+        let g_sclr = bg(p_sclr.get_bind_group_layout(0), &[bge(0, grid.as_entire_binding()), bge(1, lst.as_entire_binding()), bge(4, sclr_u.as_entire_binding())]);
+        let g_scpy = bg(p_scpy.get_bind_group_layout(0), &[bge(2, st[1].as_entire_binding()), bge(3, st[0].as_entire_binding()), bge(4, sclr_u.as_entire_binding())]);
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
@@ -448,17 +484,18 @@ impl Engine {
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
-        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u);
+        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u, &propgas.pix);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid, &xfer);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp, airvap, airwave, detspread, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
+            airwall, air_bufs, airtemp, airvap, airwave, detspread, propgas, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
-            p_bin, p_bsort, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            p_sclr, p_scpy, g_sclr, g_scpy, sclr_u,
+            p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
@@ -466,7 +503,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"))) } else { None }, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -604,7 +641,116 @@ impl Engine {
         if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
     }
 
+    /// 세부 단계들의 명령 기록 (frame_chunk 안쪽 반복). &self만 쓰니 여러 스레드가 나눠 기록할 수 있다 (발사 렉 3단계)
+    fn rec_subs(&self, enc: &mut wgpu::CommandEncoder, range: std::ops::Range<usize>, c: &SubCtx, prof: &mut Option<prof::Prof>) {
+        macro_rules! mk { ($l:expr) => { if let Some(p) = prof.as_mut() { p.mark(enc, $l); } } }
+        for s in range {
+            if c.idle {
+                if c.air_n[s] > 0 && self.airwave.encode_n(enc, c.air_n[s]) { clear_tex(enc, &self.air_src.view); }
+                if s == 0 {
+                    enc.clear_buffer(&self.lst, 0, Some(4));
+                    let mut cp = enc.begin_compute_pass(&Default::default());
+                    cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                }
+                continue;
+            }
+            if c.old_clr {
+                enc.clear_buffer(&self.grid, 0, Some(self.w as u64 * self.h as u64 * 4));   // 칸 개수만 (shaders/common.wgsl GOFF)
+                enc.clear_buffer(&self.lst, 0, Some(4));
+                enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
+            }
+            mk!("grid_clear");
+            if let Some((a, _, _, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[0], 0, a, 0, c.nv as u64 * 128); }
+            {
+                let mut cp = enc.begin_compute_pass(&Default::default());
+                // 칸 지우기·목록 수 지우기를 같은 계산 패스의 디스패치로 (sclr.wgsl, 패스 밖 명령을 줄임)
+                if !c.old_clr { cp.set_pipeline(&self.p_sclr); cp.set_bind_group(0, &self.g_sclr, &[]); let (x, y) = c.wg2(c.ncell.div_ceil(256)); cp.dispatch_workgroups(x, y, 1); }
+                cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                if let Some((p, g)) = &self.p_bovf { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups(c.wg, 1, 1); }
+                if let Some((p, g)) = &self.p_bsort { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups(c.wg, 1, 1); }
+                if c.split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
+                if !c.freeze { if c.do_gas { self.airwall.gas_save(&mut cp, c.wg); } if c.do_armor { if arm_snap() { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, &self.armor.snap, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); } self.armor.dispatch(&mut cp, s, c.wg); } }
+                if let Some((_, b, _, _)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, b, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
+                if c.split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
+                // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
+                cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                // 화약 연소 가스: 갇힌 부피 → 압력 → 면 힘 (가스가 없으면 간접 디스패치 0)
+                if !c.freeze { if c.do_pg { self.propgas.dispatch(&mut cp); } else if s == 0 { self.propgas.idle(&mut cp); } }
+                // 잠든 입자는 sleep 패스가 A→B로 옮겨 두고(예전엔 따로 통째 복사), phys는 깨어 있는 입자만 B에 쓴다.
+                // 같은 계산 패스 안에서 이어 돌린다 (wgpu는 디스패치마다 따로 동기화하니 결과는 같고, 쪼갠 세부 단계마다 패스 하나를 덜 만든다)
+                if c.split_pass { drop(cp); mk!("sleep"); cp = enc.begin_compute_pass(&Default::default()); }
+                cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+            }
+            mk!("phys");
+            if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
+            // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
+            // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
+            if self.rigid {
+                // 덩어리 번호 g는 텍스처 (g % GSW, g / GSW) 칸: 쓰는 줄까지만 지우고 그린다
+                let rows = ((self.gmax.max(self.group_seq).max(0.0) as u64 / GSW as u64) + 1).min(GSW as u64) as u32;
+                {
+                    let mut rp = begin(enc, &[&self.gs[0].view, &self.gs[1].view, &self.gs[2].view], false);
+                    rp.set_scissor_rect(0, 0, GSW, rows);
+                    rp.set_pipeline(&self.p_gclr[0]); rp.draw(0..3, 0..1);
+                    rp.set_pipeline(&self.p_gsum0); rp.set_bind_group(0, &self.g_gsum0, &[]); rp.draw(0..c.nv, 0..1);
+                }
+                {
+                    // 두 번째 합(gsum1: 회전)과 실제·벽 충격량 합(gsum1b)은 둘 다 첫 합만 읽으니 한 렌더 패스에서 목표 넷으로 그린다
+                    // (세부 단계마다 렌더 패스 하나를 덜 만든다: 빠른 탄으로 2000번 넘게 쪼갠 첫 프레임의 명령 기록·제출 비용)
+                    let mut rp = begin(enc, &[&self.gs[3].view, &self.gs[4].view, &self.gs[5].view, &self.gs[6].view], false);
+                    rp.set_scissor_rect(0, 0, GSW, rows);
+                    rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
+                    rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..c.nv, 0..1);
+                    rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw(0..c.nv, 0..1);
+                }
+            }
+            mk!("gsum");
+            {
+                // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
+                if c.old_clr { enc.copy_buffer_to_buffer(&self.st[1], 0, &self.st[0], 0, c.nv as u64 * 128); }
+                let mut cp = enc.begin_compute_pass(&Default::default());
+                if !c.old_clr { cp.set_pipeline(&self.p_scpy); cp.set_bind_group(0, &self.g_scpy, &[]); let (x, y) = c.wg2((c.nv * 8).div_ceil(256)); cp.dispatch_workgroups(x, y, 1); }
+                let jon = !c.freeze && self.rigid && self.joint_live();
+                { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
+                  if jon { self.joint.solve(&mut cp, c.wg, wgg); } else { self.joint.clear(&mut cp, wgg); } }
+                cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
+                if jon { self.joint.finish(&mut cp, c.wg); }
+                if !c.freeze && self.rigid { if self.plate_mpm { self.mpm.dispatch(&mut cp); } else { self.lsm.dispatch(&mut cp, c.wg, s == 0); } }
+                if !c.freeze && self.rigid { self.bondfix.dispatch(&mut cp, c.wg); }
+                if c.split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
+                // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
+                if !c.freeze && c.do_gas { if c.do_pg { self.propgas.remask(&mut cp); } self.airwall.gas_block(&mut cp, c.wg); }
+                // 고폭약 반응 면을 실제 폭속으로 번지게 (폭발이 있던 세부 단계에만 돈다)
+                if !c.freeze && c.do_splat { self.detspread.dispatch(&mut cp); }
+            }
+            mk!("gas_block");
+            if c.do_world { self.world.step(enc, s, c.nv); }
+            mk!("world");
+            if c.do_fx { self.fx.substep(enc, s, c.nv); }
+            mk!("fx");
+            if c.do_circ { self.circuit.step(enc, s); }
+            mk!("circuit");
+            if c.do_splat {
+                {
+                    let mut rp = begin(enc, &[&self.blast.view], true);
+                    rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw_indirect(&self.lst, (2 + NP as u64) * 4);
+                    if s == 0 && c.booms { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
+                }
+                mk!("splat_blast");
+                {
+                    let mut rp = begin(enc, &[&self.air_src.view], false);
+                    rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw_indirect(&self.lst, (2 + NP as u64) * 4);
+                }
+            } else if c.clear_blast && s == 0 { clear_tex(enc, &self.blast.view); }
+            mk!("splat_air");
+            if c.air_n[s] > 0 && self.airwave.encode_n(enc, c.air_n[s]) { clear_tex(enc, &self.air_src.view); }
+            mk!("airwave");
+        }
+    }
+
     fn frame_chunk(&mut self, run: bool, freeze_once: bool, nsub: usize, pdt: f32) {
+        let t_chunk = std::time::Instant::now();
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
         crate::fx::tick(self);
         self.awake_poll();
@@ -642,6 +788,7 @@ impl Engine {
         self.frame_no += 1;
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
         // 잡기 도구가 일시정지 중에 덩어리를 옮기는 것(orient)도 도구처럼 먹인다
+        let mut pre_cb: Option<wgpu::CommandBuffer> = None; let mut mid_cbs: Vec<wgpu::CommandBuffer> = Vec::new();
         let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some();
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
@@ -653,6 +800,10 @@ impl Engine {
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
             self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
+            // 화약 가스 압력: 읽어 온 상태에 화약·화약 가스가 없으면 propgas 패스(간접 디스패치 9개, 인자 0이어도 실제 GPU에선 세부 단계마다 ~1 ms)와
+            // phys·sleep의 화약 가스 갈래를 건너뛴다 (pad3 4). 사건 뒤 '모두 켬'에는 넣지 않는다: 발사·충돌마다 켜져 화약 없는 장면도 비용을 냈다.
+            // 새로 그린 화약은 다음 읽기(1~2 프레임)부터 보인다
+            let do_pg = self.need.pgas || std::env::var("NO_GATE").is_ok();
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();
@@ -667,7 +818,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + if do_pg { 0.0 } else { 4.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -698,6 +849,7 @@ impl Engine {
                 let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
                 self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); self.mpm.prepare(&self.queue, pdt, self.db.sub as f32); }
             self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
+            self.propgas.prepare(&self.queue, nv, pdt, self.db.sub);
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
             let all = self.frame_no < self.ev_all + 8 || self.rb.frame <= self.ev_all || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
@@ -715,105 +867,36 @@ impl Engine {
             enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
             // 공기 압력파는 세부 단계마다 그 시간 간격만큼 (airwave.rs). 원천은 그 단계의 폭발 가스까지 바로 들어간다
             let air_on = run && std::env::var("AIR_FRAME").is_err();
-            for s in 0..subs {
-                if idle {
-                    if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
-                    if s == 0 {
-                        enc.clear_buffer(&self.lst, 0, Some(4));
-                        let mut cp = enc.begin_compute_pass(&Default::default());
-                        cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
-                    }
-                    continue;
-                }
-                enc.clear_buffer(&self.grid, 0, Some(self.w as u64 * self.h as u64 * 4));   // 칸 개수만 (shaders/common.wgsl GOFF)
-                enc.clear_buffer(&self.lst, 0, Some(4));
-                enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
-                mk!("grid_clear");
-                if let Some((a, _, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[0], 0, a, 0, nv as u64 * 128); }
-                {
-                    let mut cp = enc.begin_compute_pass(&Default::default());
-                    cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(wg, 1, 1);
-                    if let Some((p, g)) = &self.p_bsort { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups(wg, 1, 1); }
-                    if split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
-                    if !freeze { if do_gas { self.airwall.gas_save(&mut cp, wg); } if do_armor { if arm_snap() { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, &self.armor.snap, 0, nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); } self.armor.dispatch(&mut cp, s, wg); } }
-                    if let Some((_, b, _)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, b, 0, nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
-                    if split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
-                    // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
-                    cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
-                }
-                mk!("sleep");
-                // 잠든 입자는 sleep 패스가 A→B로 옮겨 두고(예전엔 따로 통째 복사), phys는 깨어 있는 입자만 B에 쓴다
-                {
-                    let mut cp = enc.begin_compute_pass(&Default::default());
-                    cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
-                }
-                mk!("phys");
-                if let Some((_, _, c)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c, 0, nv as u64 * 128); }
-                // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
-                // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
-                if self.rigid {
-                    // 덩어리 번호 g는 텍스처 (g % GSW, g / GSW) 칸: 쓰는 줄까지만 지우고 그린다
-                    let rows = ((self.gmax.max(self.group_seq).max(0.0) as u64 / GSW as u64) + 1).min(GSW as u64) as u32;
-                    {
-                        let mut rp = begin(&mut enc, &[&self.gs[0].view, &self.gs[1].view, &self.gs[2].view], false);
-                        rp.set_scissor_rect(0, 0, GSW, rows);
-                        rp.set_pipeline(&self.p_gclr[0]); rp.draw(0..3, 0..1);
-                        rp.set_pipeline(&self.p_gsum0); rp.set_bind_group(0, &self.g_gsum0, &[]); rp.draw(0..nv, 0..1);
-                    }
-                    {
-                        let mut rp = begin(&mut enc, &[&self.gs[3].view, &self.gs[4].view], false);
-                        rp.set_scissor_rect(0, 0, GSW, rows);
-                        rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
-                        rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..nv, 0..1);
-                    }
-                    {
-                        let mut rp = begin(&mut enc, &[&self.gs[5].view, &self.gs[6].view], false);
-                        rp.set_scissor_rect(0, 0, GSW, rows);
-                        rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
-                        rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw(0..nv, 0..1);
-                    }
-                }
-                mk!("gsum");
-                {
-                    // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
-                    enc.copy_buffer_to_buffer(&self.st[1], 0, &self.st[0], 0, nv as u64 * 128);
-                    let mut cp = enc.begin_compute_pass(&Default::default());
-                    let jon = !freeze && self.rigid && self.joint_live();
-                    { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
-                      if jon { self.joint.solve(&mut cp, wg, wgg); } else { self.joint.clear(&mut cp, wgg); } }
-                    cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
-                    if jon { self.joint.finish(&mut cp, wg); }
-                    if !freeze && self.rigid { if self.plate_mpm { self.mpm.dispatch(&mut cp); } else { self.lsm.dispatch(&mut cp, wg, s == 0); } }
-                    if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
-                    if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
-                    // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
-                    if !freeze && do_gas { self.airwall.gas_block(&mut cp, wg); }
-                    // 고폭약 반응 면을 실제 폭속으로 번지게 (폭발이 있던 세부 단계에만 돈다)
-                    if !freeze && do_splat { self.detspread.dispatch(&mut cp); }
-                }
-                mk!("gas_block");
-                if do_world { self.world.step(&mut enc, s, nv); }
-                mk!("world");
-                if do_fx { self.fx.substep(&mut enc, s, nv); }
-                mk!("fx");
-                if do_circ { self.circuit.step(&mut enc, s); }
-                mk!("circuit");
-                if do_splat {
-                    {
-                        let mut rp = begin(&mut enc, &[&self.blast.view], true);
-                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[0], &[]); rp.draw_indirect(&self.lst, (2 + NP as u64) * 4);
-                        if s == 0 && !booms.is_empty() { rp.set_bind_group(0, &self.g_splat[3], &[]); rp.draw(0..6, 0..1); }
-                    }
-                    mk!("splat_blast");
-                    {
-                        let mut rp = begin(&mut enc, &[&self.air_src.view], false);
-                        rp.set_pipeline(&self.p_splat_blast); rp.set_bind_group(0, &self.g_splat[1], &[]); rp.draw_indirect(&self.lst, (2 + NP as u64) * 4);
-                    }
-                } else if clear_blast && s == 0 { clear_tex(&mut enc, &self.blast.view); self.blast_dirty = false; }
-                mk!("splat_air");
-                if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
-                mk!("airwave");
+            // 세부 단계마다 하던 버퍼 지우기·B→A 복사를 계산 디스패치로 (OLD_CLR=1이면 예전처럼 패스 밖 명령)
+            let old_clr = std::env::var("OLD_CLR").is_ok();
+            let ncell = self.w * self.h;
+            if !old_clr { self.queue.write_buffer(&self.sclr_u, 0, bytemuck::cast_slice(&[ncell, nv * 8, 3 + NP, 0u32])); }
+            let air_n: Vec<u32> = (0..subs).map(|_| if air_on { self.airwave.take_n(pdt) } else { 0 }).collect();
+            let c = SubCtx { idle, air_n, old_clr, ncell, nv, wg, freeze, do_gas, do_armor, split_pass, do_fx, do_world, do_circ, do_splat, do_pg, booms: !booms.is_empty(), clear_blast, pdt };
+            let mut prof = self.prof.take();
+            // 쪼갬이 많으면(빠른 탄) 세부 단계 기록을 여러 스레드로 나눠 따로 명령 버퍼를 만들고 순서대로 제출한다 (GPU 일은 똑같다). PAR_REC=1이면 끔, =n이면 스레드 수
+            let nth = par_rec_threads().min(subs / PAR_REC_MIN).max(1);
+            // 세부 단계를 따라 상태가 바뀌는 것(판 LSM 변환 첫 단계, 관절 지우기 표시)이 걸린 묶음은 한 스레드로 (결과가 똑같게)
+            let jon = !freeze && self.rigid && self.joint_live();
+            let seq_state = self.lsm.conv_on.load(std::sync::atomic::Ordering::Relaxed) || (!jon && self.joint.dirty.load(std::sync::atomic::Ordering::Relaxed));
+            if nth > 1 && prof.is_none() && !seq_state {
+                pre_cb = Some(std::mem::replace(&mut enc, self.device.create_command_encoder(&Default::default())).finish());
+                let per = subs.div_ceil(nth);
+                let me = ShareEng(&*self); let me = &me; let cr = &c;
+                mid_cbs = std::thread::scope(|sc| {
+                    let hs: Vec<_> = (0..nth).map(|k| sc.spawn(move || {
+                        let mut e2 = me.0.device.create_command_encoder(&Default::default());
+                        let mut np = None;
+                        me.0.rec_subs(&mut e2, (k * per).min(subs)..((k + 1) * per).min(subs), cr, &mut np);
+                        e2.finish()
+                    })).collect();
+                    hs.into_iter().map(|h| h.join().unwrap()).collect()
+                });
+            } else {
+                self.rec_subs(&mut enc, 0..subs, &c, &mut prof);
             }
+            self.prof = prof;
+            if clear_blast { self.blast_dirty = false; }
             if self.relab_on { self.relab_on = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
@@ -823,7 +906,11 @@ impl Engine {
             enc.copy_buffer_to_buffer(&self.lst, (1 + NP as u64) * 4, &st, 4, 4);
             self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
         }
-        self.queue.submit([enc.finish()]);
+        let cb = enc.finish();
+        self.t_enc += t_chunk.elapsed().as_secs_f64();
+        let t_sub = std::time::Instant::now();
+        self.queue.submit(pre_cb.into_iter().chain(mid_cbs).chain(std::iter::once(cb)));
+        self.t_submit += t_sub.elapsed().as_secs_f64();
         if let Some((st, _, f)) = &self.awake_rb { if f.lock().unwrap().is_none() { let f2 = f.clone(); st.slice(..).map_async(wgpu::MapMode::Read, move |r| { *f2.lock().unwrap() = Some(r.is_ok()); }); } }
         if let Some(p) = self.prof.as_mut() { p.collect(&self.device, &self.queue); }
         self.world.after_submit();
@@ -973,7 +1060,7 @@ impl Engine {
     /// 시험용(LED_DBG): xfer 버퍼 전체를 읽는다 (vec4 × 6NP)
     /// 시험용(LED_DBG): 마지막 세부 단계의 장갑 패스 앞(0)·뒤(1) 입자 버퍼
     pub fn read_dbg(&self, k: usize) -> Vec<[f32; 4]> {
-        let Some(p) = &self.dbg_st else { return vec![] }; let src = match k { 0 => &p.0, 1 => &p.1, _ => &p.2 }; let sz = src.size();
+        let Some(p) = &self.dbg_st else { return vec![] }; let src = match k { 0 => &p.0, 1 => &p.1, 2 => &p.2, _ => &p.3 }; let sz = src.size();
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("dbg_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(src, 0, &buf, 0, sz);
@@ -1050,6 +1137,8 @@ impl Engine {
     /// 읽어 온 상태의 합계: (입자 수, 질량, 운동량 x·y, 운동 에너지, 열 에너지 근사). 질량은 녹은·증기·언 물질이면 원래 재질 질량.
     /// 열 에너지는 질량×온도(°C)×재질 비열 대신 1로 둔 근사 (보존 검사에서 운동 에너지가 어디로 갔는지 보는 용도)
     /// 새로 만든·발사한 입자 속도를 바로 세부단계 분할에 반영 (다음 읽기가 그 입자를 볼 때까지 유지)
+    /// 화약 가스 시험 장부 (propgas::ledger)
+    pub fn pg_ledger(&self) -> [f64; 3] { self.propgas.ledger(&self.device, &self.queue) }
     pub fn bump_v(&mut self, v: f32) { if v > 0.3 { self.vbump = self.vbump.max(v); self.vbump_frame = self.frame_no; } self.vfast = self.vfast.max(v); }
     /// 입자 하나(1 cm³)의 열용량 J/K. phys.wgsl heatC0와 같은 표 (m: 지금 재질, base: 녹은 물질이면 원래 재질)
     pub fn heat_c(&self, m: usize, base: usize) -> f32 {
@@ -1068,17 +1157,19 @@ impl Engine {
         if self.db.mats[mm].kind >= 4 { return 1.0; }
         (self.db.table_mass(mm) * 0.8).clamp(0.5, 3.8)
     }
-    pub fn totals(&self) -> Totals {
+    pub fn totals(&self) -> Totals { self.totals_of(&self.rb.data, self.rb.n) }
+    /// 입자 버퍼(8 vec4/입자) 하나의 합계 (시험용: LED_DBG 패스별 에너지)
+    pub fn totals_of(&self, data: &[[f32; 4]], n: usize) -> Totals {
         let mut t = Totals::default();
         let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
         let pl = self.db.ids.get("PLASMA").copied().unwrap_or(usize::MAX);
         let (water, ice, snow, steam) = (self.db.id("WATER"), self.db.id("ICE"), self.db.id("SNOW"), self.db.id("STEAM"));
-        for s in 0..self.rb.n {
-            let q = self.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+        for s in 0..n.min(data.len() / 8) {
+            let q = data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let mut m = q[0] as usize;
             if (m == mo || m == va || m == fr || m == pl) && q[3] > 0.5 && (q[3] as usize) < self.db.mats.len() { m = q[3] as usize; }
             let ms = self.db.table_mass(m);
-            let p = self.rb.data[s * 8];
+            let p = data[s * 8];
             // 물질 질량: 얼음·눈·김 입자는 물 입자 하나가 얼거나 끓은 것(입자 수가 그대로)이라 물 입자 질량으로 센다.
             // 표 질량(얼음 0.9, 눈 0.3, 김 0.05 g)은 같은 부피 칸의 밀도라 움직임(관성·부력)에만 쓴다. 그래야 상변화와 공기 습기 사이에 질량 장부가 맞는다
             let sub_m = if m == ice || m == snow || m == steam { self.db.table_mass(water) } else { ms };
@@ -1099,7 +1190,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32;
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1120,10 +1211,14 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
+                if m == pgas || m == gpow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
-            vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt());
+            // 화약 가스 알갱이 자체의 속도로는 쪼개지 않는다 (PGAS_V=1이면 예전처럼): 압력이 칸마다 달라 알갱이가 수천 m/s로 떨어도 압력은 칸 지도로 정해지고,
+            // 움직임은 세부 단계마다 0.5칸, 벽은 gaswall이 막는다. 압력 안정은 가상 속도(vsig)로 쪼갠다
+            if self.rb.data[s * 8 + 1][0] as usize == pgas { vf = vf.max(crate::propgas::vsig(self.rb.data[s * 8 + 5][3], self.db.table_mass(pgas), self.db.sub)); if crate::propgas::count_vel() { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } }
+            else { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
         }
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
         if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
@@ -1209,7 +1304,7 @@ impl Engine {
         req.resize((hi - lo + 1) as usize, [0.0; 4]);
         for (s, k) in items { req[(s - lo) as usize] = [2.0, k as f32, 0.0, 0.0]; }
         self.queue.write_buffer(&self.lsm.conv, lo as u64 * 16, bytemuck::cast_slice(&req));
-        self.lsm.conv_on.set(true);
+        self.lsm.conv_on.store(true, std::sync::atomic::Ordering::Relaxed);
         if self.lsm_done.is_empty() { self.lsm.live = false; }
     }
     /// 판 휨이 이 탄에 무엇을 바꿀지 정한다 (부수 효과 없음, 조준 중 화면 표시와 실제 발사가 같이 쓴다).
@@ -1336,7 +1431,7 @@ impl Engine {
         let mut req = vec![[0.0f32; 4]; (hi - lo + 1) as usize];
         for &s in &mem { req[(s - lo) as usize] = [1.0, ox as f32, oy as f32, g as f32]; }
         self.queue.write_buffer(&self.lsm.conv, lo as u64 * 16, bytemuck::cast_slice(&req));
-        self.lsm.conv_on.set(true); self.lsm.live = true;
+        self.lsm.conv_on.store(true, std::sync::atomic::Ordering::Relaxed); self.lsm.live = true;
         self.lsm_done.insert(g, mem);
         true
     }
@@ -1642,3 +1737,21 @@ fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, views: &[&wgpu::TextureView], cl
     })).collect();
     enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &atts, depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None }).forget_lifetime()
 }
+
+/// 세부 단계 기록에 필요한 이 묶음의 설정 (rec_subs)
+struct SubCtx { idle: bool, air_n: Vec<u32>, old_clr: bool, ncell: u32, nv: u32, wg: u32, freeze: bool, do_gas: bool, do_armor: bool, split_pass: bool, do_fx: bool, do_world: bool, do_circ: bool, do_splat: bool, do_pg: bool, booms: bool, clear_blast: bool, pdt: f32 }
+impl SubCtx { fn wg2(&self, n: u32) -> (u32, u32) { if n > 65535 { (65535u32, n.div_ceil(65535)) } else { (n.max(1), 1u32) } } }
+/// 기록 스레드 하나가 맡을 최소 세부 단계 수 (적으면 스레드 띄우는 값이 더 든다)
+const PAR_REC_MIN: usize = 12;
+fn par_rec_threads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| match std::env::var("PAR_REC").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(n) => n.max(1),
+        None => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).saturating_sub(1).clamp(1, 4),
+    })
+}
+/// 여러 스레드가 세부 단계 명령을 나눠 기록할 때 엔진을 읽기 전용으로 나눠 준다.
+/// Engine에는 시험용 RefCell·Cell(armor notes, mpm last_iters)이 있어 Sync가 아니지만, rec_subs는 그것들을 건드리지 않고
+/// 단계마다 바뀌는 두 표시(lsm.conv_on, joint.dirty)는 원자 변수다. 기록하는 동안 주 스레드는 thread::scope에서 기다린다.
+struct ShareEng<'a>(&'a Engine);
+unsafe impl Sync for ShareEng<'_> {}

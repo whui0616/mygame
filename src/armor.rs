@@ -89,7 +89,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub kbal: f32 }
 impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
-pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
+pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, pa: wgpu::ComputePipeline, ga: wgpu::BindGroup, _aflag: wgpu::Buffer, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
 impl ArmorGpu {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, xfer: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("armor"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/armor.wgsl")).into()) });
@@ -100,12 +100,19 @@ impl ArmorGpu {
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_u"), size: AU_STRIDE * MAX_SUB as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // 이웃 읽기용 사본: armor는 자기 입자를 제자리에서 고치므로 이웃을 cur에서 읽으면 이미 고쳐진 값인지가 실행마다 달랐다
         let snap = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_snap"), size: st.size(), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // ARM_OUT: 고친 칸 표시 (입자마다 u32, 0으로 시작하고 aapply가 다시 0으로)
+        let aflag = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_aflag"), size: st.size() / 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let g = (0..MAX_SUB).map(|s| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor"), layout: &p.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()), e(3, sb.as_entire_binding()),
             e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: s as u64 * AU_STRIDE, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
-            e(5, xfer.as_entire_binding()), e(6, snap.as_entire_binding()),
+            e(5, xfer.as_entire_binding()), e(6, snap.as_entire_binding()), e(7, aflag.as_entire_binding()),
         ] })).collect();
-        Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default(), snap }
+        let pa = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("armor_apply"), layout: None, module: &m, entry_point: Some("aapply"), compilation_options: Default::default(), cache: None });
+        let ga = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor_apply"), layout: &pa.get_bind_group_layout(0), entries: &[
+            e(1, st.as_entire_binding()), e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
+            e(6, snap.as_entire_binding()), e(7, aflag.as_entire_binding()),
+        ] });
+        Self { p, g, pa, ga, _aflag: aflag, ub, k: ArmorK::default(), step: 0, notes: Default::default(), snap }
     }
     /// 프레임마다 한 번: 세부 단계별 상수를 올린다
     /// dt: 물리 세부 단계 시간 간격 (0이거나 1 이상이면 1). 감속과 만남 판정을 dt에 맞춘다
@@ -125,6 +132,7 @@ impl ArmorGpu {
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, s: usize, wg: u32) {
         if !self.k.on { return; }
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+        if crate::engine::arm_out() { cp.set_pipeline(&self.pa); cp.set_bind_group(0, &self.ga, &[]); cp.dispatch_workgroups(wg, 1, 1); }
     }
 }
 
@@ -363,11 +371,11 @@ pub fn probe(e: &mut Engine) {
         // PROBE_FT=1: 프레임마다 CPU 시간(명령 만들기·읽기 처리)과 GPU 끝날 때까지 전체 시간, 세부단계 쪼갬 수. PROBE_PROF면 GPU 단계별 시간도
         let ft = std::env::var("PROBE_FT").is_ok() || e.prof.is_some();
         if ft { e.gpu_wait(); }
-        let t0 = std::time::Instant::now();
+        let t0 = std::time::Instant::now(); e.t_enc = 0.0; e.t_submit = 0.0;
         if std::env::var("LED_DBG").is_ok() { e.clear_xfer_dbg(); }
         e.frame(true, false);
         if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
-        if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
+        if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms (기록 {:.1} · 제출 {:.1}) · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, e.t_enc * 1e3, e.t_submit * 1e3, t0.elapsed().as_secs_f64() * 1e3); e.t_enc = 0.0; e.t_submit = 0.0; }
         if ft {
             let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
             let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();
@@ -414,6 +422,11 @@ pub fn probe(e: &mut Engine) {
             println!("  heat f{f} 합 {hsum:.0} J · {} | 발사 KE {ke0:.0} J · 지금 KE {ke:.0} J · 잃은 KE 대비 열 {:.2}", hj.iter().map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join(" "), hsum / (ke0 - ke).max(1e-3));
             println!("  hp f{f} {}", m.iter().map(|(k, v)| format!("{k} {}/{}/{} 최저 {:.2}", v.0, v.1, v.2, v.3)).collect::<Vec<_>>().join(" · "));
         }
+        // PROBE_TRACK=y,dy: 탄 축(y)에서 dy칸 넘게 떨어져 0.15칸/단계 넘게 움직이는 입자 번호·자리·속도 (빠른 조각이 조직을 줄줄이 찢는지 따라가기)
+        if let Ok(tv) = std::env::var("PROBE_TRACK") { let c: Vec<f32> = tv.split(',').filter_map(|x| x.parse().ok()).collect(); let mut k = 0;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if (p[1] - c[0]).abs() < c[1] || sp < c.get(2).copied().unwrap_or(0.15) { continue; }
+                let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32 == 0 { continue; } k += 1; if k <= 12 { println!("    trk f{f} #{s} {} ({:.1},{:.1}) v({:.2},{:.2}) g{} fl{}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); } }
+            println!("  trk f{f} 합 {k}"); }
         if std::env::var("PROBE_KTOP").is_ok() {
             let mut v: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| { let p = e.rb.data[s * 8]; (p[2] * p[2] + p[3] * p[3], s) }).collect();
             v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
@@ -476,6 +489,10 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // PROBE_MOM: 운동량 x 장부 (탄 / 나머지 / 고정 입자 빼고) 와 운동 에너지
+        if std::env::var("PROBE_CAV").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 6; let mut k = 0;
+            for s in 0..np.min(e.rb.n) { let b = xf[5 * np + s]; if b[3] > -700.0 { continue; } k += 1; if k > 8 { continue; } let j = b[1] as usize; let p = e.rb.data[s * 8]; let pj = e.rb.data[j * 8]; let rj = e.rb.data[j * 8 + 2];
+                println!("    찢김 f{f} #{s} ({:.1},{:.1}) v({:.2},{:.2}) ← #{j} {} ({:.1},{:.1}) v({:.2},{:.2}) g{} fl{} 맞닿는 {:.0} m/s", p[0], p[1], p[2], p[3], e.db.mats[e.rb.data[j * 8 + 1][0] as usize].name, pj[0], pj[1], pj[2], pj[3], rj[0], rj[1] as i32, b[0]); }
+            println!("  찢김 f{f} {k}개"); }
         if std::env::var("LED_DBG").is_ok() {
             // 장부 맞추기: armor가 적은 것(쓴 입자가 얻은 dp, 받는 쪽이 낼 것)과 phys가 실제로 받은 것 (x 성분, 운동량 단위 kg·m/s)
             let xf = e.read_xfer(); let np = xf.len() / 6; let k = cells_to_ms(1.0) as f64 * 1e-3;
@@ -499,6 +516,9 @@ pub fn probe(e: &mut Engine) {
               let tot = |a: &Vec<[f32; 4]>, k: usize| -> [f64; 4] { let mut t = [0.0f64; 4]; for s in 0..n { let q = a[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = a[s * 8 + 2]; if (r[1] as i32) & 1 != 0 { continue; } let m0 = e.db.table_mass(q[0] as usize) as f64; t[cls(s)] += m0 * a[s * 8][k] as f64; } t };
               let (t0, t1, t2) = (tot(&a0, 2), tot(&a1, 2), tot(&a2, 2)); let mut t3 = [0.0f64; 4]; for s in 0..n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 1 != 0 { continue; } t3[cls(s)] += e.db.table_mass(q[0] as usize) as f64 * e.rb.data[s * 8][2] as f64; }
               let sm = |t: [f64; 4]| t.iter().sum::<f64>();
+              { let en = |a: &Vec<[f32; 4]>| { let t = e.totals_of(a, n); (t.ke_j, t.heat_j) }; let (k0, h0) = en(&a0); let (k1, h1) = en(&a1); let (k2, h2) = en(&a2); let tt = e.totals_of(&e.rb.data, n); let (k3, h3) = (tt.ke_j, tt.heat_j); let a3 = e.read_dbg(3); let (k25, h25) = en(&a3);
+                println!("  passS f{f}: 형상 맞춤만 {:+.3} (운동 {:+.3} 열 {:+.3}) · 그 뒤 나머지 {:+.3}", k25 + h25 - k2 - h2, k25 - k2, h25 - h2, k3 + h3 - k25 - h25);
+                println!("  passE f{f}: 운동+열 J 장갑 앞 {:.1} · 장갑 {:+.3} (운동 {:+.3} 열 {:+.3}) · 물리 {:+.3} (운동 {:+.3} 열 {:+.3}) · 맞춤·나머지 {:+.3} (운동 {:+.3} 열 {:+.3})", k0 + h0, k1 + h1 - k0 - h0, k1 - k0, h1 - h0, k2 + h2 - k1 - h1, k2 - k1, h2 - h1, k3 + h3 - k2 - h2, k3 - k2, h3 - h2); }
               println!("  pass f{f}: Σmvx(고정 빼고) 장갑 앞 {:.1} · 장갑 {:+.2} · 물리 {:+.2} · 맞춤·나머지 {:+.2} | 물리 몫 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} | 맞춤 몫 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2}", sm(t0), sm(t1) - sm(t0), sm(t2) - sm(t1), sm(t3) - sm(t2), t2[0]-t1[0], t2[1]-t1[1], t2[2]-t1[2], t2[3]-t1[3], t3[0]-t2[0], t3[1]-t2[1], t3[2]-t2[2], t3[3]-t2[3]); }
             { let (a0, a1) = (e.read_dbg(0), e.read_dbg(1)); let n = e.rb.n.min(a0.len() / 8).min(a1.len() / 8);
               // 장갑 패스가 바꾼 Σm·vx (탄 덩어리 입자 / 그 밖), 받는 쪽 장부 몫(armor가 적은 dp 합)
