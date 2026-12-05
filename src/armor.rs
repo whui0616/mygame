@@ -278,6 +278,30 @@ pub fn probe(e: &mut Engine) {
             }
             *pv = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect();
         }
+        if std::env::var("PROBE_LCAP").is_ok() {
+            let mut m: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+            for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 3145728 != 0 { let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); let p = e.rb.data[s * 8]; let k = format!("{} g{} 결합{} fl{}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, r[0] as i32, nb, (r[1] as i32)); let x = m.entry(k).or_default(); x.0 += 1; x.1 = x.1.max((p[2]*p[2]+p[3]*p[3]).sqrt()); } }
+            println!("  lcap f{f} {:?}", m);
+        }
+        if std::env::var("PROBE_BSHAPE").is_ok() {
+            let mut cols: std::collections::BTreeMap<i32, (f32, f32, usize, usize)> = Default::default();
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || e.db.mats[q[0] as usize].name != "납" { continue; } let r = e.rb.data[s*8+2]; let x = cols.entry(p[0].floor() as i32).or_insert((1e9, -1e9, 0, 0)); x.0 = x.0.min(p[1]); x.1 = x.1.max(p[1]); x.2 += 1; if r[0] < 0.5 { x.3 += 1; } }
+            println!("  bshape f{f} {}", cols.iter().map(|(k, v)| format!("{k}:{:.1}-{:.1}({}/{})", v.0, v.1, v.2, v.3)).collect::<Vec<_>>().join(" "));
+        }
+        if std::env::var("PROBE_MATV").is_ok() {
+            let mut m: std::collections::BTreeMap<String, (usize, f32, f32, f32)> = Default::default();
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let mm = e.db.table_mass(q[0] as usize); let k = format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & 32 != 0 || r[0] < 0.5 { "/낱" } else { "" }); let x = m.entry(k).or_default(); x.0 += 1; x.1 += mm * p[2]; x.2 += 0.5 * mm * (p[2]*p[2]+p[3]*p[3]); x.3 = x.3.max((p[2]*p[2]+p[3]*p[3]).sqrt()); }
+            println!("  matv f{f} {}", m.iter().map(|(k, v)| format!("{k}: n{} px{:.0} ke{:.0} max{:.2}", v.0, v.1, v.2, v.3)).collect::<Vec<_>>().join(" | "));
+        }
+        if let Ok(yc) = std::env::var("PROBE_AHEAD") { let yc: f32 = yc.parse().unwrap_or(103.5);
+            let (mut n, mut nb, mut vs, mut vm, mut hp, mut nbond) = (0, 0, 0.0f32, 0.0f32, 0.0f32, 0usize);
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if e.db.mats[q[0] as usize].name != "뇌" || (p[1] - yc).abs() < 4.0 { continue; }
+                if (r[1] as i32) & 32 != 0 || q[2] < 0.0 { n += 1; if (r[1] as i32) & 32 != 0 { nb += 1; } let v = (p[2]*p[2]+p[3]*p[3]).sqrt(); vs += v; vm = vm.max(v); hp += q[2]; nbond += e.rb.data[s*8+3].iter().chain(e.rb.data[s*8+4].iter()).filter(|x| **x > 0.5).count(); } }
+            let mut fast: Vec<(f32,f32,f32,f32,f32)> = (0..e.rb.n).filter(|&s| { let p = e.rb.data[s*8]; e.db.mats[e.rb.data[s*8+1][0] as usize].name == "뇌" && (p[1]-yc).abs() >= 4.0 && (p[2]*p[2]+p[3]*p[3]) > 4.0 }).map(|s| { let p = e.rb.data[s*8]; (p[0],p[1],p[2],p[3],e.rb.data[s*8+1][1]) }).collect();
+            fast.sort_by(|a,b| (b.2*b.2+b.3*b.3).partial_cmp(&(a.2*a.2+a.3*a.3)).unwrap());
+            println!("  ahead 빠른(>2칸) 축 밖 뇌 {}: {:?}", fast.len(), &fast[..fast.len().min(6)]);
+            println!("  ahead f{f} 축 밖 깨진 뇌 {n} (broken {nb}) 평균속도 {:.3} 최고 {:.3} 평균hp {:.2} 평균결합 {:.1}", vs / n.max(1) as f32, vm, hp / n.max(1) as f32, nbond as f32 / n.max(1) as f32);
+        }
         if std::env::var("PROBE_KTOP").is_ok() {
             let mut v: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| { let p = e.rb.data[s * 8]; (p[2] * p[2] + p[3] * p[3], s) }).collect();
             v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());

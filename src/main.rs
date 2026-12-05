@@ -702,6 +702,7 @@ fn main() -> eframe::Result {
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
+    if std::env::var("MT_DUMP").is_ok() { let db = crate::mats::MatDb::load(); let w = db.mtw * 4; for k in ["BRAIN","MUSCLE","FAT","BONE","GEL","LEAD","STEEL","WATER","BLOOD","SKIN","ORGAN"] { if let Some(&i) = db.ids.get(k) { let r = &db.table[i*w..(i+1)*w]; println!("{k} {} m0 {:?} m5 {:?} m1 {:?}", i, &r[0..4], &r[20..24], &r[4..8]); } } return Ok(()); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if std::env::var("GRAB_PROBE").is_ok() {
         let inst = wgpu::Instance::default();

@@ -40,10 +40,17 @@ fn aHC(m: i32, mass: f32) -> f32 {
 // 낱개 입자 하나에 탄 몸 전체의 감속 운동량을 주면 그 입자가 튀어 나간다
 // 무른 조직(R < 0.1 GPa)은 고정된 입자만: 덩어리 전체(머리 모형의 뇌 판)가 강체로 탄 감속 운동량을 받으면 뇌 수천 입자가 한꺼번에 탄 앞으로 밀려 나갔다
 // (실제 조직은 탄 둘레만 밀리고 운동량은 압력파로 퍼진다. 그 몫은 아직 장부에 없음)
+// 탄이 잃은 운동 에너지 중 열이 되는 몫은 받는 덩어리 속도 기준으로 잰다: 운동량을 받은 덩어리도 그만큼 운동 에너지를 얻으니
+// (가벼운 두개골 판처럼 받는 쪽이 빨라지면 그 몫을 열로 또 세어 에너지가 생겼다)
+fn relJ(to: i32, v0: vec2<f32>, v1: vec2<f32>, rho: f32, KJ: f32, lj: f32) -> f32 {
+  if (to < 0 || (u32(u.p1) & 4194304u) != 0u) { return lj; }
+  let vR = cur[to * 8].zw; let a = v0 - vR; let b = v1 - vR;
+  return select(max(lj - KJ * rho * ((dot(v0, v0) - dot(v1, v1)) - (dot(a, a) - dot(b, b))), 0.0), 0.0, lj == 0.0);
+}
 fn bodyTo(j: i32) -> i32 {
   if (j < 0) { return -1; } let Rj = cur[j * 8 + 2];
   if ((ri(Rj.y) & F_PIN) != 0) { return j; }
-  if (Rj.x > 0.5 && (strT[ri(cur[j * 8 + 1].x)].y >= 0.1 || (u32(u.p1) & 2097152u) != 0u)) { return j; }
+  if (Rj.x > 0.5 && (strT[ri(cur[j * 8 + 1].x)].y >= 0.1 || (u32(u.p1) & 2097152u) == 0u)) { return j; }
   return -1;
 }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
@@ -132,7 +139,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
   var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1;
   var sideDuct = false; var tDuct = 0.0;
-  var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
+  var nearAtk = false; var eOv = 0.0; var hitJ = -1; var tB = -1; var tBr = 9.0; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~(F_PEN | F_XFER);
   let ledOn = (u32(u.p1) & 1024u) == 0u && (u32(u.p1) & 131072u) == 0u;
   let KJ = 0.5e-3 * k2v * k2v * 1e6;   // 운동 에너지 J = KJ × 질량(재질 표) × 속도²(칸/단계)
@@ -181,6 +188,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (ductile(mj)) { tDuct += wt; }
           tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
           if (r < tRr) { tRr = r; tJ = j; }
+          // 탄 감속 운동량을 받을 표적: 고정됐거나 결합으로 몸에 이어진 입자 중 가장 가까운 것 (혼자 남은 조각은 빼고)
+          if (r < tBr && ((flj & F_PIN) != 0 || (Rj.x > 0.5 && (any(cur[j * 8 + 3] > vec4<f32>(0.5)) || any(cur[j * 8 + 4] > vec4<f32>(0.5)))))) { tBr = r; tB = j; }
         }
         // 표적 역할: j가 빠르게 나에게 온다
         let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
@@ -299,7 +308,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
           // 강체 관통은 소성 일 대부분이 표적 쪽(구멍 둘레)에서 난다. 탄 머리는 1할만 받고, 녹는점 0.8배 위로는 이 열로 못 올린다 (머리 입자 몇 개가 몸 전체 감속 일을 다 받아 텅스텐이 3500°C까지 갔다)
           if ((u32(u.p1) & 16u) == 0u) { let Tcap = 0.8 * MT(mat, 2).x; if (T < Tcap) { T = min(Tcap, T + min(600.0, 0.1 * max(dke, 0.0) * 1000.0 / max(st.w, 0.1))); } }
-          { let lj = select(KJ * rho * (dot(P.zw, P.zw) - dot(vel, vel)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = bodyTo(tJ); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } }   // 탄이 잃은 운동량은 밀린 판이 받는다
+          { let lj = select(KJ * rho * (dot(P.zw, P.zw) - dot(vel, vel)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = bodyTo(tB); let ljR = relJ(to, P.zw, vel, rho, KJ, lj); if (ledger(i, to, rho * (vel - P.zw), ljR)) { fl |= F_XFER; } else if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } }   // 탄이 잃은 운동량은 밀린 판이 받는다
           cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w);
         }
         cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
@@ -386,7 +395,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         vel -= wd * dv;
       }
     }
-    { let lj = KJ * rho * (dot(P.zw, P.zw) - dot(vel, vel)) - (T - Q.y) * Ci; let to = bodyTo(tJ); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
+    { let lj = KJ * rho * (dot(P.zw, P.zw) - dot(vel, vel)) - (T - Q.y) * Ci; let to = bodyTo(tB); let ljR = relJ(to, P.zw, vel, rho, KJ, lj); if (ledger(i, to, rho * (vel - P.zw), ljR)) { fl |= F_XFER; } else if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
     cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, hpOut, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
     return;
   }
