@@ -184,7 +184,20 @@ pub fn probe(e: &mut Engine) {
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
     let (px, py) = (200.0f32, (h / 2) as f32);
-    let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None);
+    // PROBE_HULL=all|bottom|none: 판 대신 전차 차체 단면 같은 속 빈 상자(두께 PROBE_T, 앞 위는 비스듬한 장갑)를 한 덩어리로. 값은 핀 박는 곳
+    let hull = std::env::var("PROBE_HULL").ok();
+    let plate = if let Some(hp) = hull.as_deref() {
+        let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 25, py as i32 + 25);
+        for y in y0h..=y1h { for x in x0..=x1 {
+            let slope = y < py as i32 - 5;   // 앞 위 경사판: 위로 갈수록 뒤로
+            let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
+            let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
+            if !wall || x < xs { continue; }
+            let pin = match hp { "all" => true, "bottom" => y > y1h - t && (x < x0 + 6 || x > x1 - 6), _ => false };
+            cv.put(x, y, m, gh, pin);
+        } }
+        gh
+    } else { cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None) };
     // PROBE_SKULL=n: 판 앞에 뼈 n칸 (머리 단면처럼 두개골 뒤 뇌). PROBE_SKULLMAT로 재질 바꿈
     let skull = env("PROBE_SKULL", 0.0); if skull > 0.0 { cv.plate(e, px - skull, py, ang, skull, 70.0, &std::env::var("PROBE_SKULLMAT").unwrap_or("BONE".into()), std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None); }
     let y0 = py as i32;

@@ -65,7 +65,15 @@ fn mm(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {   // 2×2 행렬 곱 (행 우�
 fn rotm(t: f32) -> vec4<f32> { let c = cos(t); let s = sin(t); return vec4<f32>(c, -s, s, c); }
 fn pmass(m: i32) -> f32 { return MT(m, 0).y / 7.85; }
 fn alive(k: u32) -> bool { return ms[k * 5u + 3u].w > 0.5 && ms[k * 5u + 3u].w < 1.5; }
-fn pinned(i: u32) -> bool { return (ri(st[i * 8u + 2u].y) & F_PIN) != 0; }
+fn pinned_i(i: u32) -> bool { return (ri(st[i * 8u + 2u].y) & F_PIN) != 0; }
+// 닻 입자(목록 덩어리 번호의 맨 위 비트): 큰 구조에서 맞는 자리 둘레만 판으로 바꿀 때, 그 둘레 고리의 강체 입자.
+// 판 계산에서는 고정 입자처럼 붙잡아 주지만 판 입자가 되지 않고(F_LSM 없음) 판 계산이 그 입자를 쓰지도 않는다 (강체가 그대로 움직임)
+const AB: u32 = 0x80000000u;
+fn anch(k: u32) -> bool { return (lst[k].y & AB) != 0u; }
+// 둘레만 바꾼 판 입자(다음 비트): 고정(핀)을 풀고 바깥 닻 고리가 붙잡는다 (통째로 고정한 구조도 맞은 자리는 휘게)
+const UB: u32 = 0x40000000u;
+const GM: u32 = 0x3fffffffu;
+fn pinned(k: u32) -> bool { return anch(k) || pinned_i(lst[k].x); }
 
 // 세부 단계 시작: 새 입자 받아들이기, 되돌리기, 시작 속도(phys가 바꾼 몫 + 접촉 충격량)
 fn begin(k: u32) {
@@ -73,25 +81,30 @@ fn begin(k: u32) {
   var s3 = ms[k * 5u + 3u];
   let Q = st[o + 1u]; let R = st[o + 2u]; let P = st[o]; let S = st[o + 7u];
   if (s3.w < 0.5) {   // 새로: 덩어리가 그대로면 판 입자로
-    if (Q.x < 0.5 || abs(R.x - f32(e.y)) > 0.5 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 5u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return; }
-    st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) | F_LSM), R.zw);
+    // 닻은 남은 강체(다른 덩어리 번호) 입자다: 목록의 번호는 판 쪽 덩어리라 번호는 안 맞춘다
+    if (Q.x < 0.5 || ((e.y & AB) == 0u && abs(R.x - f32(e.y & GM)) > 0.5) || (ri(R.y) & F_BROKEN) != 0) { ms[k * 5u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return; }
+    if ((e.y & AB) == 0u) { var f = ri(R.y) | F_LSM; if ((e.y & UB) != 0u) { f &= ~F_PIN; } st[o + 2u] = vec4<f32>(R.x, f32(f), R.zw); }
     ms[k * 5u] = vec4<f32>(1.0, 0.0, 0.0, 1.0); ms[k * 5u + 1u] = vec4<f32>(0.0);
     ms[k * 5u + 2u] = vec4<f32>(P.xy, P.zw * u.vs);
     ms[k * 5u + 3u] = vec4<f32>(P.zw, 0.0, 1.0); ms[k * 5u + 4u] = vec4<f32>(P.xy, 0.0, 0.0);
     return;
   }
   if (s3.w > 2.5) {   // 되돌리기: 덩어리 강체로 (지금 모양을 쉼 자세로)
-    if ((ri(R.y) & F_LSM) != 0) { st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) & ~F_LSM), R.zw); st[o + 7u] = vec4<f32>(P.xy, 0.0, 0.0); }
+    if ((ri(R.y) & F_LSM) != 0 && !anch(k)) { st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) & ~F_LSM), R.zw); st[o + 7u] = vec4<f32>(P.xy, 0.0, 0.0); }
     ms[k * 5u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return;
   }
   if (s3.w > 1.5) { return; }
+  if (anch(k)) {   // 닻: 강체 입자가 지금 있는 자리에 멈춘 고정점으로 (덩어리 번호가 바뀌었거나 사라지면 뺀다)
+    if (Q.x < 0.5 || (ri(R.y) & F_LSM) != 0) { ms[k * 5u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
+    ms[k * 5u + 2u] = vec4<f32>(P.xy, 0.0, 0.0); ms[k * 5u + 4u] = vec4<f32>(P.xy, 0.0, 0.0); return;
+  }
   if (Q.x < 0.5 || (ri(R.y) & F_LSM) == 0 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 5u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
   let dbg = u32(u.q2);
   var v = ms[k * 5u + 2u].zw;
   if ((dbg & 1u) == 0u) { v += (P.zw - s3.xy) * u.vs; }
-  if (!pinned(i)) { if ((dbg & 2u) == 0u) { v += S.zw / max(MT(ri(Q.x), 0).y, 1e-3) * u.vs; } } else { v = vec2<f32>(0.0); }
+  if (!pinned(k)) { if ((dbg & 2u) == 0u) { v += S.zw / max(MT(ri(Q.x), 0).y, 1e-3) * u.vs; } } else { v = vec2<f32>(0.0); }
   // 깨어 있음: 맞닿은 충격량이 있거나 지난 끝 속도가 u.q1(칸/초)보다 빠르면
-  if (!pinned(i) && (dot(S.zw, S.zw) > 1e-12 || length(ms[k * 5u + 2u].zw) > u.q1)) { awake = 1u; }
+  if (!pinned(k) && (dot(S.zw, S.zw) > 1e-12 || length(ms[k * 5u + 2u].zw) > u.q1)) { awake = 1u; }
   ms[k * 5u + 2u] = vec4<f32>(P.xy, v);
   ms[k * 5u + 4u] = vec4<f32>(P.xy, 0.0, 0.0);
 }
@@ -100,7 +113,7 @@ fn gidx(n: vec2<i32>) -> i32 { if (n.x < 0 || n.y < 0 || n.x >= W || n.y >= H) {
 
 fn p2g(k: u32, sv: u32) {
   if (!alive(k)) { return; }
-  let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x); let pin = pinned(i);
+  let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x); let pin = pinned(k);
   let F = ms[k * 5u]; let C = ms[k * 5u + 1u]; let xv = ms[k * 5u + 2u];
   let x = xv.xy; let v = xv.zw;
   // Hencky 응력 (Kirchhoff τ / ρ): F = U Σ Vᵀ, τ = U (2μ lnΣ + λ tr lnΣ) Uᵀ
@@ -143,7 +156,7 @@ fn g2p(k: u32) {
   if (!alive(k)) { return; }
   let i = lst[k].x; let o = i * 8u; let mat = ri(st[o + 1u].x);
   let xv = ms[k * 5u + 2u]; let x = xv.xy;
-  if (pinned(i)) { ms[k * 5u + 2u] = vec4<f32>(x, 0.0, 0.0); ms[k * 5u + 1u] = vec4<f32>(0.0); return; }
+  if (pinned(k)) { ms[k * 5u + 2u] = vec4<f32>(x, 0.0, 0.0); ms[k * 5u + 1u] = vec4<f32>(0.0); return; }
   let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
   let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
   var v = vec2<f32>(0.0); var B = vec4<f32>(0.0);
@@ -184,10 +197,10 @@ fn gclr(c: u32) { let g4 = nl[c] * 4u; atomicStore(&gr[g4], 0); atomicStore(&gr[
 
 // 세부 단계 끝: 옮긴 거리 ÷ 세부 단계 시간을 속도로 적는다. 찢어진 입자는 판에서 뗀다
 fn finish(k: u32) {
-  if (!alive(k)) { return; }
+  if (!alive(k) || anch(k)) { return; }
   let i = lst[k].x; let o = i * 8u;
   let xv = ms[k * 5u + 2u]; let x0 = ms[k * 5u + 4u].xy; var s3 = ms[k * 5u + 3u];
-  let P = st[o]; let pin = pinned(i);
+  let P = st[o]; let pin = pinned(k);
   var vw = (xv.xy - x0) / max(u.sdt, 1e-6);
   if (pin) { vw = vec2<f32>(0.0); }
   if (s3.z > u.fail && !pin) {
@@ -220,7 +233,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   workgroupBarrier();
   for (var k = t; k < u.n; k += NT) { if (alive(k)) {
     let x = vec2<i32>(floor(ms[k * 5u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
-    if (pinned(lst[k].x)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
+    if (pinned(k)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
   } }
   workgroupBarrier();
   if (t == 0u) {
@@ -250,7 +263,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
       if (rA[j]) {
         let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x);
         rF[j] = ms[k * 5u]; rC[j] = ms[k * 5u + 1u]; rX[j] = ms[k * 5u + 2u]; rE[j] = ms[k * 5u + 3u].z;
-        rM[j] = pmass(mat); rY[j] = u.ys * MT(mat, 1).x / 0.27; rP[j] = pinned(i);
+        rM[j] = pmass(mat); rY[j] = u.ys * MT(mat, 1).x / 0.27; rP[j] = pinned(k);
       }
     }
     workgroupBarrier();
