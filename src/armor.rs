@@ -89,7 +89,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub kbal: f32 }
 impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
-pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
+pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, pa: wgpu::ComputePipeline, ga: wgpu::BindGroup, _aflag: wgpu::Buffer, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
 impl ArmorGpu {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, xfer: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("armor"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/armor.wgsl")).into()) });
@@ -100,12 +100,19 @@ impl ArmorGpu {
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_u"), size: AU_STRIDE * MAX_SUB as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // 이웃 읽기용 사본: armor는 자기 입자를 제자리에서 고치므로 이웃을 cur에서 읽으면 이미 고쳐진 값인지가 실행마다 달랐다
         let snap = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_snap"), size: st.size(), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // ARM_OUT: 고친 칸 표시 (입자마다 u32, 0으로 시작하고 aapply가 다시 0으로)
+        let aflag = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_aflag"), size: st.size() / 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let g = (0..MAX_SUB).map(|s| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor"), layout: &p.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()), e(3, sb.as_entire_binding()),
             e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: s as u64 * AU_STRIDE, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
-            e(5, xfer.as_entire_binding()), e(6, snap.as_entire_binding()),
+            e(5, xfer.as_entire_binding()), e(6, snap.as_entire_binding()), e(7, aflag.as_entire_binding()),
         ] })).collect();
-        Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default(), snap }
+        let pa = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("armor_apply"), layout: None, module: &m, entry_point: Some("aapply"), compilation_options: Default::default(), cache: None });
+        let ga = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor_apply"), layout: &pa.get_bind_group_layout(0), entries: &[
+            e(1, st.as_entire_binding()), e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
+            e(6, snap.as_entire_binding()), e(7, aflag.as_entire_binding()),
+        ] });
+        Self { p, g, pa, ga, _aflag: aflag, ub, k: ArmorK::default(), step: 0, notes: Default::default(), snap }
     }
     /// 프레임마다 한 번: 세부 단계별 상수를 올린다
     /// dt: 물리 세부 단계 시간 간격 (0이거나 1 이상이면 1). 감속과 만남 판정을 dt에 맞춘다
@@ -125,6 +132,7 @@ impl ArmorGpu {
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, s: usize, wg: u32) {
         if !self.k.on { return; }
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+        if crate::engine::arm_out() { cp.set_pipeline(&self.pa); cp.set_bind_group(0, &self.ga, &[]); cp.dispatch_workgroups(wg, 1, 1); }
     }
 }
 
