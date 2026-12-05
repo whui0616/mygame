@@ -666,6 +666,7 @@ fn shoot_drawn() -> bool {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PINAPP").is_ok() { pinapp(&mut e); return true; }
     if std::env::var("SHOOT_SCENES").is_ok() { return shoot::probe_scenes(&mut e); }
+    if std::env::var("SHOOT_BLOCK").is_ok() { shoot::probe_block(&mut e); return true; }
     shoot::probe_drawn(&mut e)
 }
 
@@ -701,7 +702,7 @@ fn main() -> eframe::Result {
         let mut e = Engine::new(&dev, &q); fx::firecheck(&mut e, n.parse().unwrap_or(120)); return Ok(());
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
-    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
+    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_BLOCK").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("MT_DUMP").is_ok() { let db = crate::mats::MatDb::load(); let w = db.mtw * 4; for k in ["BRAIN","MUSCLE","FAT","BONE","GEL","LEAD","STEEL","WATER","BLOOD","SKIN","ORGAN"] { if let Some(&i) = db.ids.get(k) { let r = &db.table[i*w..(i+1)*w]; println!("{k} {} m0 {:?} m5 {:?} m1 {:?}", i, &r[0..4], &r[20..24], &r[4..8]); } } return Ok(()); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if std::env::var("GRAB_PROBE").is_ok() {

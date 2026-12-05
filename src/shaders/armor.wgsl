@@ -47,6 +47,7 @@ fn relJ(to: i32, v0: vec2<f32>, v1: vec2<f32>, rho: f32, KJ: f32, lj: f32) -> f3
   let vR = cur[to * 8].zw; let a = v0 - vR; let b = v1 - vR;
   return select(max(lj - KJ * rho * ((dot(v0, v0) - dot(v1, v1)) - (dot(a, a) - dot(b, b))), 0.0), 0.0, lj == 0.0);
 }
+fn restBrk(f: i32, v: vec2<f32>) -> bool { return (f & F_BROKEN) != 0 && (f & F_JET) == 0 && ((f & F_PIN) != 0 || length(v) < u.vmin) && (u32(u.p1) & 8388608u) == 0u; }
 fn bodyTo(j: i32) -> i32 {
   if (j < 0) { return -1; } let Rj = cur[j * 8 + 2];
   if ((ri(Rj.y) & F_PIN) != 0) { return j; }
@@ -126,8 +127,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let grp = R.x;
   let isJet = (fl & F_JET) != 0;
   let pinned = (fl & F_PIN) != 0;
-  let broken = (fl & F_BROKEN) != 0;
   let sp = length(vel);
+  let broken = (fl & F_BROKEN) != 0 && !restBrk(fl, vel);
   let st = strT[mat];
   let rho = max(m0.y, 0.05);
   let k2v = u.vreal / u.vmax;                         // 칸/세부단계 → km/s
@@ -158,7 +159,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           continue;
         }
         let Pj = cur[j * 8]; let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
-        let Rj = cur[j * 8 + 2]; let flj = ri(Rj.y);
+        // 깨짐 표시가 있어도 가만히 있는(고정됐거나 쌓여 멈춘) 고체는 흘러가는 분출물이 아니라 표적이다:
+        // 예전엔 깨짐 표시만 보고 빠른 탄이 그대로 겹쳐 지나가서, 깨진 채 고정된 강철 속으로 탄이 흔적 없이 쑥 들어가 박혔다
+        let Rj = cur[j * 8 + 2]; let flj = select(ri(Rj.y), ri(Rj.y) & ~F_BROKEN, restBrk(ri(Rj.y), Pj.zw));
         if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2 && (grp > 0.5 || (u32(u.p1) & 32u) == 0u)) { ahead = true; } continue; }
         let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
         let dn = d / r;

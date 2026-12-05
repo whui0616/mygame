@@ -283,6 +283,16 @@ pub fn probe(e: &mut Engine) {
             for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 3145728 != 0 { let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); let p = e.rb.data[s * 8]; let k = format!("{} g{} 결합{} fl{}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, r[0] as i32, nb, (r[1] as i32)); let x = m.entry(k).or_default(); x.0 += 1; x.1 = x.1.max((p[2]*p[2]+p[3]*p[3]).sqrt()); } }
             println!("  lcap f{f} {:?}", m);
         }
+        if std::env::var("PROBE_OVL").is_ok() {
+            // 탄 입자와 0.6칸 안에 겹친 다른 덩어리 입자 수 (관통 없이 겹쳐 들어갔는지)
+            let bg = g as f32;
+            thread_local! { static BI: std::cell::RefCell<Vec<bool>> = std::cell::RefCell::new(Vec::new()); }
+            BI.with(|b| { let mut b = b.borrow_mut(); if b.is_empty() { *b = (0..e.rb.n).map(|s| (e.rb.data[s * 8 + 2][0] - bg).abs() < 0.5 && e.rb.data[s*8+1][0] > 0.5).collect(); } });
+            let isb = |s: usize| BI.with(|b| b.borrow().get(s).copied().unwrap_or(false));
+            let bul: Vec<[f32; 2]> = (0..e.rb.n).filter(|&s| isb(s) && e.rb.data[s*8+1][0] > 0.5).map(|s| [e.rb.data[s * 8][0], e.rb.data[s * 8][1]]).collect();
+            let (mut ov, mut ovb, mut ovp) = (0, 0, 0); for s in 0..e.rb.n { let q = e.rb.data[s*8+1]; let r = e.rb.data[s*8+2]; if q[0] < 0.5 || isb(s) || e.db.mats[q[0] as usize].name == "벽" { continue; } let p = e.rb.data[s*8]; if bul.iter().any(|b| (b[0]-p[0]).powi(2) + (b[1]-p[1]).powi(2) < 0.36) { ov += 1; if (r[1] as i32) & 32 != 0 { ovb += 1; } if (r[1] as i32) & 1 != 0 { ovp += 1; } if ov <= 4 { println!("    겹친 {} hp {:.0} T {:.0} v ({:.2},{:.2}) g {} fl {} pos ({:.1},{:.1})", e.db.mats[q[0] as usize].name, q[2], q[1], p[2], p[3], r[0], r[1] as i32, p[0], p[1]); } } }
+            println!("  ovl f{f} 탄 입자 {} 겹친 표적 {} (깨짐 {ovb} 고정 {ovp})", bul.len(), ov);
+        }
         if std::env::var("PROBE_BSHAPE").is_ok() {
             let mut cols: std::collections::BTreeMap<i32, (f32, f32, usize, usize)> = Default::default();
             for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || e.db.mats[q[0] as usize].name != "납" { continue; } let r = e.rb.data[s*8+2]; let x = cols.entry(p[0].floor() as i32).or_insert((1e9, -1e9, 0, 0)); x.0 = x.0.min(p[1]); x.1 = x.1.max(p[1]); x.2 += 1; if r[0] < 0.5 { x.3 += 1; } }
