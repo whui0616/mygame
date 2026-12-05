@@ -146,7 +146,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitV = 0.0; var hitDir = vec2<f32>(0.0); var hitVc = 0.0; var hitRho = 1.0; var hitY = 0.0; var hitJet = false; var hitG = 0.0;
   var tgtN = vec2<f32>(0.0); var tgtW = 0.0; var tRho = 0.0; var tR = 0.0; var tZ = 0.0; var tV = vec2<f32>(0.0); var tGot = false;
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
-  var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1;
+  var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1; var pushG = 0.0; var aheadG = -1.0;
   var sideDuct = false; var tDuct = 0.0;
   var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~(F_PEN | F_XFER);
@@ -206,7 +206,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let atk = (flj & F_BROKEN) == 0 || (flj & F_JET) != 0 || (mj == M_COPPER && (flj & F_DET) != 0); // 막 터져 아직 분류 표시 전인 구리도 분류
         // 빠른 탄 몸이 나에게 올 때만 (가만히 있는 장갑 쪽으로 내가 날아가는 건 빼고: 그건 보통 접촉으로 튕기거나 쌓인다)
         if (broken && atk && spj > u.vmin && length(vj) > u.vmin && dot(wj, -dn) > 0.0 && (flj & F_PIN) == 0 && r < 1.2) { nearAtk = true; }
-        if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.0 && dot(wj, -dn) > 0.0 && spj > pushS) { pushS = spj; pushV = vj; pushD = -dn; pushJ = j; }
+        if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.0 && dot(wj, -dn) > 0.0 && spj > pushS) { pushS = spj; pushV = vj; pushD = -dn; pushJ = j; pushG = Rj.x; }
+        // 나보다 앞에 있는 빠른 덩어리 입자(탄 몸 옆에 낀 조각인지 보기)
+        if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.45 && dot(d, vj) > 0.3 * r * length(vj)) { aheadG = Rj.x; }
         if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
           if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
           let jj = (flj & F_JET) != 0 || (mj == M_COPPER && (flj & (F_DET | F_BROKEN)) == (F_DET | F_BROKEN));
@@ -417,6 +419,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((u32(u.p1) & 2u) == 0u && broken && !isJet && nearAtk) { fl |= F_PEN; }
   // 조각 역할: 탄 몸과 겹친 조각은 탄 속도로 끌려가고 탄 축에서 조금 비켜난다 (탄이 그 운동량을 위에서 냈다)
   var velOut = any(vel != P.zw); var Tchg = false;
+  // 탄 몸 옆에 낀 조각(같은 탄 몸이 내 앞에도 있음)은 다시 끌지 않는다: 이미 밀려난 조각을 탄이 지나가는 내내 끌면
+  // 조각이 구멍 벽에 비벼 잃는 운동량을 탄이 계속 대신 내서 무른 조직(뇌)에서 감속이 2배쯤 됐다. 탄 머리 앞의 조각만 끈다
+  if (PUSH_NOSE && pushS > 0.0 && abs(aheadG - pushG) < 0.5) { pushS = 0.0; }
   if (pushS > 0.0 && (u32(u.p1) & 8u) == 0u) {
     let a = pushV / max(length(pushV), 1e-5); let along = dot(vel, a);
     let tgt = length(pushV) * PUSH_AX;
