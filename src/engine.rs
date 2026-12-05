@@ -108,7 +108,7 @@ pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
 
 /// 단계별 패스가 이 장면에 필요한지 (읽어 온 입자로 정함. 사건 뒤 몇 프레임은 모두 켬)
 #[derive(Default, Clone, Copy, Debug)]
-pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool }
+pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool, pub pgas: bool }
 
 #[derive(Clone, Copy, Default)]
 pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: Option<f32>, pub aux: Option<f32>, pub group: f32, pub flags: i32, pub elec: f32, pub deco: f32 }
@@ -697,6 +697,8 @@ impl Engine {
             let all = self.frame_no < self.ev_all + 8 || self.rb.frame <= self.ev_all || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
             let nd = self.need; let w = &self.world.env;
             let do_gas = all || nd.gas;
+            // 화약 가스 압력: 화약·가스가 없는 장면은 간접 디스패치 9개(인자 0이어도 실제 GPU에선 세부 단계마다 ~1 ms)를 아예 안 낸다
+            let do_pg = all || nd.pgas;
             let do_fx = do_gas || !self.fx.quiet();
             let do_splat = all || nd.splat || nd.gas || !booms.is_empty();
             let do_circ = all || nd.elec || self.devs_live || self.circuit.any_walls();
@@ -732,7 +734,7 @@ impl Engine {
                     // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
                     cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                     // 화약 연소 가스: 갇힌 부피 → 압력 → 면 힘 (가스가 없으면 간접 디스패치 0)
-                    if !freeze { self.propgas.dispatch(&mut cp); }
+                    if !freeze { if do_pg { self.propgas.dispatch(&mut cp); } else if s == 0 { self.propgas.idle(&mut cp); } }
                 }
                 mk!("sleep");
                 // 잠든 입자는 sleep 패스가 A→B로 옮겨 두고(예전엔 따로 통째 복사), phys는 깨어 있는 입자만 B에 쓴다
@@ -779,7 +781,7 @@ impl Engine {
                     if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
-                    if !freeze && do_gas { self.propgas.remask(&mut cp); self.airwall.gas_block(&mut cp, wg); }
+                    if !freeze && do_gas { if do_pg { self.propgas.remask(&mut cp); } self.airwall.gas_block(&mut cp, wg); }
                     // 고폭약 반응 면을 실제 폭속으로 번지게 (폭발이 있던 세부 단계에만 돈다)
                     if !freeze && do_splat { self.detspread.dispatch(&mut cp); }
                 }
@@ -1055,7 +1057,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX);
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1076,6 +1078,7 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
+                if m == pgas || m == gpow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
