@@ -38,7 +38,14 @@ fn aHC(m: i32, mass: f32) -> f32 {
 // (받을 표적이 낱개면 운동량은 못 넘기고 열만 그 표적에 준다: 탄 자신을 데우면 뜨거워진 탄이 물러져 잘 안 뚫었다)
 // 탄 감속을 표적에 넘길 때: 받을 표적이 덩어리에 속하거나(강체 맞춤이 몸 전체로 나눈다) 고정돼(닻이 받는다) 있을 때만.
 // 낱개 입자 하나에 탄 몸 전체의 감속 운동량을 주면 그 입자가 튀어 나간다
-fn bodyTo(j: i32) -> i32 { if (j < 0) { return -1; } let Rj = cur[j * 8 + 2]; if (Rj.x > 0.5 || (ri(Rj.y) & F_PIN) != 0) { return j; } return -1; }
+// 무른 조직(R < 0.1 GPa)은 고정된 입자만: 덩어리 전체(머리 모형의 뇌 판)가 강체로 탄 감속 운동량을 받으면 뇌 수천 입자가 한꺼번에 탄 앞으로 밀려 나갔다
+// (실제 조직은 탄 둘레만 밀리고 운동량은 압력파로 퍼진다. 그 몫은 아직 장부에 없음)
+fn bodyTo(j: i32) -> i32 {
+  if (j < 0) { return -1; } let Rj = cur[j * 8 + 2];
+  if ((ri(Rj.y) & F_PIN) != 0) { return j; }
+  if (Rj.x > 0.5 && (strT[ri(cur[j * 8 + 1].x)].y >= 0.1 || (u32(u.p1) & 2097152u) != 0u)) { return j; }
+  return -1;
+}
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
 // 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
@@ -304,10 +311,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var erode = false;
       // 탄 머리도 닿아 있는 동안 (V−U)·dt 만큼 체력이 깎이고 다 깎이면 떨어져 나간다.
       // 서로 다가간 거리를 표적 U/V, 탄 (V−U)/V 몫으로 나누는 셈이라 깎인 길이 대비 구멍 깊이가 테이트 식 U/(V−U)가 된다 (1.5는 닿는 거리 보정)
+      let mushOK = ductile(mat) && grp > 0.5 && !isJet && !rig && tDuct < 0.5 * tgtW && Rt > 0.5 * st.x && V < 1.0 && (u32(u.p1) & 1048576u) == 0u;
       var hpP = Q.z;
       if (!ahead && !rig && tJ >= 0) {
         hpP = Q.z - max(m0.z, 1e-3) * ec * u.dt * 1.5 / select(1.0, max(u.jetlen, 0.1), isJet);
-        erode = hpP <= 0.0;
+        erode = hpP <= select(0.0, 0.6 * max(m0.z, 1e-3), mushOK);   // 뭉개지는 탄은 체력 4할만 깎여도 퍼진다 (납은 금방 흐른다)
         hpOut = max(hpP, 0.0);
       }
       // 분류: 입자 하나가 실제 분류의 긴 토막이라, 만날 때마다 표적은 물러나고 분류는 (V−U)/U ÷ jetlen 확률로 닳는다.
@@ -316,7 +324,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 뭉개짐(버섯 모양): 무른 연성 금속 탄(납·구리)이 자기보다 단단한 비금속(뼈·세라믹·돌)을 느리게(1 km/s 아래) 때리면
       // 머리가 떨어져 나가지 않고 덩어리(강체)에서만 빠져 결합으로 이어진 채 옆으로 퍼진다 (phys 결합 소성이 납작하게 늘린다).
       // 이미 퍼진 입자(덩어리 밖)가 또 깎이면 그때 떨어져 나간다
-      let mush = erode && ductile(mat) && grp > 0.5 && !isJet && tDuct < 0.5 * tgtW && Rt > 0.5 * st.x && V < 1.0 && (u32(u.p1) & 1048576u) == 0u;
+      let mush = erode && mushOK;
       if (mush) {
         R.x = 0.0; fl &= ~F_PIN;
         let side = vec2<f32>(-wd.y, wd.x);
