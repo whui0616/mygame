@@ -19,6 +19,7 @@ mod shader_check;
 mod sleep_check;
 mod snapshot;
 mod shoot;
+mod grab;
 mod world;
 mod phase;
 mod scenes;
@@ -49,6 +50,10 @@ struct App {
     scene: scene_ui::SceneUi,
     /// 발사·잡기 도구
     shooter: shoot::Shooter,
+    /// 잡기 도구 (G): 덩어리를 통째로 잡아 옮기고 던진다
+    grabber: grab::Grabber,
+    /// G를 누르기 전에 고른 것 (다시 G를 누르면 돌아감)
+    grab_prev: Option<Sel>,
     /// 오른쪽 패널을 펼쳤는지 (B로 접기)
     dock_open: bool,
     /// 단축키 모음 창 (F1)
@@ -69,7 +74,7 @@ impl App {
         let scene = scene_ui::SceneUi::new(&eng.db);
         let mut save = snapshot::SaveLab::default();
         save.scenes = scene.choices();
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), save, dock_open: true, help: false }
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false }
     }
 }
 
@@ -116,9 +121,9 @@ impl App {
         let mut open = true;
         const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("실행", &[("Space", "일시정지 / 계속"), ("F (누르고 있기)", "한 칸씩 천천히 진행"), ("- / =", "재생 속도 한 단계 느리게 / 빠르게"), ("1 ~ 8", "보기 전환 (평소, 기압, 온도, 충격 강도, 공기 흐름, 방사선, 잔상, 산소)")]),
-            ("저장·장면", &[("Ctrl+S", "저장·불러오기 창 (기본 장면도 여기)"), ("Ctrl+O", "파일 열기"), ("Ctrl+Z", "되돌리기"), ("Ctrl+Y", "다시 하기 (Ctrl+Shift+Z도 됨)"), ("Ctrl+R / F5", "마지막으로 불러오거나 저장한 상태로 리셋"), ("Ctrl+Delete", "전부 지우기 (Ctrl+Z로 되돌릴 수 있음)")]),
+            ("저장·장면", &[("Ctrl+S", "저장·불러오기 창 (기본 장면도 여기)"), ("Ctrl+O", "파일 열기"), ("Ctrl+Z", "되돌리기"), ("Ctrl+Y", "다시 하기 (Ctrl+Shift+Z도 됨)"), ("Ctrl+R / F5 (위쪽 재시작 버튼)", "마지막으로 불러오거나 저장한 상태로 리셋 (아직 없으면 켰을 때 처음 화면)"), ("Ctrl+Delete", "전부 지우기 (Ctrl+Z로 되돌릴 수 있음)")]),
             ("화면", &[("B", "오른쪽 패널 접기 / 펼치기"), ("F11", "전체 화면 / 창 모드"), ("P", "주기율표"), ("Z", "돋보기 켜기 / 끄기"), ("0 / Home", "확대 원래대로"), ("F1", "이 창 열기 / 닫기")]),
-            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("[ / ]", "붓 크기 줄이기 / 키우기"), ("Tab", "붓 모양 바꾸기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
+            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("[ / ]", "붓 크기 줄이기 / 키우기"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
         ];
         egui::Window::new("단축키").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal_top(|ui| {
@@ -180,6 +185,11 @@ impl App {
         }
         if matches!(&self.tools.sel, Sel::Tool(t) if t == "launch") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "launch") {
             self.shooter.options_ui(ui, &mut self.eng);
+            ui.separator();
+        }
+        if matches!(&self.tools.sel, Sel::Tool(t) if t == "grab") || matches!(&self.tools.sel_r, Sel::Tool(t) if t == "grab") {
+            ui.label(egui::RichText::new("잡기 (G)").strong());
+            ui.label(egui::RichText::new(format!("고체 덩어리를 누른 채로 끌면 통째로 따라와요. 실행 중엔 놓는 순간의 속도로 던져져요 (손 속도 최대 {:.0} m/s). 일시정지 중엔 다른 물체에 막히는 데까지 옮기기만 해요. 고정된 덩어리는 핀 뽑기로 먼저 풀어 주세요.", grab::MAX_MS)).small());
             ui.separator();
         }
         if let Some(l) = &self.shooter.last { ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); ui.separator(); }
@@ -246,7 +256,7 @@ impl eframe::App for App {
             if i.consume_key(M::COMMAND, Key::Delete) || i.consume_key(M::COMMAND, Key::Backspace) { clear_all = true; }
             if i.consume_key(M::NONE, Key::F1) { self.help = !self.help; }
         });
-        if clear_all { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); self.save.flash("전부 지웠어요. Ctrl+Z로 되돌릴 수 있어요."); }
+        if clear_all { self.save.hist.push(&mut self.eng); self.eng.reset(); self.tools.clear_occ(); self.shooter.reset(); self.grabber.reset(); self.save.flash("전부 지웠어요. Ctrl+Z로 되돌릴 수 있어요."); }
         // 숫자 입력 칸에 글자를 칠 때는 단축키를 쓰지 않는다
         if !ctx.egui_wants_keyboard_input() { ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.running = !self.running; }
@@ -254,6 +264,11 @@ impl eframe::App for App {
             // F: 누르고 있는 동안 아주 느린 속도로 이어서 진행 (떼면 멈춤)
             if i.key_down(egui::Key::F) { self.step_once = true; self.running = false; }
             if i.key_pressed(egui::Key::B) { self.dock_open = !self.dock_open; }
+            if i.key_pressed(egui::Key::G) {
+                let grab = Sel::Tool("grab".into());
+                if self.tools.sel == grab { self.tools.sel = self.grab_prev.take().unwrap_or(Sel::Mat(self.eng.db.id("STONE"))); }
+                else { self.grab_prev = Some(std::mem::replace(&mut self.tools.sel, grab)); }
+            }
             for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
         }); }
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
@@ -294,10 +309,17 @@ impl eframe::App for App {
             if self.shooter.is_down() || (held && shoot_tool.is_some()) {
                 self.shooter.pointer(&mut self.eng, at, held, shoot_tool.as_deref().unwrap_or(""));
             } else if let Some(p) = at { if !held { self.shooter.pointer(&mut self.eng, Some(p), false, ""); } }
+            let grab_sel = matches!(&cur_sel, Sel::Tool(t) if t == "grab");
+            if self.grabber.is_down() || (held && grab_sel) { self.grabber.pointer(&mut self.eng, at, held, running); }
+            else { self.grabber.pointer(&mut self.eng, at, false, running); }
             let ov_tool = if self.shooter.is_down() { shoot_tool.clone() } else { match &self.tools.sel { Sel::Tool(t) => Some(t.clone()), _ => None } };
             self.eng.world.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc);
             self.shooter.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc, &self.eng, ov_tool.as_deref());
-            if let Some((m, t0)) = &self.shooter.msg { if t0.elapsed().as_secs_f32() < 4.0 {
+            self.grabber.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc, &self.eng, matches!(&self.tools.sel, Sel::Tool(t) if t == "grab"));
+            let gm = self.grabber.msg.clone().filter(|(_, t0)| t0.elapsed().as_secs_f32() < 4.0);
+            let sm = self.shooter.msg.clone().filter(|(_, t0)| t0.elapsed().as_secs_f32() < 4.0);
+            let newer = match (&gm, &sm) { (Some(a), Some(b)) => if a.1 > b.1 { gm.clone() } else { sm.clone() }, (a, b) => a.clone().or(b.clone()) };
+            if let Some((m, t0)) = &newer { if t0.elapsed().as_secs_f32() < 4.0 {
                 egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.label(egui::RichText::new(m).background_color(egui::Color32::from_black_alpha(200))); });
             } }
             self.scene.overlay(&ctx, cv.rect);
@@ -344,18 +366,25 @@ impl eframe::App for App {
         });
 
         self.save.window(&ctx);
-        if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); }
+        if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); self.grabber.reset(); }
         // 저장 창에서 고른 기본 장면, 또는 기본 장면으로 리셋(Ctrl+R)
         if let Some(k) = self.save.scene_req.take() {
             self.save.hist.push(&mut self.eng);
             if let Some((l, r)) = self.scene.load(&mut self.eng, k) {
-                self.tools.clear_occ(); self.shooter.reset();
+                self.tools.clear_occ(); self.shooter.reset(); self.grabber.reset();
                 let conv = |p: scenes::Pick| match p { scenes::Pick::Mat(m) => Sel::Mat(m), scenes::Pick::Tool(t) => Sel::Tool(t.to_string()) };
                 if let Some(l) = l { self.tools.sel = conv(l); }
                 if let Some(r) = r { self.tools.sel_r = conv(r); }
             }
         }
 
+
+        if std::mem::take(&mut self.save.start_req) {
+            self.save.hist.push(&mut self.eng);
+            self.eng.reset(); demo(&mut self.eng);
+            self.tools.clear_occ(); self.shooter.reset();
+            self.save.flash("처음 화면으로 다시 시작했어요. Ctrl+Z로 되돌릴 수 있어요.");
+        }
 
         // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
         let once = std::mem::take(&mut self.step_once);
@@ -674,6 +703,13 @@ fn main() -> eframe::Result {
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
     if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
+    if std::env::var("GRAB_PROBE").is_ok() {
+        let inst = wgpu::Instance::default();
+        let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
+        let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+        let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
+        let mut e = Engine::new(&dev, &q); grab::probe(&mut e); return Ok(());
+    }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
