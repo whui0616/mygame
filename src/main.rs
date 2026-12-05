@@ -326,6 +326,11 @@ impl eframe::App for App {
             let grab_sel = matches!(&cur_sel, Sel::Tool(t) if t == "grab");
             if self.grabber.is_down() || (held && grab_sel) { self.grabber.pointer(&mut self.eng, at, held, running); }
             else { self.grabber.pointer(&mut self.eng, at, false, running); }
+            // 쏘면 일시정지 (사용자 요청: 100% 속도로 빠른 탄이 나가는 프레임이 길게 멈춰 튕김). 연사는 손을 뗀 뒤에
+            if !self.shooter.is_down() && std::mem::take(&mut self.shooter.fired) && self.running {
+                self.running = false;
+                self.shooter.msg = Some(("쏘고 일시정지했어요. 속도를 고른 뒤 Space로 재생하세요.".into(), std::time::Instant::now()));
+            }
             let ov_tool = if self.shooter.is_down() { shoot_tool.clone() } else { match &self.tools.sel { Sel::Tool(t) => Some(t.clone()), _ => None } };
             self.eng.world.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc);
             self.shooter.overlay(&ui.painter_at(cv.rect), cv.origin, cv.ppc, &self.eng, ov_tool.as_deref());
@@ -380,12 +385,13 @@ impl eframe::App for App {
         });
 
         self.save.window(&ctx);
-        if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); self.grabber.reset(); }
+        // 불러오기·재시작 뒤에는 일시정지로 시작 (사용자 요청)
+        if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); self.grabber.reset(); self.running = false; }
         // 저장 창에서 고른 기본 장면, 또는 기본 장면으로 리셋(Ctrl+R)
         if let Some(k) = self.save.scene_req.take() {
             self.save.hist.push(&mut self.eng);
             if let Some((l, r)) = self.scene.load(&mut self.eng, k) {
-                self.tools.clear_occ(); self.shooter.reset(); self.grabber.reset();
+                self.tools.clear_occ(); self.shooter.reset(); self.grabber.reset(); self.running = false;
                 let conv = |p: scenes::Pick| match p { scenes::Pick::Mat(m) => Sel::Mat(m), scenes::Pick::Tool(t) => Sel::Tool(t.to_string()) };
                 if let Some(l) = l { self.tools.sel = conv(l); }
                 if let Some(r) = r { self.tools.sel_r = conv(r); }
@@ -396,8 +402,8 @@ impl eframe::App for App {
         if std::mem::take(&mut self.save.start_req) {
             self.save.hist.push(&mut self.eng);
             self.eng.reset(); demo(&mut self.eng);
-            self.tools.clear_occ(); self.shooter.reset();
-            self.save.flash("처음 화면으로 다시 시작했어요. Ctrl+Z로 되돌릴 수 있어요.");
+            self.tools.clear_occ(); self.shooter.reset(); self.running = false;
+            self.save.flash("처음 화면으로 다시 시작했어요(일시정지). Space로 재생 · Ctrl+Z로 되돌리기.");
         }
 
         // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
@@ -713,6 +719,17 @@ fn label_color(c: [u8; 3]) -> egui::Color32 {
 }
 
 fn main() -> eframe::Result {
+    // 꺼질 때 원인을 남긴다: exe 옆 shardlab-crash.txt (그래픽 장치 끊김 등도 여기 찍힘)
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let path = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("shardlab-crash.txt"))).unwrap_or_else(|| "shardlab-crash.txt".into());
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let bt = std::backtrace::Backtrace::force_capture();
+        let text = format!("[unix {when}] 빌드 {}\n{info}\n{bt}\n\n", env!("SHARDLAB_BUILD"));
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = f.write_all(text.as_bytes()); }
+        prev(info);
+    }));
     if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
     if std::env::var("PROBE").is_ok() { probe(); return Ok(()); }
     if let Ok(scene) = std::env::var("FXSHOT") { fx::shot(&scene); return Ok(()); }
