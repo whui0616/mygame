@@ -186,7 +186,25 @@ pub fn probe(e: &mut Engine) {
     let (px, py) = (200.0f32, (h / 2) as f32);
     // PROBE_HULL=all|bottom|none: 판 대신 전차 차체 단면 같은 속 빈 상자(두께 PROBE_T, 앞 위는 비스듬한 장갑)를 한 덩어리로. 값은 핀 박는 곳
     let hull = std::env::var("PROBE_HULL").ok();
-    let plate = if let Some(hp) = hull.as_deref() {
+    let plate = if hull.as_deref() == Some("tank") {
+        // PROBE_HULL=tank: 손으로 그린 것 같은 얇은 선 전차 (차체·경사판·포탑·포신·바퀴 다섯, 두께 PROBE_T, 모두 한 덩어리). 바퀴 아래만 고정
+        let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 15, py as i32 + 20);
+        let mut put = |x: i32, y: i32, pin: bool| cv.put(x, y, m, gh, pin);
+        for y in y0h..=y1h { for x in x0..=x1 {
+            let slope = y < py as i32 - 5; let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
+            let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
+            if wall && x >= xs { put(x, y, false); }
+        } }
+        // 포탑: 차체 위 상자, 포신: 포탑 앞에서 쏘는 쪽으로 (탄 길보다 위)
+        let (tx0, tx1, ty0, ty1) = (x0 + 35, x0 + 90, y0h - 18, y0h);
+        for y in ty0..=ty1 { for x in tx0..=tx1 { if x < tx0 + t || x > tx1 - t || y < ty0 + t { put(x, y, false); } } }
+        for y in (ty0 + 5)..(ty0 + 5 + t) { for x in (tx0 - 55)..tx0 { put(x, y, false); } }
+        // 바퀴: 차체 아래 원 다섯 (테두리 두께 t), 맨 아래 칸 고정
+        for k in 0..5 { let (cx, cy, r) = (x0 + 13 + k * 26, y1h + 8, 8.0f32);
+            for y in (cy - 9)..=(cy + 9) { for x in (cx - 9)..=(cx + 9) { let dd = (((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f32).sqrt(); if dd <= r && dd > r - t as f32 { put(x, y, y >= cy + 7); } } }
+            for y in y1h..(cy - 7) { for x in (cx - 1)..=(cx + 1) { put(x, y, false); } } }
+        gh
+    } else if let Some(hp) = hull.as_deref() {
         let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 25, py as i32 + 25);
         for y in y0h..=y1h { for x in x0..=x1 {
             let slope = y < py as i32 - 5;   // 앞 위 경사판: 위로 갈수록 뒤로
@@ -322,7 +340,7 @@ pub fn probe(e: &mut Engine) {
             println!("  ktop f{f} 0.1칸 넘게 움직이는 입자 {fast}");
             for &(_, s) in v.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); println!("    {} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} 결합 {nb}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); }
         }
-        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J", t.heat_j, e.rb.air_heat_j, t.ke_j); }
+        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); let (mut pl, mut pr, mut nf) = (0.0f64, 0.0f64, 0usize); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = e.db.table_mass(q[0] as usize) as f64; let vx = e.rb.data[s * 8][2] as f64 * m; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { pl += vx; } else { pr += vx; if e.rb.data[s * 8 + 2][0] < 0.5 && ss.get(s).copied().unwrap_or(false) { nf += 1; } } } println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J 운동량x {:.1} (판입자 {pl:.1} 나머지 {pr:.1}, 풀린 탄 {nf})", t.heat_j, e.rb.air_heat_j, t.ke_j, t.px); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }

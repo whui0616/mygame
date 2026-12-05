@@ -1152,6 +1152,8 @@ impl Engine {
         for s in 0..lim { if d[s * 8 + 1][0] < 0.5 || !shot(s) { continue; } let p = d[s * 8]; any = true;
             let a = p[0] * dir[0] + p[1] * dir[1]; let b = -p[0] * dir[1] + p[1] * dir[0]; if a > fr { fr = a; org = [p[0], p[1]]; } lo = lo.min(b); hi = hi.max(b); }
         if !any { return; }
+        // 탄 운동 에너지(J, 입자 하나 1 cm³ 약속): 판이 소성 흐름으로 받아 낼 수 있는 것보다 크면 판 입자로 바꾸지 않는다 (아래)
+        let ke_j: f64 = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && shot(s)).map(|s| 0.5 * self.db.table_mass(d[s * 8 + 1][0] as usize) as f64 * 1e-3).sum::<f64>() * (cells_to_ms(vl, self.db.sub) as f64).powi(2);
         let ob = -org[0] * dir[1] + org[1] * dir[0];
         let mut cell: std::collections::HashMap<(i32, i32), usize> = Default::default();
         for s in 0..lim { let q = d[s * 8 + 1]; let r = d[s * 8 + 2]; if q[0] < 0.5 || r[0] < 0.5 || shot(s) || self.db.table_kind(q[0] as usize) != 1 { continue; }
@@ -1175,6 +1177,13 @@ impl Engine {
         let dist = |s: usize| { let p = d[s * 8]; ((p[0] - hp[0]).powi(2) + (p[1] - hp[1]).powi(2)).sqrt() };
         let mut reg: Vec<u32> = mem.iter().copied().filter(|&s| dist(s) <= rad && duct(d[s * 8 + 1][0] as usize)).map(|s| s as u32).collect();
         if reg.len() < 12 { return; }
+        // 판이 받아 낼 수 있는 일 = 항복 응력 × 부피 × 변형률 PLATE_EPS(0.5)를 바꿀 입자 모두 더한 것. 탄 에너지가 이보다 크면 판이 뚫린다:
+        // 그때 판 입자로 바꾸면 3칸 두께 판이 탄 앞에 천처럼 감겨 바꾼 영역 둘레(닻 고리)에서 통째로 뜯겨 탄과 같이 날아가 구멍이 탄보다 몇 배 크고
+        // 그 원판이 뒤판까지 부쉈다 (납 350 m/s, 포탄 800 m/s). 뚫리는 탄은 판 휨을 끈 것처럼 구멍 모델로 둔다
+        let eps = std::env::var("PLATE_EPS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.5);
+        let ycap = |ss: &mut dyn Iterator<Item = usize>| -> f64 { ss.map(|s| self.db.table_mass(d[s * 8 + 1][0] as usize) as f64 * 1e3 * (self.mpm.c as f64).powi(2) * self.mpm.ystr as f64 * 1e-6 * eps).sum() };
+        let cap_reg = ycap(&mut reg.iter().map(|&s| s as usize));
+        let cap_all = ycap(&mut mem.iter().copied());
         // 곧은 판(연성 금속만, 1024입자 이하, 판 둘레 창에 들어감, 절반 넘게 고정되지 않음)이면 통째로 바꾼다
         let npin = mem.iter().filter(|&&s| (d[s * 8 + 2][1] as i32) & F_PIN != 0).count();
         let whole = mem.len() <= 1024 && npin * 2 < mem.len() && mem.iter().all(|&s| duct(d[s * 8 + 1][0] as usize)) && {
@@ -1185,6 +1194,8 @@ impl Engine {
             let dt = ((a - bb) * (a - bb) / 4.0 + c * c).sqrt(); let (l1, l2) = ((a + bb) / 2.0 + dt, ((a + bb) / 2.0 - dt).max(0.0));
             let len = (12.0 * l1).sqrt().max(1.0);
             (12.0 * l2).sqrt() <= 2.0 * (k / len) + 2.0 && (((b[2] - b[0]) as f64 + 9.0) * ((b[3] - b[1]) as f64 + 9.0)) <= self.mpm.nodes() as f64 };
+        if whole && ke_j > cap_all { eprintln!("판 휨: 탄 에너지 {ke_j:.0} J > 판이 받을 일 {cap_all:.0} J, 구멍 모델로 둠"); return; }
+        if !whole && ke_j > cap_reg { eprintln!("판 휨: 탄 에너지 {ke_j:.0} J > 맞을 자리가 받을 일 {cap_reg:.0} J, 구멍 모델로 둠"); return; }
         if whole { if self.lsm_convert(g, lim) { eprintln!("판 휨: 쏘는 길의 판 덩어리 {g}({}입자)를 통째로 판 입자로", mem.len()); } return; }
         reg.truncate(900);
         let anc: Vec<u32> = mem.iter().copied().filter(|&s| { let r = dist(s); r > rad && r <= rad + 3.0 }).map(|s| s as u32).collect();
