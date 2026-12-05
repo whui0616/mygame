@@ -19,6 +19,44 @@ const MSC: f32 = 65536.0;   // 질량 고정 소수
 const PSC: f32 = 256.0;     // 운동량 고정 소수 (질량 × 칸/초)
 const NT: u32 = 256u;
 var<workgroup> awake: u32;
+// 빠른 길: 판 둘레 창(org, ww×wh 마디)의 격자를 작업 그룹 공유 메모리에 둔다 (전역 메모리 원자 연산보다 훨씬 빠름).
+// 입자 상태는 스레드마다 PPT개를 레지스터에 들고 작은 단계를 돈다. 창이 NW 마디를 넘거나 입자가 NT×PPT개를 넘으면 예전 전역 길로
+const PPT: u32 = 4u;
+const PINW: f32 = 1024.0;   // 고정 입자 질량 배수: 걸친 마디 속도가 거의 0이 된다
+var<workgroup> sgm: array<atomic<i32>, NW>;
+var<workgroup> sgx: array<atomic<i32>, NW>;
+var<workgroup> sgy: array<atomic<i32>, NW>;
+var<workgroup> bbx: array<atomic<i32>, 4>;
+var<workgroup> fit: u32;
+fn wt(fx: vec2<f32>, a: i32, b: i32) -> f32 {
+  let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
+  return select(select(w2.x, w1.x, a == 1), w0.x, a == 0) * select(select(w2.y, w1.y, b == 1), w0.y, b == 0);
+}
+fn kstress(F: vec4<f32>) -> vec4<f32> {
+  let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
+  let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);
+  let s1 = max(Qq + Rr, 1e-3); let s2 = max(Qq - Rr, 1e-3);
+  let ph = (atan2(Hh, E) + atan2(G, Fm)) * 0.5;
+  let l1 = log(s1); let l2 = log(s2); let tr = l1 + l2;
+  let t1 = 2.0 * u.mu * l1 + u.la * tr; let t2 = 2.0 * u.mu * l2 + u.la * tr;
+  let U = rotm(ph);
+  return mm(mm(U, vec4<f32>(t1, 0.0, 0.0, t2)), vec4<f32>(U.x, U.z, U.y, U.w));
+}
+// 소성 되돌림: 새 F와 늘어난 등가 소성 변형률
+struct PR { F: vec4<f32>, dg: f32 };
+fn plastic(F: vec4<f32>, ysl: f32) -> PR {
+  let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
+  let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);
+  let s1 = max(Qq + Rr, 1e-3); let s2 = max(Qq - Rr, 1e-3);
+  var l1 = log(s1); var l2 = log(s2);
+  let hm = (l1 - l2) * 0.5; let dn = abs(hm) * 1.41421356;
+  let lim = ysl * 0.81649658 / (2.0 * u.mu);
+  if (dn <= lim || u.mu <= 0.0) { return PR(F, 0.0); }
+  let a1 = atan2(G, Fm); let a2 = atan2(Hh, E); let th = (a2 - a1) * 0.5; let ph = (a2 + a1) * 0.5;
+  let k2 = lim / dn; let mean = (l1 + l2) * 0.5;
+  l1 = mean + hm * k2; l2 = mean - hm * k2;
+  return PR(mm(mm(rotm(ph), vec4<f32>(exp(l1), 0.0, 0.0, exp(l2))), rotm(th)), (dn - lim) * 0.81649658);
+}
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn mm(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {   // 2×2 행렬 곱 (행 우선 a00 a01 a10 a11)
   return vec4<f32>(a.x * b.x + a.y * b.z, a.x * b.y + a.y * b.w, a.z * b.x + a.w * b.z, a.z * b.y + a.w * b.w);
@@ -174,6 +212,84 @@ fn step(@builtin(local_invocation_index) t: u32) {
   let iters = select(0u, u.iters, go != 0u);
   if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 5u + 2u]; ms[k * 5u + 2u] = vec4<f32>(x.xy, 0.0, 0.0); } } }
   storageBarrier(); workgroupBarrier();
+  // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
+  if (t == 0u) { atomicStore(&bbx[0], 1 << 30); atomicStore(&bbx[1], 1 << 30); atomicStore(&bbx[2], -(1 << 30)); atomicStore(&bbx[3], -(1 << 30)); }
+  workgroupBarrier();
+  for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = vec2<i32>(floor(ms[k * 5u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y); } }
+  workgroupBarrier();
+  if (t == 0u) {
+    let ww = atomicLoad(&bbx[2]) - atomicLoad(&bbx[0]) + 7; let wh = atomicLoad(&bbx[3]) - atomicLoad(&bbx[1]) + 7;
+    fit = select(0u, 1u, u.n <= NT * PPT && ww > 0 && wh > 0 && u32(ww * wh) <= NW && u.q3 < 0.5);
+  }
+  let fast = workgroupUniformLoad(&fit);
+  if (fast != 0u && iters > 0u) {
+    let org = vec2<i32>(atomicLoad(&bbx[0]) - 3, atomicLoad(&bbx[1]) - 3);
+    let ww = atomicLoad(&bbx[2]) - atomicLoad(&bbx[0]) + 7; let wh = atomicLoad(&bbx[3]) - atomicLoad(&bbx[1]) + 7;
+    let nw = u32(ww * wh);
+    for (var c = t; c < nw; c += NT) { atomicStore(&sgm[c], 0); atomicStore(&sgx[c], 0); atomicStore(&sgy[c], 0); }
+    var rF: array<vec4<f32>, PPT>; var rC: array<vec4<f32>, PPT>; var rX: array<vec4<f32>, PPT>; var rE: array<f32, PPT>;
+    var rM: array<f32, PPT>; var rY: array<f32, PPT>; var rP: array<bool, PPT>; var rA: array<bool, PPT>; var rH: array<f32, PPT>;
+    for (var j = 0u; j < PPT; j++) {
+      let k = t + j * NT; rA[j] = k < u.n && alive(k); rH[j] = 0.0;
+      if (rA[j]) {
+        let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x);
+        rF[j] = ms[k * 5u]; rC[j] = ms[k * 5u + 1u]; rX[j] = ms[k * 5u + 2u]; rE[j] = ms[k * 5u + 3u].z;
+        rM[j] = pmass(mat); rY[j] = u.ys * MT(mat, 1).x / 0.27; rP[j] = pinned(i);
+      }
+    }
+    workgroupBarrier();
+    for (var it = 0u; it < iters; it++) {
+      for (var j = 0u; j < PPT; j++) { if (rA[j]) {
+        let x = rX[j].xy; let v = rX[j].zw; let pin = rP[j];
+        var aff = rC[j] - kstress(rF[j]) * (4.0 * u.dti); var mp = rM[j];
+        if (pin) { aff = vec4<f32>(0.0); mp *= PINW; }
+        let vv = select(v, vec2<f32>(0.0), pin);
+        let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
+        for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) {
+          let l = base + vec2<i32>(a, b) - org; if (l.x < 0 || l.y < 0 || l.x >= ww || l.y >= wh) { continue; }
+          let w = wt(fx, a, b); let dp = vec2<f32>(base + vec2<i32>(a, b)) - x; let li = u32(l.y * ww + l.x);
+          let mv = w * mp * (vv + vec2<f32>(aff.x * dp.x + aff.y * dp.y, aff.z * dp.x + aff.w * dp.y));
+          atomicAdd(&sgm[li], i32(round(w * mp * MSC)));
+          atomicAdd(&sgx[li], i32(round(mv.x * PSC))); atomicAdd(&sgy[li], i32(round(mv.y * PSC)));
+        } }
+      } }
+      workgroupBarrier();
+      for (var c = t; c < nw; c += NT) {
+        let m = f32(atomicLoad(&sgm[c])) / MSC; var v = vec2<f32>(0.0);
+        if (m > 1e-6) { v = vec2<f32>(f32(atomicLoad(&sgx[c])), f32(atomicLoad(&sgy[c]))) / PSC / m; }
+        atomicStore(&sgx[c], bitcast<i32>(v.x)); atomicStore(&sgy[c], bitcast<i32>(v.y));
+      }
+      workgroupBarrier();
+      for (var j = 0u; j < PPT; j++) { if (rA[j]) {
+        let x = rX[j].xy;
+        if (rP[j]) { rX[j] = vec4<f32>(x, 0.0, 0.0); rC[j] = vec4<f32>(0.0); continue; }
+        let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
+        var v = vec2<f32>(0.0); var B = vec4<f32>(0.0);
+        for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) {
+          let l = base + vec2<i32>(a, b) - org; if (l.x < 0 || l.y < 0 || l.x >= ww || l.y >= wh) { continue; }
+          let w = wt(fx, a, b); let dp = vec2<f32>(base + vec2<i32>(a, b)) - x; let li = u32(l.y * ww + l.x);
+          let gv = vec2<f32>(bitcast<f32>(atomicLoad(&sgx[li])), bitcast<f32>(atomicLoad(&sgy[li])));
+          v += w * gv; B += w * vec4<f32>(gv.x * dp.x, gv.x * dp.y, gv.y * dp.x, gv.y * dp.y);
+        } }
+        let C = B * 4.0;
+        var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, rF[j]);
+        let pf = plastic(F, rY[j]);
+        if (pf.dg > 0.0) { rE[j] += pf.dg; rH[j] += rY[j] * pf.dg * rM[j] * 7.85e-3 * u.vol; F = pf.F; }
+        rF[j] = F; rC[j] = C; rX[j] = vec4<f32>(x + v * u.dti, v);
+      } }
+      workgroupBarrier();
+      for (var c = t; c < nw; c += NT) { atomicStore(&sgm[c], 0); atomicStore(&sgx[c], 0); atomicStore(&sgy[c], 0); }
+      workgroupBarrier();
+    }
+    for (var j = 0u; j < PPT; j++) { if (rA[j]) {
+      let k = t + j * NT; let i = lst[k].x; let o = i * 8u;
+      ms[k * 5u] = rF[j]; ms[k * 5u + 1u] = rC[j]; ms[k * 5u + 2u] = rX[j]; let s3 = ms[k * 5u + 3u]; ms[k * 5u + 3u] = vec4<f32>(s3.xy, rE[j], s3.w);
+      if (rH[j] > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * rH[j] / (3.9 * rM[j]), Q.zw); }
+    } }
+    storageBarrier(); workgroupBarrier();
+    for (var k = t; k < u.n; k += NT) { finish(k); }
+    return;
+  }
   // 마디 표시: 세부 단계마다 이어지는 수 (ctr[1])에서 작은 단계마다 하나씩
   let sb = atomicLoad(&ctr[1]);
   storageBarrier(); workgroupBarrier();

@@ -24,7 +24,9 @@ pub struct Mpm {
 
 impl Mpm {
     pub fn new(d: &wgpu::Device, consts: &str, mat: &wgpu::Buffer, st: &wgpu::Buffer, w: u32, h: u32) -> Self {
-        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/mpm.wgsl")).into()) });
+        // 공유 메모리 격자 마디 수: 마디마다 i32 3개, 나머지 몇 바이트는 다른 공유 변수
+        let nw = ((d.limits().max_compute_workgroup_storage_size as u64).saturating_sub(256) / 12).clamp(64, 8192);
+        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\nconst NW: u32 = {nw}u;\n{}", include_str!("shaders/mpm.wgsl")).into()) });
         let sb = |l: &str, n: u64, extra: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: n.max(16), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra, mapped_at_creation: false });
         let nodes = w as u64 * h as u64;
         let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::empty());
@@ -40,7 +42,7 @@ impl Mpm {
         ] });
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { p, g, ub, lst, ms, items: Vec::new(), stamp: 1,
-            c: env("MPM_C", 3000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.004), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 2.0) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.3),
+            c: env("MPM_C", 3000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.004), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 2.0) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.5),
             heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default() }
     }
     /// 확인용: 판 입자 몇 개의 상태 (F, C, x·v, 적은 속도·εp·상태)
@@ -89,7 +91,7 @@ impl Mpm {
         let c2 = 1.0 / (CELL_M * CELL_M);   // (m/s)² → (칸/초)²
         self.last_iters.set(k);
         let u = MU { n: self.items.len() as u32, iters: k, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
-            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), q3: 0.0 };
+            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
         self.stamp = self.stamp.wrapping_add(k + 1).max(1);
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&u));
     }
