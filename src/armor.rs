@@ -397,6 +397,11 @@ pub fn probe(e: &mut Engine) {
             println!("  heat f{f} 합 {hsum:.0} J · {} | 발사 KE {ke0:.0} J · 지금 KE {ke:.0} J · 잃은 KE 대비 열 {:.2}", hj.iter().map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join(" "), hsum / (ke0 - ke).max(1e-3));
             println!("  hp f{f} {}", m.iter().map(|(k, v)| format!("{k} {}/{}/{} 최저 {:.2}", v.0, v.1, v.2, v.3)).collect::<Vec<_>>().join(" · "));
         }
+        // PROBE_TRACK=y,dy: 탄 축(y)에서 dy칸 넘게 떨어져 0.15칸/단계 넘게 움직이는 입자 번호·자리·속도 (빠른 조각이 조직을 줄줄이 찢는지 따라가기)
+        if let Ok(tv) = std::env::var("PROBE_TRACK") { let c: Vec<f32> = tv.split(',').filter_map(|x| x.parse().ok()).collect(); let mut k = 0;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if (p[1] - c[0]).abs() < c[1] || sp < c.get(2).copied().unwrap_or(0.15) { continue; }
+                let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32 == 0 { continue; } k += 1; if k <= 12 { println!("    trk f{f} #{s} {} ({:.1},{:.1}) v({:.2},{:.2}) g{} fl{}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); } }
+            println!("  trk f{f} 합 {k}"); }
         if std::env::var("PROBE_KTOP").is_ok() {
             let mut v: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| { let p = e.rb.data[s * 8]; (p[2] * p[2] + p[3] * p[3], s) }).collect();
             v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
@@ -459,6 +464,10 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // PROBE_MOM: 운동량 x 장부 (탄 / 나머지 / 고정 입자 빼고) 와 운동 에너지
+        if std::env::var("PROBE_CAV").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 6; let mut k = 0;
+            for s in 0..np.min(e.rb.n) { let b = xf[5 * np + s]; if b[3] > -700.0 { continue; } k += 1; if k > 8 { continue; } let j = b[1] as usize; let p = e.rb.data[s * 8]; let pj = e.rb.data[j * 8]; let rj = e.rb.data[j * 8 + 2];
+                println!("    찢김 f{f} #{s} ({:.1},{:.1}) v({:.2},{:.2}) ← #{j} {} ({:.1},{:.1}) v({:.2},{:.2}) g{} fl{} 맞닿는 {:.0} m/s", p[0], p[1], p[2], p[3], e.db.mats[e.rb.data[j * 8 + 1][0] as usize].name, pj[0], pj[1], pj[2], pj[3], rj[0], rj[1] as i32, b[0]); }
+            println!("  찢김 f{f} {k}개"); }
         if std::env::var("LED_DBG").is_ok() {
             // 장부 맞추기: armor가 적은 것(쓴 입자가 얻은 dp, 받는 쪽이 낼 것)과 phys가 실제로 받은 것 (x 성분, 운동량 단위 kg·m/s)
             let xf = e.read_xfer(); let np = xf.len() / 6; let k = cells_to_ms(1.0) as f64 * 1e-3;
