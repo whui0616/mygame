@@ -107,19 +107,20 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   if (mat == M_MOLTEN) { var om = ri(Q.w); if (om <= 0) { om = M_STONE; } col = MT(om, 6).rgb / 255.0 * 0.55 + sh; }
   if (mat == M_FROZEN) { let om = ri(Q.w); if (om > 0) { col = mix(MT(om, 6).rgb / 255.0, vec3<f32>(0.8, 0.9, 1.0), 0.35) + sh * 0.5; } }
   if (mat == M_VAPOR) { let om = ri(Q.w); if (om > 0) { col = mix(MT(om, 6).rgb / 255.0, vec3<f32>(1.0), 0.25); } }
-  // 다친 인체 조직: 뼈·연골은 어두워지고, 말랑한 조직(피부·지방·근육·힘줄·장기·뇌)은 피에 젖어 붉어진다
-  // (예전엔 뇌 분홍이 그냥 어두워져 회갈색으로 보였다). 떨어져 나온 조각(F_BROKEN)은 거의 피 색
-  if (mat >= M_SKIN && mat <= M_BRAIN) {
+  // 다친 인체 조직 (2026-12-05 사용자 기준): 뇌만 다칠수록 피 색으로 물든다. 다른 조직은 부서져도 제 색에 가깝게 남는다.
+  // 말랑한 조직은 찢어진 자리에 피가 살짝(최대 20%) 비치고, 뼈·연골·치아·눈·머리카락 같은 단단한 조직은 아주 조금(최대 8%)만 어두워진다
+  // (예전엔 뼈가 다치면 밝기가 절반, 떨어진 조각은 다시 0.8배가 돼 회색으로 보였다)
+  let bioS = isBio(mat) && kind == 1;
+  if (bioS) {
     let hpf = clamp(Q.z / max(MT(mat, 0).z, 1.0), 0.0, 1.0);
-    if (mat == M_BONE || mat == M_CART) { col *= 0.5 + 0.5 * hpf; }
-    else {
-      var wnd = 1.0 - hpf; if ((fl & F_BROKEN) != 0) { wnd = max(wnd, 0.85); }
-      let blood = MT(M_BLOOD, 6).rgb / 255.0 + sh * 0.5;
-      col = mix(col, blood, clamp(wnd * 1.2, 0.0, 1.0));
-    }
+    var wnd = 1.0 - hpf; if ((fl & F_BROKEN) != 0) { wnd = max(wnd, 0.85); }
+    let blood = MT(M_BLOOD, 6).rgb / 255.0 + sh * 0.5;
+    if (mat == M_BRAIN) { col = mix(col, blood, clamp(wnd * 1.2, 0.0, 1.0)); }
+    else if (mat == M_BONE || mat == M_CART || mat == M_TENDON || mat == M_ENAMEL || mat == M_DENTIN || mat == M_SCLERA || mat == M_CORNEA || mat == M_LENS || mat == M_NERVE || mat == M_HAIR) { col *= 1.0 - 0.08 * wnd; }
+    else { col = mix(col, blood, 0.2 * wnd); }
   }
   if (R.w > 0.5) { let d = R.w; col = vec3<f32>(fmod(d, 256.0), fmod(floor(d / 256.0), 256.0), floor(d / 65536.0)) / 255.0; }
-  if ((fl & F_BROKEN) != 0 && !(mat >= M_SKIN && mat <= M_BRAIN && mat != M_BONE && mat != M_CART)) { col *= 0.8; }
+  if ((fl & F_BROKEN) != 0 && !bioS) { col *= 0.8; }
   if (kind == 4) { a = select(0.45, clamp(Q.w / 250.0, 0.15, 0.55), mat == M_SMOKE); }
   if ((fl & F_BURN) != 0) { col = mix(col, vec3<f32>(0.25, 0.12, 0.05), 0.5); } // 타는 면은 그을린다
   if (mat == M_FIRE || mat == M_PHOTON || mat == M_PLASMA || (mat == M_SMOKE && u.view == 1)) { a = 0.0; } // 빛과 플라스마는 fxdraw.wgsl이 그린다

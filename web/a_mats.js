@@ -318,6 +318,36 @@ for (const t of ELEMS) {
   if (m.wr >= .3) ex.push('물과 폭발 반응'); if (m.tox >= .5) ex.push('독성'); if (m.cor) ex.push('부식성');
   m.d = `${m.sym} · ${m.Z}번 원소${m.iso ? '(동위 원소)' : ''}. ` + m.d + ' ' + ex.join(', ') + '.';
 }
+// ── 165: 설치형 전용 '얼어붙은 물질' 자리. 새 재질은 166부터 붙여 저장 파일의 재질 번호가 바뀌지 않게 한다
+const ICED = 165;
+def(ICED, { name: '얼어붙은 물질', kind: K_SOLID, dens: 3, hp: 20, c: [200, 220, 235], v: 6, cond: .1, brittle: .4, hide: 1, d: '액체나 액화 기체가 녹는점 아래로 식어 굳은 것. 녹는점을 넘으면 다시 녹아요.' });
+// ── 인체 조직 2 (2026-12-05). 밀도·비열은 IT'IS 조직 물성 데이터베이스 v4.1, 강도·늘어나는 한계는 조직 역학 문헌 값
+const SCLERA = 166, CORNEA = 167, LENS = 168, VITREOUS = 169, ENAMEL = 170, DENTIN = 171, VESSEL = 172, NERVE = 173,
+      CORD = 174, CSF = 175, MARROW = 176, TONGUE = 177, MUCOSA = 178, LUNG = 179, HAIR = 180;
+const BIO2 = [SCLERA, CORNEA, LENS, VITREOUS, ENAMEL, DENTIN, VESSEL, NERVE, CORD, CSF, MARROW, TONGUE, MUCOSA, LUNG, HAIR];
+def(SCLERA,  { name: '공막', kind: K_SOLID, dens: 1.03, hp: 16, c: [238, 236, 226], v: 5, cond: .05, t0: 37, d: '눈알을 감싼 하얀 막. 콜라겐 섬유라 질기지만(인장 강도 약 10 MPa) 25% 넘게 늘어나면 찢어져요. 밀도 1.03. 내구 16.' });
+def(CORNEA,  { name: '각막', kind: K_SOLID, dens: 1.05, hp: 8, c: [196, 222, 236], v: 5, cond: .05, t0: 34, d: '눈 앞쪽의 투명한 창. 공막보다 얇고 약해요(인장 강도 약 4 MPa). 공기에 닿아 34°C. 내구 8.' });
+def(LENS,    { name: '수정체', kind: K_SOLID, dens: 1.08, hp: 4, c: [232, 226, 186], v: 5, cond: .04, t0: 37, d: '눈 속 볼록 렌즈. 단백질이 빽빽해서 물보다 무겁지만(밀도 1.08) 말랑해요. 내구 4.' });
+def(VITREOUS,{ name: '유리체', kind: K_LIQUID, dens: 1.005, c: [206, 224, 216], v: 4, disp: 1, cond: .15, t0: 37, mp: -0.5, boil: 100, d: '눈알 속을 채운 투명한 젤. 99%가 물이라 공막이 찢어지면 끈적하게 흘러나와요.' });
+def(ENAMEL,  { name: '법랑질', kind: K_SOLID, dens: 2.96, hp: 110, c: [246, 243, 230], v: 4, debris: BONEFRAG, brittle: .8, cond: .08, t0: 37, pb: 40, d: '치아 겉면. 몸에서 가장 단단한 조직이에요(경도 약 3.5 GPa, 밀도 2.96). 대신 휘지 않고 금이 번지며 깨져요. 내구 110.' });
+def(DENTIN,  { name: '상아질', kind: K_SOLID, dens: 2.1, hp: 85, c: [238, 224, 186], v: 5, debris: BONEFRAG, brittle: .5, cond: .06, t0: 37, pb: 30, d: '법랑질 안쪽의 치아 몸통. 법랑질보다 무르고 덜 깨져요. 밀도 2.1. 내구 85.' });
+def(VESSEL,  { name: '혈관', kind: K_SOLID, dens: 1.1, hp: 12, c: [178, 58, 70], v: 6, debris: BLOOD, cond: .05, t0: 37, d: '피가 흐르는 관의 벽. 아주 잘 늘어나요(70% 넘게). 관 모양으로 그리고 안에 피를 채워 보세요. 찢어지면 피가 나요. 내구 12.' });
+def(NERVE,   { name: '신경', kind: K_SOLID, dens: 1.07, hp: 14, c: [244, 232, 176], v: 5, cond: .05, t0: 37, d: '몸 곳곳으로 뻗은 하얀 끈. 겉막 덕분에 생각보다 질겨요(인장 강도 약 8 MPa). 내구 14.' });
+def(CORD,    { name: '척수', kind: K_SOLID, dens: 1.07, hp: 3, c: [236, 222, 198], v: 6, debris: BLOOD, cond: .05, t0: 37, d: '척추뼈 안을 지나는 신경 다발. 뇌만큼 무르고 약해요. 내구 3.' });
+def(CSF,     { name: '뇌척수액', kind: K_LIQUID, dens: 1.007, c: [182, 210, 226], v: 4, disp: 5, cond: .15, t0: 37, mp: -0.5, boil: 100, d: '뇌와 척수를 감싸 충격을 받아 주는 맑은 물. 머리뼈와 뇌 사이에 얇게 채워 보세요.' });
+def(MARROW,  { name: '골수', kind: K_SOLID, dens: 1.03, hp: 2, c: [184, 62, 56], v: 10, debris: BLOOD, cond: .03, t0: 37, d: '뼈 속을 채운 무른 조직. 피를 만드는 붉은 골수예요. 내구 2.' });
+def(TONGUE,  { name: '혀', kind: K_SOLID, dens: 1.09, hp: 16, c: [204, 104, 116], v: 8, debris: BLOOD, flam: .004, ign: 340, cond: .05, t0: 37, d: '근육 덩어리. 근육처럼 질기고 찢어지면 피가 나요. 내구 16.' });
+def(MUCOSA,  { name: '점막', kind: K_SOLID, dens: 1.1, hp: 5, c: [214, 130, 140], v: 6, debris: BLOOD, cond: .05, t0: 37, d: '입·코·목구멍 안쪽을 덮은 얇고 미끄러운 막. 약해서 쉽게 찢어지고 피가 비쳐요. 내구 5.' });
+def(LUNG,    { name: '폐', kind: K_SOLID, dens: .39, hp: 2, c: [226, 150, 160], v: 10, debris: BLOOD, cond: .03, t0: 37, d: '공기 주머니(허파꽈리) 수억 개로 된 스펀지. 숨을 들이쉰 폐는 밀도 0.39로 물에 떠요. 아주 무르고 압력파에 쉽게 다쳐요. 내구 2.' });
+def(HAIR,    { name: '머리카락', kind: K_SOLID, dens: .25, hp: 4, c: [44, 32, 26], v: 10, flam: .05, ign: 300, cond: .02, t0: 33, d: '케라틴 섬유 다발. 한 올은 인장 강도 약 200 MPa로 질기고 40% 가까이 늘어나지만, 머리숱은 가닥 사이가 대부분 공기라 덩어리 밀도는 약 0.25예요. 탄은 쉽게 지나가고, 불이 붙으면 금방 타요. 내구 4.' });
+MECH_X[SCLERA] = { st: .3, y: .12, soft: .55, re: .15, fr: .7 }; MECH_X[CORNEA] = { st: .22, y: .1, soft: .5, re: .15, fr: .6 };
+MECH_X[LENS] = { st: .25, y: .1, soft: .3, re: .05 }; MECH_X[VITREOUS] = { visc: .45 }; MECH_X[CSF] = { visc: .08 };
+MECH_X[ENAMEL] = { st: .02, re: .3 }; MECH_X[DENTIN] = { st: .03, re: .3 };
+MECH_X[VESSEL] = { st: .7, y: .2, soft: .55, re: .2, fr: .7 }; MECH_X[NERVE] = { st: .35, y: .15, soft: .55, re: .1, fr: .7 };
+MECH_X[CORD] = { st: .2, y: .1, soft: .25, re: .02 }; MECH_X[MARROW] = { st: .15, y: .08, soft: .25, re: .02 };
+MECH_X[TONGUE] = { st: .45, y: .15, soft: .45, re: .05, fr: .8 }; MECH_X[MUCOSA] = { st: .35, y: .12, soft: .4, re: .05, fr: .3 };
+MECH_X[LUNG] = { st: .35, y: .1, soft: .2, re: .05 }; MECH_X[HAIR] = { st: .4, y: .2, soft: .5, re: .1, fr: .5 };
+BURN_X[TONGUE] = 2; BURN_X[HAIR] = 1;
 const NM = MATS.length;
 const KIND = new Uint8Array(NM); for (let t = 0; t < NM; t++) KIND[t] = MATS[t].kind;
 const ALWAYS_PIN = t => t === WALL || t === CLONE || t === VOID || t === CELL || !!MATS[t].fixed;
