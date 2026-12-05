@@ -86,7 +86,10 @@ fn vs_smoke(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     // 흑색화약 연기(F_PSMOKE): 칼륨염 찌꺼기 알갱이라 희고 짙다. 남은 수명이 줄수록 넓게 퍼지며 옅어진다
     // Q.w = 남은 수명(초, 처음 8~12 s). 처음 몇 초 동안 4칸에서 20칸으로 부풀고, 마지막 3초에 사라진다
     let grow = clamp((11.0 - Q.w) / 5.0, 0.0, 1.0);
-    var p = capsule(vi, P.xy, P.xy + P.zw * 0.5, 4.0 + 16.0 * sqrt(grow));
+    // 한 입자(화약 1 g 찌꺼기)를 덩어리 하나로 그리면 구름이 공처럼 뭉쳐 보였다: 넓은 사각형 하나 안에서 fs_smoke가 작은 뭉게 5개를 그린다 (입자·정점 수는 그대로)
+    let r = 4.0 + 16.0 * sqrt(grow);
+    var p = capsule(vi, P.xy, P.xy, r * 1.9);
+    p.len.x = -1.0 - fract(f32(ii) * 0.6180339);   // 음수 = 화약 연기 표시 + 뭉게 배치 씨앗
     p.col = vec4<f32>(vec3<f32>(0.70, 0.70, 0.68) + 0.08 * h2(P.xy), 0.30 / (1.0 + 2.0 * grow) * clamp(Q.w / 3.0, 0.0, 1.0));
     return p;
   }
@@ -96,7 +99,20 @@ fn vs_smoke(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
   return o;
 }
 fn h2(p: vec2<f32>) -> f32 { return fract(sin(dot(floor(p), vec2<f32>(12.9898, 78.233))) * 43758.5453); }
-@fragment fn fs_smoke(i: VO) -> @location(0) vec4<f32> { let f = capF(i); return vec4<f32>(i.col.rgb * i.col.a * f, i.col.a * f); }
+@fragment fn fs_smoke(i: VO) -> @location(0) vec4<f32> {
+  var f = 0.0;
+  if (i.len.x < 0.0) {
+    let sd = -1.0 - i.len.x; let r = i.len.y / 1.9;
+    for (var k = 0; k < 5; k++) {
+      let fk = f32(k);
+      let h = vec3<f32>(fract(sin(sd * 91.7 + fk * 12.9898) * 43758.55), fract(sin(sd * 47.3 + fk * 78.233) * 24634.63), fract(sin(sd * 13.1 + fk * 37.719) * 15731.74));
+      let c = (h.xy - 0.5) * 1.3 * r; let sg = r * (0.30 + 0.25 * h.z); let d = i.loc - c;
+      f += exp(-dot(d, d) / (sg * sg)) * (0.55 + 0.45 * h.z);
+    }
+    f = min(f, 1.0);
+  } else { f = capF(i); }
+  return vec4<f32>(i.col.rgb * i.col.a * f, i.col.a * f);
+}
 @fragment fn fs_part(i: VO) -> @location(0) vec4<f32> { return vec4<f32>(i.col.rgb * capF(i), 0.0); }
 
 // ---- 번개 줄기: segs[2k] = 선분, segs[2k+1] = (세기, 폭, 0, 0)
