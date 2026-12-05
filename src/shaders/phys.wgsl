@@ -122,6 +122,7 @@ const DUCT_VHIT: f32 = 50.0;
 // 덩어리를 거쳐 오는 하중(매단 물체의 무게, 몸통을 친 충격)은 구조가 휘며 전해지는 시간이 걸리니 ANC_TAU 동안의 평균 힘으로 본다:
 // 슬로모션에서 돌멩이 하나가 매단 간판을 칠 때 한 세부단계 충격으로 핀이 뽑히지 않게 (보통 속도와 같은 결과)
 const ANC_TAU: f32 = 1.0 / 2880.0;
+const ANC_C: f32 = 4000.0;   // 하중이 덩어리를 건너는 속도 (m/s, 고체 소리 속도쯤)
 // 덩어리·폭풍 하중은 닻을 뽑거나 끊는 힘(전단)이라 전단 강도로 받는다: 전단 강도 ≈ 항복의 절반, 테이트 R ≈ 동적 항복의 약 4배 → R/8
 // (강철 약 0.56 GPa, 나무 15 MPa, 돌 75 MPa). 맞은 자리에 직접 오는 충격은 둘레에 갇혀 버티니 R 그대로
 const ANC_SHEAR: f32 = 0.125;
@@ -449,13 +450,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               // 아니면 깨는 일만 잃고 겹쳐 지나가서, 떨어진 납 조각이 뇌를 거의 안 느려지고 가시처럼 뚫고, 납탄이 고정 안 된 세라믹을 멀쩡한 채로 통과했다
               if (fastHit) {
                 var dvn = -(1.0 + eE) * vn;
-                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
+                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
-                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
+                if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 var dp = -n * dvn * mu;
                 if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
@@ -691,12 +692,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 결합으로 당기는 힘은 세지 않는다: 그건 재질 안의 응력이라 결합 자체가 늘어나 찢어진다 (세면 풀린 이웃이 당겨 닻이 줄줄이 풀려, 400 m/s 막대가 고정된 33 cm 강철을 마개처럼 뚫었다)
   if (pinned && solid && !frozen && !fixedMat && !infinite) {
     // 덩어리 몫은 S.zw(고정된 입자는 쓰지 않던 칸)에 ANC_TAU 동안 새는 합으로 모아 평균 힘으로 쓴다
-    let kA = exp(-(u.dt / (60.0 * u.sub)) / ANC_TAU);
-    var A = S.zw * kA;
-    if (grp > 0.5) { let t = gTex(grp); let b = textureLoad(tGS1, t, 0); if (b.z > 0.5) { A += vec2<f32>(b.w, textureLoad(tGS2, t, 0).x) / b.z; } }
+    // 평균 내는 시간은 하중이 덩어리를 건너 닻까지 오는 시간(덩어리 크기 ÷ 소리 속도, 고체 약 4 km/s)으로 잡고 ANC_TAU를 넘지 않게 한다.
+    // 늘 ANC_TAU(0.35 ms)로 평균 내면 판을 뚫는 탄처럼 0.1 ms 안에 끝나는 충격의 힘을 서너 배 작게 봐서, 보통 속도에서 핀 몇 개로 단 강철판을
+    // 300 m/s 막대로 쳐도 핀이 버텼다 (슬로모션에서만 우연히 풀림)
+    var tau = ANC_TAU;
+    var A = S.zw;
+    if (grp > 0.5) {
+      let t = gTex(grp); let b = textureLoad(tGS1, t, 0); let a0 = textureLoad(tGS0, t, 0);
+      if (a0.x > 0.0) { let rb = b.xy / a0.x; let rg = sqrt(max(a0.w / a0.x - dot(rb, rb), 1.0)); tau = clamp(rg * CELL_M / ANC_C, 1e-6, ANC_TAU); }
+    }
+    let kA = exp(-(u.dt / (60.0 * u.sub)) / tau);
+    A *= kA;
+    // S.zw는 세부단계당 충격량의 새는 평균을 담는다 (합이 아니라 평균이라 덩어리가 갈라져 평균 시간이 바뀌어도 지난 값이 부풀지 않는다)
+    if (grp > 0.5) { let t = gTex(grp); let b = textureLoad(tGS1, t, 0); if (b.z > 0.5) { A += vec2<f32>(b.w, textureLoad(tGS2, t, 0).x) / b.z * (1.0 - kA); } }
     ancA = A;
     // 폭풍(ancB)과 덩어리 하중은 전단 강도로, 직접 맞은 충격(ancJ)은 R로 견준다
-    let Js = ancB + A * (1.0 - kA); let cap = ancCap(mat);
+    let Js = ancB + A; let cap = ancCap(mat);
     if (dot(ancJ, ancJ) > cap * cap || dot(Js, Js) > cap * cap * ANC_SHEAR * ANC_SHEAR) {
       pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
       // 연성 금속은 덩어리(강체)에서도 빠져 결합으로만 이어진 소성 영역이 된다 (맞은 자리가 휘고 늘어나다 찢어지게)
