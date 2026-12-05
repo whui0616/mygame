@@ -1178,7 +1178,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // ---- 흑색 화약은 불이 붙으면 바로 '화약 가스'(타는 알갱이 + 연소 가스)가 되어 압력에 따라 타고 갇힌 가스 압력으로 민다 (propgas.wgsl).
   // 예전에는 잠깐 뒤 한꺼번에 질량 없는 불꽃이 되어, 포신 속에 갇혀도 포탄을 밀지 못했다 (PG_OFF=1이면 예전 동작)
-  if (detonate && mat == M_GUNPOW && !die && u.pad3 < 0.5) { detonate = false; newMat = M_PGAS; pgInit = true; T = max(T, EX(M_PGAS, 0).x); fl &= ~(F_BURN | F_PIN); }
+  if (detonate && mat == M_GUNPOW && !die && (u32(u.pad3) & 1u) == 0u) { detonate = false; newMat = M_PGAS; pgInit = true; T = max(T, EX(M_PGAS, 0).x); fl &= ~(F_BURN | F_PIN); }
   // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
   if (detonate && defl && !deflGo && !die) {
     detonate = false;

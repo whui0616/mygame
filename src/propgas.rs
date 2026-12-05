@@ -85,3 +85,6 @@ pub fn vsig(p_bar: f32, mass_g: f32, sub: u32) -> f32 {
     let a1 = 3.0 * 1e-4 * p_bar * 1e5 / (mass_g.max(0.01) * 1e-3) * s * s / crate::engine::CELL_M;
     0.5 * (a1 / 0.3).sqrt()
 }
+
+/// PGAS_V=1: 화약 가스 알갱이 속도도 세부 단계 쪼개기에 넣는다 (예전 동작, 비교용)
+pub fn count_vel() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PGAS_V").is_ok()) }
