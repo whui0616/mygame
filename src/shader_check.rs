@@ -7,7 +7,7 @@ mod tests {
         let mut db = crate::mats::MatDb::load();
         crate::fx::extend_mats(&mut db);
         crate::du::add_mats(&mut db);
-        let consts = db.wgsl_consts(crate::engine::GSW) + "const PLATE_MPM: bool = false;\nconst PLATE_MLOC: f32 = 1.0;\n" + include_str!("shaders/common.wgsl");
+        let consts = db.wgsl_consts(crate::engine::GSW) + "const SOLID_COND: bool = true;\nconst NEW_EXJ: bool = true;\nconst SLOW_EXJ: f32 = 2.0;\nconst PLATE_MPM: bool = false;\nconst PLATE_MLOC: f32 = 1.0;\n" + include_str!("shaders/common.wgsl");
         for (name, src) in [
             ("bin", include_str!("shaders/bin.wgsl")), ("phys", include_str!("shaders/phys.wgsl")), ("shape", include_str!("shaders/shape.wgsl")),
             ("gsum", include_str!("shaders/gsum.wgsl")), ("splat", include_str!("shaders/splat.wgsl")), ("field", include_str!("shaders/field.wgsl")),
