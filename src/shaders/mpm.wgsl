@@ -266,6 +266,9 @@ fn support(x: vec2<f32>, v: vec2<f32>, sp: ptr<function, vec4<f32>>, hw: ptr<fun
   // 소성 받침의 한계는 판이 크게 처질수록 커진다 (막 늘어남: 원판 붕괴 하중 P/P0 ≈ 1 + 4/3·(w/t)², Jones). 쌓인 소성 처짐 hw.y, 판 두께 hw.x.
   // 이게 없으면(완전 소성) 한계를 넘은 뒤 판 전체가 같은 힘으로 밀려 맞은 자리보다 훨씬 넓게(닻 고리까지) S자로 굳었다
   let wr = (*hw).y / max((*hw).x, 1.0); let wy = (*sp).w * (1.0 + SUP_HARD * wr);
+  // 막이 찢어짐(SUP_TEAR): 쌓인 소성 처짐이 판 두께의 SUP_TEAR배를 넘으면 그 입자의 깊이 받침이 끊긴다 (마개·꽃잎이 밀려 나감).
+  // 없으면 처짐에 비례해 굳는 받침이 막대를 끝까지 세워, 300 m/s 막대가 3칸 판에 막혔다
+  if (wr > SUP_TEAR) { (*sp).z = 0.0; return vec3<f32>(v, 0.0); }
   let r0 = (*sp).xy + ancM;
   var d = x - r0; let l = length(d); var w = 0.0;
   if (l > wy) { let r = r0 + d * ((l - wy) / l); (*sp) = vec4<f32>(r - ancM, (*sp).zw); w = (*sp).z * wy * (l - wy); (*hw).y += l - wy; d = x - r; }
