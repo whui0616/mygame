@@ -320,7 +320,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if ((flj & (F_XFER | F_XFER2)) != 0) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; } }
           if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * i32(arrayLength(&xfer) / 3u) + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; } } }
-          if (kj == 1 && r < fwdR && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_PIN) == 0 && n0.z < 1e5) { fwdR = r; fwdJ = j; }   // 낱개가 다 못 받은 장부 운동량을 넘길 덩어리 이웃
+          if (kj == 1 && r < fwdR && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_PIN) == 0 && n0.z < 30.0) { fwdR = r; fwdJ = j; }   // 낱개가 다 못 받은 장부 운동량을 넘길 무른 조직 덩어리 이웃 (금속 덩어리로 넘기면 받는 쪽 속도가 달라 운동 에너지가 생겨 포탄 30° 열 비율이 1.08로 올랐다)
           // 무른 조직(뇌·근육·젤 같은 것) 덩어리 속을 지나는 낱개 조각: 둘러싼 조직이 끄는 힘(유체 저항)을 받는다.
           // 기준 속도는 그 덩어리 전체 속도(장부 운동량을 받는 것도 덩어리라서): 입자 하나 속도로 재면 그 차이만큼 에너지가 생겼다
           if (mayDrag && r < 1.3 && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_PIN) == 0 && n0.z < 30.0) { let gt = gTex(Rj.x); let Mg = textureLoad(tGS0, gt, 0).x; medV += select(Pj.zw, vec2<f32>(textureLoad(tGS1, gt, 0).w, textureLoad(tGS2, gt, 0).x) / max(Mg, 1e-4), Mg > 0.0 && (u32(u.pad2) & 16777216u) == 0u); medN += 1.0; medRho += n0.y; }
