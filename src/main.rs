@@ -3,6 +3,10 @@
 mod airtemp;
 mod airvap;
 mod airwall;
+mod bondfix;
+mod joint;
+mod lsm;
+mod mpm;
 mod airwave;
 mod armor;
 mod capture;
@@ -204,6 +208,8 @@ impl App {
         ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
         ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
         ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+        let mut pb = self.eng.joint_auto;
+        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("고정된 연성 금속판을 연속체(MPM)로 계산해 맞으면 휘고 늘어나고 찢어지게 한다").changed() { self.eng.set_plate_bend(pb); }
         self.eng.circuit.ui(ui);
         self.eng.world.ui(ui);
     }
@@ -589,6 +595,9 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if e.db.mats[q[0] as usize].kind != 1 || e.db.mats[q[0] as usize].pin { continue; } let p = e.rb.data[s * 8]; n += 1; svy += p[3]; let fl = r[1] as i32; if fl & 1 != 0 { npin += 1; } if fl & 32 != 0 { nbr += 1; } gs.insert(r[0] as i32);
                 for k in 0..4 { if e.rb.data[s * 8 + 3][k] > 0.5 { nb += 1; } if e.rb.data[s * 8 + 4][k] > 0.5 { nb += 1; } } y0 = y0.min(p[1]); y1 = y1.max(p[1]); x0 = x0.min(p[0]); x1 = x1.max(p[0]); }
             println!("pin {k}: vy {:.2} m/s n {n} 결합/입자", engine::cells_to_ms(svy / n.max(1) as f32, e.db.sub)); print!("    {:.2} 부서짐 {nbr} 핀 {npin} 덩어리 {:?} 범위 x {x0:.0}~{x1:.0} y {y0:.0}~{y1:.0}", nb as f32 / n.max(1) as f32, gs.iter().take(6).collect::<Vec<_>>()); }
+        // PROBE_HANGFREE=1: 5프레임째에 판 덩어리를 풀어 결합으로만 잇는다 (bondfix 판 휨 시험)
+        if sc == "hang" && k == 5 && std::env::var("PROBE_HANGFREE").is_ok() { e.read_sync(); let m = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("WOOD".into())) as f32;
+            if let Some(s) = (0..e.rb.n).find(|&s| (e.rb.data[s * 8 + 1][0] - m).abs() < 0.5 && e.rb.data[s * 8 + 2][0] > 0.5) { let g = e.rb.data[s * 8 + 2][0]; if let Some(c) = std::env::var("PROBE_HANGCLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let n = e.cluster_group(g, c); println!("판 조각 {n}개"); } else { e.ungroup(g); println!("판 덩어리 {g} 풀기"); } } }
         if sc == "hang" && k == 20 { if let Some(b) = std::env::var("PROBE_BOOM").ok().and_then(|v| v.parse::<f32>().ok()) { e.booms.push(engine::Boom { x: 165.0, y: 110.0, r: b, pow: [b * 3.0, b * 2.0, 0.0, 0.0] }); } }
         if sc == "hang" && k == 20 && std::env::var("PROBE_BOOM").is_err() {
             let st = e.db.id("STEEL"); let g = e.new_group(); let sz: i32 = std::env::var("PROBE_SLUG").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
@@ -596,10 +605,10 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for x in 0..sz { for y in 0..sz { e.spawn(176.0 - sz as f32 + x as f32 + 0.5, 98.0 - sz as f32 + y as f32 + 0.5, st, SpawnOpt { group: g, vy, ..Default::default() }); } }
         }
         if sc == "hang" && (k % 4 == 3 || (19..30).contains(&k)) { e.read_sync(); let m = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("WOOD".into())) as f32;
-            let (mut n, mut np, mut nbk, mut y0, mut y1, mut yl, mut yr) = (0, 0, 0, 1e9f32, -1e9f32, 0.0f32, 0.0f32); let (mut nl, mut nr) = (0, 0);
+            let (mut n, mut np, mut nbk, mut y0, mut y1, mut yl, mut yr) = (0, 0, 0, 1e9f32, -1e9f32, 0.0f32, 0.0f32); let (mut nl, mut nr, mut nl0) = (0, 0, 0);
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - m).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; let fl = e.rb.data[s * 8 + 2][1] as i32; n += 1;
-                if fl & engine::F_PIN != 0 { np += 1; } if fl & engine::F_BROKEN != 0 { nbk += 1; } y0 = y0.min(p[1]); y1 = y1.max(p[1]); if p[0] < 150.0 { yl += p[1]; nl += 1; } if p[0] > 170.0 { yr += p[1]; nr += 1; } }
-            println!("hang {k}: 판 {n} 닻 {np} 부서짐 {nbk} y {y0:.1}~{y1:.1} 왼끝 y {:.1} 오른끝 y {:.1}", yl / nl.max(1) as f32, yr / nr.max(1) as f32); }
+                if fl & engine::F_PIN != 0 { np += 1; } if fl & engine::F_BROKEN != 0 { nbk += 1; } if fl & engine::F_LSM != 0 { nl0 += 1; if std::env::var("LSM_DBG").is_ok() && s % 7 == 0 { eprint!("[{:.0},{:.0} d{:.0}] ", p[0], p[1], e.rb.data[s * 8 + 2][3]); } } y0 = y0.min(p[1]); y1 = y1.max(p[1]); if p[0] < 150.0 { yl += p[1]; nl += 1; } if p[0] > 170.0 { yr += p[1]; nr += 1; } }
+            if std::env::var("JOINT_DBG").is_ok() { e.joint_dump(); } let t = e.totals(); println!("hang {k}: 판 {n} 판입자 {nl0} 닻 {np} 부서짐 {nbk} y {y0:.1}~{y1:.1} 왼끝 y {:.1} 오른끝 y {:.1} · 운동 {:.1} J 열 {:.1} J 합 {:.1}", yl / nl.max(1) as f32, yr / nr.max(1) as f32, t.ke_j, t.heat_j, t.ke_j + t.heat_j); }
         if sc == "s:lava" && k % 50 == 49 { e.read_sync(); let (wa, st) = (e.db.id("WATER") as f32, e.db.id("STEAM") as f32); let (mut win, mut wout, mut nst, mut stout, mut wair) = (0, 0, 0, 0, 0); let so = e.db.id("STONE") as f32; let (mut sx0, mut sx1, mut sy0) = (1e9f32, -1e9f32, 1e9f32);
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - so).abs() < 0.5 && e.rb.data[s * 8 + 2][1] as i32 & 1 != 0 { let p = e.rb.data[s * 8]; sx0 = sx0.min(p[0]); sx1 = sx1.max(p[0]); sy0 = sy0.min(p[1]); } }
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let inside = p[0] > sx0 && p[0] < sx1;

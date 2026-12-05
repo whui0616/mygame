@@ -48,6 +48,9 @@ fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 fn ld(i: i32, k: i32) -> vec4<f32> { return cur[i * 8 + k]; }
 fn gTex(g: f32) -> vec2<i32> { let gi = gIdx(g); return vec2<i32>(gi % GSW, gi / GSW); }
+// 판 입자(F_LSM)는 덩어리에 있어도 판 전체가 강체로 받지 않는다: 맞닿은 충돌은 둘레 몇 칸(LSM_MLOC배 질량)이 먼저 받고 lsm.wgsl이 퍼뜨린다
+const LSM_MLOC: f32 = PLATE_MLOC;
+fn effMf(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>, f: i32) -> f32 { if ((f & F_LSM) != 0) { return m * LSM_MLOC; } return effM(g, m, x, n); }
 fn effM(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>) -> f32 {
   if (g < 0.5) { return m; }
   let t = gTex(g); let a = textureLoad(tGS0, t, 0); if (a.x <= m * 1.5) { return m; }
@@ -236,9 +239,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let Pj = ld(j, 0);
       let d = Pj.xy - pos; let r = max(length(d), 1e-4); let n = d / r; var s = (r - rest) / rest;
       let lim = min(strain, n0.w);
+      // 소성 관절(joint.wgsl)이 맡는 이음매: 서로 다른 조각 덩어리 사이 연성 금속 결합 (관절이 켜졌을 때만 한 단계 늘어남으로 끊지 않는다)
+      let seamJ = ductM(mat) && ductM(mj) && u.pad1 < 0.5 && (u32(u.pad2) & 128u) != 0u && grp > 0.5 && Rj.x > 0.5 && abs(Rj.x - grp) > 0.5;
+      let dP0 = ductM(mat) && ductM(mj) && u.pad1 < 0.5 && ((u32(u.pad2) & 64u) != 0u || seamJ);   // bondfix·관절이 켜졌을 때만
       // 끊어질 때의 열: 부서지기 쉬운 재질만 (연성 금속끼리는 늘어나며 이미 소성 흐름 열로 받았다. 끊길 때마다 정해진 열을 또 더하면
       // 박힌 탄 둘레 결합이 한꺼번에 끊기는 프레임에 잃은 운동 에너지보다 많은 열이 생겼다)
-      if (s > lim || s < -lim * 2.5) { if (!(ductM(mat) && ductM(mj)) && (u32(u.pad2) & 512u) == 0u) { dT += 30.0 * lim; } continue; }
+      if (!dP0 && (s > lim || s < -lim * 2.5)) { if (!(ductM(mat) && ductM(mj)) && (u32(u.pad2) & 512u) == 0u) { dT += 30.0 * lim; } continue; }
       // 연성 금속: 늘어나며 길이가 바뀐(소성) 결합도 원래 길이(1칸 또는 대각선 1.41칸)의 DUCT_TEAR배를 넘으면 찢어진다 (끝없이 실처럼 늘어나지 않게)
       if (ductM(mat) && u.pad1 < 0.5 && r > DUCT_TEAR * select(1.0, 1.4142, rest > 1.2 * DUCT_TEAR || abs(round(d.x)) + abs(round(d.y)) > 1.5)) {
         // 찢어지기 직전 목(네킹)에 몰린 소성 일: 항복 응력 × 마지막 늘어남(약 0.6)이 찢긴 가장자리 입자를 데운다 (찢긴 가장자리가 달궈져 빛나는 까닭)
@@ -246,9 +252,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (ductM(mj) && (u32(u.pad2) & 1024u) == 0u) { let q = DUCT_HEAT / 8.0 * 0.6 * min(m1.x, MT(mj, 1).x) / 0.27; dTpl += q; }
         continue;
       }
+      // 판 입자끼리의 결합도 힘을 주지 않는다: 모양과 소성은 lsm.wgsl이 맡는다 (결합 길이가 따로 흘러 서로 다른 모양으로 당기면
+      // 둘이 끝없이 싸우며 운동 에너지를 만들어 열이 잃은 운동 에너지의 몇 배가 됐다). 찢어짐(위 DUCT_TEAR)은 그대로 본다
+      if ((fl & F_LSM) != 0 && (ri(Rj.y) & F_LSM) != 0) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
+      // 관절 이음매는 결합 힘을 여기서 주지 않는다 (관절이 덩어리 사이 충격량으로 푼다). 결합은 그대로 둔다
+      if (seamJ) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
       let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
       // 금속의 탄성 변형은 아주 작다(강철 항복 변형 약 0.1%). 연성 금속끼리의 결합은 DUCT_EPS 넘게 눌리거나 늘면 그 자리에서 길이가 바뀐다 (눌렸다가 용수철처럼 되돌아오지 않게)
-      let yl = select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair);
+      // 서로 다른 조각 덩어리 사이 연성 금속 이음매는 bondfix.wgsl이 항복 힘 한계로 맡는다: 여기서 2% 늘면 바로 길이를 바꾸면 힘 없이 꺾이는 사슬이 됐다
+      let seamBF = dPair && (u32(u.pad2) & 64u) != 0u && ((grp > 0.5 && Rj.x > 0.5 && abs(Rj.x - grp) > 0.5) || (grp < 0.5 && Rj.x < 0.5));
+      let yl = select(select(min(m1.x, MT(mj, 1).x), DUCT_EPS, dPair), 0.0, seamBF);
       // (결합이 크게 밀린 이웃까지 덩어리에서 풀어 주던 것은 뺐다: 풀린 줄이 마개처럼 통째로 밀려 나가 느린 탄이 33 cm 강철을 뚫었다)
       let yd = yl > 0.0 && abs(s) > yl && (u32(u.pad2) & 2048u) == 0u;   // 이 결합이 이번 단계에 항복(소성 흐름)했나
       if (yd) { let ds = (s - sign(s) * yl) * 0.5; rest += ds * rest; let qy = select(abs(ds) * 150.0, 0.0, dPair || (u32(u.pad2) & 16u) != 0u); dT += qy; if (dPair) { dTpl += qy; } s = (r - rest) / rest; }
@@ -359,7 +372,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var delta = 1.0 - r; let mjm = pmass(mj, Qj.w); let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
             let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
-            let ei = select(mass, effM(grp, mass, pos, n), inBody); let ej = select(mjm, effM(Rj.x, mjm, Pj.xy, n), jBody);
+            let ei = select(mass, effMf(grp, mass, pos, n, fl0), inBody); let ej = select(mjm, effMf(Rj.x, mjm, Pj.xy, n, flj), jBody);
             var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
             let red = select(min(1.3, 2.0 * mjm / (mass + mjm)), 1.3, pinj);
             if (pinj && r < 0.95) { wallN += n; }
@@ -486,6 +499,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다
                 let freeFast = ledPh && !jBody && !pinj && !(ductM(mat) && ductM(mj)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5;
+                // 판 입자가 강체 덩어리(탄)와 맞으면: 덩어리는 접촉 충격량 합을 접촉 입자 수로 나눠 받으니(강체 맞춤), 판 입자도 같은 수로 나눠 받아야
+                // 주고받은 운동량이 같다 (안 나누면 판이 탄이 잃은 운동량의 접촉 수 배를 받아 에너지가 생겼다)
+                if ((fl0 & F_LSM) != 0 && jBody && (flj & F_LSM) == 0 && PLATE_MPM) { dp /= max(textureLoad(tGS2, gTex(Rj.x), 0).w, 1.0); }
                 if (!freeFast) { dpSum += dp; dpN += 1.0; }
               }
             }
@@ -570,11 +586,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (inBody && vn >= -u.restV) {
         // 닿아서 쉬는 중: 접촉으로 세어 강체가 잠들 수 있게 하고, 미끄러지는 속도는 마찰로 줄인다
         var dp = -n * 1e-6;
-        if (vtl > 1e-6) { dp += vt / vtl * min(vtl * 0.5, muf * max(fn_, 0.0)) * effM(grp, mass, pos, vt / vtl); }
+        if (vtl > 1e-6) { dp += vt / vtl * min(vtl * 0.5, muf * max(fn_, 0.0)) * effMf(grp, mass, pos, vt / vtl, fl0); }
         dpSum += dp; dpN += 1.0;
       }
       if (inBody && vn < -u.restV) {
-        let mu = effM(grp, mass, pos, n);
+        let mu = effMf(grp, mass, pos, n, fl0);
         let dvn = (1.0 + select(e2, 0.0, vn > -0.02)) * (-vn);
         var dp = -n * dvn * mu;
         if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
@@ -698,7 +714,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // 항복할 만큼 세게 맞은 연성 금속 입자는 덩어리에서 빠진다 (shape.wgsl이 더는 강체 자세로 붙잡지 않음, 결합은 그대로)
-  if (yieldHit && grp > 0.5 && (u32(u.pad2) & 4104u) == 0u) { grp = 0.0; }
+  // 판 입자는 덩어리에 남는다 (lsm.wgsl이 입자 단위로 휘게 하고, 맞은 자리가 너무 빨리 밀리면 거기서 마개처럼 뜯어낸다)
+  if (yieldHit && grp > 0.5 && (u32(u.pad2) & 4104u) == 0u && (fl & F_LSM) == 0) { grp = 0.0; }
   // 파고듦 표시(F_PEN)는 armor.wgsl이 매 단계 지우고 다시 단다. 그런데 빠른 것이 하나도 없으면 armor가 돌지 않아 표시가 남고,
   // 표시가 남은 조각·탄은 고정되지 않은 물체를 모두 그냥 지나갔다. 느려진(엔진이 armor를 켜는 기준 0.3칸/단계 아래) 입자는 여기서 지운다
   // 녹은 물질·증기로 바뀐 조각(armor.wgsl은 고체만 본다)도 표시를 지운다: 남아 있으면 녹은 탄 조각이 몸·물체를 그냥 지나갔다
@@ -721,14 +738,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let kA = exp(-(u.dt / (60.0 * u.sub)) / tau);
     A *= kA;
     // S.zw는 세부단계당 충격량의 새는 평균을 담는다 (합이 아니라 평균이라 덩어리가 갈라져 평균 시간이 바뀌어도 지난 값이 부풀지 않는다)
-    if (grp > 0.5) { let t = gTex(grp); let b = textureLoad(tGS1, t, 0); if (b.z > 0.5) { A += vec2<f32>(b.w, textureLoad(tGS2, t, 0).x) / b.z * (1.0 - kA); } }
+    // 판 입자 닻은 덩어리 전체 운동량이 아니라 둘레 판이 실제로 미는 몫(lsm.wgsl이 S.zw에 더함)만 받는다: 강체로 보면 맞는 순간 판 전체 운동량이 닻에 걸려 판이 휘기도 전에 닻이 뽑혔다
+    if (grp > 0.5 && (fl & F_LSM) == 0) { let t = gTex(grp); let b = textureLoad(tGS1, t, 0); if (b.z > 0.5) { A += vec2<f32>(b.w, textureLoad(tGS2, t, 0).x) / b.z * (1.0 - kA); } }
     ancA = A;
     // 폭풍(ancB)과 덩어리 하중은 전단 강도로, 직접 맞은 충격(ancJ)은 R로 견준다
     let Js = ancB + A; let cap = ancCap(mat);
     if (dot(ancJ, ancJ) > cap * cap || dot(Js, Js) > cap * cap * ANC_SHEAR * ANC_SHEAR) {
       pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
       // 연성 금속은 덩어리(강체)에서도 빠져 결합으로만 이어진 소성 영역이 된다 (맞은 자리가 휘고 늘어나다 찢어지게)
-      if (ductM(mat) && u.pad1 < 0.5 && (u32(u.pad2) & 8u) == 0u) { grp = 0.0; }
+      if (ductM(mat) && u.pad1 < 0.5 && (u32(u.pad2) & 8u) == 0u && (fl & F_LSM) == 0) { grp = 0.0; }
     }
   }
   // ---- 이동
@@ -978,10 +996,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
+  // 판 입자(F_LSM)는 강체 맞춤이 아니라 입자마다 받는다: 평균이 아니라 받은 충격량 합 그대로
+  if ((fl & F_LSM) != 0 && PLATE_MPM) { dpo = dpSum; }
   // 장부로 받은 운동량: 덩어리면 몸 전체로(강체 맞춤이 dp 합을 접촉 입자 수로 나누니 미리 곱한다), 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
   if (dot(ledP, ledP) > 0.0 && !pinned) {
-    if (grp > 0.5 && inBody) { dpo += ledP * max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
+    if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 몸 전체가 아니라 그 입자가 받는다 (접촉 수를 곱하면 운동량이 수십 배로 불었다)
+    else if (grp > 0.5 && inBody) { dpo += ledP * max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
     // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다
     else { var dv = ledP / mass; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv; }
   }
