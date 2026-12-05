@@ -36,6 +36,9 @@ const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 pub const F_PIN: i32 = 1;
 pub const F_FRESH: i32 = 4;
+pub const F_WELD: i32 = 8;
+/// 물리 셰이더 도구 번호: 붙이기(용접 표시) (tools.rs tool_op의 "weld")
+pub const T_WELD_CODE: i32 = 15;
 pub const F_BROKEN: i32 = 32;
 
 pub struct Phys {
@@ -172,6 +175,10 @@ pub struct Engine {
     pub grav_dir: f32, pub edge_mode: i32, pub sub_steps: u32,
     pub group_seq: f32,
     relab_on: bool,
+    /// relab 버퍼에 올려 둔 내용 (relab_on인 동안). 덩어리 나누기(find_splits)와 붙이기(merge_groups)가 같은 프레임에 서로 덮어쓰지 않게 모은다
+    relab_cpu: Vec<[f32; 4]>,
+    /// 붙이기로 합친 덩어리: 옛 번호 → 새 번호, 합친 프레임 (읽기 결과가 따라올 때까지 나누기·다시 합치기에 쓴다)
+    merged: std::collections::HashMap<u32, (f32, u64)>,
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pending_nuc: Option<nuc_read::NucPending>,
@@ -410,7 +417,7 @@ impl Engine {
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
-            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
+            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
             rigid: true, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor,
             db,
@@ -560,6 +567,8 @@ impl Engine {
         let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
         let wake0 = wake_new || (run && self.fresh_wait);
         if run { self.fresh_wait = false; } else if wake_new { self.fresh_wait = true; }
+        // 일시정지 중에 붙이기(용접 표시)를 칠했으면 재생하는 첫 단계에 모두 깨운다: 잠든 입자는 결합을 맺지 못하고 표시만 남는다
+        if !run && (self.op.tool == T_WELD_CODE || self.tool_q.iter().any(|o| o.tool == T_WELD_CODE)) { self.fresh_wait = true; }
         self.flush_spawns(&mut enc);
         mk!("spawns");
         let nv = self.high_water;
@@ -719,7 +728,7 @@ impl Engine {
                 if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
                 mk!("airwave");
             }
-            if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
+            if self.relab_on { self.relab_on = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
@@ -1025,8 +1034,14 @@ impl Engine {
             let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32);
             *groups.entry(g).or_default().entry(r).or_default() += 1;
         }
+        // 붙이기가 걸린 덩어리는 아직 나누지 않는다: 용접 표시(F_WELD)가 남은 입자가 있거나(일시정지 중엔 결합을 안 맺고 기다림)
+        // 읽은 상태가 합치기 전 것이면 (재질 사이 결합이 맺히기 전이라 따로 떨어진 조각으로 보인다)
+        let mut hold: std::collections::HashSet<u32> = Default::default();
+        for s in 0..lim { if oks[s] && (d[s * 8 + 2][1] as i32 & F_WELD) != 0 { hold.insert(d[s * 8 + 2][0].to_bits()); } }
+        for (g, (t, f)) in &self.merged { if *f >= frame { hold.insert(*g); hold.insert(t.to_bits()); } }
         let mut remap: std::collections::HashMap<u32, f32> = Default::default();
-        for m in groups.values() {
+        for (g, m) in &groups {
+            if hold.contains(g) { continue; }
             if m.len() < 2 { continue; }
             let best = m.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
             for (r, c) in m { if *r != best { remap.insert(*r, if *c > 1 { self.group_seq += 1.0; self.group_seq } else { 0.0 }); } }
@@ -1038,8 +1053,55 @@ impl Engine {
             let r = find(&mut par, s as u32);
             if let Some(ng) = remap.get(&r) { rel[s] = [d[s * 8 + 2][0], if *ng == 0.0 { 0.25 } else { *ng }, 0.0, 0.0]; }
         }
-        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel));
+        self.relab_put(&rel);
+    }
+
+    /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
+    fn relab_put(&mut self, rel: &[[f32; 4]]) {
+        if !self.relab_on { self.relab_cpu.clear(); }
+        if self.relab_cpu.len() < rel.len() { self.relab_cpu.resize(rel.len(), [0.0; 4]); }
+        for (k, r) in rel.iter().enumerate() { if r[0] > 0.5 { self.relab_cpu[k] = *r; } }
+        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&self.relab_cpu));
         self.relab_on = true;
+    }
+
+    /// 붙이기: 칸들(cells, 칸 번호 y*W+x) 안에 있는 고체가 속한 덩어리들을 한 덩어리로 합친다 (사람 머리처럼 여러 재질로 그린 것을 하나의 물체로).
+    /// 합친 덩어리는 기준 자세를 지금 자리로 새로 잡는다(shape relab). 재질 사이 결합은 같은 붓이 거는 용접 표시(F_WELD, phys)가 다음 세부단계에 맺는다.
+    /// 결합으로 이어지지 않은 부분은 다음 읽기에서 find_splits가 다시 나눈다 (맞닿지 않은 덩어리는 합쳐지지 않음).
+    /// 돌려주는 값: 합친 덩어리 수 (1이면 이미 한 덩어리)
+    pub fn merge_groups(&mut self, cells: &std::collections::HashSet<usize>) -> usize {
+        if cells.is_empty() || !self.rigid { return 0; }
+        let rbf = self.rb.frame;
+        self.merged.retain(|_, (_, f)| *f >= rbf);
+        let resolve = |m: &std::collections::HashMap<u32, (f32, u64)>, mut g: f32| { for _ in 0..8 { match m.get(&g.to_bits()) { Some((t, _)) if *t != g => g = *t, _ => break } } g };
+        let (lim, w, h, mtw) = (self.rb.n, self.w as i32, self.h as i32, self.db.mtw);
+        let movable = |e: &Self, s: usize| -> Option<f32> {
+            let d = &e.rb.data; let t = d[s * 8 + 1][0] as usize; let r = d[s * 8 + 2];
+            if t == 0 || t >= e.db.mats.len() || e.db.mats[t].kind != K_SOLID || r[0] < 0.5 || (r[1] as i32 & F_BROKEN) != 0 { return None; }
+            if e.db.table[(t * mtw + 7) * 4 + 1] > 0.5 || e.db.table[(t * mtw) * 4 + 2] > 1e5 { return None; }
+            Some(r[0])
+        };
+        let mut gs: std::collections::HashMap<u32, usize> = Default::default();
+        for s in 0..lim {
+            let Some(g) = movable(self, s) else { continue };
+            let p = self.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32);
+            if x < 0 || y < 0 || x >= w || y >= h || !cells.contains(&((y * w + x) as usize)) { continue; }
+            gs.entry(resolve(&self.merged, g).to_bits()).or_insert(0);
+        }
+        if gs.len() < 2 { return gs.len(); }
+        let mut rel = vec![[0.0f32; 4]; lim];
+        let mut members = vec![];
+        for s in 0..lim {
+            let Some(g) = movable(self, s) else { continue };
+            let rg = resolve(&self.merged, g);
+            if let Some(c) = gs.get_mut(&rg.to_bits()) { *c += 1; members.push((s, g)); }
+        }
+        let target = f32::from_bits(*gs.iter().max_by_key(|(g, c)| (**c, std::cmp::Reverse(**g))).unwrap().0);
+        for (s, g) in members { rel[s] = [g, target, 0.0, 0.0]; }
+        let fno = self.frame_no;
+        for g in gs.keys() { self.merged.insert(*g, (target, fno)); }
+        self.relab_put(&rel);
+        gs.len()
     }
 
     pub fn new_group(&mut self) -> f32 { self.group_seq += 1.0; self.group_seq }
@@ -1059,7 +1121,7 @@ impl Engine {
             let ng = match ids.get(&key) { Some(v) => *v, None => { let v = if ids.is_empty() { g } else { self.group_seq += 1.0; self.group_seq }; ids.insert(key, v); v } };
             if ng != g { rel[s] = [g, ng, 0.0, 0.0]; }
         }
-        if ids.len() > 1 { self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true; }
+        if ids.len() > 1 { self.relab_put(&rel); }
         ids.len()
     }
 
@@ -1116,7 +1178,7 @@ impl Engine {
         self.high_water = hw;
         self.free_list.clear(); self.in_free.fill(false);
         self.spawned_at[..hw as usize].fill(0); self.spawned_at[hw as usize..].fill(u64::MAX);
-        self.relab_on = false; self.pending_rb = None; self.fiss_clear = true;
+        self.relab_on = false; self.relab_cpu.clear(); self.merged.clear(); self.pending_rb = None; self.fiss_clear = true;
         self.launch = None; self.rel = None; self.booms.clear();
         self.group_seq = self.group_seq.max(group_seq);
         if hw == 0 { self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0; self.rb.moving = 0; }
