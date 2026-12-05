@@ -18,7 +18,9 @@ struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, 
 // heat: 받는 입자가 열로 받을 에너지 (J). 탄이 잃은 운동 에너지 중 표적 몸이 운동으로 못 받은 몫(구멍을 판 일)
 fn ledger(i: i32, to: i32, dp: vec2<f32>, heat: f32) -> bool {
   if (to < 0 || (u32(u.p1) & 1024u) != 0u || (dot(dp, dp) < 1e-12 && heat <= 0.0)) { return false; }
-  xfer[i] = vec4<f32>(f32(to + 1), dp, select(max(heat, 0.0), 0.0, (u32(u.p1) & 2048u) != 0u)); return true;
+  xfer[i] = vec4<f32>(f32(to + 1), dp, select(max(heat, 0.0), 0.0, (u32(u.p1) & 2048u) != 0u));
+  if (LED_DBG) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(f32(to + 1), dp, 0.0); }
+  return true;
 }
 // 입자 하나의 열용량 J/K (phys.wgsl heatC0와 같은 값)
 // 끌려가거나 튀는 조각의 속도 변화 dv를 에너지가 맞게 줄인다: 탄(속도 vA)이 내는 일 2·vA·dv 보다 조각 운동 에너지가 더 늘면

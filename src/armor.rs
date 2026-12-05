@@ -342,6 +342,7 @@ pub fn probe(e: &mut Engine) {
         let ft = std::env::var("PROBE_FT").is_ok() || e.prof.is_some();
         if ft { e.gpu_wait(); }
         let t0 = std::time::Instant::now();
+        if std::env::var("LED_DBG").is_ok() { e.clear_xfer_dbg(); }
         e.frame(true, false);
         if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
         if ft {
@@ -452,6 +453,22 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // PROBE_MOM: 운동량 x 장부 (탄 / 나머지 / 고정 입자 빼고) 와 운동 에너지
+        if std::env::var("LED_DBG").is_ok() {
+            // 장부 맞추기: armor가 적은 것(쓴 입자가 얻은 dp, 받는 쪽이 낼 것)과 phys가 실제로 받은 것 (x 성분, 운동량 단위 kg·m/s)
+            let xf = e.read_xfer(); let np = xf.len() / 6; let k = cells_to_ms(1.0) as f64 * 1e-3;
+            let cls = |s: usize| -> usize { if ss.get(s).copied().unwrap_or(false) { 0 } else { let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32 != 0 { 2 } else if r[0] > 0.5 { 1 } else { 3 } } };
+            let mut w = [[0.0f64; 4]; 4]; let mut got = [0.0f64; 4]; let mut got2 = [0.0f64; 4]; let mut nw = 0;
+            for s in 0..np.min(e.rb.n) { let a = xf[4 * np + s]; if a[0] > 0.5 { let t = a[0].round() as usize - 1; if t < e.rb.n { w[cls(s)][cls(t)] += a[1] as f64 * k; nw += 1; } }
+                let b = xf[5 * np + s]; got[cls(s)] += b[0] as f64 * k; got2[cls(s)] += b[2] as f64 * k; }
+            let mut dpe = [0.0f64; 4]; for s in 0..np.min(e.rb.n) { if (e.rb.data[s * 8 + 2][1] as i32) & 131072 != 0 { dpe[cls(s)] += xf[3 * np + s][0] as f64 * k; } }
+            println!("  dpE f{f}: 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2}", dpe[0], dpe[1], dpe[2], dpe[3]);
+            let nm = ["탄", "덩어리", "깨짐", "낱개"];
+            let mut line = format!("  led f{f}: 적힘 {nw}개 ·");
+            for a in 0..4 { for b in 0..4 { if w[a][b].abs() > 0.05 { line += &format!(" {}→{} {:+.1}", nm[a], nm[b], w[a][b]); } } }
+            let pay: Vec<f64> = (0..4).map(|b| (0..4).map(|a| w[a][b]).sum()).collect();
+            line += &format!(" | 낼 몫(받는 쪽별) 탄 {:+.1} 덩어리 {:+.1} 깨짐 {:+.1} 낱개 {:+.1} · 받은 장부 탄 {:+.1} 덩어리 {:+.1} 깨짐 {:+.1} 낱개 {:+.1} · 빠른충돌장부 {:+.1}/{:+.1}/{:+.1}/{:+.1}", -pay[0], -pay[1], -pay[2], -pay[3], got[0], got[1], got[2], got[3], got2[0], got2[1], got2[2], got2[3]);
+            println!("{line}");
+        }
         if std::env::var("PROBE_MOM").is_ok() { let (mut pb, mut pt, mut kb, mut kt) = (0.0f64, 0.0f64, 0.0f64, 0.0f64); let mut cat = [0.0f64; 3]; let mut msum = 0.0f64; let mut mb = 0.0f64; let mut mcat = [0.0f64; 3]; let mut py_ = 0.0f64; let mut pyc = [0.0f64; 4]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let mo = e.db.id("MOLTEN") as usize; let ms = (if m == mo && q[3] > 0.5 && q[3] < 999.0 { e.db.table_mass(q[3] as usize) * 0.92 } else { e.db.table_mass(m) }) as f64 * 1e-3; let vx = cells_to_ms(p[2]) as f64; let vy = cells_to_ms(p[3]) as f64; msum += ms; py_ += ms * vy; if ss.get(s).copied().unwrap_or(false) { pyc[3] += ms * vy; } else { let r2 = e.rb.data[s * 8 + 2]; let c2 = if (r2[1] as i32) & 32 != 0 { 1 } else if r2[0] > 0.5 { 0 } else { 2 }; pyc[c2] += ms * vy; } let k = 0.5 * ms * (vx * vx + vy * vy); if ss.get(s).copied().unwrap_or(false) { pb += ms * vx; kb += k; mb += ms; } else { pt += ms * vx; kt += k; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; let c = if fl & 32 != 0 { 1 } else if r[0] > 0.5 { 0 } else { 2 }; cat[c] += ms * vx; if q[0] as usize != e.db.id("WALL") as usize { mcat[c] += ms; } } } let h = e.totals().heat_j; println!("  mom f{f}: 탄 {pb:.1} 나머지 {pt:.1} (덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) 합 {:.1} kg·m/s · y {py_:.1} (탄 {:.1} 덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) · 질량 {msum:.3} kg (탄 {mb:.2} 덩어리 {:.2} 깨짐 {:.2} 낱개 {:.2})", cat[0], cat[1], cat[2], pb + pt, pyc[3], pyc[0], pyc[1], pyc[2], mcat[0], mcat[1], mcat[2]); println!("      · 운동 탄 {kb:.0} 나머지 {kt:.0} 열 {h:.0} 합 {:.0} J", kb + kt + h as f64); }
         // PROBE_THIST: 표적 재질 입자 온도 분포 (열이 몇 입자에 몰렸는지)
         if std::env::var("PROBE_THIST").is_ok() { let pm = e.db.id(&plate_mat); let mut b = [0; 7]; let mut ex = 0.0f64; let mut top = 0.0f64; let mut ts: Vec<f32> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm || ss.get(s).copied().unwrap_or(false) { continue; } let t = q[1]; ts.push(t); let k = if t < 60.0 { 0 } else if t < 100.0 { 1 } else if t < 200.0 { 2 } else if t < 300.0 { 3 } else if t < 400.0 { 4 } else if t < 600.0 { 5 } else { 6 }; b[k] += 1; let hc = e.heat_c(pm, q[3] as usize) as f64; ex += (t as f64 - 22.0).max(0.0) * hc; } ts.sort_by(|a, b| b.partial_cmp(a).unwrap()); for t in ts.iter().take(10) { let hc = e.heat_c(pm, 0) as f64; top += (*t as f64 - 22.0).max(0.0) * hc; } println!("  thist f{f}: <60 {} | 60~100 {} | 100~200 {} | 200~300 {} | 300~400 {} | 400~600 {} | 600+ {} · 판(탄 빼고) 열 {:.0} J 중 상위 10입자 {:.0} J · 판 최고 {:.0}°C", b[0], b[1], b[2], b[3], b[4], b[5], b[6], ex, top, ts.first().copied().unwrap_or(0.0)); }

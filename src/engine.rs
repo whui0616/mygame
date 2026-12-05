@@ -261,6 +261,7 @@ pub struct Engine {
     pub shoot: crate::shoot::ShootGpu,
     /// 장갑 관통 (armor.rs): 세부 단계마다 격자 다음·물리 앞
     pub armor: crate::armor::ArmorGpu,
+    pub xfer_buf: wgpu::Buffer,
     /// 연성 금속 결합 길이 맞추기 (bondfix.rs): 세부 단계마다 형상 맞춤 다음
     pub bondfix: crate::bondfix::BondFix,
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
@@ -286,7 +287,7 @@ impl Engine {
         let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
-        let consts = consts + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0)) + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
+        let consts = consts + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok()) + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -328,7 +329,7 @@ impl Engine {
         let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         // 관통 운동량 장부 (armor.wgsl → phys.wgsl): 입자마다 (받을 입자 번호+1, 이번 단계에 내가 얻은 운동량 xy, _)
-        let xfer = buf("xfer", 4 * NP as u64 * 16, su);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
+        let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
@@ -455,7 +456,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -955,6 +956,20 @@ impl Engine {
         }
         true
     }
+    /// 시험용(LED_DBG): xfer 버퍼 전체를 읽는다 (vec4 × 6NP)
+    pub fn read_xfer(&self) -> Vec<[f32; 4]> {
+        let sz = self.xfer_buf.size();
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("xfer_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.xfer_buf, 0, &buf, 0, sz);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
+    }
+    /// 시험용(LED_DBG): xfer 버퍼의 장부 기록 칸(4NP..6NP)을 지운다
+    pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 6; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
     /// 공기 격자(속도 xy, 압력 z)를 읽어 온다 (시험용, 기다림). 칸 (aw, ah) 순서.
     pub fn read_air(&self) -> (u32, u32, Vec<[f32; 4]>) {
         let (aw, ah) = (self.aw, self.ah);
