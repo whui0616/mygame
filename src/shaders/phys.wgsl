@@ -1019,7 +1019,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // (연성 금속은 결합으로 이어진 채 늘어나다 찢어진다). 화약을 너무 많이 넣은 포는 약실부터 터진다. pad3 8이면 끔
     let pPx = length(fPx) / PG_A;
     if (kind == 1 && !fixedMat && !infinite && pinned && pPx > 1e7 && (u32(u.pad3) & 8u) == 0u) {
-      let nr = fPx / length(fPx);
+      // 면 압력은 축 방향이라 방향을 가까운 축으로 (화소 힘에 섞인 gaswall 운동량이 방향을 비틀면 가로질러 재는 걸음이 포신 밖으로 샜다)
+      let nr = select(vec2<f32>(0.0, sign(fPx.y)), vec2<f32>(sign(fPx.x), 0.0), abs(fPx.x) > abs(fPx.y));
       var t = 0.0; var q = pos;
       for (var k = 0; k < 16; k++) { let c = vec2<i32>(floor(q)); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H || pix[(c.y * W + c.x) * 4 + 1] == 0u) { break; } t += 1.0; q += nr; }
       // 힘 반대쪽(가스 쪽)으로 처음 트인 칸을 찾아 그 칸에서 옆으로(힘에 수직) 트인 폭과 앞으로 트인 길이 중 작은 것을 안지름으로
@@ -1036,7 +1037,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         var pbS = 0.0; var any = false;
         if (shC) { pbS = max(pbS, log(1.0 + 2.0 * t / (1.0 + wC))); any = true; }
         if (shA && shB) { let Wp = 1.0 + wA + wB; pbS = max(pbS, 1.333 * pow(2.0 * t / Wp, 2.0)); any = true; }
-        if (any) {
+        if (any && shC) {
           // 압력은 그 트인 칸 주인 가스 입자의 압력 (화소 힘에는 gaswall이 막아 세운 운동량도 섞여 있어 쓰지 않는다)
           let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
           var pG = 0.0; if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = (ld(jg, 5).w - 1.013) * 1e5; } }
