@@ -724,7 +724,7 @@ fn main() -> eframe::Result {
         });
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1500.0, 860.0]).with_maximized(true),
+        viewport: egui::ViewportBuilder::default().with_title(concat!("파편 실험실 · ", env!("SHARDLAB_BUILD"))).with_inner_size([1500.0, 860.0]).with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options,
         // Ctrl+C·X·V를 글자 복사가 아니라 격자 복사·잘라내기·붙이기로 쓴다 (tools.rs)
