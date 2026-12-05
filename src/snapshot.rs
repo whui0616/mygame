@@ -325,6 +325,8 @@ impl SaveLab {
         if ui.small_button("100%").clicked() { self.time.set(100.0); }
         // 맵 재시작: Ctrl+R / F5와 같다 (마지막으로 불러오거나 저장한 상태로)
         if ui.button("재시작").on_hover_text("마지막으로 불러오거나 저장한 상태로 되돌려요 (Ctrl+R / F5). Ctrl+Z로 다시 돌아갈 수 있어요.").clicked() { self.acts.push(Act::Reset); }
+        // 저장 창 (Ctrl+S와 같다): 저장 칸 목록, 기본 장면, 파일 열기
+        if ui.button("저장").on_hover_text("저장·불러오기 창 (Ctrl+S): 내 저장 칸, 기본 장면, 파일 열기").clicked() { self.open = !self.open; self.slots.clear(); }
         let mut f = self.time.step_speed; let (fs, fd) = if f < 1.0 { (0.01, 2) } else { (0.1, 1) };
         if ui.add(egui::DragValue::new(&mut f).range(SPEED_MIN..=100.0).speed(fs).max_decimals(2).min_decimals(fd).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = snap_speed(f).clamp(SPEED_MIN, 100.0); }
     }
@@ -399,6 +401,15 @@ impl SaveLab {
                     if ui.button("파일 열기… (Ctrl+O)").clicked() { self.acts.push(Act::OpenFile); }
                 });
                 ui.label(egui::RichText::new("이미 저장된 칸에는 덮어쓰지 않아요. 다시 쓰려면 먼저 비우세요.").small().weak());
+                ui.horizontal(|ui| {
+                    // 저장 파일이 든 폴더를 윈도우 탐색기로 연다
+                    if ui.small_button("저장 폴더 열기").on_hover_text("저장 파일(.shard)이 있는 폴더를 탐색기로 열어요").clicked() {
+                        let d = save_dir();
+                        #[cfg(windows)] let r = std::process::Command::new("explorer").arg(&d).spawn();
+                        #[cfg(not(windows))] let r = std::process::Command::new("xdg-open").arg(&d).spawn();
+                        if r.is_err() { self.flash(&format!("폴더를 못 열었어요: {}", d.display())); }
+                    }
+                });
                 ui.label(egui::RichText::new(format!("저장 칸 위치: {}\n.shard 파일은 다른 컴퓨터로 옮겨서 열 수 있어요. 창에 끌어 놓아도 열려요.", save_dir().display())).small().weak());
             });
             if !open { self.open = false; self.confirm_del = None; }
