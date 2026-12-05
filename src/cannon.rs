@@ -91,6 +91,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
     for f in 0..nf {
         e.frame(true, false);
         e.read_sync();
+        // PROBE_PNG=폴더: 프레임마다 실제 그린 화면 (포구 불꽃·연기·반동 눈으로 보기)
+        if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); }
         let (mut n_ex, mut n_b, mut bx, mut bvx, mut bvy, mut bfront, mut bback) = (0, 0, 0.0f32, 0.0f32, 0.0f32, -1e9f32, 1e9f32);
         let (mut n_brk, mut n_moved, mut n_bar, mut leak, mut gas_in, mut b_brk, mut b_grp) = (0, 0, 0, 0, 0, 0, 0);
         let mut bar_vx = 0.0f32; let mut bar_px = 0.0f64;   // 포신 덩어리 평균 속도·운동량 (고정 안 한 포신의 반동)
