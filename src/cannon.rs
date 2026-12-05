@@ -124,6 +124,13 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 if m == 0 || e.db.mats[m].kind != 1 || (r[0] - c.ball).abs() < 0.5 || (r[0] - c.barrel).abs() < 0.5 { continue; }
                 println!("     떨어짐 {} ({:.1},{:.1}) v ({:.0},{:.0}) m/s grp {:.0} fl {}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], r[1] as i32); }
         }
+        if std::env::var("CANNON_GRP").is_ok() {
+            // 강철 덩어리별 (입자 수, x·y 범위, 고정 수) — 포신 수가 줄면 금 간 건지 덩어리 번호만 나뉜 건지 본다
+            let mut g: std::collections::BTreeMap<i64, (u32, f32, f32, f32, f32, u32)> = Default::default();
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize != st { continue; }
+                let en = g.entry(r[0] as i64).or_insert((0, 1e9, -1e9, 1e9, -1e9, 0)); en.0 += 1; en.1 = en.1.min(p[0]); en.2 = en.2.max(p[0]); en.3 = en.3.min(p[1]); en.4 = en.4.max(p[1]); if (r[1] as i32) & F_PIN != 0 { en.5 += 1; } }
+            for (k, v) in g.iter().filter(|v| v.1.0 > 3) { println!("     강철 덩어리 {k}: {}개 x {:.0}~{:.0} y {:.0}~{:.0} 고정 {}", v.0, v.1, v.2, v.3, v.4, v.5); }
+        }
         let lg = e.pg_ledger();
         println!("   가스 힘 충격량 x (N·s): 고체 {:.2} 가스 {:.2} 고정 {:.2}", lg[0], lg[1], lg[2]);
         if std::env::var("CANNON_DBG").is_ok() {
