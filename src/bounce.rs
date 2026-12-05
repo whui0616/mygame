@@ -88,10 +88,21 @@ pub fn probe(e: &mut Engine, key: &str) {
             if shot[i] { let mm = e.db.table_mass(m) as f64; sm += mm; sv += mm * a as f64; sx += mm * (p[0] * dir[0] + p[1] * dir[1]) as f64; }
             if a < -th {
                 let r = e.rb.data[i * 8 + 2];
-                let d = format!("{} ({:.0},{:.0}) v({:.0},{:.0}) m/s g{:.0} fl{}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2]), cells_to_ms(p[3]), r[0], r[1] as i32);
+                let d = format!("#{i} {} ({:.0},{:.0}) v({:.0},{:.0}) m/s g{:.0} fl{}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2]), cells_to_ms(p[3]), r[0], r[1] as i32);
                 if shot[i] { ns += 1; if -a > ms_ { ms_ = -a; ats = d; } } else { no += 1; if -a > mo { mo = -a; ato = d; } }
             }
         }
+        if std::env::var("BS_TAIL").is_ok() {
+            // 탄 꼬리(발사 방향으로 가장 뒤) 세 입자: 속도·덩어리·깃발
+            let mut v: Vec<usize> = (0..e.rb.n).filter(|&i| shot[i]).collect();
+            v.sort_by(|&a, &b| { let (pa, pb) = (e.rb.data[a * 8], e.rb.data[b * 8]); (pa[0] * dir[0] + pa[1] * dir[1]).partial_cmp(&(pb[0] * dir[0] + pb[1] * dir[1])).unwrap() });
+            let t: Vec<String> = v.iter().take(4).map(|&i| { let p = e.rb.data[i * 8]; let r = e.rb.data[i * 8 + 2]; format!("#{i} ({:.1},{:.1}) v({:.0},{:.0}) g{:.0} fl{}", p[0], p[1], cells_to_ms(p[2]), cells_to_ms(p[3]), r[0], r[1] as i32) }).collect();
+            println!("    꼬리 f{f}: {}", t.join(" · "));
+            if let Some(ids) = envf("BS_IDS") { let t: Vec<String> = ids.iter().map(|&k| { let i = k as usize; let p = e.rb.data[i * 8]; let q = e.rb.data[i * 8 + 1]; let r = e.rb.data[i * 8 + 2]; format!("#{i} {} ({:.2},{:.2}) v({:.0},{:.0}) T{:.0} g{:.0} fl{}", e.db.mats[q[0] as usize].name, p[0], p[1], cells_to_ms(p[2]), cells_to_ms(p[3]), q[1], r[0], r[1] as i32) }).collect(); println!("    추적 f{f}: {}", t.join(" · ")); }
+        }
+        if let Some(gg) = envf("BS_GRP") { for &gq in &gg { let mut n = 0; let (mut vx, mut vy, mut mn, mut mx) = (0.0f32, 0.0f32, 1e9f32, -1e9f32); let mut lst = String::new();
+            for i in 0..e.rb.n { if e.rb.data[i * 8 + 1][0] < 0.5 || (e.rb.data[i * 8 + 2][0] - gq).abs() > 0.5 { continue; } let p = e.rb.data[i * 8]; n += 1; vx += p[2]; vy += p[3]; mn = mn.min(p[2]); mx = mx.max(p[2]); if n <= 40 { lst += &format!(" {:.0}", cells_to_ms(p[2])); } }
+            let k = n.max(1) as f32; println!("    덩어리 {gq} f{f}: {n}개 평균 v({:.0},{:.0}) vx {:.0}~{:.0} |{lst}", cells_to_ms(vx / k), cells_to_ms(vy / k), cells_to_ms(mn), cells_to_ms(mx)); } }
         let sva = if sm > 0.0 { cells_to_ms((sv / sm) as f32) } else { 0.0 };
         if ns + no > 0 && first_rev.is_none() { first_rev = Some(f); }
         if ms_ > best_s { best_s = ms_; best_s_at = format!("f{f} {ats}"); }
