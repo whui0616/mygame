@@ -392,7 +392,7 @@ impl eframe::App for App {
         self.save.time.run(&mut self.eng, n, dt);
         self.eng.draw(self.start.elapsed().as_secs_f32());
         self.read_every += 1;
-        if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&self.eng); }
+        if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&mut self.eng); }
         if self.read_every % 4 == 0 { self.eng.read_start(); }
         ctx.request_repaint();
     }
@@ -724,7 +724,7 @@ fn main() -> eframe::Result {
         });
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("파편 실험실").with_inner_size([1500.0, 860.0]).with_maximized(true),
+        viewport: egui::ViewportBuilder::default().with_title(concat!("파편 실험실 · ", env!("SHARDLAB_BUILD"))).with_inner_size([1500.0, 860.0]).with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options,
         // Ctrl+C·X·V를 글자 복사가 아니라 격자 복사·잘라내기·붙이기로 쓴다 (tools.rs)
