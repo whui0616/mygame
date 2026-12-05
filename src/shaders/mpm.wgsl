@@ -51,7 +51,7 @@ var<workgroup> ancR: vec2<f32>;
 var<workgroup> ancO: atomic<u32>;   // 닻 끌기: 평균에서 크게 벗어난 닻 수 (맞아서 튄 닻이 섞이면 평균 속도로 판 전체를 끌어 에너지가 생겼다)   // 닻 입자의 실제(phys) 평균 속도 (판 계산 단위): 고정 마디가 지운 운동 에너지는 이 속도 기준으로 센다 (차체와 같이 움직이는 판은 열을 안 냄)
 var<workgroup> ancM: vec2<f32>;
 var<workgroup> ancV: vec2<f32>;
-var<workgroup> ancD: array<atomic<i32>, 2>;   // 수치 소산 장부: ΣD, Σ(D>0) (J×64)   // 닻(남은 강체) 평균 속도 (판 계산 단위): 고정 마디는 0이 아니라 이 속도로 (차체가 움직이면 판도 같이)
+var<workgroup> ancD: array<atomic<i32>, 3>;   // 수치 소산 장부: ΣD, Σ(D>0) (J×64)   // 닻(남은 강체) 평균 속도 (판 계산 단위): 고정 마디는 0이 아니라 이 속도로 (차체가 움직이면 판도 같이)
 // 닻 하중: 이번 세부 단계에 판 계산이 판 입자에서 뺀 운동량(고정 마디·닻 마디·깊이 받침이 받은 몫) 합 ×JSC. 끝에 고정 안 된 닻들(남은 강체)에 나눠 준다
 var<workgroup> ancJ: array<atomic<i32>, 3>;
 const JSC: f32 = 256.0;
@@ -308,15 +308,28 @@ fn finish(k: u32, go: u32) {
   // 수치 소산(실험, 131072): 시작 에너지 − 끝 에너지(운동·탄성·열)를 열로. 고정 판 열 비율은 끔에 가까워지지만(강철막대 400 0.31→0.41)
   // 핀 없는 상자에선 phys가 판에 넘긴 남는 운동까지 열이 되어 열+운동이 처음 운동 에너지를 넘었다(납 350 +27%, 권총 1.7배). 고정 마디에서 사라진 몫만 따로 세야 함
   { let r6 = ms[k * 7u + 6u]; var D = 0.0; let Qn = st[o + 1u];
-    if (!pin && (u32(u.q2) & 131072u) != 0u && r6.w != 0.0) { D = r6.w - penergy(xv.zw, ms[k * 7u], Qn.y, ri(Qn.x)); }
+    if (!pin && ((u32(u.q2) & 131072u) != 0u || (u32(u.q2) & 2097152u) == 0u) && r6.w != 0.0) { D = r6.w - penergy(xv.zw, ms[k * 7u], Qn.y, ri(Qn.x)); }
     ms[k * 7u + 6u] = vec4<f32>(r6.xyz, D);
+    // 시험(비트 1048576): 판 계산 한 세부 단계의 에너지 장부(시작 − 끝, 열 포함) 합을 ctr[31]에 J로 쌓는다. 음수면 판 계산이 에너지를 만든 것
+    if ((u32(u.q2) & 1048576u) != 0u && !pin && r6.w != 0.0) { atomicAdd(&ctr[31], bitcast<u32>(i32(round(r6.w - penergy(xv.zw, ms[k * 7u], Qn.y, ri(Qn.x)))))); }
     if ((u32(u.q2) & 16u) != 0u && !pin) { atomicAdd(&ctr[27], u32(max(penergy(vec2<f32>(0.0), ms[k * 7u], 0.0, ri(Qn.x)), 0.0) * 1000.0)); atomicAdd(&ctr[28], u32(max(penergy(xv.zw, vec4<f32>(1.0, 0.0, 0.0, 1.0), 0.0, ri(Qn.x)), 0.0) * 1000.0)); }
-    if (D != 0.0) { atomicAdd(&ancD[0], i32(round(D * 64.0))); if (D > 0.0) { atomicAdd(&ancD[1], i32(round(D * 64.0))); } } }
+    if (D != 0.0) { atomicAdd(&ancD[0], i32(round(D * 64.0))); if (D > 0.0) { atomicAdd(&ancD[1], i32(round(D * 64.0))); } else { atomicAdd(&ancD[2], i32(round(D * 64.0))); } } }
 }
 // 수치 소산 열 나누기: 덩어리 전체에서 사라진 에너지(ΣD > 0)를 에너지를 잃은 입자(D > 0)에 잃은 만큼씩 열로
 fn dissip(k: u32) {
   if (!alive(k) || anch(k) || pinned(k)) { return; }
   let Dt = f32(atomicLoad(&ancD[0])) / 64.0; let Dp = f32(atomicLoad(&ancD[1])) / 64.0; let D = ms[k * 7u + 6u].w;
+  // 장부 맞춤(비트 2097152 끔): 판 계산 한 세부 단계가 에너지를 만들었으면(시작 − 끝 합 < 0, 끝에 열 포함) 그만큼 열을 되돌린다.
+  // 에너지를 얻은 입자(D < 0)에서 얻은 만큼씩. 고정 마디 열은 마디 속도로 세는데 그 속도에 응력으로 생긴 몫이 섞여, 변형 에너지는 그대로 남은 채
+  // 열이 또 생겼다(텅스텐 400 → 고정 33 cm에서 판 계산이 2프레임에 약 12 kJ, 판 쪽 충격량을 다 주면 31 kJ를 만듦)
+  if ((u32(u.q2) & 131072u) == 0u) {
+    let Dn = f32(atomicLoad(&ancD[2])) / 64.0;
+    if (Dt >= 0.0 || Dn >= 0.0 || D >= 0.0 || u.heat <= 0.0 || (u32(u.q2) & 2097152u) != 0u) { return; }
+    let i = lst[k].x; let o = i * 8u; let Q = st[o + 1u]; let W = Dt * D / Dn;   // 음수: 되돌릴 열
+    let pm = pmass(ri(Q.x)); let Tn = max(Q.y + u.heat * W / (3.9 * pm), min(Q.y, AMB));
+    if ((u32(u.q2) & 1048576u) != 0u) { atomicAdd(&ctr[31], bitcast<u32>(i32(round((Q.y - Tn) * 3.9 * pm / u.heat)))); }
+    st[o + 1u] = vec4<f32>(Q.x, Tn, Q.zw); return;
+  }
   if (Dt <= 0.0 || Dp <= 0.0 || D <= 0.0 || u.heat <= 0.0) { return; }
   let i = lst[k].x; let o = i * 8u; let Q = st[o + 1u]; let W = Dt * D / Dp;
   if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[26], u32(W * 1000.0 + 0.5)); }
@@ -328,6 +341,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (t == 0u) { awake = 0u; strongW = 0u; atomicStore(&mvd, 0u); }
   workgroupBarrier();
   if (t < 3u) { atomicStore(&ancJ[t], 0); }
+  if (t == 2u) { atomicStore(&ancD[2], 0); }
   if (t < 2u) { atomicStore(&ancD[t], 0); if ((u32(u.q2) & 16u) != 0u) { atomicStore(&ctr[27u + t], 0u); } }
   if (t < 7u) { atomicStore(&ancS[t], 0); }
   if (t == 0u) { atomicStore(&jbF, 0u); atomicStore(&ancO, 0u); }
