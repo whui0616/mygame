@@ -667,6 +667,7 @@ fn shoot_drawn() -> bool {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PINAPP").is_ok() { pinapp(&mut e); return true; }
+    if std::env::var("BRKAPP").is_ok() { return brkapp(&mut e); }
     if std::env::var("SHOOT_SCENES").is_ok() { return shoot::probe_scenes(&mut e); }
     shoot::probe_drawn(&mut e)
 }
@@ -703,7 +704,7 @@ fn main() -> eframe::Result {
         let mut e = Engine::new(&dev, &q); fx::firecheck(&mut e, n.parse().unwrap_or(120)); return Ok(());
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
-    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
+    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() || std::env::var("BRKAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if std::env::var("GRAB_PROBE").is_ok() {
         let inst = wgpu::Instance::default();
@@ -734,6 +735,73 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("파편 실험실", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+/// 멀쩡히 그린 고체가 '깨짐'(F_BROKEN) 표시를 단 채 남는지: 붓처럼 획(한 덩어리, 그리는 동안 고정)을 그리고 도구를 쓴 뒤 센다.
+/// BRKAPP=1 BRK_CASE=pausefree_pin|pausefree_tool|pausepin_unpin|pausepin_unpin_tool|pausepin_run|pausefree_run|runfree|runpin|runfree_pin|load (PROBE_MAT 기본 강철)
+/// pause = 일시정지 중에 그림, free = 보통 붓(획 끝에 고정 풀림), pin = 핀 박고 그리기. 뒤의 _pin/_unpin = 일시정지 중 핀 박기/뽑기 도구
+/// 통과: 모든 경우 '깨짐 0' (뽑은 뒤 떨어지는 건 괜찮음, 가루가 되면 안 됨)
+fn brkapp(e: &mut Engine) -> bool {
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let mat = e.db.id(&env("PROBE_MAT", "STEEL")); let case = env("BRK_CASE", "pausefree_pin");
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = e.db.id("WALL");
+    for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    let mut n = 0u32;
+    let mut tick = |e: &mut Engine, run: bool| {
+        if run { e.frame(true, false); } else { let t = e.op.tool != 0 || !e.tool_q.is_empty(); e.frame(false, t); }
+        n += 1; let _ = e.read_poll(); if n % 4 == 0 { e.read_start(); }
+    };
+    if case == "load" {
+        // 예전 판이 저장한 '깨짐+고정' 획을 불러오면 다시 결합해 멀쩡해져야 함
+        for _ in 0..3 { tick(e, true); }
+        let g = e.new_group();
+        for x in 120..180 { for y in 60..63 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, mat, SpawnOpt { group: g, flags: engine::F_PIN | engine::F_BROKEN, ..Default::default() }); } }
+        for _ in 0..5 { tick(e, true); }
+        e.read_sync(); let data: Vec<[f32; 4]> = e.rb.data[..e.rb.n * 8].to_vec(); let gs = e.group_seq;
+        let cnt = |e: &mut Engine, tag: &str| { e.read_sync(); let (mut b, mut nb) = (0, 0); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize != mat { continue; } if e.rb.data[s * 8 + 2][1] as i32 & engine::F_BROKEN != 0 { b += 1; } for k in 0..4 { if e.rb.data[s * 8 + 3][k] > 0.5 { nb += 1; } } } println!("{tag}: 깨짐 {b} 결합 {nb}"); b };
+        cnt(e, "불러오기 전");
+        e.load_state(&data, gs);
+        for _ in 0..10 { tick(e, true); }
+        return cnt(e, "불러온 뒤") == 0;
+    }
+    let paused = case.starts_with("pause"); let pinmode = case.contains("pin_") || case.ends_with("runpin") || case == "pausepin_run";
+    for _ in 0..3 { tick(e, true); }
+    // 획 셋: 가로 띠(3칸), 대각선(3칸 굵기), 세로 기둥(2칸) - 공중에 그린다
+    let strokes: Vec<Vec<(i32, i32)>> = vec![
+        (0..60).flat_map(|x| (0..3).map(move |y| (120 + x, 60 + y))).collect(),
+        (0..40).flat_map(|k| (0..3).map(move |t| (130 + k, 80 + k + t))).collect(),
+        (0..2).flat_map(|x| (0..50).map(move |y| (200 + x, 70 + y))).collect(),
+    ];
+    let mut groups = vec![];
+    for st in &strokes {
+        let g = e.new_group(); groups.push(g);
+        for (k, &(x, y)) in st.iter().enumerate() {
+            e.spawn(x as f32 + 0.5, y as f32 + 0.5, mat, SpawnOpt { group: g, flags: engine::F_PIN, ..Default::default() });
+            if k % 12 == 11 { tick(e, !paused); }
+        }
+        if !pinmode { e.shoot.released.push(g); } // 보통 붓: 획 끝에 고정 풀기
+        tick(e, !paused);
+    }
+    let report = |e: &mut Engine, tag: &str| -> usize { e.read_sync(); let (mut c, mut nb, mut br_, mut np, mut bp) = (0, 0, 0, 0, 0);
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != mat { continue; } let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; c += 1;
+            if fl & engine::F_BROKEN != 0 { br_ += 1; } if fl & engine::F_PIN != 0 { np += 1; } if fl & (engine::F_BROKEN | engine::F_PIN) == (engine::F_BROKEN | engine::F_PIN) { bp += 1; }
+            for k in 0..4 { if e.rb.data[s * 8 + 3][k] > 0.5 { nb += 1; } if e.rb.data[s * 8 + 4][k] > 0.5 { nb += 1; } } }
+        println!("{tag}: n {c} 결합/입자 {:.2} 깨짐 {br_} 핀 {np} 깨짐+핀(어두움) {bp}", nb as f32 / c.max(1) as f32); br_ };
+    for _ in 0..4 { tick(e, !paused); }
+    report(e, "그린 뒤");
+    let drag = |e: &mut Engine, tool: i32, run: bool, tick: &mut dyn FnMut(&mut Engine, bool)| {
+        for y in (55..125).step_by(6) { for x in (110..215).step_by(6) {
+            e.tool_q.push_back(engine::Op { tool, tp: [x as f32, y as f32], tr: 4.5, tf: 5.0, grab_idx: -1, ..Default::default() });
+        } tick(e, run); }
+        e.op = engine::Op { grab_idx: -1, ..Default::default() }; tick(e, run);
+    };
+    if case.ends_with("_pin") { drag(e, 4, !paused, &mut tick); report(e, "핀 박기 도구 뒤"); }
+    if case.ends_with("_unpin") || case.ends_with("_unpin_tool") { drag(e, 5, !paused, &mut tick); report(e, "핀 뽑기 도구 뒤"); }
+    if case.ends_with("_tool") { drag(e, 7, !paused, &mut tick); report(e, "아무 도구(색 지우기) 뒤"); }
+    let mut last = 0;
+    for k in 0..40 { tick(e, true); if k % 13 == 12 { last = report(e, &format!("재생 {k}")); } }
+    last == 0
 }
 
 /// 앱처럼(비동기 읽기, 붓 획, 도구 줄 tool_q) 고체를 고정해 그리고 핀 뽑기 붓으로 끌어 푼다: PINAPP=1 ./shardlab

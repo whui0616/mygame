@@ -1100,7 +1100,16 @@ impl Engine {
     pub fn load_state(&mut self, data: &[[f32; 4]], group_seq: f32) {
         self.reset();
         let hw = ((data.len() / 8) as u32).min(NP);
-        if hw > 0 { self.queue.write_buffer(&self.st[0], 0, bytemuck::cast_slice(&data[..hw as usize * 8])); }
+        // 예전 판에서 일시정지 중 그린 획에 도구를 쓰면 결합을 맺기 전에 통째로 '깨짐'이 된 채 고정돼 저장됐다(어두운 강철, 탄이 겹쳐 지나감).
+        // 덩어리 번호가 있고 고정된 채 결합이 하나도 없는 깨진 고체는 그렇게 생긴 것이니, 새 입자처럼 되돌려 첫 단계에 같은 덩어리 이웃과 다시 결합하게 한다
+        let mut data = data[..hw as usize * 8].to_vec();
+        for p in data.chunks_mut(8) {
+            let t = p[1][0].round() as usize; let fl = p[2][1] as i32;
+            let solid = t > 0 && t < self.db.mats.len() && self.db.mats[t].kind == K_SOLID && !self.db.mats[t].pin;
+            let nob = p[3].iter().chain(p[4].iter()).all(|&b| b < 0.5);
+            if solid && p[2][0] > 0.5 && fl & (F_PIN | F_BROKEN) == (F_PIN | F_BROKEN) && nob { p[2][1] = ((fl & !F_BROKEN) | F_FRESH) as f32; }
+        }
+        if hw > 0 { self.queue.write_buffer(&self.st[0], 0, bytemuck::cast_slice(&data)); }
         self.after_restore(hw, group_seq);
     }
     fn after_restore(&mut self, hw: u32, group_seq: f32) {
