@@ -517,14 +517,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let jS = CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub) * 1e9;   // 강도 1 GPa가 한 칸·한 세부단계에 버티는 충격량
                   let canI = !ductI && !infinite && m0.z < 1e5 && -vn > velEl(mat);
                   let canJ = !ductJ && n0.z < 1e5 && MT(mj, 7).y < 0.5;
-                  let JRi = max(MT(mat, 5).x, 1e-4) * jS; let JRj = max(MT(mj, 5).x, 1e-4) * jS;
+                  // 짓눌려 밀려나는 쪽이 버티는 압력 = 강도 R + 밀려나는 질량의 관성 ½ρv² (테이트 식의 표적 쪽과 같은 뜻, GPa).
+                  // 관성 몫이 없으면 빠른 탄은 무른 조직(뇌 강도 아주 작음)을 거의 공짜로 짓눌러 지나가, 납탄이 두개골+뇌 40칸을 140 m/s로 뚫었다 (main은 멈춤)
+                  let vms = -vn * CELL_M * 60.0 * u.sub; let qK = 0.5 * vms * vms * 1e-6;
+                  let JRi = max(MT(mat, 5).x + MT(mat, 0).y * qK, 1e-4) * jS; let JRj = max(MT(mj, 5).x + MT(mj, 0).y * qK, 1e-4) * jS;
                   // 짓눌리는 입자를 상대가 반 칸 넘게 파고들었으면 이미 으깨진 것: 바로 부서진다. 견딤 상한만 받은 덩어리는 멀쩡한 입자 속으로 겹쳐 들어가고,
                   // 그 겹침 스프링이 멈출 때 한꺼번에 풀려 공이 거꾸로 튀었다
                   if (canI && Jc > JRi && (u32(u.pad2) & 32u) == 0u) { var dP = max(m0.z, 1.0) * min(Jc / JRi - 1.0, 4.0) / max(dt, 1e-3);
                     if (delta > 0.5 && (u32(u.pad2) & 16777216u) == 0u) { dP = max(dP, (max(hp, 0.0) + 1.0) / max(dt, 1e-3)); } dmg += dP; cdmg += dP;
                     let cS = CELL_M * 60.0 * u.sub; crushW = JRi * 1e-3 * cS * (-vn) * cS; }
                   var JRw = 1e30; if (canI && Jc > JRi) { JRw = JRi; } if (canJ && -vn > velEl(mj) && Jc > JRj) { JRw = min(JRw, JRj); }
-                  if (JRw < 1e29 && (u32(u.pad2) & 64u) == 0u) { crushJ = JRw * select(nCi, 1.0, (u32(u.pad2) & 4096u) == 0u); }
+                  // 견딤 상한으로 충격량을 줄이는 건 무거운 둔기(1 kg 넘는 덩어리)만: 작은 탄은 armor.wgsl 테이트 저항과 부서진 조각 장부가 저항을 맡는다.
+                  // 작은 탄에도 걸면 맞닿은 조직이 부서지며 저항이 강도 몫으로만 줄어, 납탄이 두개골+뇌 40칸을 130~160 m/s로 뚫었다 (main은 멈춤)
+                  let heavyI = Mi > 1000.0 || (u32(u.pad2) & 16777216u) != 0u;
+                  if (JRw < 1e29 && (u32(u.pad2) & 64u) == 0u && heavyI) { crushJ = JRw * select(nCi, 1.0, (u32(u.pad2) & 4096u) == 0u); }
                 }
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
