@@ -15,6 +15,7 @@ struct MU { n: u32, iters: u32, dti: f32, vs: f32, mu: f32, la: f32, ys: f32, fa
 @group(0) @binding(6) var<storage, read_write> nl: array<u32>;            // 이번 작은 단계에 쓴 마디 목록
 @group(0) @binding(7) var<storage, read_write> ctr: array<atomic<u32>>;   // [0] 마디 수
 @group(0) @binding(8) var<uniform> u: MU;
+@group(0) @binding(9) var<storage, read_write> xfer: array<vec4<f32>>;   // phys와 같은 버퍼: [3NP+i]에 닻이 받은 판 하중
 const MSC: f32 = 65536.0;   // 질량 고정 소수
 const PSC: f32 = 256.0;     // 운동량 고정 소수 (질량 × 칸/초)
 const NT: u32 = 256u;
@@ -117,7 +118,7 @@ fn begin(k: u32) {
   if (s3.w > 1.5) { return; }
   if (anch(k)) {   // 닻: 강체 입자가 지금 있는 자리에 멈춘 고정점으로 (덩어리 번호가 바뀌었거나 사라지면 뺀다)
     if (Q.x < 0.5 || (ri(R.y) & F_LSM) != 0) { ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
-    let va = select(vec2<f32>(0.0), P.zw * u.vs, (u32(u.q2) & 320u) == 0u && !pinned_i(lst[k].x));
+    let va = select(vec2<f32>(0.0), P.zw * u.vs, (u32(u.q2) & 2048u) != 0u && !pinned_i(lst[k].x));   // 닻 속도로 판 끌기: 실험(2048), 켜면 운동량이 조금씩 생겨 기본 끔
     ms[k * 7u + 2u] = vec4<f32>(P.xy, va); ms[k * 7u + 4u] = vec4<f32>(P.xy, 0.0, 0.0); return;
   }
   if (Q.x < 0.5 || (ri(R.y) & F_LSM) == 0 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
@@ -134,6 +135,7 @@ fn begin(k: u32) {
   if (!pinned(k) && sv > SLEEP_K * u.q1 && sv > 2.0 * r6.z) { strongW = 1u; if ((dbg & 16u) != 0u) { atomicAdd(&ctr[11], 1u); } }
   ms[k * 7u + 2u] = vec4<f32>(P.xy, v);
   ms[k * 7u + 4u] = vec4<f32>(P.xy, ms[k * 7u + 4u].zw);
+  // 닻 하중 장부: 판 계산 안쪽 속도로 센다 (phys가 보는 평균 속도 P.zw로 세면 운동량이 사라지고, 접촉 충격량을 더하면 두 번 센다)
   if (!pinned(k)) { jadd(MT(ri(Q.x), 0).y * v / u.vs); }
 }
 
@@ -424,7 +426,10 @@ fn quiet(t: u32, go: u32) {
   if (nA > 0 && (u32(u.q2) & 192u) == 0u) {
     let J = vec2<f32>(f32(atomicLoad(&ancJ[0])), f32(atomicLoad(&ancJ[1]))) / JSC / f32(nA);
     for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x)) {
-      let o = lst[k].x * 8u; let P = st[o]; st[o] = vec4<f32>(P.xy, P.zw + J / max(MT(ri(st[o + 1u].x), 0).y, 1e-3));
+      // 실제 충격량 통로(xfer[3NP+i], F_DPX): 다음 phys가 이 입자의 dpE에 더해 gsum이 덩어리 운동량에 나누지 않고 더한다 (z = 1e30 표시)
+      // (닻 입자 속도에 바로 더하면 형상 맞춤이 일부만 덩어리로 섞어, 닻 속도로 판을 끄는 것과 되먹임이 생겨 실시간에서 폭주했다)
+      let o = lst[k].x * 8u; let R = st[o + 2u]; let xa = 3u * (arrayLength(&xfer) / 4u) + lst[k].x;
+      xfer[xa] = vec4<f32>(J, 1e30, 0.0); st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) | F_DPX), R.zw);
     } }
   }
   workgroupBarrier();
