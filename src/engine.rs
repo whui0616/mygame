@@ -33,6 +33,8 @@ pub const DRAW_S: u32 = 3;
 fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| if std::env::var("DUCT_OFF").is_ok() { 1.0 } else { 0.0 }) }
 /// 시험용 비트: DUCT_DBG=2 강체 맞춤 열 끔, 4 충돌 열 끔
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
+/// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
+fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 const RF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
@@ -159,7 +161,7 @@ pub struct Engine {
     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
-    p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
+    p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gsum1b: wgpu::RenderPipeline, g_gsum1b: wgpu::BindGroup, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
     p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
     p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
     g_bin: wgpu::BindGroup, g_phys: Vec<wgpu::BindGroup>, g_shape: Vec<wgpu::BindGroup>, g_spawn: wgpu::BindGroup,
@@ -322,14 +324,14 @@ impl Engine {
         let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         // 관통 운동량 장부 (armor.wgsl → phys.wgsl): 입자마다 (받을 입자 번호+1, 이번 단계에 내가 얻은 운동량 xy, _)
-        let xfer = buf("xfer", 3 * NP as u64 * 16, su);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아)
+        let xfer = buf("xfer", 4 * NP as u64 * 16, su);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
         let canvas_u = buf("canvas_u", 16, uu);
 
-        let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
+        let gs: Vec<Tex> = (0..7).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
         let blast = mk_tex(d, bw, bh, RF, "blast");
         let air = [mk_tex_st(d, aw, ah, RF, "air0"), mk_tex_st(d, aw, ah, RF, "air1")];
         let air_src = mk_tex(d, aw, ah, RF, "air_src");
@@ -366,6 +368,7 @@ impl Engine {
         let p_spawn = cp(&m_spawn, "spawn");
         let p_gsum0 = rp(&m_gsum, "vs0", "fs3", &[(GF, add), (GF, add), (GF, add)], PointList, "gsum0");
         let p_gsum1 = rp(&m_gsum, "vs1", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1");
+        let p_gsum1b = rp(&m_gsum, "vs1b", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1b");
         let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr2", &[(GF, None), (GF, None)], TriangleList, "gsum_clr2")];
         let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
         let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
@@ -390,7 +393,7 @@ impl Engine {
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
-            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()),
+            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
@@ -400,11 +403,12 @@ impl Engine {
         let g_shape: Vec<_> = (0..MAX_SUB).map(|s| bg(p_shape.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, st[0].as_entire_binding()),
             bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, tv(&gs[2])), bge(6, tv(&gs[3])), bge(7, tv(&gs[4])), bge(8, relab.as_entire_binding()),
-            bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)), bge(10, joint_jd.as_entire_binding()),
+            bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)), bge(10, joint_jd.as_entire_binding()), bge(11, tv(&gs[5])), bge(12, tv(&gs[6])),
         ])).collect();
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
+        let g_gsum1b = bg(p_gsum1b.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding()), bge(6, xfer.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
         let airwave = crate::airwave::AirWave::new(d, &consts, [&air[0].view, &air[1].view], &air_src.view, &air_bufs.faces, &at_bufs.3, aw, ah, db.sub);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
@@ -439,7 +443,7 @@ impl Engine {
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
-            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
@@ -648,7 +652,7 @@ impl Engine {
                 }
                 let off = s * self.pu_stride as usize;
                 pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
-                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 }, p2: self.db.sub as f32 };
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 } + 4.0 * shape_dbg(), p2: self.db.sub as f32 };
                 let off = s * self.su_stride as usize;
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
@@ -732,6 +736,12 @@ impl Engine {
                         rp.set_scissor_rect(0, 0, GSW, rows);
                         rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
                         rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..nv, 0..1);
+                    }
+                    {
+                        let mut rp = begin(&mut enc, &[&self.gs[5].view, &self.gs[6].view], false);
+                        rp.set_scissor_rect(0, 0, GSW, rows);
+                        rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
+                        rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw(0..nv, 0..1);
                     }
                 }
                 mk!("gsum");
