@@ -1,6 +1,6 @@
 // 속성 도구 패스: 영역 안의 입자 값 하나를 바꾸거나 없앤다. 물리 계산 전에 A 버퍼에 바로 쓴다.
 // area 0 = 원(tp, tr), 1 = 사각형(rect), 2 = 칸 표시(mask, 칸마다 0/1)
-// mode 0 = 값 지정, 1 = 더하기, 2 = 없애기
+// mode 0 = 값 지정, 1 = 더하기, 2 = 없애기, 3 = 다른 재질과의 결합 끊기 (떼기 도구. 상대 쪽 결합은 phys가 되돌림 확인에서 같이 버린다)
 struct PropU {
   tp: vec2<f32>, tr: f32, area: i32,
   rect: vec4<f32>,
@@ -32,6 +32,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let z = vec4<f32>(0.0);
     st[b] = vec4<f32>(pos, 0.0, 0.0);
     for (var k = 1u; k < 8u; k++) { st[b + k] = z; }
+    return;
+  }
+  if (u.mode == 3) {
+    let me = i32(q.x + 0.5);
+    for (var h = 0u; h < 2u; h++) {
+      var B = st[b + 3u + h]; var L = st[b + 5u + h];
+      for (var k = 0u; k < 4u; k++) {
+        if (B[k] < 0.5) { continue; }
+        let j = u32(B[k] + 0.5) - 1u; if (j >= u.count) { continue; }
+        if (i32(st[j * 8u + 1u].x + 0.5) != me) { B[k] = 0.0; L[k] = 0.0; }
+      }
+      st[b + 3u + h] = B; st[b + 5u + h] = L;
+    }
     return;
   }
   var v = st[b + u.slot];

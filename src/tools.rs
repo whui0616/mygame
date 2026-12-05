@@ -89,6 +89,10 @@ pub struct Tools {
     pub mag_rect: Option<egui::Rect>,
     mag_tex: egui::TextureId,
     prop: PropPass,
+    /// 붙이기 붓이 이번 프레임에 지나간 칸 (프레임마다 한 번 덩어리 합치기)
+    weld_cells: std::collections::HashSet<usize>,
+    /// 붙이기로 지금 누르는 동안 합친 덩어리 수 (알림용)
+    weld_n: usize,
     msg: Option<(String, std::time::Instant)>,
     w: usize, h: usize,
     full: bool,
@@ -122,7 +126,7 @@ impl Tools {
             occ: vec![0; w * h], spawn_log: Vec::new(),
             stamp_mode: None, clip: None, clip_hold: false, stamps: Vec::new(), stamp_seq: 0,
             zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_rect: None, mag_tex,
-            prop: PropPass::new(eng), msg: None, w, h, full: false,
+            prop: PropPass::new(eng), weld_cells: Default::default(), weld_n: 0, msg: None, w, h, full: false,
         }
     }
 
@@ -272,6 +276,16 @@ impl Tools {
                     self.brush_cells(cx, cy, |x, y| cells.push((x, y)));
                     for (x, y) in cells { self.prop.mark(x, y); }
                 }
+                "weld" => {
+                    let mut cells = Vec::new();
+                    self.brush_cells(cx, cy, |x, y| cells.push((x, y)));
+                    for (x, y) in cells { self.weld_cells.insert(y as usize * self.w + x as usize); }
+                }
+                "unweld" => {
+                    let mut cells = Vec::new();
+                    self.brush_cells(cx, cy, |x, y| cells.push((x, y)));
+                    for (x, y) in cells { self.prop.mark(x, y); }
+                }
                 _ => {}
             },
         }
@@ -315,7 +329,11 @@ impl Tools {
                     self.spawn_mat(eng, x, y, t, true, true);
                 } }
             }
-            Sel::Tool(n) if n == T_PROP => { for y in ay..=by { for x in ax..=bx { self.prop.mark(x, y); } } }
+            Sel::Tool(n) if n == T_PROP || n == "unweld" => { for y in ay..=by { for x in ax..=bx { self.prop.mark(x, y); } } }
+            Sel::Tool(n) if n == "weld" => {
+                for y in ay..=by { for x in ax..=bx { self.weld_cells.insert(y as usize * self.w + x as usize); } }
+                if let Some(o) = self.sel_op(eng, sel, [0.0, 0.0], Some([ax as f32, ay as f32, bx as f32 + 1.0, by as f32 + 1.0])) { eng.tool_q.push_back(o); }
+            }
             Sel::Tool(_) => {
                 if let Some(o) = self.sel_op(eng, sel, [0.0, 0.0], Some([ax as f32, ay as f32, bx as f32 + 1.0, by as f32 + 1.0])) { eng.tool_q.push_back(o); }
             }
@@ -711,15 +729,27 @@ impl Tools {
                 self.end_stroke(eng);
             }
         } else if !(down_l || down_r) && self.stroke.is_some() { self.end_stroke(eng); }
+        self.weld_merge(eng);
 
         self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered)
+    }
+
+    /// 붙이기 붓이 지나간 칸에 걸친 덩어리들을 한 덩어리로 합친다 (프레임마다 한 번). 재질 사이 결합은 같은 붓의 용접 표시가 맺는다
+    fn weld_merge(&mut self, eng: &mut Engine) {
+        if self.press.is_none() && self.weld_cells.is_empty() { self.weld_n = 0; return; }
+        if self.weld_cells.is_empty() { return; }
+        let n = eng.merge_groups(&self.weld_cells);
+        self.weld_cells.clear();
+        if n >= 2 { self.weld_n += n - 1; self.flash(format!("맞닿은 덩어리 {}개를 하나로 붙였어요.", self.weld_n + 1)); }
     }
 
     /// 칸 표시가 쌓였으면 프레임 전에 없애기/값 바꾸기를 한 번 돌린다
     fn apply_prop(&mut self, eng: &Engine, sel: &Sel) {
         if !self.prop.has_mask() { return; }
         let is_prop = matches!(sel, Sel::Tool(n) if n == T_PROP);
-        let u = if is_prop {
+        let u = if matches!(sel, Sel::Tool(n) if n == "unweld") {
+            PropU { area: prop::AREA_MASK, mode: prop::MODE_UNBOND, only: -1, ..Default::default() }
+        } else if is_prop {
             // 더하기는 누를 때 한 번만 (그 뒤 표시는 0을 더해 비우기만 한다)
             if self.prop_add && self.prop_done { self.prop.apply(eng, PropU { area: prop::AREA_MASK, mode: prop::MODE_ADD, value: 0.0, only: -1, ..Default::default() }); return; }
             let p = PROPS[self.prop_k];
