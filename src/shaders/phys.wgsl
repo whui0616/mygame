@@ -142,7 +142,7 @@ const BAND_TAU: f32 = 0.021;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
 // 장부 나머지 받을 이웃 찾기(넘길 게 있을 때만): 고체(kind 1)이고 1.5칸 안, 깨지지 않은 덩어리 입자나 고정 안 된 낱개 중
 // 나머지 방향으로 나보다 느린 것(sv2 ≤ 0) 가운데 가장 느린 것. 돌려주는 값 (번호, sv2), 없으면 (-1, 1)
-fn fwdFind(i: i32, pos: vec2<f32>, v: vec2<f32>, rem: vec2<f32>) -> vec2<f32> {
+fn fwdFind(i: i32, pos: vec2<f32>, v: vec2<f32>, rem: vec2<f32>, srcG: f32) -> vec2<f32> {
   // 후보는 예전 이웃 훑기 추적과 똑같이 고른다(같은 순서로 처음 만난 덩어리 입자, 그와 다른 덩어리의 첫 입자, 고정 안 된 첫 낱개): 전부 중에서 고르면 전차 지붕이 무너졌다
   var nb = -1; var nb2 = -1; var nbG = 0.0; var lo = -1; let c = vec2<i32>(floor(pos));
   for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
@@ -155,6 +155,9 @@ fn fwdFind(i: i32, pos: vec2<f32>, v: vec2<f32>, rem: vec2<f32>) -> vec2<f32> {
       let mj = ri(ld(j, 1).x); if (mj == 0) { continue; }
       let n0 = MT(mj, 0); if (ri(n0.x) != 1 || n0.z >= 1e5) { continue; }
       let Rj = ld(j, 2); let flj = ri(Rj.y);
+      // 나에게 장부 운동량을 준 덩어리(탄)에는 되돌려 주지 않는다: 받이에 막혀 물러나는 탄이 뒤로 튀는 조각에게 준 운동량을 나머지로 되받아
+      // 프레임마다 더 빨리 뒤로 날아갔다 (FWD_NORET=0이면 예전)
+      if (FWD_NORET && srcG > 0.5 && Rj.x > 0.5 && abs(Rj.x - srcG) < 0.5) { continue; }
       if (Rj.x > 0.5 && (flj & F_BROKEN) == 0) { if (nb < 0) { nb = j; nbG = Rj.x; } else if (nb2 < 0 && abs(Rj.x - nbG) > 0.5) { nb2 = j; } }
       if (lo < 0 && Rj.x < 0.5 && (flj & F_PIN) == 0) { lo = j; }
     } } }
@@ -1327,7 +1330,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         var to = -1; var best = 1.0;
         // 이웃 훑기 때 자리(P.xy) 기준으로 찾는다(움직인 뒤 자리로 찾으면 다른 이웃을 골라 전차 지붕이 무너졌다).
         // FWD_SCAN(기본): 넘길 나머지가 있는 드문 입자만 여기서 이웃을 다시 훑는다. 예전엔 모든 입자가 이웃 훑기 내내 후보를 들고 다녀 phys가 데스크탑에서 2~3 ms 느려졌다
-        if (FWD_SCAN) { let fb = fwdFind(i, P.xy, vel, rem); to = i32(fb.x); best = fb.y; }
+        if (FWD_SCAN) { let fb = fwdFind(i, P.xy, vel, rem, srcG); to = i32(fb.x); best = fb.y; }
         else {
         let s0 = fwdS(fwdNb, vel, rem); if (s0 <= 0.0) { to = fwdNb; best = s0; }
         let s1 = fwdS(fwdNb2, vel, rem); if (s1 <= 0.0 && s1 < best) { to = fwdNb2; best = s1; }
