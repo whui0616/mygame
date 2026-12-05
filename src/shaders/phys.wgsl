@@ -420,6 +420,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let hardJ = kj == 1 && (flj & F_BROKEN) == 0 && !ductM(mj) && ductM(mat) && MT(mj, 5).x >= 0.19 * MT(mat, 5).x && (u32(u.pad2) & 131072u) == 0u;
             let ductJ = kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && u.pad1 < 0.5;
             if (kind <= 2 && kj <= 2 && !sameBody && fn_ > f0k && !ductI) { let fd = (fn_ - f0k) * share * u.fdmg; dmg += fd; cdmg += fd; }
+            var crushJ = -1.0;   // 맞닿은 자리가 짓눌려 부서지면 이 쌍이 덩어리에 줄 수 있는 충격량 상한
             if (vn < -u.restV && !sameBody) {
               let eE = select(e, 0.0, vn > -0.02);
               var mud = mu;
@@ -446,6 +447,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (kj <= 2 && n0.z < 1e5 && !pinj && !ductJ && holeJ && EdJ * shJ * u.dmgK > max(Qj.z, 0.0)) { Eu = min(Eu, max(Qj.z, 0.0) / (max(shJ, 1e-3) * u.dmgK)); brk = true; }
                 if (kind <= 2 && !infinite && !ductI && holeI && EdI * share * u.dmgK > max(hp, 0.0)) { Eu = min(Eu, max(hp, 0.0) / (max(share, 1e-3) * u.dmgK)); brkI = true; }
                 if (kind <= 2 && !ductI) { let Ed = min(EdI, Eu); dmg += Ed * share * u.dmgK; cdmg += Ed * share * u.dmgK; }
+                // 맞닿은 자리가 견디는 압력: 무거운 덩어리가 부딪치면 몸 전체의 충격량 J = (1+e)·μ·v 가 맞닿은 입자 몇 개(nC)로 지나간다.
+                // 한 입자가 한 세부단계에 버틸 수 있는 충격량은 강도 R × 단면 1칸² × 시간이니, 넘치면 약한 쪽 입자가 짓눌려 부서지고
+                // 지나가는 충격량도 그만큼으로 줄어 무거운 쪽은 계속 파고든다 (짓누르는 저항 = R × 맞닿은 넓이).
+                // 탄성 한계 속도(velEl)보다 느리면 맞닿은 자리가 탄성으로 버틴다 (떨어진 돌 바닥면, 바닥에 놓인 물체는 그대로).
+                // (예전에는 에너지 식만 있어 환산 질량을 입자 8개로 묶었고, 24 kg 강철 공이 50 m/s로 고정된 머리를 쳐도 피부 두 칸만 다치고 공이 그 자리에 멈췄다)
+                if (kind <= 2 && kj <= 2 && !fixedMat && (u32(u.pad2) & 33554432u) == 0u) {
+                  var nCi = 1.0; if (inBody) { nCi = max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
+                  var nCj = 1.0; if (jBody) { nCj = max(textureLoad(tGS2, gTex(Rj.x), 0).w, 1.0); }
+                  let Jc = (1.0 + eE) * (-vn) * mu / max(nCi, nCj);
+                  let jS = CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub) * 1e9;   // 강도 1 GPa가 한 칸·한 세부단계에 버티는 충격량
+                  let canI = !ductI && !infinite && m0.z < 1e5 && -vn > velEl(mat);
+                  let canJ = !ductJ && n0.z < 1e5 && MT(mj, 7).y < 0.5;
+                  let JRi = max(MT(mat, 5).x, 1e-4) * jS; let JRj = max(MT(mj, 5).x, 1e-4) * jS;
+                  if (canI && Jc > JRi) { let dP = max(m0.z, 1.0) * min(Jc / JRi - 1.0, 4.0) / max(dt, 1e-3); dmg += dP; cdmg += dP; }
+                  var JRw = 1e30; if (canI && Jc > JRi) { JRw = JRi; } if (canJ && -vn > velEl(mj) && Jc > JRj) { JRw = min(JRw, JRj); }
+                  if (JRw < 1e29) { crushJ = JRw * nCi; }
+                }
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
                 // 살·젤처럼 무른 것을 지나는 탄은 여기서 데우지 않는다: 그 열은 armor.wgsl 테이트 식이 구멍 쪽에 준다
@@ -474,6 +492,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 dvn = max(dvn, 0.0);
                 var dp = -n * dvn * mu;
                 if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
+                if (crushJ > 0.0) { let dl = length(dp); if (dl > crushJ) { dp *= crushJ / dl; } }
                 // 연성 금속: 맞닿은 한 칸이 한 단계에 버틸 수 있는 충격량은 항복 응력 × 단면 × 시간까지다.
                 // 그보다 세게 맞으면 그만큼만 덩어리에 전하고, 맞은 입자는 덩어리(강체)에서 빠져 소성 영역이 된다 (결합으로만 이웃과 이어져 밀리고 휘고 늘어남)
                 if (ductI && !pinned) {
