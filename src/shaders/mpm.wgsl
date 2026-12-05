@@ -427,7 +427,7 @@ fn quiet(t: u32, go: u32) {
   for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x)) { atomicAdd(&ancJ[2], 1); } }
   workgroupBarrier();
   let nA = atomicLoad(&ancJ[2]);
-  if (nA > 0 && (u32(u.q2) & 192u) == 0u) {
+  if (nA > 0 && (u32(u.q2) & 8192u) != 0u && (u32(u.q2) & 192u) == 0u) {   // 닻 하중: 실험(8192). 닻을 멈춘 점으로 보는 동안 덩어리가 움직이면 판이 늘어나 에너지가 생겨 45° 판에서 폭주
     let J = vec2<f32>(f32(atomicLoad(&ancJ[0])), f32(atomicLoad(&ancJ[1]))) / JSC / f32(nA);
     for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x)) {
       // 실제 충격량 통로(xfer[3NP+i], F_DPX): 다음 phys가 이 입자의 dpE에 더해 gsum이 덩어리 운동량에 나누지 않고 더한다 (z = 1e30 표시)
