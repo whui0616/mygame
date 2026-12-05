@@ -173,6 +173,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2 && (grp > 0.5 || (u32(u.p1) & 32u) == 0u)) { ahead = true; } continue; }
         let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
         let dn = d / r;
+        // 스쳐 지나가는 쌍: 진행 선이 상대 입자 중심에서 0.8칸 넘게 비켜 가면(벽에 나란히 미끄러지는 포탄 가장자리) 파고들지 않는다.
+        // 이게 없으면 포신 벽 입자 줄 옆을 300 m/s 넘게 지나가는 포탄을 벽을 뚫는 탄으로 보고 테이트 감속을 걸어, 포탄이 300 m/s에서 더 빨라지지 않았다 (ARM_DBG 4194304로 끔)
+        let grzOn = (u32(u.p1) & 4194304u) == 0u;
         // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
         let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 3).y > 0.0;
         if (hard && r < 1.2) { wall = true; }
@@ -194,7 +197,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn); }
-        if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
+        if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35 && !(grzOn && abs(vel.x * dn.y - vel.y * dn.x) / sp * r > 0.8)) {
           let wt = dot(dn, vel / sp);
           if (ductile(mj)) { tDuct += wt; }
           tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
@@ -209,7 +212,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.0 && dot(wj, -dn) > 0.0 && spj > pushS) { pushS = spj; pushV = vj; pushD = -dn; pushJ = j; pushG = Rj.x; }
         // 나보다 앞에 있는 빠른 덩어리 입자(탄 몸 옆에 낀 조각인지 보기)
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.45 && dot(d, vj) > 0.3 * r * length(vj)) { aheadG = Rj.x; }
-        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
+        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35 && !(grzOn && abs(wj.x * dn.y - wj.y * dn.x) / spj * r > 0.8)) || (r < 0.75 && (flj & F_PEN) != 0))) {
           if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
           let jj = (flj & F_JET) != 0 || (mj == M_COPPER && (flj & (F_DET | F_BROKEN)) == (F_DET | F_BROKEN));
           let Vj = spj * k2v * select(1.0, u.jet, jj);
