@@ -167,9 +167,12 @@ pub fn slide(e: &mut crate::engine::Engine) {
     let (h, w) = (e.h as i32, e.w as i32);
     let gf = e.new_group();
     for x in 0..w { for y in h - 8..h - 5 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fl, SpawnOpt { group: gf, flags: F_PIN, ..Default::default() }); } }
+    // SLIDE_STACK=1: 고정 안 한 큰 판(덩어리) 위에서 미끄러지기 (덩어리끼리 마찰)
+    let stack = env("SLIDE_STACK", 0.0) > 0.5; let sy = if stack { 3 } else { 0 };
+    if stack { let gs = e.new_group(); for x in 10..200 { for y in h - 11..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fl, SpawnOpt { group: gs, ..Default::default() }); } } }
     let gb = e.new_group();
     let v0 = crate::engine::ms_to_cells(env("SLIDE_V", 3.0), e.db.sub);
-    for x in 40..52 { for y in h - 14..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, bx, SpawnOpt { group: gb, vx: v0, ..Default::default() }); } }
+    for x in 40..52 { for y in h - 14 - sy..h - 8 - sy { e.spawn(x as f32 + 0.5, y as f32 + 0.5, bx, SpawnOpt { group: gb, vx: v0, ..Default::default() }); } }
     e.frame(false, false); e.read_sync();
     let ids: Vec<usize> = (0..e.rb.n).filter(|&s| (e.rb.data[s * 8 + 2][0] - gb).abs() < 0.5).collect();
     let mut x0 = None;
