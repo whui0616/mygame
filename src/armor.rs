@@ -358,9 +358,9 @@ pub fn probe(e: &mut Engine) {
         // PROBE_FT=1: 프레임마다 CPU 시간(명령 만들기·읽기 처리)과 GPU 끝날 때까지 전체 시간, 세부단계 쪼갬 수. PROBE_PROF면 GPU 단계별 시간도
         let ft = std::env::var("PROBE_FT").is_ok() || e.prof.is_some();
         if ft { e.gpu_wait(); }
-        let t0 = std::time::Instant::now();
+        let t0 = std::time::Instant::now(); e.t_enc = 0.0; e.t_submit = 0.0;
         e.frame(true, false);
-        if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
+        if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms (기록 {:.1} · 제출 {:.1}) · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, e.t_enc * 1e3, e.t_submit * 1e3, t0.elapsed().as_secs_f64() * 1e3); e.t_enc = 0.0; e.t_submit = 0.0; }
         if ft {
             let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
             let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();

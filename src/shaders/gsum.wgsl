@@ -63,6 +63,9 @@ struct F2 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32> };
 @fragment fn fs2(i: VO) -> F2 { return F2(i.v0, i.v1); }
 struct F4 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32>, @location(2) c: vec4<f32>, @location(3) d: vec4<f32> };
 @fragment fn fs4(i: VO) -> F4 { return F4(i.v0, i.v1, i.v2, i.v3); }
+// 한 렌더 패스(목표 넷: gs3·gs4·gs5·gs6)에서 gsum1과 gsum1b를 이어 그린다: 쓰지 않는 목표는 파이프라인 쓰기 마스크를 비워 섞지 않는다
+@fragment fn fs1m(i: VO) -> F4 { return F4(i.v0, i.v1, vec4<f32>(0.0), vec4<f32>(0.0)); }
+@fragment fn fs1bm(i: VO) -> F4 { return F4(vec4<f32>(0.0), vec4<f32>(0.0), i.v0, i.v1); }
 @fragment fn fsClr4() -> F4 { return F4(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
 // 지우기: 화면 전체 삼각형으로 0을 쓴다 (가위 사각형으로 쓰는 줄만 지운다: 덩어리 번호가 작으면 256×256 전체를 지우지 않게)
 @vertex fn vsClr(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
