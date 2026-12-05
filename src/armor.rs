@@ -469,6 +469,26 @@ pub fn probe(e: &mut Engine) {
                 if sp > vb * 1.05 && sp > 0.1 { faster += 1; } if p[0] > front[0] + 1.5 && sp > 0.1 { ahead += 1; amax = amax.max(p[0] - front[0]); *akind.entry(format!("{}/fl{}/g{}/{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32, if sp > vb * 1.05 { "빠름" } else { "-" })).or_insert(0) += 1; } }
             println!("  파편 f{f}: 탄 높이 {:.1}칸 풀린 {rel}(최고 {:.0} m/s) · 탄 {:.0} m/s · 탄보다 빠른 표적 입자 {faster} (최고 {:.0} m/s) · 탄 머리보다 앞선 빠른 표적 입자 {ahead} · 앞선 탄 조각 {ahead_t} (최대 {:.1}칸) · 운동 에너지 탄 {:.0} J(떨어진 조각 {nf}개 {:.0} J) 표적 {:.0} J {:?}", ymx - ymn + 1.0, cells_to_ms(rvm), cells_to_ms(vb), cells_to_ms(vmax), amax.max(0.0), ke_b, ke_bf, ke_t, akind);
         }
+        if std::env::var("PROBE_BAD").is_ok() {
+            // 판 뒤 파편(behind-armor debris): 판 뒷면 뒤에 있는 판 재질·떨어진 탄 조각의 수, 속도, 탄 축에서 벌어진 각, 그리고 판에 남은 입자 중 빛나는 것(525°C 넘음)
+            let pm = e.db.id(&plate_mat); let (mut nb, mut nbt, mut vsum, mut vmax) = (0, 0, 0.0f32, 0.0f32); let mut angs: Vec<f32> = Vec::new(); let (mut g525, mut g800, mut gmax) = (0, 0, 0.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                let dd = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let mine = ss.get(s).copied().unwrap_or(false); let inbody = mine && ins(s, r[0]);
+                if !mine && q[0] as usize == pm && dd <= th + 1.5 && dd >= -1.0 && ((r[1] as i32) & 1 != 0 || r[0] > 0.5) && (r[1] as i32) & 32 == 0 { if q[1] > 525.0 { g525 += 1; } if q[1] > 800.0 { g800 += 1; } gmax = gmax.max(q[1]); }
+                let platey = q[0] as usize == pm || (q[3] as usize == pm && e.db.mats[q[0] as usize].kind >= 3);
+                if dd > th + 1.5 && p[0] < px + 200.0 && ((!mine && platey) || (mine && !inbody)) { let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if sp < 0.05 { continue; }
+                    if mine { nbt += 1; } else { nb += 1; } vsum += sp; vmax = vmax.max(sp); let a = (p[2] * inn[1] - p[3] * inn[0]).atan2(p[2] * inn[0] + p[3] * inn[1]).to_degrees().abs(); angs.push(a); } }
+            if std::env::var("PROBE_HOTLIST").is_ok() { for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || q[1] < 700.0 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    hot#{s} {} T{:.0} p({:.1},{:.1}) v({:.2},{:.2}) fl{} g{:.0} mine{}", e.db.mats[q[0] as usize].name, q[1], p[0], p[1], p[2], p[3], r[1] as i32, r[0], ss.get(s).copied().unwrap_or(false)); } }
+            angs.sort_by(|a, b| a.partial_cmp(b).unwrap()); let n = angs.len();
+            let pc = |k: f32| if n > 0 { angs[((n - 1) as f32 * k) as usize] } else { 0.0 };
+            println!("  bad f{f} 판 뒤 파편(녹은 것 포함): 판 {nb} 탄 조각 {nbt} · 평균 {:.0} 최고 {:.0} m/s · 각 중앙 {:.0}° 90% {:.0}° · 판에 붙은 채 빛나는 입자 525°C {g525} 800°C {g800} 최고 {gmax:.0}°C", cells_to_ms(vsum / n.max(1) as f32), cells_to_ms(vmax), pc(0.5), pc(0.9));
+        }
+        if std::env::var("PROBE_EMB").is_ok() { let (mut n, mut xs, mut vx, mut xmx, mut xmn, mut nb) = (0, 0.0f32, 0.0f32, -1e9f32, 1e9f32, 0); for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; n += 1; xs += p[0]; vx += p[2]; xmx = xmx.max(p[0]); xmn = xmn.min(p[0]); if (r[1] as i32) & 32 != 0 { nb += 1; } }
+            let (mut n2, mut v2) = (0, 0.0f32); for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; if p[0] > xmx - 40.0 { n2 += 1; v2 += p[2]; } } { let mine: Vec<[f32; 4]> = (0..e.rb.n).filter(|&s| ss.get(s).copied().unwrap_or(false) && (e.rb.data[s * 8 + 2][1] as i32) & 32 == 0).map(|s| e.rb.data[s * 8]).collect(); let mut tl: Vec<String> = Vec::new();
+              for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let mineb = ss.get(s).copied().unwrap_or(false) && (r[1] as i32) & 32 == 0; if mineb { continue; } let p = e.rb.data[s * 8]; if p[0] < xmn - 2.0 || p[0] > xmx + 2.0 { continue; }
+                if mine.iter().any(|m| (m[0] - p[0]).powi(2) + (m[1] - p[1]).powi(2) < 1.44) && tl.len() < 6 { tl.push(format!("{}#{} fl{} g{:.0} v({:.1},{:.1})", e.db.mats[q[0] as usize].name, s, r[1] as i32, r[0], cells_to_ms(p[2]), cells_to_ms(p[3]))); } }
+              println!("    emb 닿은 것 {:?}", tl); }
+            println!("    emb 앞쪽 40칸 {n2}개 vx {:.1} m/s", cells_to_ms(v2 / n2.max(1) as f32)); let nf = n.max(1) as f32; println!("  emb f{f}: 탄 {n}개 x 평균 {:.1} [{xmn:.1}..{xmx:.1}] 화면 폭 {} vx {:.1} m/s 깨짐 {nb}", xs / nf, e.w, cells_to_ms(vx / nf)); }
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
         let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0; let mut pmaxt = -300.0f32; let mut hot = 0;
         for s in 0..e.rb.n {
