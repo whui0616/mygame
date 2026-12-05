@@ -92,6 +92,19 @@ impl App {
             egui::ScrollArea::horizontal().id_salt("bar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // 위쪽 띠에는 재생 속도와 보기 전환만. 나머지는 단축키 (F1 단축키 창)
+                    // 재생/멈춤 버튼 (Space와 같음): 지금 상태를 아이콘과 글씨로 보인다 (글꼴에 ▶⏸가 없을 수 있어 직접 그린다)
+                    {
+                        let txt = if self.running { "     멈춤" } else { "     재생" };
+                        let fill = if self.running { egui::Color32::from_rgb(45, 48, 54) } else { egui::Color32::from_rgb(150, 105, 20) };
+                        let r = ui.add(egui::Button::new(txt).fill(fill).min_size(egui::vec2(68.0, 0.0))).on_hover_text("재생 / 일시정지 (Space)");
+                        let c = egui::pos2(r.rect.left() + 16.0, r.rect.center().y); let col = egui::Color32::from_gray(230);
+                        if self.running {
+                            for dx in [-4.0f32, 2.0] { ui.painter().rect_filled(egui::Rect::from_min_size(c + egui::vec2(dx, -6.0), egui::vec2(3.0, 12.0)), 0.0, col); }
+                        } else {
+                            ui.painter().add(egui::Shape::convex_polygon(vec![c + egui::vec2(-4.0, -6.5), c + egui::vec2(6.0, 0.0), c + egui::vec2(-4.0, 6.5)], col, egui::Stroke::NONE));
+                        }
+                        if r.clicked() { self.running = !self.running; r.surrender_focus(); }
+                    }
                     self.save.speed_bar(ui);
                     // 빠른 탄 때문에 세부단계가 예산을 넘으면 게임 시간이 실제보다 느리게 흐른다: 그때만 보인다
                     // 실제 시간 대비 속도: 한 화면 프레임에 게임 시간 1/60초 × time_scale이 흐른다. 화면이 60fps보다 느리면 그만큼 더 느리다
