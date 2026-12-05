@@ -89,7 +89,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub kbal: f32 }
 impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
-pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
+pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, pa: wgpu::ComputePipeline, ga: wgpu::BindGroup, _aflag: wgpu::Buffer, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
 impl ArmorGpu {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, xfer: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("armor"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/armor.wgsl")).into()) });
@@ -98,12 +98,21 @@ impl ArmorGpu {
         let sb = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_str"), size: (tab.len() * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         q.write_buffer(&sb, 0, bytemuck::cast_slice(&tab));
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_u"), size: AU_STRIDE * MAX_SUB as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // 이웃 읽기용 사본: armor는 자기 입자를 제자리에서 고치므로 이웃을 cur에서 읽으면 이미 고쳐진 값인지가 실행마다 달랐다
+        let snap = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_snap"), size: st.size(), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // ARM_OUT: 고친 칸 표시 (입자마다 u32, 0으로 시작하고 aapply가 다시 0으로)
+        let aflag = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_aflag"), size: st.size() / 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let g = (0..MAX_SUB).map(|s| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor"), layout: &p.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()), e(3, sb.as_entire_binding()),
             e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: s as u64 * AU_STRIDE, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
-            e(5, xfer.as_entire_binding()),
+            e(5, xfer.as_entire_binding()), e(6, snap.as_entire_binding()), e(7, aflag.as_entire_binding()),
         ] })).collect();
-        Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default() }
+        let pa = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("armor_apply"), layout: None, module: &m, entry_point: Some("aapply"), compilation_options: Default::default(), cache: None });
+        let ga = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor_apply"), layout: &pa.get_bind_group_layout(0), entries: &[
+            e(1, st.as_entire_binding()), e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
+            e(6, snap.as_entire_binding()), e(7, aflag.as_entire_binding()),
+        ] });
+        Self { p, g, pa, ga, _aflag: aflag, ub, k: ArmorK::default(), step: 0, notes: Default::default(), snap }
     }
     /// 프레임마다 한 번: 세부 단계별 상수를 올린다
     /// dt: 물리 세부 단계 시간 간격 (0이거나 1 이상이면 1). 감속과 만남 판정을 dt에 맞춘다
@@ -123,13 +132,14 @@ impl ArmorGpu {
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, s: usize, wg: u32) {
         if !self.k.on { return; }
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+        if crate::engine::arm_out() { cp.set_pipeline(&self.pa); cp.set_bind_group(0, &self.ga, &[]); cp.dispatch_workgroups(wg, 1, 1); }
     }
 }
 
 // ───────────────────────── 시험 장면 ─────────────────────────
 // 장면은 칸 지도에 먼저 그리고(뒤에 그린 것이 덮어씀) 마지막에 한꺼번에 만든다. 겹쳐 만들면 서로 밀어내며 터진다.
 #[derive(Default)]
-pub struct Canvas { cells: HashMap<(i32, i32), (usize, f32, bool)> }
+pub struct Canvas { cells: std::collections::BTreeMap<(i32, i32), (usize, f32, bool)> }
 impl Canvas {
     pub fn put(&mut self, x: i32, y: i32, t: usize, g: f32, pin: bool) { self.cells.insert((x, y), (t, g, pin)); }
     /// 사각형. g가 없으면 고체는 새 덩어리
@@ -160,7 +170,10 @@ impl Canvas {
         g
     }
     pub fn finish(self, e: &mut Engine) {
-        for ((x, y), (t, g, pin)) in self.cells { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() }); }
+        // PROBE_ORDER=n: 입자 번호 순서를 섞는다 (n은 씨앗, 번호 순서에 결과가 얼마나 흔들리는지 보기)
+        let mut cells: Vec<_> = self.cells.into_iter().collect();
+        if let Some(sd) = std::env::var("PROBE_ORDER").ok().and_then(|v| v.parse::<u64>().ok()) { let mut r = sd.wrapping_mul(0x9E3779B97F4A7C15) | 1; for i in (1..cells.len()).rev() { r ^= r << 13; r ^= r >> 7; r ^= r << 17; cells.swap(i, (r % (i as u64 + 1)) as usize); } }
+        for ((x, y), (t, g, pin)) in cells { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() }); }
     }
 }
 
@@ -361,6 +374,7 @@ pub fn probe(e: &mut Engine) {
         let t0 = std::time::Instant::now(); e.t_enc = 0.0; e.t_submit = 0.0;
         if std::env::var("LED_DBG").is_ok() { e.clear_xfer_dbg(); }
         e.frame(true, false);
+        if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
         if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms (기록 {:.1} · 제출 {:.1}) · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, e.t_enc * 1e3, e.t_submit * 1e3, t0.elapsed().as_secs_f64() * 1e3); e.t_enc = 0.0; e.t_submit = 0.0; }
         if ft {
             let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
