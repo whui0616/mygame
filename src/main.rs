@@ -670,6 +670,7 @@ fn shoot_drawn() -> bool {
     let mut e = Engine::new(&dev, &q);
     if std::env::var("PINAPP").is_ok() { pinapp(&mut e); return true; }
     if std::env::var("SHOOT_SCENES").is_ok() { return shoot::probe_scenes(&mut e); }
+    if std::env::var("SHOOT_BLOCK").is_ok() { shoot::probe_block(&mut e); return true; }
     shoot::probe_drawn(&mut e)
 }
 
@@ -705,7 +706,7 @@ fn main() -> eframe::Result {
         let mut e = Engine::new(&dev, &q); fx::firecheck(&mut e, n.parse().unwrap_or(120)); return Ok(());
     }
     if std::env::var("SHOOT_PROBE").is_ok() { shoot_probe(); return Ok(()); }
-    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
+    if std::env::var("SHOOT_DRAWN").is_ok() || std::env::var("SHOOT_BLOCK").is_ok() || std::env::var("SHOOT_SCENES").is_ok() || std::env::var("PINAPP").is_ok() { std::process::exit(if shoot_drawn() { 0 } else { 1 }); }
     if std::env::var("ARMOR_PROBE").is_ok() { armor_probe(); return Ok(()); }
     if std::env::var("GRAB_PROBE").is_ok() {
         let inst = wgpu::Instance::default();
