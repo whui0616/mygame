@@ -262,6 +262,7 @@ pub struct Engine {
     /// 장갑 관통 (armor.rs): 세부 단계마다 격자 다음·물리 앞
     pub armor: crate::armor::ArmorGpu,
     pub xfer_buf: wgpu::Buffer,
+    pub dbg_st: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer)>,
     /// 연성 금속 결합 길이 맞추기 (bondfix.rs): 세부 단계마다 형상 맞춤 다음
     pub bondfix: crate::bondfix::BondFix,
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
@@ -287,7 +288,7 @@ impl Engine {
         let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
-        let consts = consts + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok()) + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
+        let consts = consts + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err()) + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -456,7 +457,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -719,11 +720,13 @@ impl Engine {
                 enc.clear_buffer(&self.lst, 0, Some(4));
                 enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
                 mk!("grid_clear");
+                if let Some((a, _, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[0], 0, a, 0, nv as u64 * 128); }
                 {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
                     if !freeze { if do_gas { self.airwall.gas_save(&mut cp, wg); } if do_armor { self.armor.dispatch(&mut cp, s, wg); } }
+                    if let Some((_, b, _)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, b, 0, nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                     if split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
                     cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
@@ -735,6 +738,7 @@ impl Engine {
                     cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 mk!("phys");
+                if let Some((_, _, c)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c, 0, nv as u64 * 128); }
                 // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
                 // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
                 if self.rigid {
@@ -957,6 +961,18 @@ impl Engine {
         true
     }
     /// 시험용(LED_DBG): xfer 버퍼 전체를 읽는다 (vec4 × 6NP)
+    /// 시험용(LED_DBG): 마지막 세부 단계의 장갑 패스 앞(0)·뒤(1) 입자 버퍼
+    pub fn read_dbg(&self, k: usize) -> Vec<[f32; 4]> {
+        let Some(p) = &self.dbg_st else { return vec![] }; let src = match k { 0 => &p.0, 1 => &p.1, _ => &p.2 }; let sz = src.size();
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("dbg_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(src, 0, &buf, 0, sz);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
+    }
     pub fn read_xfer(&self) -> Vec<[f32; 4]> {
         let sz = self.xfer_buf.size();
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("xfer_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -967,6 +983,18 @@ impl Engine {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
         let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
         bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
+    }
+    /// 시험용: 덩어리 합 텍스처 gs[k]에서 덩어리 g의 값 (마지막 세부 단계의 합)
+    pub fn read_gs(&self, k: usize, g: f32) -> [f32; 4] {
+        let gi = (g.round() as u32) % (GSW * GSW); let (x, y) = (gi % GSW, gi / GSW);
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("gs_rb"), size: 256, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: &self.gs[k].tex, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All }, wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None } }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        let f: &[f32] = bytemuck::cast_slice(&raw[..16]); [f[0], f[1], f[2], f[3]]
     }
     /// 시험용(LED_DBG): xfer 버퍼의 장부 기록 칸(4NP..6NP)을 지운다
     pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 6; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }

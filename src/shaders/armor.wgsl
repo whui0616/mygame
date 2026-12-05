@@ -52,6 +52,8 @@ fn bodyTo(j: i32) -> i32 {
   return -1;
 }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+// 시험용(LED_DBG): 장부를 못 적은 까닭 1 표적 없음, 2 낱개(안 깨짐), 3 깨졌지만 멈춤, 4 무른 덩어리
+fn lostCat(j: i32) -> f32 { if (j < 0) { return 1.0; } let Rj = cur[j * 8 + 2]; if ((ri(Rj.y) & F_BROKEN) != 0) { return 3.0; } if (Rj.x < 0.5) { return 2.0; } return 4.0; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
 // 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
 // 충격 가열: 소성 일·충격이 열로 가는 비율, 1 MJ/kg 가 몇 도인지 (비열 약 0.5 kJ/kg·K)
@@ -306,7 +308,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
           // 강체 관통은 소성 일 대부분이 표적 쪽(구멍 둘레)에서 난다. 탄 머리는 1할만 받고, 녹는점 0.8배 위로는 이 열로 못 올린다 (머리 입자 몇 개가 몸 전체 감속 일을 다 받아 텅스텐이 3500°C까지 갔다)
           if ((u32(u.p1) & 16u) == 0u) { let Tcap = 0.8 * MT(mat, 2).x; if (T < Tcap) { T = min(Tcap, T + min(600.0, 0.1 * max(dke, 0.0) * 1000.0 / max(st.w, 0.1))); } }
-          { let lj = select(KJ * rho * (dot(P.zw, P.zw) - dot(vel, vel)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = bodyTo(tJ); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), 1.0); } if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } } }   // 탄이 잃은 운동량은 밀린 판이 받는다
+          { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD); let lj = select(KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄이 잃은 운동량은 밀린 판이 받는다
           cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w);
         }
         cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
@@ -393,7 +395,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         vel -= wd * dv;
       }
     }
-    { let lj = KJ * rho * (dot(P.zw, P.zw) - dot(vel, vel)) - (T - Q.y) * Ci; let to = bodyTo(tJ); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), 1.0); } if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
+    { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD); let lj = KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci; let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
     cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, hpOut, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
     return;
   }
