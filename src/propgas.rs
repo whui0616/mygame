@@ -4,7 +4,7 @@
 // 이 모듈은 세부 단계마다 (phys 바로 앞) 가스가 실제로 차지한 부피를 칸 단위 보로노이로 세고,
 // 그 부피로 p = nRT/V를 정해 고체 면을 p·A로 민다. 가스끼리는 압력 차이로 서로 민다. 작용·반작용이 같아 운동량이 보존된다.
 // phys는 그 힘으로 가속하고, 단열 팽창으로 식고(가스가 한 일만큼), 압력에 따라 빨리 타고(r ∝ p^0.5).
-// 가스가 없으면 간접 디스패치 인자가 0이라 비용이 없다. PG_OFF=1이면 예전처럼 화약이 잠깐 뒤 불꽃으로 터진다.
+// 화약·가스가 없는 장면은 CPU가 패스를 아예 건너뛴다 (간접 디스패치는 인자가 0이어도 실제 GPU에서 비쌌다). PG_OFF=1이면 예전처럼 화약이 잠깐 뒤 불꽃으로 터진다.
 use eframe::wgpu;
 
 #[repr(C)]
@@ -69,6 +69,10 @@ impl PropGas {
         for (k, p) in self.ps.iter().enumerate() {
             cp.set_pipeline(p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups_indirect(&self.args, k as u64 * 12);
         }
+    }
+    /// 화약·가스가 없는 프레임: 인자만 다시 써서 '켜짐'을 끈다 (phys가 지난 칸 지도를 읽지 않게). 간접 디스패치는 안 낸다
+    pub fn idle(&self, cp: &mut wgpu::ComputePass<'_>) {
+        cp.set_pipeline(&self.p_args); cp.set_bind_group(0, &self.ga, &[]); cp.dispatch_workgroups(1, 1, 1);
     }
     /// 세부 단계 끝(강체 맞춤 뒤), gaswall 막기 앞: 막힘 칸을 끝 자리로 다시 그린다 (가스가 없으면 인자 0)
     pub fn remask(&self, cp: &mut wgpu::ComputePass<'_>) {
