@@ -118,6 +118,13 @@
 - phys가 폭발·기화 입자를 쓴 단계에만(lst[LST_A+1] > 0) 간접 디스패치로 돈다. `DET_RAYS=0`이면 예전 동작(이웃 1.5칸만, 세부 단계마다 1~2칸).
 - 측정: `PROBE=1 PROBE_SCENE=det` (PROBE_DT 세부 단계 간격, PROBE_LINE 길이, PROBE_EXM 재질, PROBE_SETTLE 잠재우기).
 
+## 화약 가스 압력 (`src/propgas.rs`, `shaders/propgas.wgsl`, 시험 `src/cannon.rs`, 2026-12-05)
+- 흑색 화약(GUNPOW)은 불이 붙으면 바로 '화약 가스'(PGAS, 181, 숨은 재질, 질량은 화약 그대로)가 된다. L0 = (가스 mol, 지난 부피 cm³, 남은 화약 비율, 게이지 압력 bar). 표 EX(PGAS) = (불꽃 온도, 다 탔을 때 mol, 열용량 J/K, 1기압 연소 시간 s), (가스 몰질량, 연소 압력 지수).
+- 세부 단계마다 sleep 다음·phys 앞에 propgas가 돈다: clear → mask(고체·가루·액체 입자가 ±PG_HW 걸친 화소) → relax(막히지 않은 화소만 이웃 주인 중 가장 가까운 가스 입자로, 주인 지도는 단계를 넘어 이어짐) → seed → vol(칸 수 = 부피) → press(p = nRT/V, 안정 상한) → face(가스-고체 면 p·A, 가스-가스 면 평균 압력). phys는 고체가 막은 화소의 힘을 모아 가속하고(고정된 것은 세계가 받음), 가스는 반작용·단열 팽창(1기압 부피까지)·압력 따라 빨라지는 연소(r ∝ p^0.5)를 한다.
+- 화약 가스는 풀린 물체와 입자 접촉을 하지 않는다(면 압력만). gaswall은 화약 가스를 세부 단계 끝에 다시 그린 propgas 막힘 지도로 막는다(`remask`). 화약 알갱이는 둘레 화소 주인이 뜨거운 화약 가스면 옮겨붙는다.
+- 가스가 없으면 간접 디스패치 0이라 비용이 없다. `PG_OFF=1`이면 예전(잠깐 타다 불꽃으로 터짐). 압력이 높으면 sleep·CPU vfast가 가상 속도(`propgas::vsig`)로 세부 단계를 쪼갠다.
+- 시험: `PROBE=1 PROBE_SCENE=cannon` (CANNON_BORE·WALL·LEN·POW·SHOT·GAP·CLR·BALL·BAR, CANNON_SCENE=1이면 기본 장면 '화약 대포', CANNON_DBG 가스 분포, CANNON_LOST 떨어진 입자).
+
 ## 붙이기·떼기 (`tools.rs` weld/unweld, `Engine::merge_groups`, `prop.wgsl` mode 3, 시험 `src/weldtest.rs`)
 - 붙이기(W, 도구 칸 "붙이기"): 붓이 지나간 칸의 고체가 속한 덩어리들을 프레임마다 한 덩어리로 합친다(`merge_groups` → relab, 합친 덩어리 전체 기준 자세 S를 지금 자리로). 같은 붓이 phys 도구 15(F_WELD)를 걸어 다음 세부 단계에 재질 사이 결합을 맺는다. 결합 세기는 원래 규칙 그대로(두 재질 중 작은 파단 변형, 강성은 무른 쪽). 그래서 머리처럼 여러 재질로 그린 것이 잡기·발사·충돌에서 한 물체로 움직이고, 세게 맞으면 경계 결합이 끊겨 find_splits가 떨어진 조각에 새 덩어리를 준다.
 - find_splits는 용접 표시가 남은(일시정지 중 붙이기) 덩어리와 읽은 상태가 합치기 전인 덩어리는 나누지 않는다. relab은 `relab_put`으로 모아 올린다(나누기·붙이기·조각 나누기가 같은 프레임에 덮어쓰지 않게).

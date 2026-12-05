@@ -111,7 +111,7 @@ pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
 
 /// 단계별 패스가 이 장면에 필요한지 (읽어 온 입자로 정함. 사건 뒤 몇 프레임은 모두 켬)
 #[derive(Default, Clone, Copy, Debug)]
-pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool }
+pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool, pub pgas: bool }
 
 #[derive(Clone, Copy, Default)]
 pub struct SpawnOpt { pub vx: f32, pub vy: f32, pub temp: Option<f32>, pub hp: Option<f32>, pub aux: Option<f32>, pub group: f32, pub flags: i32, pub elec: f32, pub deco: f32 }
@@ -200,6 +200,8 @@ pub struct Engine {
     pub airwave: crate::airwave::AirWave,
     /// 폭굉 번짐 (실제 폭속, 세부 단계마다)
     pub detspread: crate::detspread::DetSpread,
+    /// 화약 연소 가스 압력 (propgas.rs)
+    pub propgas: crate::propgas::PropGas,
     /// 과포화 공기 칸의 수증기를 물방울로 맺기 (condense.rs). 칸마다 마지막으로 맺은 프레임
     pub condense_on: bool, cond_last: Vec<u64>,
     /// 일시정지 중에 새 입자가 생겨 아직 결합을 못 맺음: 재생하는 첫 세부단계에 모두 깨운다
@@ -409,6 +411,7 @@ impl Engine {
         use wgpu::BindingResource as BR;
         fn tv(t: &Tex) -> wgpu::BindingResource<'_> { wgpu::BindingResource::TextureView(&t.view) }
         let detspread = crate::detspread::DetSpread::new(d, &consts, &st[0], &grid, &mat_buf, &slp, &lst);
+        let propgas = crate::propgas::PropGas::new(d, &consts, &mat_buf, &st[0], w, h, NP);
         let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
         fn ub(b: &wgpu::Buffer, off: u64, size: u64) -> wgpu::BindingResource<'_> { wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: off, size: std::num::NonZeroU64::new(size) }) }
         let g_phys: Vec<_> = (0..MAX_SUB).map(|s| bg(p_phys.get_bind_group_layout(0), &[
@@ -418,6 +421,7 @@ impl Engine {
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
             bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
+            bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
@@ -460,12 +464,12 @@ impl Engine {
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
-        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u);
+        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u, &propgas.pix);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid, &xfer);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp, airvap, airwave, detspread, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
+            airwall, air_bufs, airtemp, airvap, airwave, detspread, propgas, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
@@ -667,6 +671,10 @@ impl Engine {
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
             self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
+            // 화약 가스 압력: 읽어 온 상태에 화약·화약 가스가 없으면 propgas 패스(간접 디스패치 9개, 인자 0이어도 실제 GPU에선 세부 단계마다 ~1 ms)와
+            // phys·sleep의 화약 가스 갈래를 건너뛴다 (pad3 4). 사건 뒤 '모두 켬'에는 넣지 않는다: 발사·충돌마다 켜져 화약 없는 장면도 비용을 냈다.
+            // 새로 그린 화약은 다음 읽기(1~2 프레임)부터 보인다
+            let do_pg = self.need.pgas || std::env::var("NO_GATE").is_ok();
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();
@@ -681,7 +689,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + if do_pg { 0.0 } else { 4.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -712,6 +720,7 @@ impl Engine {
                 let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
                 self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); self.mpm.prepare(&self.queue, pdt, self.db.sub as f32); }
             self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
+            self.propgas.prepare(&self.queue, nv, pdt, self.db.sub);
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
             let all = self.frame_no < self.ev_all + 8 || self.rb.frame <= self.ev_all || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
@@ -760,6 +769,8 @@ impl Engine {
                     if split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
                     cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
+                    // 화약 연소 가스: 갇힌 부피 → 압력 → 면 힘 (가스가 없으면 간접 디스패치 0)
+                    if !freeze { if do_pg { self.propgas.dispatch(&mut cp); } else if s == 0 { self.propgas.idle(&mut cp); } }
                     // 잠든 입자는 sleep 패스가 A→B로 옮겨 두고(예전엔 따로 통째 복사), phys는 깨어 있는 입자만 B에 쓴다.
                     // 같은 계산 패스 안에서 이어 돌린다 (wgpu는 디스패치마다 따로 동기화하니 결과는 같고, 쪼갠 세부 단계마다 패스 하나를 덜 만든다)
                     if split_pass { drop(cp); mk!("sleep"); cp = enc.begin_compute_pass(&Default::default()); }
@@ -802,7 +813,7 @@ impl Engine {
                     if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
-                    if !freeze && do_gas { self.airwall.gas_block(&mut cp, wg); }
+                    if !freeze && do_gas { if do_pg { self.propgas.remask(&mut cp); } self.airwall.gas_block(&mut cp, wg); }
                     // 고폭약 반응 면을 실제 폭속으로 번지게 (폭발이 있던 세부 단계에만 돈다)
                     if !freeze && do_splat { self.detspread.dispatch(&mut cp); }
                 }
@@ -1031,6 +1042,8 @@ impl Engine {
     /// 읽어 온 상태의 합계: (입자 수, 질량, 운동량 x·y, 운동 에너지, 열 에너지 근사). 질량은 녹은·증기·언 물질이면 원래 재질 질량.
     /// 열 에너지는 질량×온도(°C)×재질 비열 대신 1로 둔 근사 (보존 검사에서 운동 에너지가 어디로 갔는지 보는 용도)
     /// 새로 만든·발사한 입자 속도를 바로 세부단계 분할에 반영 (다음 읽기가 그 입자를 볼 때까지 유지)
+    /// 화약 가스 시험 장부 (propgas::ledger)
+    pub fn pg_ledger(&self) -> [f64; 3] { self.propgas.ledger(&self.device, &self.queue) }
     pub fn bump_v(&mut self, v: f32) { if v > 0.3 { self.vbump = self.vbump.max(v); self.vbump_frame = self.frame_no; } self.vfast = self.vfast.max(v); }
     /// 입자 하나(1 cm³)의 열용량 J/K. phys.wgsl heatC0와 같은 표 (m: 지금 재질, base: 녹은 물질이면 원래 재질)
     pub fn heat_c(&self, m: usize, base: usize) -> f32 {
@@ -1080,7 +1093,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32;
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1101,10 +1114,14 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
+                if m == pgas || m == gpow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
-            vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt());
+            // 화약 가스 알갱이 자체의 속도로는 쪼개지 않는다 (PGAS_V=1이면 예전처럼): 압력이 칸마다 달라 알갱이가 수천 m/s로 떨어도 압력은 칸 지도로 정해지고,
+            // 움직임은 세부 단계마다 0.5칸, 벽은 gaswall이 막는다. 압력 안정은 가상 속도(vsig)로 쪼갠다
+            if self.rb.data[s * 8 + 1][0] as usize == pgas { vf = vf.max(crate::propgas::vsig(self.rb.data[s * 8 + 5][3], self.db.table_mass(pgas), self.db.sub)); if crate::propgas::count_vel() { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } }
+            else { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
         }
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
         if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
