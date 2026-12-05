@@ -646,6 +646,10 @@ impl Engine {
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
             self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
+            // 화약 가스 압력: 읽어 온 상태에 화약·화약 가스가 없으면 propgas 패스(간접 디스패치 9개, 인자 0이어도 실제 GPU에선 세부 단계마다 ~1 ms)와
+            // phys·sleep의 화약 가스 갈래를 건너뛴다 (pad3 4). 사건 뒤 '모두 켬'에는 넣지 않는다: 발사·충돌마다 켜져 화약 없는 장면도 비용을 냈다.
+            // 새로 그린 화약은 다음 읽기(1~2 프레임)부터 보인다
+            let do_pg = self.need.pgas || std::env::var("NO_GATE").is_ok();
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();
@@ -660,7 +664,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + if crate::propgas::count_vel() { 2.0 } else { 0.0 }, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + if do_pg { 0.0 } else { 4.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -697,8 +701,6 @@ impl Engine {
             let all = self.frame_no < self.ev_all + 8 || self.rb.frame <= self.ev_all || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
             let nd = self.need; let w = &self.world.env;
             let do_gas = all || nd.gas;
-            // 화약 가스 압력: 화약·가스가 없는 장면은 간접 디스패치 9개(인자 0이어도 실제 GPU에선 세부 단계마다 ~1 ms)를 아예 안 낸다
-            let do_pg = all || nd.pgas;
             let do_fx = do_gas || !self.fx.quiet();
             let do_splat = all || nd.splat || nd.gas || !booms.is_empty();
             let do_circ = all || nd.elec || self.devs_live || self.circuit.any_walls();
