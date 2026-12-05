@@ -120,6 +120,14 @@ const DUCT_TEAR: f32 = 1.6;
 // 연성 금속 결합의 탄성 한계 변형 (이보다 크면 소성)
 const DUCT_EPS: f32 = 0.02;
 const SPRING_KDT2: f32 = 2.0;
+// 고체의 실제 열전도율 k (W/m·K). 모르는 재질은 −1 (예전 빠른 전도 그대로)
+fn realK(m: i32) -> f32 {
+  if (m == M_STEEL) { return 50.0; } if (m == M_TUNG) { return 170.0; } if (m == M_COPPER) { return 400.0; } if (m == M_ALUM) { return 237.0; }
+  if (m == M_LEAD) { return 35.0; } if (m == M_TITAN) { return 22.0; } if (m == M_CERAMIC) { return 30.0; } if (m == M_CONCRETE) { return 1.7; }
+  if (m == M_STONE) { return 2.5; } if (m == M_GLASS || m == M_SHARD) { return 1.0; } if (m == M_WOOD) { return 0.15; } if (m == M_ICE) { return 2.2; }
+  if (m == M_BONE || m == M_BONEFRAG || m == M_DENTIN || m == M_ENAMEL) { return 0.5; } if (isBio(m) || m == M_GEL) { return 0.5; }
+  return -1.0;
+}
 const COND_WQ: f32 = 0.085;   // 한 쌍의 열전도 계수 × dt 상한 (이웃 10개가 다 걸려도 한 단계에 온도 차의 85%를 넘지 않게)
 const DUCT_QV: f32 = 5.0;   // 이보다 느린(m/s) 결합 상대 속도는 소성 열로 세지 않는다 (끼인 입자 잔떨림)   // 한 입자의 용수철 강성 합 × dt² 상한 (반복 없는 명시적 적분의 안정 한계 4보다 여유 있게)
 // 연성 금속 소성 일의 온도 상승 (K / 변형 1): 동적 항복 응력 약 1 GPa × 1 cm³ = 1000 J, 강철 열용량 3.9 J/K → 약 256 K. 찢긴 결합의 마지막 늘어남은 두 입자에 반씩
@@ -611,7 +619,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 낱개·조각(덩어리 아님, 고정 아님)과의 느린 쌍은 덩어리 쪽에서 속도 충격량을 주지 않는다: 조각 쪽은 용수철로만 받으니(빠른 쌍은 장부),
                 // 여기서 dp를 더하면 덩어리만 잃고 조각은 못 받는다. 용수철 힘은 양쪽이 같게 받고 덩어리 쪽은 강체 맞춤의 Σmv로 들어간다.
                 // (예전에는 이 dp가 맞닿은 수 nC를 부풀려 공과 맞닿아 받는 충격량까지 묽혔고, 짓눌리는 머리에서 운동량이 3프레임에 60% 사라져 공이 거꾸로 튀었다)
-                let exJ = !jBody && !pinj && ((flj & F_BROKEN) != 0 || kj != 1) && !(ductM(mat) && ductM(mj)) && (u32(u.pad2) & 4096u) == 0u;   // 덩어리에서 풀린 연성 금속(소성 영역)은 결합으로 이어져 있어 예전대로
+                let loneJ = NEW_EXJ && !bonded && -vn * CELL_M * 60.0 * u.sub < SLOW_EXJ;   // 나와 결합 안 된 조각과 천천히 맞닿은 쌍 (화면 끝 벽과 탄 사이에 낀 판 마개 조각)
+                let exJ = !jBody && !pinj && ((flj & F_BROKEN) != 0 || kj != 1 || loneJ) && (!(ductM(mat) && ductM(mj)) || loneJ) && (u32(u.pad2) & 4096u) == 0u;   // 덩어리에서 풀린 연성 금속(소성 영역)은 결합으로 이어져 있어 예전대로
                 // 덩어리 쌍이 지운 운동 에너지: 실제로 걸린 충격량 J(덩어리 추정 ÷ 접촉 수)로 J·v − J²/2μ (완전 비탄성이면 ½μv²(1−e²)). 둘 다 덩어리면 반씩
                 if (!crushed && !freeFast && !exJ && kind <= 2 && kj <= 2 && !ductM(mat) && !ductM(mj) && (u32(u.pad2) & 8192u) == 0u && vn < -ithr) {
                   let cS = CELL_M * 60.0 * u.sub; let Jn = dvn * mu / nCg(grp) * 1e-3 * cS;
@@ -640,7 +649,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (mat == M_FIRE || mj == M_FIRE) { wq = 0.0027 * clamp(1.6 - r, 0.0, 1.0); }
           if (penI) { wq = 0.0; }
           var fq = 1.0;
-          if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj); }
+          if (!resI && !(kj == 5 || MT(mj, 5).y > -9000.0)) { let Cj = heatC(mj, kj, n0.y, Qj.w); fq = 2.0 * Cj / (Ci + Cj);
+            // 고체끼리는 실제 열전도율로: 두 칸 사이 열 흐름 = k·L·ΔT (k는 두 재질의 조화 평균), 세부 단계 dt=1 = 1/(60·sub)초.
+            // 예전 값은 강철이 실제보다 약 2600배 빨리 식어, 관통 구멍 가장자리가 800°C에서 실제 시간 8 ms 만에 400°C 아래로 식었다 (액체·기체는 대류를 대신해 예전처럼)
+            let kA = realK(mat); let kB = realK(mj);
+            if (kind <= 2 && kj <= 2 && kA > 0.0 && kB > 0.0 && wq > 0.0 && SOLID_COND) {
+              let kE = 2.0 * kA * kB / (kA + kB); wq = kE * CELL_M / (60.0 * max(u.sub, 1.0)) * (Ci + Cj) / (2.0 * Ci * Cj) * clamp(1.6 - r, 0.0, 1.0);
+            } }
           // 쌍마다 같은 상한(양쪽이 같은 값을 쓴다): 입자마다 따로 줄이면(아래 condK 상한) 이웃이 많은 쪽만 덜 주고받아 열이 생겼다 (끼인 탄 둘레가 계속 달아오름)
           wq = min(wq, COND_WQ / dt);
           if ((u32(u.pad2) & 128u) != 0u) { wq = 0.0; }

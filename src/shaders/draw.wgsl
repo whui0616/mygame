@@ -166,6 +166,8 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {
     g = max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 0.06; rad = 1.6;
+    // 달궈진 고체 한 칸(1 cm)은 화면에서 점 하나라 안 보였다: 실제 눈·카메라는 밝은 점 둘레가 번져 보이니 고체는 빛 번짐을 넓고 세게 (액체·기체는 예전대로, 용암이 하얗게 뜨지 않게)
+    if (ri(MT(mat, 0).x) <= 2) { g *= 2.5; rad = 2.6; }
     if (R.z >= 16.5 && MT(mat, 0).x < 3.5) { g += vec3<f32>(0.04, 0.06, 0.1); rad = 1.6; } // 불꽃 튀는 전류
   }
   if (dot(g, g) < 1e-4) { return o; }
