@@ -1371,6 +1371,40 @@ impl Engine {
             let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32);
             *groups.entry(g).or_default().entry(r).or_default() += 1;
         }
+        // 2D 화면은 물체의 한 단면(두께 1칸)이다. 탄 구멍이 벽 띠를 가로지르면 단면에서는 위아래가 끊기지만, 실제 물체는 화면 앞뒤로
+        // 구멍 둘레가 이어져 있어 떨어지지 않는다 (전차 앞판·뒤판을 뚫으면 지붕·포탑이 통째로 미끄러져 떨어졌다).
+        // 그래서 큰 조각끼리 쉼 자세(S.xy, 같은 덩어리는 같은 기준)에서 HOLE_BRIDGE칸 안에 맞닿아 있던 곳이 있으면 나누지 않는다.
+        // 작은 조각(파편·마개, HOLE_BRIDGE_MIN 입자 미만)은 그대로 떨어져 나간다. HOLE_BRIDGE=0이면 예전처럼 끊긴 대로 나눈다
+        let br_gap = std::env::var("HOLE_BRIDGE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
+        let br_min = std::env::var("HOLE_BRIDGE_MIN").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(40);
+        if br_gap > 0.0 && groups.values().any(|m| m.values().filter(|c| **c >= br_min).count() >= 2) {
+            let big: std::collections::HashSet<u32> = groups.values()
+                .flat_map(|m| { let n = m.values().filter(|c| **c >= br_min).count(); m.iter().filter(move |(_, c)| n >= 2 && **c >= br_min).map(|(r, _)| *r) }).collect();
+            // 쉼 자세 칸 해시: (덩어리, 칸x, 칸y) → 입자들
+            let cs = br_gap.max(1.0); let mut hash: std::collections::HashMap<(u32, i32, i32), Vec<u32>> = Default::default();
+            let mut cand = Vec::new();
+            for s in 0..lim {
+                if !oks[s] || (d[s * 8 + 2][1] as i32 & F_LSM) != 0 { continue; }
+                let r = find(&mut par, s as u32); if !big.contains(&r) { continue; }
+                let q = d[s * 8 + 7]; let key = (d[s * 8 + 2][0].to_bits(), (q[0] / cs).floor() as i32, (q[1] / cs).floor() as i32);
+                hash.entry(key).or_default().push(s as u32); cand.push(s as u32);
+            }
+            let g2 = br_gap * br_gap;
+            for &s in &cand {
+                let s = s as usize; let q = d[s * 8 + 7]; let g = d[s * 8 + 2][0].to_bits(); let (cx, cy) = ((q[0] / cs).floor() as i32, (q[1] / cs).floor() as i32);
+                for dy in -1..=1 { for dx in -1..=1 { if let Some(v) = hash.get(&(g, cx + dx, cy + dy)) { for &j in v {
+                    let j = j as usize; if j <= s { continue; }
+                    let p = d[j * 8 + 7]; let (ex, ey) = (p[0] - q[0], p[1] - q[1]); if ex * ex + ey * ey > g2 { continue; }
+                    let a = find(&mut par, s as u32); let b = find(&mut par, j as u32); if a != b { par[a as usize] = b; }
+                } } } }
+            }
+            groups.clear();
+            for s in 0..lim {
+                if !oks[s] { continue; }
+                let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32);
+                *groups.entry(g).or_default().entry(r).or_default() += 1;
+            }
+        }
         // 붙이기가 걸린 덩어리는 아직 나누지 않는다: 용접 표시(F_WELD)가 남은 입자가 있거나(일시정지 중엔 결합을 안 맺고 기다림)
         // 읽은 상태가 합치기 전 것이면 (재질 사이 결합이 맺히기 전이라 따로 떨어진 조각으로 보인다)
         let mut hold: std::collections::HashSet<u32> = Default::default();
