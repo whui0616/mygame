@@ -631,6 +631,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // 덩어리 전체가 잃는 몫은 shape.wgsl이 강체 맞춤에서 센다
                   let vm = vn * CELL_M * 60.0 * u.sub; let muK = mass * mjm / max(mass + mjm, 1e-4) * 1e-3;
                   if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { dT += 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
+                  // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
+                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { dT += 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
                 } else if (kind <= 2 && kj <= 2 && (u32(u.pad2) & 67108864u) == 0u) {
                   // 실제 단위: 두 입자의 환산 질량으로 이 충돌이 지우는 운동 에너지 ½·μ·v²·(1−e²)를 J로 (깨며 지나가면 깬 몫 Eu/Ef만), 약한 쪽이 더 받게 share로 나눈다.
                   // 짓누르는 일은 아래 짓누르는 덩어리 쪽이 실제로 준 충격량으로 센다. 한 번에 생기는 열이라 dt를 곱하지 않는다(dTe).
