@@ -5,6 +5,7 @@ mod airvap;
 mod airwall;
 mod bondfix;
 mod joint;
+mod lsm;
 mod armor;
 mod capture;
 mod circuit;
@@ -560,10 +561,10 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for x in 0..sz { for y in 0..sz { e.spawn(176.0 - sz as f32 + x as f32 + 0.5, 98.0 - sz as f32 + y as f32 + 0.5, st, SpawnOpt { group: g, vy, ..Default::default() }); } }
         }
         if sc == "hang" && (k % 4 == 3 || (19..30).contains(&k)) { e.read_sync(); let m = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("WOOD".into())) as f32;
-            let (mut n, mut np, mut nbk, mut y0, mut y1, mut yl, mut yr) = (0, 0, 0, 1e9f32, -1e9f32, 0.0f32, 0.0f32); let (mut nl, mut nr) = (0, 0);
+            let (mut n, mut np, mut nbk, mut y0, mut y1, mut yl, mut yr) = (0, 0, 0, 1e9f32, -1e9f32, 0.0f32, 0.0f32); let (mut nl, mut nr, mut nl0) = (0, 0, 0);
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - m).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; let fl = e.rb.data[s * 8 + 2][1] as i32; n += 1;
-                if fl & engine::F_PIN != 0 { np += 1; } if fl & engine::F_BROKEN != 0 { nbk += 1; } y0 = y0.min(p[1]); y1 = y1.max(p[1]); if p[0] < 150.0 { yl += p[1]; nl += 1; } if p[0] > 170.0 { yr += p[1]; nr += 1; } }
-            if std::env::var("JOINT_DBG").is_ok() { e.joint_dump(); } let t = e.totals(); println!("hang {k}: 판 {n} 닻 {np} 부서짐 {nbk} y {y0:.1}~{y1:.1} 왼끝 y {:.1} 오른끝 y {:.1} · 운동 {:.1} J 열 {:.1} J 합 {:.1}", yl / nl.max(1) as f32, yr / nr.max(1) as f32, t.ke_j, t.heat_j, t.ke_j + t.heat_j); }
+                if fl & engine::F_PIN != 0 { np += 1; } if fl & engine::F_BROKEN != 0 { nbk += 1; } if fl & 4096 != 0 { nl0 += 1; if std::env::var("LSM_DBG").is_ok() && s % 7 == 0 { eprint!("[{:.0},{:.0} d{:.0}] ", p[0], p[1], e.rb.data[s * 8 + 2][3]); } } y0 = y0.min(p[1]); y1 = y1.max(p[1]); if p[0] < 150.0 { yl += p[1]; nl += 1; } if p[0] > 170.0 { yr += p[1]; nr += 1; } }
+            if std::env::var("JOINT_DBG").is_ok() { e.joint_dump(); } let t = e.totals(); println!("hang {k}: 판 {n} 판입자 {nl0} 닻 {np} 부서짐 {nbk} y {y0:.1}~{y1:.1} 왼끝 y {:.1} 오른끝 y {:.1} · 운동 {:.1} J 열 {:.1} J 합 {:.1}", yl / nl.max(1) as f32, yr / nr.max(1) as f32, t.ke_j, t.heat_j, t.ke_j + t.heat_j); }
         if sc == "s:lava" && k % 50 == 49 { e.read_sync(); let (wa, st) = (e.db.id("WATER") as f32, e.db.id("STEAM") as f32); let (mut win, mut wout, mut nst, mut stout, mut wair) = (0, 0, 0, 0, 0); let so = e.db.id("STONE") as f32; let (mut sx0, mut sx1, mut sy0) = (1e9f32, -1e9f32, 1e9f32);
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - so).abs() < 0.5 && e.rb.data[s * 8 + 2][1] as i32 & 1 != 0 { let p = e.rb.data[s * 8]; sx0 = sx0.min(p[0]); sx1 = sx1.max(p[0]); sy0 = sy0.min(p[1]); } }
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; let inside = p[0] > sx0 && p[0] < sx1;

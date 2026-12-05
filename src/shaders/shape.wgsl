@@ -24,6 +24,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let mat = ri(Q.x); if (mat == 0) { return; }
   if (u.relabOn == 1) { let rl = relab[i]; if (rl.x > 0.5 && abs(R.x - rl.x) < 0.5) { nxt[o + 2] = vec4<f32>(rl.y, R.yzw); nxt[o + 7] = vec4<f32>(P.xy, 0.0, 0.0); return; } }
   let fl = ri(R.y); if (R.x < 0.5 || (fl & F_BROKEN) != 0) { return; }
+  if ((fl & F_LSM) != 0) { return; }   // 판 입자: 모양은 lsm.wgsl이 입자 단위 영역으로 맞춘다 (덩어리 합은 충돌·닻 계산에 그대로 쓴다)
   let m0 = MT(mat, 0); if (ri(m0.x) != 1) { return; }
   if ((fl & F_PIN) != 0 || MT(mat, 7).y > 0.5 || m0.z > 1e5) { return; }
   let g = gIdx(R.x); let gt = vec2<i32>(g % GSW, g / GSW);

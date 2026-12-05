@@ -2,7 +2,7 @@
 const F_PIN: i32 = 1; const F_BURN: i32 = 2; const F_FRESH: i32 = 4; const F_WELD: i32 = 8;
 const F_DET: i32 = 16; const F_BROKEN: i32 = 32; const F_FUSE: i32 = 64; const F_FISS: i32 = 128; const F_VAPOR: i32 = 256;
 // 장갑 관통(armor.wgsl): 후면 파편, 성형 작약 분류, 지금 표적을 파고드는 탄 머리(물리 접촉이 몸 전체를 멈추지 않게)
-const F_SPALL: i32 = 512; const F_JET: i32 = 1024; const F_PEN: i32 = 2048;
+const F_SPALL: i32 = 512; const F_JET: i32 = 1024; const F_PEN: i32 = 2048; const F_LSM: i32 = 4096;   // 판 입자 (lsm.wgsl: 입자 단위 겹침 영역 모양 맞추기)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;

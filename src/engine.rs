@@ -41,6 +41,7 @@ const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 pub const F_PIN: i32 = 1;
 pub const F_FRESH: i32 = 4;
 pub const F_BROKEN: i32 = 32;
+pub const F_LSM: i32 = 4096;
 
 pub struct Phys {
     pub kc: f32, pub kb: f32, pub cd: f32, pub cb: f32, pub heat: f32, pub dmg: f32, pub blast: f32, pub impd: f32,
@@ -202,6 +203,11 @@ pub struct Engine {
     joint_seen: std::collections::HashMap<i64, u32>,
     joint_never: std::collections::HashSet<i64>,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
+    /// 판 휨 입자 단위 영역 맞추기 (lsm.rs). PLATE_MODE=joint이면 예전 조각 강체+관절 방식
+    pub lsm: crate::lsm::Lsm,
+    lsm_mode: bool,
+    /// 판 입자로 바꾼 덩어리 번호 → 그 입자 칸들 (되돌릴 때 이 번호로 다시 묶는다)
+    lsm_done: std::collections::HashMap<i64, Vec<u32>>,
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
     pub fx: crate::fx::Fx,
@@ -401,6 +407,7 @@ impl Engine {
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
         let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
+        let lsm = crate::lsm::Lsm::new(d, &consts, &mat_buf, &st[0], NP);
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
@@ -422,7 +429,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -497,6 +504,7 @@ impl Engine {
         for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
+        self.lsm.reset(); self.lsm_done.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -524,6 +532,7 @@ impl Engine {
                 if !self.relab_on { self.unjoint(Some(o)); if let Some(l) = self.launch.as_mut() { l.group = o as f32; } }
                 self.launch_hold = true;
             }
+            if self.lsm_done.contains_key(&g) { self.unlsm(Some(g)); self.launch_hold = true; }
             self.joint_never.insert(self.launch.as_ref().map(|l| l.group.round() as i64).unwrap_or(g));
         }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
@@ -636,7 +645,8 @@ impl Engine {
             self.world.prepare(&mut enc, nv, subs, freeze, self.phys.g0, self.sub_dt);
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off());
-                let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off()); }
+                let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
+                self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); }
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
             let all = self.frame_no < self.ev_frame + 8 || self.rb.frame <= self.ev_frame || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
@@ -706,6 +716,7 @@ impl Engine {
                       if jon { self.joint.solve(&mut cp, wg, wgg); } else { self.joint.clear(&mut cp, wgg); } }
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if jon { self.joint.finish(&mut cp, wg); }
+                    if !freeze && self.rigid { self.lsm.dispatch(&mut cp, wg, s == 0); }
                     if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
@@ -916,6 +927,7 @@ impl Engine {
     /// 관절 패스를 돌릴지: 자동 조각내기면 조각낸 판이 있을 때만 (판 없는 장면에서 관절 패스가 늘 돌아 프레임이 10 ms 느려졌다)
     fn joint_live(&self) -> bool { self.joint.on() && (!self.joint_auto || !self.joint_done.is_empty()) }
     pub fn joint_dump(&self) { self.joint.dump(&self.device, &self.queue); }
+    pub fn lsm_energy(&self) -> (f32, f32) { self.lsm.energy(&self.device, &self.queue) }
     pub fn read_sync(&mut self) {
         self.read_start();
         while self.pending_rb.is_some() || self.pending_air.is_some() {
@@ -1015,6 +1027,7 @@ impl Engine {
     /// 고정되지 않은 덩어리(탄자 등)는 그대로 둔다. 한 번 나눈 덩어리와 그 조각은 다시 나누지 않는다.
     /// 판 휨 켜고 끄기. 끄면 나눴던 조각을 원래 덩어리로 다시 합친다 (관절 없이 조각만 남으면 결합으로만 이어져 흐물거린다)
     pub fn set_plate_bend(&mut self, on: bool) {
+        if self.lsm_mode { self.joint_auto = on; if !on { self.unlsm(None); } return; }
         if on { if self.joint.iters == 0 { self.joint.iters = 4; } self.joint_auto = true; return; }
         self.joint_auto = false; self.joint.iters = 0;
         self.unjoint(None);
@@ -1030,21 +1043,53 @@ impl Engine {
         self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true;
         match origin { None => self.joint_done.clear(), Some(o) => { self.joint_done.retain(|_, v| *v != o); self.joint_never.insert(o); } }
     }
+    /// 판 입자로 바꾼 판을 다시 덩어리로 (g가 None이면 모두). 찢어져 떨어진 부분은 다음 읽기에 find_splits가 나눈다
+    fn unlsm(&mut self, g: Option<i64>) {
+        let keys: Vec<i64> = self.lsm_done.keys().copied().filter(|k| g.is_none_or(|x| x == *k)).collect();
+        if keys.is_empty() { return; }
+        let mut req: Vec<[f32; 4]> = Vec::new(); let mut lo = u32::MAX;
+        let mut items = Vec::new();
+        for k in keys { if let Some(v) = self.lsm_done.remove(&k) { for s in v { lo = lo.min(s); items.push((s, k)); } } self.joint_never.insert(k); }
+        let hi = items.iter().map(|e| e.0).max().unwrap_or(0);
+        req.resize((hi - lo + 1) as usize, [0.0; 4]);
+        for (s, k) in items { req[(s - lo) as usize] = [2.0, k as f32, 0.0, 0.0]; }
+        self.queue.write_buffer(&self.lsm.conv, lo as u64 * 16, bytemuck::cast_slice(&req));
+        self.lsm.conv_on.set(true);
+        if self.lsm_done.is_empty() { self.lsm.live = false; }
+    }
+    /// 판 하나를 판 입자로 바꾸라고 적는다
+    fn lsm_convert(&mut self, g: i64, lim: usize) -> bool {
+        let d = &self.rb.data;
+        let mem: Vec<u32> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).map(|s| s as u32).collect();
+        if mem.is_empty() { return false; }
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for &s in &mem { let p = d[s as usize * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+        let Some(at) = self.lsm.alloc((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32) else { eprintln!("판 휨: 격자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; };
+        let (ox, oy) = (at[0] as i32 - x0, at[1] as i32 - y0);
+        let (lo, hi) = (mem[0], *mem.last().unwrap());
+        let mut req = vec![[0.0f32; 4]; (hi - lo + 1) as usize];
+        for &s in &mem { req[(s - lo) as usize] = [1.0, ox as f32, oy as f32, g as f32]; }
+        self.queue.write_buffer(&self.lsm.conv, lo as u64 * 16, bytemuck::cast_slice(&req));
+        self.lsm.conv_on.set(true); self.lsm.live = true;
+        self.lsm_done.insert(g, mem);
+        true
+    }
     fn auto_cluster(&mut self, lim: usize) {
-        if !self.joint_auto || !self.joint.on() || !self.rigid || self.relab_on { return; }
+        if !self.joint_auto || (!self.lsm_mode && !self.joint.on()) || !self.rigid || self.relab_on { return; }
         let d = &self.rb.data; let mtw = self.db.mtw * 4;
         let duct = |m: usize| self.db.table.get(m * mtw + 4).copied().unwrap_or(0.0) > 0.0 && self.db.table.get(m * mtw + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69;
-        let csz = self.joint.csz.max(2.0);
+        let csz = if self.lsm_mode { 2.0 } else { self.joint.csz.max(2.0) };
         let mut info: std::collections::HashMap<i64, (usize, bool, bool)> = Default::default();
         let mut moving: std::collections::HashSet<i64> = Default::default();
+        let mut npin: std::collections::HashMap<i64, usize> = Default::default();
         let mut bb: std::collections::HashMap<i64, [f32; 4]> = Default::default();
         for s in 0..lim {
             let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
-            let r = d[s * 8 + 2]; if r[0] < 0.5 { continue; }
-            let g = r[0].round() as i64; if self.joint_done.contains_key(&g) { continue; }
+            let r = d[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & F_LSM != 0 { continue; }
+            let g = r[0].round() as i64; if self.joint_done.contains_key(&g) || self.lsm_done.contains_key(&g) { continue; }
             let e = info.entry(g).or_insert((0, false, true));
-            e.0 += 1; if (r[1] as i32) & F_PIN != 0 { e.1 = true; } if !duct(q[0] as usize) { e.2 = false; }
-            let p = d[s * 8]; if p[2].abs() + p[3].abs() > 1e-3 { moving.insert(g); } let b = bb.entry(g).or_insert([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+            e.0 += 1; if (r[1] as i32) & F_PIN != 0 { e.1 = true; *npin.entry(g).or_default() += 1; } if !duct(q[0] as usize) { e.2 = false; }
+            let p = d[s * 8]; if p[2].abs() + p[3].abs() > 0.02 { moving.insert(g); } let b = bb.entry(g).or_insert([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
             b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]); b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]);
         }
         let min_n = (csz * csz * 3.0) as usize;
@@ -1054,11 +1099,17 @@ impl Engine {
         let flat = |g: &i64, n: usize| bb.get(g).map(|b| { let l = (b[2] - b[0]).max(b[3] - b[1]) + 1.0; l * l >= 4.0 * n as f32 }).unwrap_or(false);
         // 고정된 채 가만히 JOINT_WAIT번 넘게 읽힌 판만 나눈다: 쏘려고 고정해 그린 탄(발사하면 핀이 풀림)이 쏘기 전에 조각나지 않게.
         // 발사된 적 있는 덩어리는 나누지 않는다
-        let ok: Vec<i64> = info.iter().filter(|e| e.1.1 && e.1.2 && e.1.0 >= min_n && thick(e.0, e.1.0) >= csz && flat(e.0, e.1.0) && !moving.contains(e.0) && !self.joint_never.contains(e.0)).map(|e| *e.0).collect();
+        let ok: Vec<i64> = info.iter().filter(|e| e.1.1 && e.1.2 && e.1.0 >= min_n && thick(e.0, e.1.0) >= csz && flat(e.0, e.1.0) && !moving.contains(e.0) && !self.joint_never.contains(e.0)
+            // 판 입자 방식: 절반 넘게 고정된 것(통째로 고정한 판, 쏘려고 고정해 둔 탄)은 휠 데가 없으니 바꾸지 않는다
+            && (!self.lsm_mode || npin.get(e.0).copied().unwrap_or(0) * 2 < e.1.0)).map(|e| *e.0).collect();
         self.joint_seen.retain(|g, _| ok.contains(g));
         for g in &ok { *self.joint_seen.entry(*g).or_default() += 1; }
-        let Some(g) = ok.iter().copied().filter(|g| self.joint_seen[g] > JOINT_WAIT).max_by_key(|g| info[g].0) else { return; };
+        let Some(g) = ok.iter().copied().filter(|g| self.joint_seen[g] > std::env::var("PLATE_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(JOINT_WAIT)).max_by_key(|g| info[g].0) else { return; };
         self.joint_seen.remove(&g);
+        if self.lsm_mode {
+            if self.lsm_convert(g, lim) { eprintln!("판 휨: 덩어리 {g}({}입자)을 판 입자로", info[&g].0); } else { self.joint_never.insert(g); }
+            return;
+        }
         let before = self.group_seq;
         let k = self.cluster_group(g as f32, csz);
         self.joint_done.insert(g, g);
