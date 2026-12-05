@@ -322,7 +322,7 @@ fn fin(@builtin(global_invocation_id) gid: vec3<u32>) {
   let lost = f32(atomicLoad(&jacc[3])) / EN_FX; let wsum = f32(atomicLoad(&jacc[7])) / EN_FX;
   if (wsum > 0.0) { E *= clamp(lost / wsum, 0.0, 1.0); }
   if (E > 0.0) {
-    var Ci = clamp(MT(mi, 0).y * 0.8, 0.5, 3.8); if (mi == M_STEEL || mi == M_METAL) { Ci = 3.9; } if (mi == M_COPPER) { Ci = 3.45; } if (mi == M_LEAD) { Ci = 1.45; } if (mi == M_ALUM) { Ci = 2.4; }
+    var Ci = clamp(MT(mi, 0).y * 0.8, 0.5, 3.8); if (mi == M_STEEL || mi == M_METAL) { Ci = 3.9; } if (mi == M_COPPER) { Ci = 3.45; } if (mi == M_LEAD) { Ci = 1.45; } if (mi == M_ALUM) { Ci = 2.4; } { let hb = bioHC(mi, MT(mi, 0).y); if (hb > 0.0) { Ci = hb; } }
     let Q = st[o + 1]; st[o + 1] = vec4<f32>(Q.x, Q.y + E / Ci * u.heat, Q.z, Q.w);
   }
 }

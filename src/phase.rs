@@ -15,6 +15,13 @@ pub fn heat_c(db: &MatDb, m: usize, aux: f32) -> f32 {
     let tbl = [("WATER", 4.18), ("BRINE", 4.0), ("BLOOD", 3.8), ("ICE", 1.93), ("SNOW", 0.6), ("STEAM", 2.0), ("STONE", 2.4), ("STEEL", 3.9), ("METAL", 3.9),
         ("COPPER", 3.45), ("LEAD", 1.45), ("ALUM", 2.4), ("GLASS", 2.1), ("SAND", 1.3), ("WOOD", 1.0), ("OIL", 1.7)];
     for (k, c) in tbl { if m == id(k) { return c; } }
+    let bio = |k: &str| id(k) == m;
+    let lo = id("BIO2_LO"); let hi = id("BIO2_HI");
+    if (m >= id("SKIN") && m <= id("BRAIN")) || (m >= lo && m <= hi) || bio("BONEFRAG") || bio("GEL") {
+        // 인체 조직: 밀도 × 비열 (common.wgsl bioHC와 같은 값)
+        let cp = if bio("FAT") { 2.4 } else if bio("BONE") || bio("BONEFRAG") || bio("DENTIN") { 1.3 } else if bio("ENAMEL") { 0.75 } else if bio("GEL") { 3.7 } else { 3.5 };
+        return db.table_mass(m) * cp;
+    }
     if db.mats[m].kind >= 4 { return 1.0; }
     (db.table_mass(m) * 0.8).clamp(0.5, 3.8)
 }
