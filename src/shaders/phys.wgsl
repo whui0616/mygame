@@ -1127,7 +1127,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   dpo += dpL;
   var dpE = vec2<f32>(0.0);
   // 판 계산(mpm.wgsl)이 닻 입자에 남긴 판 하중: 실제 충격량으로 덩어리에 (표시 z = 1e30)
-  if ((fl0 & F_DPX) != 0) { let xm = xfer[3 * XNP() + i]; if (xm.z > 1e29) { dpE = xm.xy; } }
+  if ((fl0 & F_DPX) != 0) { let xm = xfer[3 * XNP() + i]; if (xm.z > 1e29) { dpE += xm.xy; } }
   if (ebH > 0.0) { dTe += ebH / max(dpN, 1.0) / max(Ci, 0.1); }
   let nCo = nCg(R.x);
   let exOn = (u32(u.pad2) & 4096u) == 0u;
