@@ -45,7 +45,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let h = IW / iwl; let tq = s6b.z / nW; let w0 = s4.x / s4.y; let rh = tq / iwl;   // rh = (r × h)
     let vc = dot(V0, h) + w0 * rh; let Me = 1.0 / (1.0 / M0 + rh * rh / s4.y);
     // 접촉점이 이미 벽에서 떨어지는 중이면(vc > 0) 그 몫만큼 줄여 0까지: 다가오는 중에는 그대로 둔다 (굴러가는 공의 바닥 마찰·받침까지 깎지 않게)
-    let vsl = 0.25 * iwl / Me; if (vc > 0.0) { s6b = vec4<f32>(s6b.xyz * clamp(1.0 - vc / max(vsl, 1e-6), 0.0, 1.0), s6b.w); }
+    let Imax = Me * 1.3 * max(-vc, 0.0); if (iwl > Imax) { s6b = vec4<f32>(s6b.xyz * (Imax / iwl), s6b.w); }
   }
   // 실제 충격량(짓눌림·장부)은 맞닿은 쌍마다 더한다. 짓눌리는 건 완전 비탄성이라 덩어리를 세울 수는 있어도 거꾸로 밀어낼 수는 없다:
   // 평균 통로(덩어리끼리·벽)가 이미 세웠거나 되튀게 했으면 그 방향으로 더 얹지 않는다 (고정된 머리를 친 강철 공이 짓누른 쌍의 상한을 다 더해 받아 반대로 튀었다)

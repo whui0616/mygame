@@ -576,7 +576,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 var dp = -n * dvn * mu;
-                if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
+                // 마찰 충격량: 미끄럼을 멈추는 데 드는 양은 접선 방향 유효 질량(회전 포함)으로 잰다. 법선 방향 질량(막대 끝이면 몸 전체)을 쓰면
+                // 회전으로 가벼운 접선 방향에 너무 많이 줘서 접선 속도가 뒤집히고 돌며, 벽에 정면으로 부딪힌 막대가 옆으로 30 m/s 튕겨 나갔다
+                if (vtl > 1e-6) { let tt = vt / vtl; let eit = select(mass, effMf(grp, mass, pos, tt, fl0), inBody); var muT = eit;
+                  if (!(pinned || fixedMat || pinj)) { let ejt = select(mjm, effMf(Rj.x, mjm, Pj.xy, tt, flj), jBody); muT = eit * ejt / (eit + ejt); } else if (pinned || fixedMat) { muT = select(mjm, effMf(Rj.x, mjm, Pj.xy, tt, flj), jBody); }
+                  dp += tt * min(vtl * muT, muf * dvn * mu); }
                 // 짓눌린 쌍은 맞닿은 입자마다 따로 버티므로 평균하지 않고 더한다(아래 dpCr): 평균하면 강철 입자 하나가 조직 셋을 누를 때
                 // 덩어리는 한 쌍 몫만 잃는데 짓누른 열은 셋 몫이 생겨 열이 잃은 운동 에너지의 몇 배가 됐다. 다 더해도 그 쌍들이 덩어리를 세우는 충격량은 넘지 않게
                 var crushed = false;
@@ -676,7 +680,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   if (swapN > 0.0) { let sl = length(swapA); let cap = abs(u.grav) * 40.0; acc += swapA * min(1.0, cap / max(sl, 1e-9)); }
-  // 화면 가장자리 = 고정된 벽 입자와 똑같은 접촉. 강체는 충격량(dp)으로 받아 덩어리 전체가 함께 튕긴다
+  // 화면 가장자리 = 고정된 벽 입자와 똑같은 접촉. 강체는 충격량(dp)으로 받아 덩어리 전체가 함께 튕긴다 (벽 접촉 통로: 물러나는 중이면 shape가 줄인다)
   // (예전에는 가장자리에 닿은 입자만 따로 멈춰서 덩어리가 반으로 갈라져 양쪽 구석으로 날아갔다)
   if (u.edge == 0 && !frozen && !pinned && !fixedMat) {
     for (var e = 0; e < 4; e++) {
@@ -685,9 +689,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (e == 2) { n = vec2<f32>(0.0, -1.0); dist = pos.y; } else { n = vec2<f32>(0.0, 1.0); dist = f32(H) - pos.y; }
       if (dist >= 0.5) { continue; }
       let delta = 0.5 - dist; let vn = dot(-vel, n);  // 벽 쪽으로 가면 음수
-      let e2 = m1.z * 0.5;
+      var e2 = m1.z * 0.5; if ((u32(u.pad2) & 1073741824u) == 0u && -dot(-vel, n) > velEl(mat)) { e2 *= velEl(mat) / -dot(-vel, n); }   // 탄성 한계 넘는 충돌은 덜 튄다 (입자끼리와 같음)
       var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e2);
-      let fn_ = u.kc * delta - select(0.0, cdm * vn, vn < 0.0);
+      var fn_ = u.kc * delta - select(0.0, cdm * vn, vn < 0.0);
+      // 덩어리 입자는 겹침 스프링이 벽에서 떨어지는 속도를 약 1 m/s까지만 만든다 (입자끼리와 같음): 관통한 뒤 화면 끝 벽에 박힌 탄이
+      // 항복해 바뀐 쉼 모양과 벽 겹침이 서로 밀어 세부 단계마다 같은 힘을 받아, 거꾸로 점점 빨라지며 50 m/s 넘게 날아갔다
+      if (inBody && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) { let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); fn_ = min(fn_, max(vsep - vn, 0.0) / max(1.3 * dt, 1e-4)); }
       acc -= n * fn_ * 1.3;
       let vt = -vel - vn * n; let vtl = length(vt); let muf = m1.w;
       if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * 1.3, vtl * 0.45); }
@@ -695,14 +702,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 닿아서 쉬는 중: 접촉으로 세어 강체가 잠들 수 있게 하고, 미끄러지는 속도는 마찰로 줄인다
         var dp = -n * 1e-6;
         if (vtl > 1e-6) { dp += vt / vtl * min(vtl * 0.5, muf * max(fn_, 0.0)) * effMf(grp, mass, pos, vt / vtl, fl0); }
-        dpSum += dp; dpN += 1.0;
+        if ((u32(u.pad2) & 4096u) == 0u) { dpSumW += dp; dpNW += 1.0; } else { dpSum += dp; dpN += 1.0; }
       }
       if (inBody && vn < -u.restV) {
         let mu = effMf(grp, mass, pos, n, fl0);
         let dvn = (1.0 + select(e2, 0.0, vn > -0.02)) * (-vn);
         var dp = -n * dvn * mu;
-        if (vtl > 1e-6) { dp += vt / vtl * min(vtl, muf * dvn) * mu; }
-        dpSum += dp; dpN += 1.0;
+        if (vtl > 1e-6) { dp += vt / vtl * min(vtl * effMf(grp, mass, pos, vt / vtl, fl0), muf * dvn * mu); }   // 미끄럼 멈추는 몫은 접선 방향 유효 질량으로
+        if ((u32(u.pad2) & 4096u) == 0u) { dpSumW += dp; dpNW += 1.0; } else { dpSum += dp; dpN += 1.0; }
       }
     }
   }
