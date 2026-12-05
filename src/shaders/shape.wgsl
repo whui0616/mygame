@@ -64,7 +64,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let a00 = s2.x; let a01 = s2.y; let a10 = s2.z; let a11 = s2.w;
   let th = atan2(a10 - a01, a00 + a11); let cs = cos(th); let sn = sin(th);
   let q = S.xy - rb; let Rq = vec2<f32>(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
-  var dev = (S.xy - P.xy) + ub + (Rq - q); let d = length(dev);
+  var dev = (S.xy - P.xy) + ub + (Rq - q); let d = length(dev); let dev0 = dev;
   let m1 = MT(mat, 1); let m5 = MT(mat, 5);
   let brk = m0.w * 0.6; let yl = m1.x * 0.6;
   // 연성 금속(항복이 있는 재질): 한 단계에 자세에서 벗어난 양이 아니라 결합이 끊어져야 떨어져 나간다.
@@ -104,7 +104,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var nv = mix(P.zw + dVc + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
   let vk = select(0.0, u.velK, touch && ((u32(u.p1) / 4u) & 8u) == 0u);
-  nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dev * a * vk * plast);
+  // 자세 보정을 속도로 넘기는 몫은 항복으로 줄이기 전 벗어남(dev0)으로: 덩어리 전체 합이 0이라 운동량을 만들지 않는다.
+  // 줄인 dev로 넘기면 맞닿아 항복한 앞면만 덜 당겨지고 나머지는 다 당겨져, 박힌 강철 공·탄이 몸 전체 속도를 얻어 뒤로 계속 밀려 나갔다
+  let dvk = select(dev0, dev, ((u32(u.p1) / 4u) & 64u) != 0u);
+  nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dvk * a * vk * plast);
   // 강체 맞춤이 입자 속도를 덩어리 속도로 끌어당기며 지우는 운동 에너지 ½·m·α(2−α)·|v − V|² 는 충돌·변형의 소성 일이다 (덩어리 전체를 더하면 정확히 사라진 운동 에너지).
   // 연성 금속은 그만큼 데워진다: 세게 맞은 자리일수록 덩어리 속도와 많이 달라서 가장 뜨거워진다. 잔떨림(5 m/s 아래)은 세지 않는다
   if (duct) {
