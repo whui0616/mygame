@@ -800,6 +800,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 덩어리 입자는 겹침 스프링이 벽에서 떨어지는 속도를 약 1 m/s까지만 만든다 (입자끼리와 같음): 관통한 뒤 화면 끝 벽에 박힌 탄이
       // 항복해 바뀐 쉼 모양과 벽 겹침이 서로 밀어 세부 단계마다 같은 힘을 받아, 거꾸로 점점 빨라지며 50 m/s 넘게 날아갔다
       if (inBody && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) { let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); fn_ = min(fn_, max(vsep - vn, 0.0) / max(1.3 * dt, 1e-4)); }
+      // 낱개 입자도 화면 끝에서 떨어지는 속도를 탄성 한계 속도(velEl, 몇 m/s)까지만: 예전엔 겹침 스프링·감쇠가 속도와 상관없이 30%를 되돌려
+      // 1000 m/s 조각이 300 m/s로 거꾸로 날아갔다 (그린 고정 벽 입자에는 같은 조각이 10 m/s 안팎으로 멈춘다)
+      if (EDGE_CAP && !inBody && fn_ > 0.0) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(1.3 * dt, 1e-4)); }
       acc -= n * fn_ * 1.3;
       let vt = -vel - vn * n; let vtl = length(vt); let muf = m1.w;
       if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * 1.3, vtl * 0.45); }
@@ -1056,10 +1059,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       if (u.edge == 1) { die = true; }
-      if (pos.x < 0.5) { pos.x = 0.5; vel.x = abs(vel.x) * 0.3; }
-      if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -abs(vel.x) * 0.3; }
-      if (pos.y < 0.5) { pos.y = 0.5; vel.y = abs(vel.y) * 0.3; }
-      if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -abs(vel.y) * 0.3; vel.x *= 0.9; }
+      // 되튀는 속도 상한: 낱개 고체·가루는 탄성 한계 속도(velEl, 몇 m/s)까지만. 빠른 조각은 한 단계에 0.5칸씩 움직여 겹침 스프링보다 먼저 여기 걸리는데,
+      // 예전엔 속도와 상관없이 30%를 되돌려 1000 m/s 조각이 300 m/s로 화면을 거꾸로 가로질렀다 (그린 고정 벽에서는 10 m/s 안팎으로 멈춤)
+      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2)) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
+      if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * 0.3, rb); }
+      if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
+      if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
+      if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -min(abs(vel.y) * 0.3, rb); vel.x *= 0.9; }
     }
   } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응

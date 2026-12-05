@@ -1,0 +1,128 @@
+//! 거꾸로 튀는 탄 찾기: 사용자가 쓰는 장면(전차 mbt, 인체 body)에서 발사 도구처럼 탄을 쏘고,
+//! 발사 방향 반대로 빠르게 나가는 탄·조각을 매 프레임 찾는다.
+//! PROBE_SCENE=bounce:mbt BS_SRC=x,y(선반 탄을 고를 자리) BS_AT=x,y(그 탄 모양을 새로 만들 자리, 없으면 선반 탄을 그대로 발사)
+//! BS_V=m/s BS_ANG=도(0=오른쪽, +는 아래) BS_TIME=재생 속도 %(100, 10, 1, 0.1, 0.01) BS_BLOCK=none|wall:x|block:x|steel:x
+//! BS_SUB=전체 세부 단계 상한 BS_PNG=폴더(프레임 그림)
+use crate::armor::{cells_to_ms, ms_to_cells};
+use crate::engine::{Engine, SpawnOpt};
+use crate::mats::K_SOLID;
+
+fn envf(k: &str) -> Option<Vec<f32>> { std::env::var(k).ok().map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()) }
+
+pub fn probe(e: &mut Engine, key: &str) {
+    if key == "edge" { return edge(e); }
+    let s = crate::scenes::build(&e.db, key).expect("장면");
+    crate::scenes::commit(e, &s);
+    // 막는 것: 그린 고정 벽(WALL), 고정 강철, 고정 안 한 두꺼운 강철 블록(바닥 위)
+    let blk = std::env::var("BS_BLOCK").unwrap_or("none".into());
+    if let Some((k, x)) = blk.split_once(':') {
+        let x0: i32 = x.parse().unwrap_or(460);
+        let (t, pin, w, y0) = match k { "wall" => (e.db.id("WALL"), true, 6, 0), "steel" => (e.db.id("STEEL"), true, 6, 0), _ => (e.db.id("STEEL"), false, 12, 40) };
+        let gb = e.new_group();
+        e.read_sync();
+        let mut occ = std::collections::HashSet::new(); for i in 0..e.rb.n { if e.rb.data[i * 8 + 1][0] > 0.5 { let p = e.rb.data[i * 8]; occ.insert((p[0].floor() as i32, p[1].floor() as i32)); } }
+        for y in y0..200 { for xx in x0..(x0 + w).min(e.w as i32) { if occ.contains(&(xx, y)) { continue; } e.spawn(xx as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: gb, flags: if pin { crate::engine::F_PIN } else { 0 }, ..Default::default() }); } }
+    }
+    for _ in 0..2 { e.frame(true, false); }
+    e.read_sync();
+    let src = envf("BS_SRC").unwrap_or(vec![12.0, 115.0]);
+    let near = (0..e.rb.n).filter(|&i| { let q = e.rb.data[i * 8 + 1]; q[0] > 0.5 && e.db.mats[q[0] as usize].kind == K_SOLID && e.rb.data[i * 8 + 2][0] > 0.5 })
+        .min_by(|&a, &b| { let d = |i: usize| { let p = e.rb.data[i * 8]; (p[0] - src[0]).powi(2) + (p[1] - src[1]).powi(2) }; d(a).partial_cmp(&d(b)).unwrap() }).expect("탄");
+    let g0 = e.rb.data[near * 8 + 2][0];
+    let cells: Vec<(f32, f32, usize)> = (0..e.rb.n).filter(|&i| e.rb.data[i * 8 + 1][0] > 0.5 && (e.rb.data[i * 8 + 2][0] - g0).abs() < 0.5).map(|i| { let p = e.rb.data[i * 8]; (p[0], p[1], e.rb.data[i * 8 + 1][0] as usize) }).collect();
+    let ms = envf("BS_V").map(|v| v[0]).unwrap_or(400.0);
+    let ang = envf("BS_ANG").map(|v| v[0]).unwrap_or(0.0).to_radians();
+    let dir = [ang.cos(), ang.sin()];
+    let v = [ms_to_cells(ms) * dir[0], ms_to_cells(ms) * dir[1]];
+    let mut name = std::collections::BTreeMap::<String, usize>::new(); for c in &cells { *name.entry(e.db.mats[c.2].name.clone()).or_default() += 1; }
+    let (cx, cy) = (cells.iter().map(|c| c.0).sum::<f32>() / cells.len() as f32, cells.iter().map(|c| c.1).sum::<f32>() / cells.len() as f32);
+    let mut shot: Vec<bool>;
+    let g;
+    if let Some(at) = envf("BS_AT") {
+        // 발사 도구의 '등록한 탄 새로 만들기'처럼: 머리가 발사 방향을 보게 돌려서 그 자리에 만든다 (긴 쪽이 x라 가정)
+        g = e.new_group();
+        let (cs, sn) = (ang.cos(), ang.sin());
+        let mut used = std::collections::HashSet::new();
+        let mut made = Vec::new();
+        for c in &cells { let (fx, fy) = (c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32);
+            if !used.insert((X, Y)) { continue; }
+            if let Some(k) = e.spawn(X as f32 + 0.5, Y as f32 + 0.5, c.2, SpawnOpt { group: g, vx: v[0], vy: v[1], ..Default::default() }) { made.push(k as usize); } }
+        // 선반의 원래 탄은 지운다 대신 그대로 둔다(장면 그대로)
+        e.frame(false, false); e.read_sync();
+        shot = vec![false; e.rb.n.max(1)]; for k in made { if k < shot.len() { shot[k] = true; } }
+        crate::armor::shot_start(e, g, v);
+    } else {
+        g = g0;
+        e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: v });
+        crate::armor::shot_start(e, g, v);
+        shot = (0..e.rb.n).map(|i| e.rb.data[i * 8 + 1][0] > 0.5 && (e.rb.data[i * 8 + 2][0] - g).abs() < 0.5).collect();
+    }
+    println!("탄 {:?} 입자 {} 중심 ({cx:.0},{cy:.0}) → {:?} {ms} m/s {:.0}° 시간 {}% 막이 {blk}", name, shot.iter().filter(|&&b| b).count(), envf("BS_AT"), ang.to_degrees(), std::env::var("BS_TIME").unwrap_or("100".into()));
+    let mut smat: Vec<usize> = cells.iter().map(|c| c.2).collect(); smat.sort(); smat.dedup();
+    let mut tc = crate::snapshot::TimeCtl::default();
+    tc.set(envf("BS_TIME").map(|v| v[0]).unwrap_or(100.0));
+    let base = e.sub_steps.max(1);
+    let sub_cap: u64 = std::env::var("BS_SUB").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
+    let fr_cap: usize = std::env::var("BS_FR").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
+    let png = std::env::var("BS_PNG").ok();
+    let th = ms_to_cells(50.0);
+    let (mut best_s, mut best_o) = (0.0f32, 0.0f32);
+    let mut best_s_at = String::new(); let mut best_o_at = String::new();
+    let mut subs = 0u64; let mut f = 0usize; let mut first_rev = None;
+    let wall = e.db.id("WALL");
+    while (subs as u64) < sub_cap && f < fr_cap {
+        let (n, dt) = tc.steps(base, true);
+        if n == 0 { continue; }
+        tc.run(e, n, dt); subs += n as u64; f += 1;
+        e.read_sync();
+        // 탄 = 쏜 덩어리이거나, 탄 재질이면서 선반(x<60) 밖에 있는 입자 (덩어리에서 풀려도 탄으로 센다)
+        shot = (0..e.rb.n).map(|i| { let q = e.rb.data[i * 8 + 1]; q[0] > 0.5 && ((e.rb.data[i * 8 + 2][0] - g).abs() < 0.5 || (smat.contains(&(q[0] as usize)) && e.rb.data[i * 8][0] > 60.0)) }).collect();
+        // 탄 덩어리 평균 속도(발사 방향 성분)와 거꾸로 빠른 입자
+        let (mut sm, mut sv, mut sx) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut ns, mut no) = (0, 0);
+        let (mut ms_, mut mo) = (0.0f32, 0.0f32); let (mut ats, mut ato) = (String::new(), String::new());
+        for i in 0..e.rb.n {
+            let q = e.rb.data[i * 8 + 1]; let m = q[0] as usize; if m == 0 || m == wall { continue; }
+            if e.db.mats[m].kind != K_SOLID && e.db.mats[m].kind != 2 { continue; }
+            let p = e.rb.data[i * 8]; let a = p[2] * dir[0] + p[3] * dir[1];
+            if shot[i] { let mm = e.db.table_mass(m) as f64; sm += mm; sv += mm * a as f64; sx += mm * (p[0] * dir[0] + p[1] * dir[1]) as f64; }
+            if a < -th {
+                let r = e.rb.data[i * 8 + 2];
+                let d = format!("{} ({:.0},{:.0}) v({:.0},{:.0}) m/s g{:.0} fl{}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2]), cells_to_ms(p[3]), r[0], r[1] as i32);
+                if shot[i] { ns += 1; if -a > ms_ { ms_ = -a; ats = d; } } else { no += 1; if -a > mo { mo = -a; ato = d; } }
+            }
+        }
+        let sva = if sm > 0.0 { cells_to_ms((sv / sm) as f32) } else { 0.0 };
+        if ns + no > 0 && first_rev.is_none() { first_rev = Some(f); }
+        if ms_ > best_s { best_s = ms_; best_s_at = format!("f{f} {ats}"); }
+        if mo > best_o { best_o = mo; best_o_at = format!("f{f} {ato}"); }
+        if f <= 3 || f % 10 == 0 || ns > 0 || (no > 0 && f % 5 == 0) {
+            println!("  f{f} 세부 {subs} 탄 평균 {sva:.0} m/s 위치 {:.0} · 거꾸로 50+ 탄 {ns}개(최고 {:.0}) 나머지 {no}개(최고 {:.0}) {}", if sm > 0.0 { sx / sm } else { 0.0 }, cells_to_ms(ms_), cells_to_ms(mo), if ns > 0 { ats.clone() } else { ato.clone() });
+        }
+        if let Some(d) = &png { if f % 2 == 0 { let _ = std::fs::create_dir_all(d); crate::capture::save_png(e, &std::path::Path::new(d).join(format!("f{f:04}.png")), f as f32 / 60.0); } }
+    }
+    println!("결과: 탄 거꾸로 최고 {:.0} m/s {} | 나머지 최고 {:.0} m/s {} | 처음 f{:?} · 프레임 {f} 세부 {subs}", cells_to_ms(best_s), best_s_at, cells_to_ms(best_o), best_o_at, first_rev);
+}
+
+/// 낱개 입자 하나를 화면 끝(또는 BS_EW=x에 그린 고정 WALL)으로 쏘아 되튀는 속도를 잰다: PROBE_SCENE=bounce:edge BS_MATS=STEEL,TUNG,SKIN BS_VS=100,300,1000
+fn edge(e: &mut Engine) {
+    let mats: Vec<String> = std::env::var("BS_MATS").unwrap_or("STEEL,TUNG,SKIN,BONE,LEAD".into()).split(',').map(|x| x.to_string()).collect();
+    let vs = envf("BS_VS").unwrap_or(vec![100.0, 300.0, 1000.0]);
+    let ew = envf("BS_EW").map(|v| v[0] as i32);
+    let mut tc = crate::snapshot::TimeCtl::default(); tc.set(envf("BS_TIME").map(|v| v[0]).unwrap_or(100.0));
+    let base = e.sub_steps.max(1);
+    let wall = e.db.id(&std::env::var("BS_EWM").unwrap_or("WALL".into()));
+    if let Some(x0) = ew { for y in 0..e.h as i32 { for x in x0..x0 + 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() }); } } }
+    let xr = ew.map(|x| x as f32).unwrap_or(e.w as f32);
+    let mut rows = Vec::new();
+    for (k, m) in mats.iter().enumerate() { for (j, v) in vs.iter().enumerate() {
+        let y = 10.0 + (k * vs.len() + j) as f32 * 8.0; let t = e.db.id(m);
+        e.spawn(xr - 30.5, y + 0.5, t, SpawnOpt { vx: ms_to_cells(*v), ..Default::default() }); rows.push((m.clone(), *v, y));
+    } }
+    e.frame(false, false); e.read_sync();
+    let mut worst: Vec<f32> = vec![0.0; rows.len()];
+    for _ in 0..60 { let (n, dt) = tc.steps(base, true); if n == 0 { continue; } tc.run(e, n, dt); e.read_sync();
+        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 || q[0] as usize == wall { continue; } let p = e.rb.data[i * 8];
+            for (r, row) in rows.iter().enumerate() { if (p[1] - row.2).abs() < 3.5 { worst[r] = worst[r].max(-cells_to_ms(p[2])); } } } }
+    for (r, row) in rows.iter().enumerate() { println!("  {} {} m/s → 되튐 최고 {:.0} m/s (e={:.2})", row.0, row.1, worst[r], worst[r] / row.1); }
+}
