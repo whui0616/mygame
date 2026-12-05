@@ -264,6 +264,8 @@ pub fn probe(e: &mut Engine) {
         }
     }
     // PROBE_CATCH=1: 오른쪽 끝에 고정된 두꺼운 젤 받이 (지나간 탄이 세상 끝 벽에 튕겨 되돌아와 장면을 다시 치지 않게)
+    // PROBE_STOP=1: 오른쪽 끝 탄 높이에 고정된 강철 받이 (30칸, 위아래 ±40칸): 지나간 탄이 세상 끝 벽에서 튕겨 돌아와 차체를 다시 치는 것 막기
+    if std::env::var("PROBE_STOP").is_ok() { cv.rect(e, w - 50, py as i32 - 40, w - 20, py as i32 + 40, "STEEL", true, None); }
     if std::env::var("PROBE_CATCH").is_ok() { cv.rect(e, w - 90, 0, w - 2, h - 5, "MUSCLE", true, None); }
     cv.finish(e);
     let mut wall_cross_max = 0usize; let mut wall_holed = false;
