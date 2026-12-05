@@ -140,6 +140,8 @@ const DUCT_HEAT: f32 = 256.0;
 // 얇은 전단 띠가 주변으로 식는 시간 (초): δ²/α, δ = 0.5 mm, 강철 α ≈ 1.2e-5 m²/s
 const BAND_TAU: f32 = 0.021;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
+// 장부 나머지 받을 후보: 나머지 방향으로 나보다 느린 정도 (없으면 1 = 못 받음)
+fn fwdS(jc: i32, v: vec2<f32>, rem: vec2<f32>) -> f32 { if (jc < 0) { return 1.0; } return dot(ld(jc, 0).zw - v, rem); }
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
 // 연성 금속이 덩어리에서 빠져 소성 흐름을 시작하는 충돌 속도 (m/s)
 const DUCT_VHIT: f32 = 50.0;
@@ -1266,11 +1268,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 예전엔 버려서, 탄이 낸 운동량 일부(뇌 60칸에서 탄이 잃은 것의 1~2할)가 사라졌다
       let rem = ledP - dv * mass;
       // 화약 알갱이·가스(kind≠1)는 넘기지 않는다: 포신 안 화약이 포탄 뒤에서 나머지를 포탄 쪽 고체로 넘기면 포구 속도가 줄었다 (LED_FWD_ALL=1이면 예전 PR 95처럼 다 넘김)
-      if (LED_FWD && (kind == 1 || LED_FWD_ALL) && dot(rem, rem) > 1e-12) {
+      if (LED_FWD && LED_PFWD && (kind == 1 || LED_FWD_ALL) && dot(rem, rem) > 1e-12) {
         // 받을 이웃은 나머지 방향으로 나보다 빠르지 않은 것 중 가장 느린 것: 더 빠른 쪽(나를 민 탄)에 주면 탄이 다시 빨라지며 에너지가 생겼다
-        var to = -1; var best = 0.0;
-        let cand = array<i32, 4>(fwdNb, fwdNb2, fwdL, xferTo);
-        for (var k = 0; k < 4; k++) { let jc = cand[k]; if (jc < 0) { continue; } let sv2 = dot(ld(jc, 0).zw - vel, rem); if (sv2 <= 0.0 && (to < 0 || sv2 < best)) { to = jc; best = sv2; } }
+        // 후보 넷을 풀어 쓴다 (예전 array<i32,4>[k] 동적 색인은 GPU에서 지역 메모리로 빠져 phys 전체가 느려질 수 있다)
+        var to = -1; var best = 1.0;
+        let s0 = fwdS(fwdNb, vel, rem); if (s0 <= 0.0) { to = fwdNb; best = s0; }
+        let s1 = fwdS(fwdNb2, vel, rem); if (s1 <= 0.0 && s1 < best) { to = fwdNb2; best = s1; }
+        let s2 = fwdS(fwdL, vel, rem); if (s2 <= 0.0 && s2 < best) { to = fwdL; best = s2; }
+        let s3 = fwdS(xferTo, vel, rem); if (s3 <= 0.0 && s3 < best) { to = xferTo; best = s3; }
         if (to >= 0 && to == xferTo) { xferOut -= rem; }
         else if (to >= 0 && xferTo < 0 && ledPh) { xferTo = to; xferOut = -rem; }
         else { vel += rem / mass; }
