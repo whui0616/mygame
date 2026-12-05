@@ -99,14 +99,14 @@ impl ShootGpu {
 }
 
 // ───────────────────────── 읽어 온 상태 도우미 ─────────────────────────
-fn rmat(e: &Engine, s: usize) -> usize { e.rb.data[s * 8 + 1][0].round() as usize }
-fn rpos(e: &Engine, s: usize) -> [f32; 2] { let p = e.rb.data[s * 8]; [p[0], p[1]] }
-fn rvel(e: &Engine, s: usize) -> [f32; 2] { let p = e.rb.data[s * 8]; [p[2], p[3]] }
-fn rgroup(e: &Engine, s: usize) -> f32 { e.rb.data[s * 8 + 2][0] }
-fn rflags(e: &Engine, s: usize) -> i32 { e.rb.data[s * 8 + 2][1] as i32 }
-fn dens(e: &Engine, t: usize) -> f32 { e.db.table[(t * e.db.mtw) * 4 + 1] }
-fn fixed_mat(e: &Engine, t: usize) -> bool { e.db.mats[t].pin || e.db.table[(t * e.db.mtw + 7) * 4 + 1] > 0.5 }
-fn infinite(e: &Engine, t: usize) -> bool { e.db.table[(t * e.db.mtw) * 4 + 2] > 1e5 }
+pub(crate) fn rmat(e: &Engine, s: usize) -> usize { e.rb.data[s * 8 + 1][0].round() as usize }
+pub(crate) fn rpos(e: &Engine, s: usize) -> [f32; 2] { let p = e.rb.data[s * 8]; [p[0], p[1]] }
+pub(crate) fn rvel(e: &Engine, s: usize) -> [f32; 2] { let p = e.rb.data[s * 8]; [p[2], p[3]] }
+pub(crate) fn rgroup(e: &Engine, s: usize) -> f32 { e.rb.data[s * 8 + 2][0] }
+pub(crate) fn rflags(e: &Engine, s: usize) -> i32 { e.rb.data[s * 8 + 2][1] as i32 }
+pub(crate) fn dens(e: &Engine, t: usize) -> f32 { e.db.table[(t * e.db.mtw) * 4 + 1] }
+pub(crate) fn fixed_mat(e: &Engine, t: usize) -> bool { e.db.mats[t].pin || e.db.table[(t * e.db.mtw + 7) * 4 + 1] > 0.5 }
+pub(crate) fn infinite(e: &Engine, t: usize) -> bool { e.db.table[(t * e.db.mtw) * 4 + 2] > 1e5 }
 
 /// 덩어리 모양: 무게 중심, 긴 축 각도, 길쭉한 정도(긴 축/짧은 축 길이 비)
 struct Shape { c: [f32; 2], axis: f32, ratio: f32 }
@@ -196,7 +196,7 @@ pub struct Shooter {
     pub msg: Option<(String, std::time::Instant)>,
 }
 
-pub fn handles(tool: &str) -> bool { tool == "launch" || tool == "grab" }
+pub fn handles(tool: &str) -> bool { tool == "launch" }
 
 impl Default for Shooter {
     fn default() -> Self {
