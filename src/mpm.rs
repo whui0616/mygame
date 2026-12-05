@@ -21,6 +21,8 @@ pub struct Mpm {
     pub c: f64, pub nu: f64, pub ystr: f64, pub wake: f64, pub fail: f32, pub maxit: u32, pub cfl: f64, pub heat: f32, pub pinf: f32,
     /// 이번 세부 단계 MPM 작은 단계 수 (확인용)
     pub last_iters: std::cell::Cell<u32>,
+    /// 다음에 넣는 판 입자의 깊이 방향 받침 [κ (1/s²), 탄성 한계 w_y (칸)]. 0이면 없음 (set_support)
+    pub sup: [f32; 2],
 }
 
 impl Mpm {
@@ -31,7 +33,7 @@ impl Mpm {
         let sb = |l: &str, n: u64, extra: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: n.max(16), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra, mapped_at_creation: false });
         let nodes = w as u64 * h as u64;
         let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::empty());
-        let ms = sb("mpm_ms", MAXP as u64 * 80, wgpu::BufferUsages::COPY_SRC);
+        let ms = sb("mpm_ms", MAXP as u64 * 96, wgpu::BufferUsages::COPY_SRC);
         let gr = sb("mpm_gr", nodes * 16, wgpu::BufferUsages::empty());
         let stp = sb("mpm_stp", nodes * 4, wgpu::BufferUsages::empty());
         let nl = sb("mpm_nl", MAXP as u64 * 9 * 4, wgpu::BufferUsages::empty());
@@ -44,16 +46,16 @@ impl Mpm {
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { ctr, nw, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 2.0) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
-            heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default() }
+            heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default(), sup: [0.0; 2] }
     }
     /// 확인용: 판 입자 몇 개의 상태 (F, C, x·v, 적은 속도·εp·상태)
     pub fn dump(&self, d: &wgpu::Device, q: &wgpu::Queue, ks: &[usize]) {
-        let n = self.items.len().max(1) as u64 * 80;
+        let n = self.items.len().max(1) as u64 * 96;
         let rb = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: n, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut enc = d.create_command_encoder(&Default::default()); enc.copy_buffer_to_buffer(&self.ms, 0, &rb, 0, n); q.submit([enc.finish()]);
         let sl = rb.slice(..); sl.map_async(wgpu::MapMode::Read, |_| {}); let _ = d.poll(wgpu::PollType::wait_indefinitely());
         { let mr = sl.get_mapped_range().unwrap(); let v: &[[f32; 4]] = bytemuck::cast_slice(&mr);
-          for &k in ks { if k < self.items.len() { let b = k * 5; eprintln!("  mpm[{k}] i={} F={:?} C={:?} xv={:?} s3={:?}", self.items[k].0, v[b], v[b + 1], v[b + 2], v[b + 3]); } } }
+          for &k in ks { if k < self.items.len() { let b = k * 6; eprintln!("  mpm[{k}] i={} F={:?} C={:?} xv={:?} s3={:?}", self.items[k].0, v[b], v[b + 1], v[b + 2], v[b + 3]); } } }
         rb.unmap();
     }
     /// 확인용: (빠른 길 세부 단계 수, 전역 길 세부 단계 수, 작은 단계 합, 공유 마디 수)
@@ -64,6 +66,16 @@ impl Mpm {
         let r = { let mr = sl.get_mapped_range().unwrap(); let v: &[u32] = bytemuck::cast_slice(&mr); [v[2] as u64, v[3] as u64, v[4] as u64, self.nw] };
         rb.unmap(); r
     }
+    /// 깊이 방향 받침: 2D 칸 한 줄은 깊이 1 cm 조각이라, 탄 폭만 한 자리를 누르면 실제 판(깊이 방향으로도 이어짐)이 받쳐 주는 몫이 빠진다.
+    /// 그 몫을 판 두께 t, 눌린 자리 크기 ℓ(칸)인 판의 굽힘으로 어림한다: κ = c²t²/(4ℓ⁴) (깊이 방향 굽힘 D·w/ℓ⁴ ÷ ρt),
+    /// 탄성 한계 처짐 w_y = 2·ε_y·ℓ²/t. 넘으면 쉼 자리가 따라가며(소성) 그 일은 열이 된다
+    pub fn set_support(&mut self, t: f32, l: f32) {
+        let kf = std::env::var("PLATE_KF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        let wf = std::env::var("PLATE_WF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        if kf <= 0.0 || t <= 0.0 || l <= 0.0 { self.sup = [0.0; 2]; return; }
+        let cc = (self.c / CELL_M) as f32;
+        self.sup = [kf * cc * cc * t * t / (4.0 * l.powi(4)), wf * 2.0 * self.ystr as f32 * l * l / t];
+    }
     pub fn live(&self) -> bool { !self.items.is_empty() }
     /// 장면을 지울 때
     pub fn reset(&mut self) { self.items.clear(); }
@@ -73,7 +85,9 @@ impl Mpm {
         let k0 = self.items.len();
         let l: Vec<[u32; 2]> = mem.iter().map(|&s| [s, g]).collect();
         q.write_buffer(&self.lst, k0 as u64 * 8, bytemuck::cast_slice(&l));
-        q.write_buffer(&self.ms, k0 as u64 * 80, bytemuck::cast_slice(&vec![[0.0f32; 4]; mem.len() * 5]));
+        // 자리마다 6칸: F, C, x·v, 적은 속도·εp·상태, 세부 단계 시작 자리, 깊이 방향 받침(쉼 자리 xy, κ, 탄성 한계 w_y)
+        let mut z = vec![[0.0f32; 4]; mem.len() * 6]; for j in 0..mem.len() { z[j * 6 + 5] = [0.0, 0.0, self.sup[0], self.sup[1]]; }
+        q.write_buffer(&self.ms, k0 as u64 * 96, bytemuck::cast_slice(&z));
         self.items.extend(mem.iter().map(|&s| (s, g)));
         true
     }
@@ -82,12 +96,12 @@ impl Mpm {
     pub fn add_anchors(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add(q, mem, g | 0x8000_0000) }
     pub fn remove(&mut self, q: &wgpu::Queue, g: Option<u32>) {
         for (k, it) in self.items.iter().enumerate() {
-            if g.is_none_or(|x| x == it.1 & 0x3fff_ffff) { q.write_buffer(&self.ms, k as u64 * 80 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
+            if g.is_none_or(|x| x == it.1 & 0x3fff_ffff) { q.write_buffer(&self.ms, k as u64 * 96 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
         }
     }
     /// 목록 자리 ks의 입자를 강체로 되돌린다
     pub fn detach(&self, q: &wgpu::Queue, ks: &[usize]) {
-        for &k in ks { q.write_buffer(&self.ms, k as u64 * 80 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
+        for &k in ks { q.write_buffer(&self.ms, k as u64 * 96 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
     }
     /// sub_dt: 세부 단계 시간 비율(슬로모션·쪼갬), sub: 초당 세부 단계 기준(60·sub)
     pub fn prepare(&mut self, q: &wgpu::Queue, sub_dt: f32, sub: f32) {

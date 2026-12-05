@@ -64,7 +64,7 @@ fn mm(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {   // 2×2 행렬 곱 (행 우�
 }
 fn rotm(t: f32) -> vec4<f32> { let c = cos(t); let s = sin(t); return vec4<f32>(c, -s, s, c); }
 fn pmass(m: i32) -> f32 { return MT(m, 0).y / 7.85; }
-fn alive(k: u32) -> bool { return ms[k * 5u + 3u].w > 0.5 && ms[k * 5u + 3u].w < 1.5; }
+fn alive(k: u32) -> bool { return ms[k * 6u + 3u].w > 0.5 && ms[k * 6u + 3u].w < 1.5; }
 fn pinned_i(i: u32) -> bool { return (ri(st[i * 8u + 2u].y) & F_PIN) != 0; }
 // 닻 입자(목록 덩어리 번호의 맨 위 비트): 큰 구조에서 맞는 자리 둘레만 판으로 바꿀 때, 그 둘레 고리의 강체 입자.
 // 판 계산에서는 고정 입자처럼 붙잡아 주지만 판 입자가 되지 않고(F_LSM 없음) 판 계산이 그 입자를 쓰지도 않는다 (강체가 그대로 움직임)
@@ -78,35 +78,36 @@ fn pinned(k: u32) -> bool { return anch(k) || pinned_i(lst[k].x); }
 // 세부 단계 시작: 새 입자 받아들이기, 되돌리기, 시작 속도(phys가 바꾼 몫 + 접촉 충격량)
 fn begin(k: u32) {
   let e = lst[k]; let i = e.x; let o = i * 8u;
-  var s3 = ms[k * 5u + 3u];
+  var s3 = ms[k * 6u + 3u];
   let Q = st[o + 1u]; let R = st[o + 2u]; let P = st[o]; let S = st[o + 7u];
   if (s3.w < 0.5) {   // 새로: 덩어리가 그대로면 판 입자로
     // 닻은 남은 강체(다른 덩어리 번호) 입자다: 목록의 번호는 판 쪽 덩어리라 번호는 안 맞춘다
-    if (Q.x < 0.5 || ((e.y & AB) == 0u && abs(R.x - f32(e.y & GM)) > 0.5) || (ri(R.y) & F_BROKEN) != 0) { ms[k * 5u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return; }
+    if (Q.x < 0.5 || ((e.y & AB) == 0u && abs(R.x - f32(e.y & GM)) > 0.5) || (ri(R.y) & F_BROKEN) != 0) { ms[k * 6u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return; }
     if ((e.y & AB) == 0u) { var f = ri(R.y) | F_LSM; if ((e.y & UB) != 0u) { f &= ~F_PIN; } st[o + 2u] = vec4<f32>(R.x, f32(f), R.zw); }
-    ms[k * 5u] = vec4<f32>(1.0, 0.0, 0.0, 1.0); ms[k * 5u + 1u] = vec4<f32>(0.0);
-    ms[k * 5u + 2u] = vec4<f32>(P.xy, P.zw * u.vs);
-    ms[k * 5u + 3u] = vec4<f32>(P.zw, 0.0, 1.0); ms[k * 5u + 4u] = vec4<f32>(P.xy, 0.0, 0.0);
+    ms[k * 6u] = vec4<f32>(1.0, 0.0, 0.0, 1.0); ms[k * 6u + 1u] = vec4<f32>(0.0);
+    ms[k * 6u + 2u] = vec4<f32>(P.xy, P.zw * u.vs);
+    ms[k * 6u + 3u] = vec4<f32>(P.zw, 0.0, 1.0); ms[k * 6u + 4u] = vec4<f32>(P.xy, 0.0, 0.0);
+    let sp = ms[k * 6u + 5u]; ms[k * 6u + 5u] = vec4<f32>(P.xy, sp.zw);
     return;
   }
   if (s3.w > 2.5) {   // 되돌리기: 덩어리 강체로 (지금 모양을 쉼 자세로)
     if ((ri(R.y) & F_LSM) != 0 && !anch(k)) { st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) & ~F_LSM), R.zw); st[o + 7u] = vec4<f32>(P.xy, 0.0, 0.0); }
-    ms[k * 5u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return;
+    ms[k * 6u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 2.0); return;
   }
   if (s3.w > 1.5) { return; }
   if (anch(k)) {   // 닻: 강체 입자가 지금 있는 자리에 멈춘 고정점으로 (덩어리 번호가 바뀌었거나 사라지면 뺀다)
-    if (Q.x < 0.5 || (ri(R.y) & F_LSM) != 0) { ms[k * 5u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
-    ms[k * 5u + 2u] = vec4<f32>(P.xy, 0.0, 0.0); ms[k * 5u + 4u] = vec4<f32>(P.xy, 0.0, 0.0); return;
+    if (Q.x < 0.5 || (ri(R.y) & F_LSM) != 0) { ms[k * 6u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
+    ms[k * 6u + 2u] = vec4<f32>(P.xy, 0.0, 0.0); ms[k * 6u + 4u] = vec4<f32>(P.xy, 0.0, 0.0); return;
   }
-  if (Q.x < 0.5 || (ri(R.y) & F_LSM) == 0 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 5u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
+  if (Q.x < 0.5 || (ri(R.y) & F_LSM) == 0 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 6u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
   let dbg = u32(u.q2);
-  var v = ms[k * 5u + 2u].zw;
+  var v = ms[k * 6u + 2u].zw;
   if ((dbg & 1u) == 0u) { v += (P.zw - s3.xy) * u.vs; }
   if (!pinned(k)) { if ((dbg & 2u) == 0u) { v += S.zw / max(MT(ri(Q.x), 0).y, 1e-3) * u.vs; } } else { v = vec2<f32>(0.0); }
   // 깨어 있음: 맞닿은 충격량이 있거나 지난 끝 속도가 u.q1(칸/초)보다 빠르면
-  if (!pinned(k) && (dot(S.zw, S.zw) > 1e-12 || length(ms[k * 5u + 2u].zw) > u.q1)) { awake = 1u; }
-  ms[k * 5u + 2u] = vec4<f32>(P.xy, v);
-  ms[k * 5u + 4u] = vec4<f32>(P.xy, 0.0, 0.0);
+  if (!pinned(k) && (dot(S.zw, S.zw) > 1e-12 || length(ms[k * 6u + 2u].zw) > u.q1)) { awake = 1u; }
+  ms[k * 6u + 2u] = vec4<f32>(P.xy, v);
+  ms[k * 6u + 4u] = vec4<f32>(P.xy, 0.0, 0.0);
 }
 
 fn gidx(n: vec2<i32>) -> i32 { if (n.x < 0 || n.y < 0 || n.x >= W || n.y >= H) { return -1; } return n.y * W + n.x; }
@@ -114,7 +115,7 @@ fn gidx(n: vec2<i32>) -> i32 { if (n.x < 0 || n.y < 0 || n.x >= W || n.y >= H) {
 fn p2g(k: u32, sv: u32) {
   if (!alive(k)) { return; }
   let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x); let pin = pinned(k);
-  let F = ms[k * 5u]; let C = ms[k * 5u + 1u]; let xv = ms[k * 5u + 2u];
+  let F = ms[k * 6u]; let C = ms[k * 6u + 1u]; let xv = ms[k * 6u + 2u];
   let x = xv.xy; let v = xv.zw;
   // Hencky 응력 (Kirchhoff τ / ρ): F = U Σ Vᵀ, τ = U (2μ lnΣ + λ tr lnΣ) Uᵀ
   let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
@@ -155,8 +156,8 @@ fn gupd(c: u32) {
 fn g2p(k: u32) {
   if (!alive(k)) { return; }
   let i = lst[k].x; let o = i * 8u; let mat = ri(st[o + 1u].x);
-  let xv = ms[k * 5u + 2u]; let x = xv.xy;
-  if (pinned(k)) { ms[k * 5u + 2u] = vec4<f32>(x, 0.0, 0.0); ms[k * 5u + 1u] = vec4<f32>(0.0); return; }
+  let xv = ms[k * 6u + 2u]; let x = xv.xy;
+  if (pinned(k)) { ms[k * 6u + 2u] = vec4<f32>(x, 0.0, 0.0); ms[k * 6u + 1u] = vec4<f32>(0.0); return; }
   let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
   let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
   var v = vec2<f32>(0.0); var B = vec4<f32>(0.0);
@@ -169,9 +170,9 @@ fn g2p(k: u32) {
     v += w * gv; B += w * vec4<f32>(gv.x * dp.x, gv.x * dp.y, gv.y * dp.x, gv.y * dp.y);
   } }
   let C = B * 4.0;
-  var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, ms[k * 5u]);
+  var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, ms[k * 6u]);
   // 소성: 로그 변형률의 편차 성분이 항복을 넘으면 되돌린다 (von Mises, 2D 평면 변형)
-  var s3 = ms[k * 5u + 3u];
+  var s3 = ms[k * 6u + 3u];
   let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
   let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);
   let s1 = max(Qq + Rr, 1e-3); let s2 = max(Qq - Rr, 1e-3);
@@ -189,8 +190,18 @@ fn g2p(k: u32) {
     let W = ysl * dg * 0.81649658 * MT(mat, 0).y * 1e-3 * u.vol;
     let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(mat)), Q.zw);
   }
-  ms[k * 5u] = F; ms[k * 5u + 1u] = C; ms[k * 5u + 3u] = s3;
-  ms[k * 5u + 2u] = vec4<f32>(x + v * u.dti, v);
+  var sp = ms[k * 6u + 5u]; let su = support(x, v, &sp); ms[k * 6u + 5u] = sp; v = su.xy;
+  if (su.z > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * su.z * 7.85e-3 * u.vol / 3.9, Q.zw); }
+  ms[k * 6u] = F; ms[k * 6u + 1u] = C; ms[k * 6u + 3u] = s3;
+  ms[k * 6u + 2u] = vec4<f32>(x + v * u.dti, v);
+}
+
+// 깊이 방향 받침 (mpm.rs set_support): 쉼 자리 sp.xy 쪽으로 κ·d 가속, |d|가 w_y를 넘으면 쉼 자리가 따라온다(소성). 돌려주는 값 = (새 속도, 소성 일 (칸/초)² 단위 질량당)
+fn support(x: vec2<f32>, v: vec2<f32>, sp: ptr<function, vec4<f32>>) -> vec3<f32> {
+  if ((*sp).z <= 0.0) { return vec3<f32>(v, 0.0); }
+  var d = x - (*sp).xy; let l = length(d); var w = 0.0;
+  if (l > (*sp).w) { let r = (*sp).xy + d * ((l - (*sp).w) / l); (*sp) = vec4<f32>(r, (*sp).zw); w = (*sp).z * (*sp).w * (l - (*sp).w); d = x - r; }
+  return vec3<f32>(v - (*sp).z * d * u.dti, w);
 }
 
 fn gclr(c: u32) { let g4 = nl[c] * 4u; atomicStore(&gr[g4], 0); atomicStore(&gr[g4 + 1u], 0); atomicStore(&gr[g4 + 2u], 0); atomicStore(&gr[g4 + 3u], 0); }
@@ -199,7 +210,7 @@ fn gclr(c: u32) { let g4 = nl[c] * 4u; atomicStore(&gr[g4], 0); atomicStore(&gr[
 fn finish(k: u32) {
   if (!alive(k) || anch(k)) { return; }
   let i = lst[k].x; let o = i * 8u;
-  let xv = ms[k * 5u + 2u]; let x0 = ms[k * 5u + 4u].xy; var s3 = ms[k * 5u + 3u];
+  let xv = ms[k * 6u + 2u]; let x0 = ms[k * 6u + 4u].xy; var s3 = ms[k * 6u + 3u];
   let P = st[o]; let pin = pinned(k);
   var vw = (xv.xy - x0) / max(u.sdt, 1e-6);
   if (pin) { vw = vec2<f32>(0.0); }
@@ -208,11 +219,11 @@ fn finish(k: u32) {
     let R = st[o + 2u];
     st[o + 2u] = vec4<f32>(0.0, f32(ri(R.y) & ~F_LSM), R.zw); st[o + 7u] = vec4<f32>(P.xy, 0.0, 0.0);
     st[o] = vec4<f32>(P.xy, xv.zw / u.vs);
-    ms[k * 5u + 3u] = vec4<f32>(s3.xyz, 2.0); return;
+    ms[k * 6u + 3u] = vec4<f32>(s3.xyz, 2.0); return;
   }
   st[o] = vec4<f32>(P.xy, vw);
   let S = st[o + 7u]; if (!pin) { st[o + 7u] = vec4<f32>(S.xy, 0.0, 0.0); }
-  ms[k * 5u + 3u] = vec4<f32>(vw, s3.zw);
+  ms[k * 6u + 3u] = vec4<f32>(vw, s3.zw);
 }
 
 @compute @workgroup_size(256)
@@ -224,7 +235,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   // 판이 모두 가만히 있고 아무것도 안 닿았으면 이번 세부 단계는 풀지 않고 멈춰 둔다 (중력은 판이 버틴다고 보고 버림)
   let go = workgroupUniformLoad(&awake);
   let iters = select(0u, u.iters, go != 0u);
-  if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 5u + 2u]; ms[k * 5u + 2u] = vec4<f32>(x.xy, 0.0, 0.0); } } }
+  if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 6u + 2u]; ms[k * 6u + 2u] = vec4<f32>(x.xy, 0.0, 0.0); } } }
   storageBarrier(); workgroupBarrier();
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
   // 판 둘레 창: 판 입자 모두의 바운딩 박스 + 3칸. 공유 메모리에 안 들어가면(뜯겨 날아간 조각 등) 고정 입자 바운딩 박스를 들어가는 만큼 넓혀 쓰고,
@@ -232,7 +243,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (t < 2u) { atomicStore(&bbx[t * 4u], 1 << 30); atomicStore(&bbx[t * 4u + 1u], 1 << 30); atomicStore(&bbx[t * 4u + 2u], -(1 << 30)); atomicStore(&bbx[t * 4u + 3u], -(1 << 30)); }
   workgroupBarrier();
   for (var k = t; k < u.n; k += NT) { if (alive(k)) {
-    let x = vec2<i32>(floor(ms[k * 5u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
+    let x = vec2<i32>(floor(ms[k * 6u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
     if (pinned(k)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
   } }
   workgroupBarrier();
@@ -257,12 +268,12 @@ fn step(@builtin(local_invocation_index) t: u32) {
     let nw = u32(ww * wh);
     for (var c = t; c < nw; c += NT) { atomicStore(&sgm[c], 0); atomicStore(&sgx[c], 0); atomicStore(&sgy[c], 0); }
     var rF: array<vec4<f32>, PPT>; var rC: array<vec4<f32>, PPT>; var rX: array<vec4<f32>, PPT>; var rE: array<f32, PPT>;
-    var rM: array<f32, PPT>; var rY: array<f32, PPT>; var rP: array<bool, PPT>; var rA: array<bool, PPT>; var rH: array<f32, PPT>;
+    var rS: array<vec4<f32>, PPT>; var rM: array<f32, PPT>; var rY: array<f32, PPT>; var rP: array<bool, PPT>; var rA: array<bool, PPT>; var rH: array<f32, PPT>;
     for (var j = 0u; j < PPT; j++) {
       let k = t + j * NT; rA[j] = k < u.n && alive(k); rH[j] = 0.0;
       if (rA[j]) {
         let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x);
-        rF[j] = ms[k * 5u]; rC[j] = ms[k * 5u + 1u]; rX[j] = ms[k * 5u + 2u]; rE[j] = ms[k * 5u + 3u].z;
+        rF[j] = ms[k * 6u]; rS[j] = ms[k * 6u + 5u]; rC[j] = ms[k * 6u + 1u]; rX[j] = ms[k * 6u + 2u]; rE[j] = ms[k * 6u + 3u].z;
         rM[j] = pmass(mat); rY[j] = u.ys * MT(mat, 1).x / 0.27; rP[j] = pinned(k);
       }
     }
@@ -306,6 +317,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
         var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, rF[j]);
         let pf = plastic(F, rY[j]);
         if (pf.dg > 0.0) { rE[j] += pf.dg; rH[j] += rY[j] * pf.dg * rM[j] * 7.85e-3 * u.vol; F = pf.F; }
+        var sp = rS[j]; let su = support(x, v, &sp); rS[j] = sp; v = su.xy; rH[j] += su.z * rM[j] * 7.85e-3 * u.vol;
         rF[j] = F; rC[j] = C; rX[j] = vec4<f32>(x + v * u.dti, v);
       } }
       workgroupBarrier();
@@ -314,7 +326,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
     }
     for (var j = 0u; j < PPT; j++) { if (rA[j]) {
       let k = t + j * NT; let i = lst[k].x; let o = i * 8u;
-      ms[k * 5u] = rF[j]; ms[k * 5u + 1u] = rC[j]; ms[k * 5u + 2u] = rX[j]; let s3 = ms[k * 5u + 3u]; ms[k * 5u + 3u] = vec4<f32>(s3.xy, rE[j], s3.w);
+      ms[k * 6u] = rF[j]; ms[k * 6u + 5u] = rS[j]; ms[k * 6u + 1u] = rC[j]; ms[k * 6u + 2u] = rX[j]; let s3 = ms[k * 6u + 3u]; ms[k * 6u + 3u] = vec4<f32>(s3.xy, rE[j], s3.w);
       if (rH[j] > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * rH[j] / (3.9 * rM[j]), Q.zw); }
     } }
     storageBarrier(); workgroupBarrier();

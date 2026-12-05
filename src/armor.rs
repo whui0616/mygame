@@ -246,6 +246,8 @@ pub fn probe(e: &mut Engine) {
             for y in 0..(h - 4) { let xs = wall_x0 as f32 + (y - y0) as f32 * wall_diag; for k in 0..(wall_t as i32 + 1) { let x = xs.floor() as i32 + k; if x >= 0 && x < w { cv.put(x, y, m, gw, wall_pin); } } }
         }
     }
+    // PROBE_CATCH=1: 오른쪽 끝에 고정된 두꺼운 젤 받이 (지나간 탄이 세상 끝 벽에 튕겨 되돌아와 장면을 다시 치지 않게)
+    if std::env::var("PROBE_CATCH").is_ok() { cv.rect(e, w - 90, 0, w - 2, h - 5, "MUSCLE", true, None); }
     cv.finish(e);
     let mut wall_cross_max = 0usize; let mut wall_holed = false;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
@@ -316,7 +318,7 @@ pub fn probe(e: &mut Engine) {
             let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();
             println!("  시간 f{f}: 쪼갬 {} 세부 {} · CPU {tc:.1} ms · 전체 {tt:.1} ms {g}", e.split, (e.split as usize * e.sub_steps.max(1) as usize).min((e.sub_budget as usize).max(e.sub_steps.max(1) as usize)));
         }
-        if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && f > 12 && f % 4 != 3 { continue; }
+        if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
         if std::env::var("PROBE_TDIFF").is_ok() {
@@ -340,6 +342,7 @@ pub fn probe(e: &mut Engine) {
             println!("  ktop f{f} 0.1칸 넘게 움직이는 입자 {fast}");
             for &(_, s) in v.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); println!("    {} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} 결합 {nb}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); }
         }
+        if std::env::var("PROBE_MID").is_ok() { let (mut sx, mut n, mut sv) = (0.0f64, 0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; if (p[1] - py).abs() < 2.0 { sx += p[0] as f64; sv += p[2] as f64; n += 1.0; } } if n > 0.0 { println!("  mid f{f} x {:.4} v {:.5} n {n}", sx / n, sv / n); } }
         if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); let (mut pl, mut pr, mut nf) = (0.0f64, 0.0f64, 0usize); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = e.db.table_mass(q[0] as usize) as f64; let vx = e.rb.data[s * 8][2] as f64 * m; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { pl += vx; } else { pr += vx; if e.rb.data[s * 8 + 2][0] < 0.5 && ss.get(s).copied().unwrap_or(false) { nf += 1; } } } println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J 운동량x {:.1} (판입자 {pl:.1} 나머지 {pr:.1}, 풀린 탄 {nf})", t.heat_j, e.rb.air_heat_j, t.ke_j, t.px); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();

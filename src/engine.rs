@@ -214,6 +214,8 @@ pub struct Engine {
     joint_done: std::collections::HashMap<i64, i64>,
     joint_seen: std::collections::HashMap<i64, u32>,
     joint_never: std::collections::HashSet<i64>,
+    /// 판 입자 받침을 부른 쪽이 이미 정했는지 (plate_aim → lsm_convert)
+    sup_l: f32,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
     /// 판 휨 입자 단위 영역 맞추기 (lsm.rs). PLATE_MODE=joint이면 예전 조각 강체+관절 방식
     pub lsm: crate::lsm::Lsm,
@@ -449,7 +451,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, gate_frame: 0, shot_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -1196,6 +1198,9 @@ impl Engine {
             (12.0 * l2).sqrt() <= 2.0 * (k / len) + 2.0 && (((b[2] - b[0]) as f64 + 9.0) * ((b[3] - b[1]) as f64 + 9.0)) <= self.mpm.nodes() as f64 };
         if whole && ke_j > cap_all { eprintln!("판 휨: 탄 에너지 {ke_j:.0} J > 판이 받을 일 {cap_all:.0} J, 구멍 모델로 둠"); return; }
         if !whole && ke_j > cap_reg { eprintln!("판 휨: 탄 에너지 {ke_j:.0} J > 맞을 자리가 받을 일 {cap_reg:.0} J, 구멍 모델로 둠"); return; }
+        // 깊이 방향 받침: 눌린 자리 크기 ℓ = 탄 폭의 반 + 판 두께 (탄 폭만큼만 누르는 실제 둥근 탄)
+        let tk = self.plate_thick(&reg); let dw = hi - lo + 1.0;
+        self.mpm.set_support(tk, (0.5 * dw + tk).max(2.0 * tk)); self.sup_l = 1.0;
         if whole { if self.lsm_convert(g, lim) { eprintln!("판 휨: 쏘는 길의 판 덩어리 {g}({}입자)를 통째로 판 입자로", mem.len()); } return; }
         reg.truncate(900);
         let anc: Vec<u32> = mem.iter().copied().filter(|&s| { let r = dist(s); r > rad && r <= rad + 3.0 }).map(|s| s as u32).collect();
@@ -1203,17 +1208,27 @@ impl Engine {
         let mut rel = vec![[0.0f32; 4]; lim];
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
         self.relab_put(&rel);
+        self.sup_l = 0.0;
         if !self.mpm.add(&self.queue, &reg, ng as u32 | 0x4000_0000) { eprintln!("판 휨: 판 입자 자리가 없음"); return; }
         self.mpm.add_anchors(&self.queue, &anc, ng as u32);
         self.lsm_done.insert(ng as i64, reg.clone());
         eprintln!("판 휨: 덩어리 {g}의 맞을 자리 둘레 {}입자(닻 {})를 판 입자로", reg.len(), anc.len());
+    }
+    /// 입자 묶음의 판 두께 어림 (칸): 주축 분석의 짧은 쪽 폭과 입자 수 ÷ 긴 쪽 길이 중 작은 것
+    fn plate_thick(&self, mem: &[u32]) -> f32 {
+        let d = &self.rb.data; let mut m = [0.0f64; 5]; let k = mem.len().max(1) as f64;
+        for &s in mem { let p = d[s as usize * 8]; let (x, y) = (p[0] as f64, p[1] as f64); m[0] += x; m[1] += y; m[2] += x * x; m[3] += y * y; m[4] += x * y; }
+        let (mx, my) = (m[0] / k, m[1] / k); let (a, b, c) = (m[2] / k - mx * mx, m[3] / k - my * my, m[4] / k - mx * my);
+        let dt = ((a - b) * (a - b) / 4.0 + c * c).sqrt(); let (l1, l2) = ((a + b) / 2.0 + dt, ((a + b) / 2.0 - dt).max(0.0));
+        ((12.0 * l2).sqrt().max(1.0)).min(k / (12.0 * l1).sqrt().max(1.0)) as f32
     }
     /// 판 하나를 판 입자로 바꾸라고 적는다
     fn lsm_convert(&mut self, g: i64, lim: usize) -> bool {
         let d = &self.rb.data;
         let mem: Vec<u32> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).map(|s| s as u32).collect();
         if mem.is_empty() { return false; }
-        if self.plate_mpm { if !self.mpm.add(&self.queue, &mem, g as u32) { eprintln!("판 휨: 판 입자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; } self.lsm_done.insert(g, mem); return true; }
+        if self.plate_mpm { if self.sup_l <= 0.0 { let t = self.plate_thick(&mem); self.mpm.set_support(t, 4.0 * t); } self.sup_l = 0.0;
+            if !self.mpm.add(&self.queue, &mem, g as u32) { eprintln!("판 휨: 판 입자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; } self.lsm_done.insert(g, mem); return true; }
         let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for &s in &mem { let p = d[s as usize * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
         let Some(at) = self.lsm.alloc((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32) else { eprintln!("판 휨: 격자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; };
