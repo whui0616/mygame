@@ -368,7 +368,8 @@ impl Tools {
             let p = eng.rb.data[s * 8]; let r = eng.rb.data[s * 8 + 2];
             let (x, y) = (p[0].floor() as i32, p[1].floor() as i32);
             if x < ax || x > bx || y < ay || y > by || !seen.insert((x, y)) { continue; }
-            cells.push(Cell { x: x - ax, y: y - ay, t: q[0] as usize, f: (r[1] as i32) & (engine::F_PIN | engine::F_BROKEN), g: r[0], temp: q[1], hp: q[2], aux: q[3], elec: r[2], deco: r[3] });
+            // 깨짐 표시는 덩어리에서 떨어져 나온 조각(덩어리 번호 0)만 옮긴다: 덩어리 번호가 남은 깨진 입자를 붙이면 결합 없이 어둡게 남았다
+            cells.push(Cell { x: x - ax, y: y - ay, t: q[0] as usize, f: (r[1] as i32) & (engine::F_PIN | if r[0] > 0.5 { 0 } else { engine::F_BROKEN }), g: r[0], temp: q[1], hp: q[2], aux: q[3], elec: r[2], deco: r[3] });
         }
         if cells.is_empty() { self.flash("고른 영역에 입자가 없어요."); return; }
         self.stamp_seq += 1;
