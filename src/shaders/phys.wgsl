@@ -1138,9 +1138,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // dpo: 덩어리 전체 충격량 추정(맞닿은 입자끼리 평균, gsum이 접촉 수 nC로 나눈다). dpE: 실제로 주고받은 충격량(짓눌림·장부), gsum이 나누지 않고 더한다(xfer[3NP+i], F_DPX)
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
   // 판 입자(F_LSM)는 강체 맞춤이 아니라 입자마다 받는다: 평균이 아니라 받은 충격량 합 그대로
-  if ((fl & F_LSM) != 0 && PLATE_MPM) { dpo = dpSum; }
-  dpo += dpL;
-  var dpE = vec2<f32>(0.0);
+  if ((fl & F_LSM) != 0 && PLATE_MPM) { dpo = select(dpSum, vec2<f32>(0.0), LSM_NOPAIR); }
+  // 판 입자와의 쌍(dpL): 판 입자는 쌍 충격량 ÷ 이 덩어리의 지난 단계 접촉 수(tGS2.w)를 받으니, 덩어리 쪽도 같은 값으로 나눠 실제 충격량 통로(dpE)로 내야
+  // 주고받는 운동량이 정확히 같다 (평균 통로로 내면 gsum이 이번 단계 접촉 수로 나눠 차이만큼 운동량이 생기거나 사라졌다). 접촉 수에는 남게 아주 작은 몫만 평균 통로에
+  var dpLE = vec2<f32>(0.0);
+  if (dot(dpL, dpL) > 0.0) { if (grp > 0.5 && inBody && LSM_EXACT) { dpLE = dpL / max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); dpo += dpL * 1e-6; } else { dpo += dpL; } }
+  var dpE = dpLE;
   // 판 계산(mpm.wgsl)이 닻 입자에 남긴 판 하중: 실제 충격량으로 덩어리에 (표시 z = 1e30)
   if ((fl0 & F_DPX) != 0) { let xm = xfer[3 * XNP() + i]; if (xm.z > 1e29) { dpE += xm.xy; } }
   if (ebH > 0.0) { dTe += ebH / max(dpN, 1.0) / max(Ci, 0.1); }
@@ -1163,7 +1166,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
   if (dot(ledP, ledP) > 0.0 && !pinned) {
-    if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 그 입자가 받는다
+    if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { if (!LSM_NOLED) { dpo += ledP; } }   // 판 입자는 그 입자가 받는다
     else if (R.x > 0.5 && inBody) { if (exOn) { dpE += ledP; } else { dpo += ledP * nCo; } }
     // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다
     else { var dv = ledP / mass; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv; }
