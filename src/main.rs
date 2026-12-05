@@ -6,6 +6,7 @@ mod airwall;
 mod bondfix;
 mod joint;
 mod lsm;
+mod mpm;
 mod airwave;
 mod armor;
 mod capture;
@@ -205,7 +206,7 @@ impl App {
         ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
         ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
         let mut pb = self.eng.joint_auto;
-        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("고정된 연성 금속판을 작은 조각으로 나누고, 조각 사이가 한계 힘을 넘으면 휜 채로 남게 한다").changed() { self.eng.set_plate_bend(pb); }
+        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("고정된 연성 금속판을 연속체(MPM)로 계산해 맞으면 휘고 늘어나고 찢어지게 한다").changed() { self.eng.set_plate_bend(pb); }
         self.eng.circuit.ui(ui);
         self.eng.world.ui(ui);
     }

@@ -217,6 +217,8 @@ pub struct Engine {
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
     /// 판 휨 입자 단위 영역 맞추기 (lsm.rs). PLATE_MODE=joint이면 예전 조각 강체+관절 방식
     pub lsm: crate::lsm::Lsm,
+    /// 판 휨 연속체 계산 (mpm.rs). PLATE_MODE=lsm이면 예전 영역 맞추기, joint면 조각 강체+관절
+    pub mpm: crate::mpm::Mpm, plate_mpm: bool,
     lsm_mode: bool,
     /// 판 입자로 바꾼 덩어리 번호 → 그 입자 칸들 (되돌릴 때 이 번호로 다시 묶는다)
     lsm_done: std::collections::HashMap<i64, Vec<u32>>,
@@ -276,6 +278,9 @@ impl Engine {
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
         let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
+        // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
+        let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
+        let consts = consts + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -420,6 +425,7 @@ impl Engine {
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
         let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
         let lsm = crate::lsm::Lsm::new(d, &consts, &mat_buf, &st[0], NP);
+        let mpm = crate::mpm::Mpm::new(d, &consts, &mat_buf, &st[0], w, h);
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
@@ -441,7 +447,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -517,7 +523,7 @@ impl Engine {
         self.airwave.reset();
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
-        self.lsm.reset(); self.lsm_done.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -662,7 +668,7 @@ impl Engine {
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off());
                 let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
-                self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); }
+                self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); self.mpm.prepare(&self.queue, pdt, self.db.sub as f32); }
             self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
@@ -738,7 +744,7 @@ impl Engine {
                       if jon { self.joint.solve(&mut cp, wg, wgg); } else { self.joint.clear(&mut cp, wgg); } }
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if jon { self.joint.finish(&mut cp, wg); }
-                    if !freeze && self.rigid { self.lsm.dispatch(&mut cp, wg, s == 0); }
+                    if !freeze && self.rigid { if self.plate_mpm { self.mpm.dispatch(&mut cp); } else { self.lsm.dispatch(&mut cp, wg, s == 0); } }
                     if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
@@ -949,6 +955,7 @@ impl Engine {
     fn joint_live(&self) -> bool { self.joint.on() && (!self.joint_auto || !self.joint_done.is_empty()) }
     pub fn joint_dump(&self) { self.joint.dump(&self.device, &self.queue); }
     pub fn lsm_energy(&self) -> (f32, f32) { self.lsm.energy(&self.device, &self.queue) }
+    pub fn mpm_dump(&self, ks: &[usize]) { self.mpm.dump(&self.device, &self.queue, ks); }
     pub fn read_sync(&mut self) {
         // 이미 걸려 있던 읽기는 지금보다 앞 프레임의 상태다: 그것을 마저 받은 뒤 지금 프레임으로 한 번 더 읽는다
         // (예전에는 걸린 읽기만 기다려서, 빠른 GPU에서는 방금 바꾼 것이 안 보인 옛 상태를 돌려줬다)
@@ -1074,6 +1081,7 @@ impl Engine {
     fn unlsm(&mut self, g: Option<i64>) {
         let keys: Vec<i64> = self.lsm_done.keys().copied().filter(|k| g.is_none_or(|x| x == *k)).collect();
         if keys.is_empty() { return; }
+        if self.plate_mpm { for k in keys { self.lsm_done.remove(&k); self.joint_never.insert(k); self.mpm.remove(&self.queue, Some(k as u32)); } return; }
         let mut req: Vec<[f32; 4]> = Vec::new(); let mut lo = u32::MAX;
         let mut items = Vec::new();
         for k in keys { if let Some(v) = self.lsm_done.remove(&k) { for s in v { lo = lo.min(s); items.push((s, k)); } } self.joint_never.insert(k); }
@@ -1089,6 +1097,7 @@ impl Engine {
         let d = &self.rb.data;
         let mem: Vec<u32> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).map(|s| s as u32).collect();
         if mem.is_empty() { return false; }
+        if self.plate_mpm { if !self.mpm.add(&self.queue, &mem, g as u32) { eprintln!("판 휨: 판 입자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; } self.lsm_done.insert(g, mem); return true; }
         let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for &s in &mem { let p = d[s as usize * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
         let Some(at) = self.lsm.alloc((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32) else { eprintln!("판 휨: 격자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; };

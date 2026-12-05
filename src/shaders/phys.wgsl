@@ -49,7 +49,7 @@ fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 fn ld(i: i32, k: i32) -> vec4<f32> { return cur[i * 8 + k]; }
 fn gTex(g: f32) -> vec2<i32> { let gi = gIdx(g); return vec2<i32>(gi % GSW, gi / GSW); }
 // 판 입자(F_LSM)는 덩어리에 있어도 판 전체가 강체로 받지 않는다: 맞닿은 충돌은 둘레 몇 칸(LSM_MLOC배 질량)이 먼저 받고 lsm.wgsl이 퍼뜨린다
-const LSM_MLOC: f32 = 9.0;
+const LSM_MLOC: f32 = PLATE_MLOC;
 fn effMf(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>, f: i32) -> f32 { if ((f & F_LSM) != 0) { return m * LSM_MLOC; } return effM(g, m, x, n); }
 fn effM(g: f32, m: f32, x: vec2<f32>, n: vec2<f32>) -> f32 {
   if (g < 0.5) { return m; }
@@ -499,6 +499,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다
                 let freeFast = ledPh && !jBody && !pinj && !(ductM(mat) && ductM(mj)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5;
+                // 판 입자가 강체 덩어리(탄)와 맞으면: 덩어리는 접촉 충격량 합을 접촉 입자 수로 나눠 받으니(강체 맞춤), 판 입자도 같은 수로 나눠 받아야
+                // 주고받은 운동량이 같다 (안 나누면 판이 탄이 잃은 운동량의 접촉 수 배를 받아 에너지가 생겼다)
+                if ((fl0 & F_LSM) != 0 && jBody && (flj & F_LSM) == 0 && PLATE_MPM) { dp /= max(textureLoad(tGS2, gTex(Rj.x), 0).w, 1.0); }
                 if (!freeFast) { dpSum += dp; dpN += 1.0; }
               }
             }
@@ -993,10 +996,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
+  // 판 입자(F_LSM)는 강체 맞춤이 아니라 입자마다 받는다: 평균이 아니라 받은 충격량 합 그대로
+  if ((fl & F_LSM) != 0 && PLATE_MPM) { dpo = dpSum; }
   // 장부로 받은 운동량: 덩어리면 몸 전체로(강체 맞춤이 dp 합을 접촉 입자 수로 나누니 미리 곱한다), 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
   if (dot(ledP, ledP) > 0.0 && !pinned) {
-    if (grp > 0.5 && inBody) { dpo += ledP * max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
+    if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 몸 전체가 아니라 그 입자가 받는다 (접촉 수를 곱하면 운동량이 수십 배로 불었다)
+    else if (grp > 0.5 && inBody) { dpo += ledP * max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
     // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다
     else { var dv = ledP / mass; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv; }
   }

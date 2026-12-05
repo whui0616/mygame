@@ -412,6 +412,7 @@ pub fn probe(e: &mut Engine) {
             println!("  KE 탄 {kr:.0} · 판 {kp:.0} · 기타 {ko:.0} · 합 {:.0} · 열 {:.0} · 합+열 {:.0}", kr + kp + ko, t.heat_j, kr + kp + ko + t.heat_j);
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
+        if std::env::var("MPM_DBG").is_ok() { e.mpm_dump(&[0, 30, 60, 100, 105, 150, 209]); }
         if std::env::var("LSM_E").is_ok() { let (a, b) = e.lsm_energy(); let (mut hl, mut hp, mut ho) = (0.0f64, 0.0f64, 0.0f64); let (mut kl, mut kp, mut ko) = (0.0f64, 0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; let p = e.rb.data[s * 8]; let k = 0.5 * 7.85e-3 * ((p[2] * p[2] + p[3] * p[3]) as f64) * (cells_to_ms(1.0) as f64).powi(2); let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32768 != 0 { hl += h; kl += k; } else if (r[0] - g).abs() < 0.5 { hp += h; kp += k; } else { ho += h; ko += k; } }
             println!("    판 입자 맞추기: 섞기로 줄임 {a:.1} J · 보정 속도로 늘림 {b:.1} J | 열 판 {hl:.0} 탄 {hp:.0} 나머지 {ho:.0} | 운동 판 {kl:.0} 탄 {kp:.0} 나머지 {ko:.0}"); }
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu} | 표적 최고 {pmaxt:.0}°C 60°C 넘음 {hot}", (vx * vx + vy * vy).sqrt());
