@@ -469,7 +469,7 @@ fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2]
 #[derive(Clone, Copy)]
 struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
 
@@ -554,6 +554,26 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         }
     }
     let Some(sh) = nb.shots.get_mut(&group.to_bits()) else { return };
+    // 판이 휘며 탄과 같이 밀려가면(판 휨) 탄 꼬리가 판 뒤 선을 넘은 뒤에도 한동안 더 느려진다:
+    // 처음 넘은 순간에 재면 화면 프레임이 짧은 슬로모션일수록 덜 느려진 값을 재서 슬로와 실시간 잔여 속도가 달랐다.
+    // 그래서 넘은 뒤에도 앞으로 날아가는 동안은 가장 느린 값으로 고쳐 잰다 (벽에 튕겨 돌아오면 앞으로 가는 입자가 줄어 멈춘다)
+    // 판(표적 재질)과 2칸 안에 닿아 있는 동안만 고치고, 떨어진 첫 프레임에 한 번 더 잰 뒤 굳힌다 (뒤의 벽이나 다른 것에 맞아 느려진 건 안 셈)
+    if let (Some(h), Some(v0)) = (sh.hit, sh.exit) {
+        if v0 > 0.0 && !sh.carried && !sh.settled {
+            let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; } let p = e.rb.data[s * 8]; cells.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+            let touch = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| cells.contains(&(x + a, y + b)))) });
+            if !touch { sh.settled = true; }
+            let (mut k, mut kf, mut vs) = (0usize, 0usize, 0.0f32);
+            for &s in slots {
+                let p = e.rb.data[s * 8];
+                let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
+                let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
+                if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
+            }
+            if k >= 3 && kf * 2 >= k && kf * 5 >= slots.len() { sh.exit = Some(v0.min(vs / kf as f32)); }
+        }
+    }
     if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
         // 판 뒤로 빠져나와 앞으로 날아가는 탄 입자: 일부가 판에 박혀 남아도(덩어리가 둘로 갈라짐) 빠져나온 쪽의 속도를 잔여 속도로 본다
