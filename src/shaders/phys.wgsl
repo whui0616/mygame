@@ -516,8 +516,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   var nCi = 1.0; if (inBody) { nCi = select(nCg(grp), nCt(grp), nAll); }
                   var nCj = 1.0; if (jBody) { nCj = select(nCg(Rj.x), nCt(Rj.x), nAll); }
                   // 짓누르는 쪽(부수는 상대)이 맞닿은 입자 하나당 떠받치는 질량이 큰 무거운 둔기일 때만 (쌍 양쪽이 같은 판단: 상대 쪽 계산에서는 나와 상대가 바뀐다)
-                  let rI = Mi / (mass * nCi) > CRUSH_NPC || (u32(u.pad2) & 16777216u) != 0u;
-                  let rJ = Mj / (mjm * nCj) > CRUSH_NPC || (u32(u.pad2) & 16777216u) != 0u;
+                  // 고정된 표적은 예외: 짓눌리지 않으면 벽 접촉 평균이 몸 전체를 한 번에 세워 700 m/s 강철 막대가 고정된 머리 피부에서 그대로 멈췄다
+                  let rI = Mi / (mass * nCi) > CRUSH_NPC || pinj || (u32(u.pad2) & 16777216u) != 0u;
+                  let rJ = Mj / (mjm * nCj) > CRUSH_NPC || pinned || (u32(u.pad2) & 16777216u) != 0u;
                   let Jc = (1.0 + eE) * (-vn) * mu / max(nCi, nCj);
                   let jS = CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub) * 1e9;   // 강도 1 GPa가 한 칸·한 세부단계에 버티는 충격량
                   let canI = !ductI && !infinite && m0.z < 1e5 && -vn > velEl(mat);
