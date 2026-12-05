@@ -140,6 +140,25 @@ const DUCT_HEAT: f32 = 256.0;
 // 얇은 전단 띠가 주변으로 식는 시간 (초): δ²/α, δ = 0.5 mm, 강철 α ≈ 1.2e-5 m²/s
 const BAND_TAU: f32 = 0.021;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
+// 장부 나머지 받을 이웃 찾기(넘길 게 있을 때만): 고체(kind 1)이고 1.5칸 안, 깨지지 않은 덩어리 입자나 고정 안 된 낱개 중
+// 나머지 방향으로 나보다 느린 것(sv2 ≤ 0) 가운데 가장 느린 것. 돌려주는 값 (번호, sv2), 없으면 (-1, 1)
+fn fwdFind(i: i32, pos: vec2<f32>, v: vec2<f32>, rem: vec2<f32>) -> vec2<f32> {
+  var to = -1; var best = 1.0; let c = vec2<i32>(floor(pos));
+  for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+    let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+    for (var L = 0u; L < cnt; L++) {
+      let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; }
+      let j = i32(gf) - 1; if (j == i) { continue; }
+      let Pj = ld(j, 0); if (length(Pj.xy - pos) >= 1.5) { continue; }
+      let mj = ri(ld(j, 1).x); if (mj == 0) { continue; }
+      let n0 = MT(mj, 0); if (ri(n0.x) != 1 || n0.z >= 1e5) { continue; }
+      let Rj = ld(j, 2); let flj = ri(Rj.y);
+      if (Rj.x > 0.5) { if ((flj & F_BROKEN) != 0) { continue; } } else if ((flj & F_PIN) != 0) { continue; }
+      let sv2 = dot(Pj.zw - v, rem); if (sv2 <= 0.0 && sv2 < best) { to = j; best = sv2; }
+    } } }
+  return vec2<f32>(f32(to), best);
+}
 // 장부 나머지 받을 후보: 나머지 방향으로 나보다 느린 정도 (없으면 1 = 못 받음)
 fn fwdS(jc: i32, v: vec2<f32>, rem: vec2<f32>) -> f32 { if (jc < 0) { return 1.0; } return dot(ld(jc, 0).zw - v, rem); }
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
@@ -375,8 +394,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
           // 장부 나머지를 넘길 이웃 후보: 덩어리 둘(서로 다른 덩어리), 낱개 하나. 나에게 운동량을 준 쪽(탄)에 되돌려 주면 탄이 다시 빨라져 열만 쌓였다
-          if (kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && r < 1.5 && n0.z < 1e5) { if (fwdNb < 0) { fwdNb = j; fwdG = Rj.x; } else if (fwdNb2 < 0 && abs(Rj.x - fwdG) > 0.5) { fwdNb2 = j; } }
-          if (fwdL < 0 && kj == 1 && Rj.x < 0.5 && r < 1.5 && n0.z < 1e5 && (flj & F_PIN) == 0) { fwdL = j; }
+          if (!FWD_SCAN && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && r < 1.5 && n0.z < 1e5) { if (fwdNb < 0) { fwdNb = j; fwdG = Rj.x; } else if (fwdNb2 < 0 && abs(Rj.x - fwdG) > 0.5) { fwdNb2 = j; } }
+          if (!FWD_SCAN && fwdL < 0 && kj == 1 && Rj.x < 0.5 && r < 1.5 && n0.z < 1e5 && (flj & F_PIN) == 0) { fwdL = j; }
           if (bodyNb < 0 && kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5 && (flj & (F_BROKEN | F_PIN)) == 0 && r < 1.5) { bodyNb = j; }
           // 액체 압력 (SPH): 빽빽하면 밀어내고 성기면 살짝 당긴다. 가벼운 액체일수록 많이 밀려서 뜬다
           if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
@@ -1272,9 +1291,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 받을 이웃은 나머지 방향으로 나보다 빠르지 않은 것 중 가장 느린 것: 더 빠른 쪽(나를 민 탄)에 주면 탄이 다시 빨라지며 에너지가 생겼다
         // 후보 넷을 풀어 쓴다 (예전 array<i32,4>[k] 동적 색인은 GPU에서 지역 메모리로 빠져 phys 전체가 느려질 수 있다)
         var to = -1; var best = 1.0;
+        // FWD_SCAN(기본): 넘길 나머지가 있는 드문 입자만 여기서 이웃을 다시 훑는다. 예전엔 모든 입자가 이웃 훑기 내내 후보를 들고 다녀 phys가 데스크탑에서 2~3 ms 느려졌다
+        if (FWD_SCAN) { let fb = fwdFind(i, pos, vel, rem); to = i32(fb.x); best = fb.y; }
+        else {
         let s0 = fwdS(fwdNb, vel, rem); if (s0 <= 0.0) { to = fwdNb; best = s0; }
         let s1 = fwdS(fwdNb2, vel, rem); if (s1 <= 0.0 && s1 < best) { to = fwdNb2; best = s1; }
-        let s2 = fwdS(fwdL, vel, rem); if (s2 <= 0.0 && s2 < best) { to = fwdL; best = s2; }
+        let s2 = fwdS(fwdL, vel, rem); if (s2 <= 0.0 && s2 < best) { to = fwdL; best = s2; } }
         let s3 = fwdS(xferTo, vel, rem); if (s3 <= 0.0 && s3 < best) { to = xferTo; best = s3; }
         if (to >= 0 && to == xferTo) { xferOut -= rem; }
         else if (to >= 0 && xferTo < 0 && ledPh) { xferTo = to; xferOut = -rem; }
