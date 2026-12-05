@@ -155,9 +155,12 @@ impl App {
                         let tl = self.eng.db.tools.get(&t).cloned();
                         (tl.as_ref().map(|x| x.name.clone()).unwrap_or(t.clone()), tl.as_ref().map(|x| x.c).unwrap_or([200, 200, 200]), Sel::Tool(t), tl.map(|x| x.desc).unwrap_or_default())
                     };
+                    // 칸은 재질 색 그대로(불투명), 글씨는 밝은 칸이면 검정·어두운 칸이면 흰색 (WCAG 대비 기준)
                     let c = egui::Color32::from_rgb(col[0], col[1], col[2]);
-                    let b = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(c.gamma_multiply(0.45)).selected(self.tools.sel == sel);
-                    let b = if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
+                    let b = egui::Button::new(egui::RichText::new(label).color(label_color(col)).strong()).fill(c).selected(self.tools.sel == sel);
+                    // 왼쪽 버튼에 지정된 칸은 흰 테두리, 오른쪽 버튼은 파란 테두리
+                    let b = if self.tools.sel == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::WHITE)) }
+                        else if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
                     let r = ui.add(b).on_hover_text(format!("{tip}\n왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정"));
                     if sel == Sel::Tool("ptable".into()) { if r.clicked() || r.secondary_clicked() { self.ptable.toggle(); } continue; }
                     if r.clicked() { self.tools.sel = sel.clone(); }
@@ -658,6 +661,13 @@ fn armor_probe() {
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
     armor::probe(&mut e);
+}
+
+/// 재질 색 칸 위 글씨 색: 상대 휘도가 0.18보다 밝으면 검정, 아니면 흰색 (어느 쪽이든 대비 4.5:1 이상)
+fn label_color(c: [u8; 3]) -> egui::Color32 {
+    let lin = |v: u8| { let x = v as f32 / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };
+    let l = 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    if l > 0.179 { egui::Color32::BLACK } else { egui::Color32::WHITE }
 }
 
 fn main() -> eframe::Result {
