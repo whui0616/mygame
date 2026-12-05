@@ -201,7 +201,7 @@ pub struct Engine {
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
-    awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, devs_live: bool, blast_dirty: bool,
+    awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, gate_frame: u64, shot_frame: u64, devs_live: bool, blast_dirty: bool,
     /// 잠자기 끄기 (비교 시험용; 환경 변수 NO_SLEEP로도)
     pub nosleep: bool,
     /// 지난 읽기로 본 장면에 있는 것: 기체·불·뜨거운 것(기체 막기·불), 폭약·폭발·증발(폭풍·공기 뿌리기), 전기, 씨앗·식물
@@ -448,8 +448,8 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, gate_frame: 0, shot_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 8), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -543,6 +543,8 @@ impl Engine {
     /// 한 화면 프레임. 모든 힘이 같은 실제 시간을 쓴다 (세부단계 dt=1 = 1/(60·sub)초, 칸 = CELL_M).
     /// 빠른 입자가 있으면 한 세부단계에 0.45칸 넘게 움직이지 않도록 세부단계를 필요한 만큼 쪼갠다 (게임 시간은 그대로).
     /// 쪼갠 단계가 sub_budget을 넘으면 그만큼만 돌리고 게임 시간이 실제보다 느리게 흐른다 (time_scale < 1, 화면에 표시).
+    /// sub_budget 기본은 기본 세부단계의 8배: 32배였을 때 포탄 한 발 맞는 프레임이 노트북에서 0.3~1초 멈췄다. 세부단계 크기(한 단계 0.5칸)는 그대로라
+    /// 물리 결과는 같고, 맞는 몇 프레임 동안 게임 시간만 잠깐 느리게 흐른다 (SUB_BUDGET으로 바꿈)
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
         if !run { self.time_scale = 1.0; return self.frame_chunk(false, freeze_once, 0, self.dt); }
         if let Some(l) = &self.launch { let v = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); self.bump_v(v); }
@@ -595,6 +597,12 @@ impl Engine {
             || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on || self.circuit.any_walls() || self.devs_live || !self.fx.quiet()
             || w.newton || w.amb_on || w.grav != crate::world::GravMode::Down || !self.world.holes.is_empty() || !self.world.portals.is_empty();
         if event || !run { self.ev_frame = self.frame_no + 1; }
+        // 단계별 패스 끄기(아래 all)는 새 재질·상태가 생길 수 있는 사건만 본다. 발사·덩어리 번호 바꾸기·불꽃(fx)·회로·세계 설정은
+        // 재질 목록(need)을 바꾸지 않으니 모든 패스를 켜지 않는다: 발사하면 8프레임 동안 쪼갠 세부단계마다 회로·세계·공기 패스가 다 돌아
+        // 맞는 프레임 GPU 시간의 큰 몫이었다. 탄이 맞으면 달궈져 연기가 날 수 있으니 기체 패스는 발사 뒤 8프레임 켠다
+        let gate_ev = !self.spawn_recs.is_empty() || self.op.tool != 0 || !self.tool_q.is_empty() || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on;
+        if gate_ev || !run { self.gate_frame = self.frame_no + 1; }
+        if self.launch.is_some() { self.shot_frame = self.frame_no + 1; }
         if std::env::var("IDLE_DBG").is_ok() && self.frame_no % 10 == 0 { eprintln!("idle? spawns {} tool {} tq {} launch {} rel {} booms {} air {} relab {} walls {} devs {} fx {} world {}/{}/{}/{:?}/{}/{} seen {:?} ev {} need {:?} vfast {}",
             self.spawn_recs.len(), self.op.tool, self.tool_q.len(), self.launch.is_some(), self.rel.is_some(), self.booms.len(), self.air_tools.len(), self.relab_on, self.circuit.any_walls(), self.devs_live, !self.fx.quiet(),
             w.newton, w.plants, w.amb_on, w.grav, self.world.holes.len(), self.world.portals.len(), self.awake_seen, self.ev_frame, self.need, self.vfast); }
@@ -674,10 +682,11 @@ impl Engine {
             self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
-            let all = self.frame_no < self.ev_frame + 8 || self.rb.frame <= self.ev_frame || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
+            let all = self.frame_no < self.gate_frame + 8 || self.rb.frame <= self.gate_frame || std::env::var("NO_GATE").is_ok() || std::env::var("OLD_GATE").is_ok() && (self.frame_no < self.ev_frame + 8 || self.rb.frame <= self.ev_frame);   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
             let nd = self.need; let w = &self.world.env;
-            let do_gas = all || nd.gas;
-            let do_splat = all || nd.splat || nd.gas || !booms.is_empty();
+            let do_gas = all || nd.gas || self.frame_no < self.shot_frame + 8 || self.rb.frame <= self.shot_frame;
+            let do_fx = do_gas || !self.fx.quiet();
+            let do_splat = all || nd.splat || nd.gas || !booms.is_empty() || self.frame_no < self.shot_frame + 8 || self.rb.frame <= self.shot_frame;
             let do_circ = all || nd.elec || self.devs_live || self.circuit.any_walls();
             let do_world = all || w.grav != crate::world::GravMode::Down || w.newton || w.amb_on || (w.plants && nd.plants) || !self.world.holes.is_empty() || !self.world.portals.is_empty();
             let do_armor = (all || self.vfast > 0.3) && std::env::var("NO_ARMOR").is_err();
@@ -757,7 +766,7 @@ impl Engine {
                 mk!("gas_block");
                 if do_world { self.world.step(&mut enc, s, nv); }
                 mk!("world");
-                if do_gas { self.fx.substep(&mut enc, s, nv); }
+                if do_fx { self.fx.substep(&mut enc, s, nv); }
                 mk!("fx");
                 if do_circ { self.circuit.step(&mut enc, s); }
                 mk!("circuit");
