@@ -184,9 +184,11 @@ pub fn probe(e: &mut Engine) {
     let (w, h) = (e.w as i32, e.h as i32);
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
-    let (px, py) = (env("PROBE_PX", 200.0), (h / 2) as f32);
+    let (px, py) = (env("PROBE_PX", 200.0), env("PROBE_PY", (h / 2) as f32));
     // PROBE_HEAD=R: 판 대신 바닥에 놓인 둥근 머리 (피부 3칸, 뼈 5칸, 안은 뇌; 각각 따로 덩어리). 공 높이 PROBE_BALLY(바닥 위)
     let head_r = env("PROBE_HEAD", 0.0);
+    // PROBE_HULL=all|bottom|none: 판 대신 전차 차체 단면 같은 속 빈 상자(두께 PROBE_T, 앞 위는 비스듬한 장갑)를 한 덩어리로. 값은 핀 박는 곳
+    let hull = std::env::var("PROBE_HULL").ok();
     let plate = if head_r > 0.0 {
         let (cx, cy) = (px + head_r, (h - 5) as f32 - head_r - env("PROBE_LIFT", 0.0));
         let (sk, bo, br) = match std::env::var("PROBE_HEADMAT") { Ok(m) => { let i = e.db.id(&m); (i, i, i) } Err(_) => (e.db.id("SKIN"), e.db.id("BONE"), e.db.id("BRAIN")) };
@@ -196,6 +198,35 @@ pub fn probe(e: &mut Engine) {
             let (m, g) = if d > head_r - 3.0 { (sk, gs) } else if d > head_r - 8.0 { (bo, gb) } else { (br, gr) };
             cv.put(cx as i32 + x, cy as i32 + y, m, g, std::env::var("PROBE_HEADPIN").is_ok()); } }
         gr
+    } else if hull.as_deref() == Some("tank") {
+        // PROBE_HULL=tank: 손으로 그린 것 같은 얇은 선 전차 (차체·경사판·포탑·포신·바퀴 다섯, 두께 PROBE_T, 모두 한 덩어리). 바퀴 아래만 고정
+        let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 15, py as i32 + 20);
+        let mut put = |x: i32, y: i32, pin: bool| cv.put(x, y, m, gh, pin);
+        for y in y0h..=y1h { for x in x0..=x1 {
+            let slope = y < py as i32 - 5; let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
+            let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
+            if wall && x >= xs { put(x, y, false); }
+        } }
+        // 포탑: 차체 위 상자, 포신: 포탑 앞에서 쏘는 쪽으로 (탄 길보다 위)
+        let (tx0, tx1, ty0, ty1) = (x0 + 35, x0 + 90, y0h - 18, y0h);
+        for y in ty0..=ty1 { for x in tx0..=tx1 { if x < tx0 + t || x > tx1 - t || y < ty0 + t { put(x, y, false); } } }
+        for y in (ty0 + 5)..(ty0 + 5 + t) { for x in (tx0 - 55)..tx0 { put(x, y, false); } }
+        // 바퀴: 차체 아래 원 다섯 (테두리 두께 t), 맨 아래 칸 고정
+        for k in 0..5 { let (cx, cy, r) = (x0 + 13 + k * 26, y1h + 8, 8.0f32);
+            for y in (cy - 9)..=(cy + 9) { for x in (cx - 9)..=(cx + 9) { let dd = (((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f32).sqrt(); if dd <= r && dd > r - t as f32 { put(x, y, y >= cy + 7); } } }
+            for y in y1h..(cy - 7) { for x in (cx - 1)..=(cx + 1) { put(x, y, false); } } }
+        gh
+    } else if let Some(hp) = hull.as_deref() {
+        let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 25, py as i32 + 25);
+        for y in y0h..=y1h { for x in x0..=x1 {
+            let slope = y < py as i32 - 5;   // 앞 위 경사판: 위로 갈수록 뒤로
+            let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
+            let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
+            if !wall || x < xs { continue; }
+            let pin = match hp { "all" => true, "bottom" => y > y1h - t && (x < x0 + 6 || x > x1 - 6), _ => false };
+            cv.put(x, y, m, gh, pin);
+        } }
+        gh
     } else { cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None) };
     let py = if head_r > 0.0 { (h - 5) as f32 - env("PROBE_BALLY", head_r) - env("PROBE_LIFT", 0.0) } else { py };
     // PROBE_SKULL=n: 판 앞에 뼈 n칸 (머리 단면처럼 두개골 뒤 뇌). PROBE_SKULLMAT로 재질 바꿈
@@ -232,6 +263,10 @@ pub fn probe(e: &mut Engine) {
             for y in 0..(h - 4) { let xs = wall_x0 as f32 + (y - y0) as f32 * wall_diag; for k in 0..(wall_t as i32 + 1) { let x = xs.floor() as i32 + k; if x >= 0 && x < w { cv.put(x, y, m, gw, wall_pin); } } }
         }
     }
+    // PROBE_CATCH=1: 오른쪽 끝에 고정된 두꺼운 젤 받이 (지나간 탄이 세상 끝 벽에 튕겨 되돌아와 장면을 다시 치지 않게)
+    // PROBE_STOP=1: 오른쪽 끝 탄 높이에 고정된 강철 받이 (30칸, 위아래 ±40칸): 지나간 탄이 세상 끝 벽에서 튕겨 돌아와 차체를 다시 치는 것 막기
+    if std::env::var("PROBE_STOP").is_ok() { cv.rect(e, w - 50, py as i32 - 40, w - 20, py as i32 + 40, "STEEL", true, None); }
+    if std::env::var("PROBE_CATCH").is_ok() { cv.rect(e, w - 90, 0, w - 2, h - 5, "MUSCLE", true, None); }
     cv.finish(e);
     let mut wall_cross_max = 0usize; let mut wall_holed = false;
     // 본드가 다 생긴 뒤에 읽어야 덩어리가 쪼개진 것으로 오해하지 않는다
@@ -303,10 +338,18 @@ pub fn probe(e: &mut Engine) {
     }
     for f in 0..nf {
         if f == 1 && std::env::var("PROBE_SUB1_AFTER").is_ok() { e.sub_steps = 1; }
+        // PROBE_FT=1: 프레임마다 CPU 시간(명령 만들기·읽기 처리)과 GPU 끝날 때까지 전체 시간, 세부단계 쪼갬 수. PROBE_PROF면 GPU 단계별 시간도
+        let ft = std::env::var("PROBE_FT").is_ok() || e.prof.is_some();
+        if ft { e.gpu_wait(); }
         let t0 = std::time::Instant::now();
         e.frame(true, false);
         if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
-        if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && f > 12 && f % 4 != 3 { continue; }
+        if ft {
+            let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
+            let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();
+            println!("  시간 f{f}: 쪼갬 {} 세부 {} · CPU {tc:.1} ms · 전체 {tt:.1} ms {g}", e.split, (e.split as usize * e.sub_steps.max(1) as usize).min((e.sub_budget as usize).max(e.sub_steps.max(1) as usize)));
+        }
+        if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
         if std::env::var("PROBE_TDIFF").is_ok() {
@@ -354,8 +397,9 @@ pub fn probe(e: &mut Engine) {
             println!("  ktop f{f} 0.1칸 넘게 움직이는 입자 {fast}");
             for &(_, s) in v.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); println!("    {} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} 결합 {nb}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); }
         }
+        if std::env::var("PROBE_MID").is_ok() { let (mut sx, mut n, mut sv) = (0.0f64, 0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; if (p[1] - py).abs() < 2.0 { sx += p[0] as f64; sv += p[2] as f64; n += 1.0; } } if n > 0.0 { println!("  mid f{f} x {:.4} v {:.5} n {n}", sx / n, sv / n); } }
+        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); let (mut pl, mut pr, mut nf) = (0.0f64, 0.0f64, 0usize); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = e.db.table_mass(q[0] as usize) as f64; let vx = e.rb.data[s * 8][2] as f64 * m; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { pl += vx; } else { pr += vx; if e.rb.data[s * 8 + 2][0] < 0.5 && ss.get(s).copied().unwrap_or(false) { nf += 1; } } } println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J 운동량x {:.1} (판입자 {pl:.1} 나머지 {pr:.1}, 풀린 탄 {nf})", t.heat_j, e.rb.air_heat_j, t.ke_j, t.px); }
         if std::env::var("PROBE_HMAT").is_ok() { let mut hm: std::collections::BTreeMap<String, (f64, f64, f64)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = q[0] as usize; let r = e.rb.data[s * 8 + 2]; let tag = if ss.get(s).copied().unwrap_or(false) { "탄" } else if (r[1] as i32) & 32 != 0 { "깨짐" } else if r[0] > 0.5 { "덩어리" } else { "낱개" }; let en = hm.entry(format!("{}/{}", e.db.mats[m].name, tag)).or_default(); en.0 += e.heat_c(m, m) as f64 * (q[1] as f64 - e.db.amb as f64); en.1 += 1.0; en.2 += q[1] as f64; } let v: Vec<String> = hm.iter().filter(|(_, h)| h.0.abs() > 200.0).map(|(k, h)| format!("{k} {:.0}J n{} {:.0}C", h.0, h.1, h.2 / h.1)).collect(); println!("  hmat f{f} {}", v.join(" · ")); }
-        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J", t.heat_j, e.rb.air_heat_j, t.ke_j); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
@@ -476,6 +520,7 @@ pub fn probe(e: &mut Engine) {
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         if std::env::var("MPM_DBG").is_ok() { e.mpm_dump(&[0, 30, 60, 100, 105, 150, 209]); }
+        if let Ok(nv) = std::env::var("PROBE_NEAR") { let c: Vec<f32> = nv.split(',').filter_map(|x| x.parse().ok()).collect(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - c[0]).abs() < 2.5 && (p[1] - c[1]).abs() < 2.5 { let r = e.rb.data[s * 8 + 2]; println!("   근처 s{s} p=({:.2},{:.2}) v=({:.3},{:.3}) 덩어리 {} 깃발 {:x} 재질 {} T {:.0}", p[0], p[1], p[2], p[3], r[0], r[1] as i32, e.db.mats[q[0] as usize].name, q[1]); } } }
         if std::env::var("MPM_PATH").is_ok() { let p = e.mpm_paths(); println!("    MPM 길: 빠른 {} · 전역 {} · 작은 단계 합 {} · 공유 마디 {}", p[0], p[1], p[2], p[3]); }
         if std::env::var("LSM_E").is_ok() { let (a, b) = e.lsm_energy(); let (mut hl, mut hp, mut ho) = (0.0f64, 0.0f64, 0.0f64); let (mut kl, mut kp, mut ko) = (0.0f64, 0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; let p = e.rb.data[s * 8]; let k = 0.5 * 7.85e-3 * ((p[2] * p[2] + p[3] * p[3]) as f64) * (cells_to_ms(1.0) as f64).powi(2); let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32768 != 0 { hl += h; kl += k; } else if (r[0] - g).abs() < 0.5 { hp += h; kp += k; } else { ho += h; ko += k; } }
             println!("    판 입자 맞추기: 섞기로 줄임 {a:.1} J · 보정 속도로 늘림 {b:.1} J | 열 판 {hl:.0} 탄 {hp:.0} 나머지 {ho:.0} | 운동 판 {kl:.0} 탄 {kp:.0} 나머지 {ko:.0}"); }
@@ -509,7 +554,7 @@ pub fn probe(e: &mut Engine) {
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
         if std::env::var("LSM_E").is_ok() { let (mut hl, mut ho) = (0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { hl += h; } else { ho += h; } } println!("    열 나눔(강철 3.9 J/K 가정): 판 입자 {hl:.0} J · 나머지 {ho:.0} J");  let mut rows: std::collections::BTreeMap<i32, (f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; let r = rows.entry((p[1] / 5.0).floor() as i32).or_insert((0.0, 0.0, 0.0)); r.0 += p[0]; r.1 += 1.0; r.2 += e.rb.data[s * 8 + 7][0]; } println!("    판 모양(5칸 줄마다 평균 x / 쉼 x): {}", rows.iter().map(|(y, r)| format!("{}:{:.1}/{:.1}", y * 5, r.0 / r.1, r.2 / r.1)).collect::<Vec<_>>().join(" ")); }
-        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
+        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
 }
@@ -643,6 +688,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
                 if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
             }
             if tail <= h.los + 40.0 && k >= 3 && kf * 2 >= k && kf * 5 >= slots.len() { sh.exit = Some(v0.min(vs / kf as f32)); }
+            if std::env::var("PROBE_XDBG").is_ok() { println!("    exit upd v0={v0:.3} now={:.3} k={k} kf={kf} tail={tail:.1} touch={touch}", vs / kf.max(1) as f32); }
         }
     }
     if sh.hit.is_some() && sh.exit.is_none() {
@@ -681,7 +727,13 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         // 뚫고 나가는 순간에는 아직 안 떨어진 마개·꽃잎이 한 프레임쯤 탄 앞에 붙어 있다: 3프레임 내리 앞에 있어야 통째로 밀고 가는 것
         if ahead >= 3 { sh.ahead_n = sh.ahead_n.saturating_add(1); if sh.ahead_n >= 3 { sh.carried = true; } } else { sh.ahead_n = 0; }
         if ahead >= 3 {}
-        else if !sh.carried && k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
+        else if !sh.carried && k >= 3 && k * 5 >= slots.len() {
+            // 실시간은 한 프레임에 판을 지나 뒤 벽까지 갈 수 있다: 처음 잡힐 때 표적 아닌 다른 물체(벽·바닥)에 닿아 있으면 그 뒤 속도라 못 잼으로 둔다
+            let mut other: std::collections::HashSet<(i32, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] < 0.5 || q[0] as usize == h.mat || (r[0] - group).abs() < 0.5 || e.db.table_kind(q[0] as usize) != 1 { continue; } let p = e.rb.data[s * 8]; other.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+            let hit_other = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| other.contains(&(x + a, y + b)))) });
+            sh.exit = Some(if kf * 2 >= k && !hit_other { vs / kf as f32 } else { 0.0 });
+        }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
