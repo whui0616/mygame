@@ -81,6 +81,15 @@ fn vs_smoke(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
   let b = i32(ii) * 8;
   let Q = st[b + 1]; if (ri(Q.x) != M_SMOKE) { return none(); }
   let P = st[b];
+  let R = st[b + 2];
+  if ((i32(R.y) & 262144) != 0) {
+    // 흑색화약 연기(F_PSMOKE): 칼륨염 찌꺼기 알갱이라 희고 짙다. 남은 수명이 줄수록 넓게 퍼지며 옅어진다
+    // Q.w = 남은 수명(초, 처음 8~12 s). 처음 몇 초 동안 4칸에서 20칸으로 부풀고, 마지막 3초에 사라진다
+    let grow = clamp((11.0 - Q.w) / 5.0, 0.0, 1.0);
+    var p = capsule(vi, P.xy, P.xy + P.zw * 0.5, 4.0 + 16.0 * sqrt(grow));
+    p.col = vec4<f32>(vec3<f32>(0.70, 0.70, 0.68) + 0.08 * h2(P.xy), 0.30 / (1.0 + 2.0 * grow) * clamp(Q.w / 3.0, 0.0, 1.0));
+    return p;
+  }
   var o = capsule(vi, P.xy, P.xy + P.zw * 4.0, 3.2);
   let a = clamp(Q.w / (60.0 * 48.0), 0.0, 1.0);
   o.col = vec4<f32>(vec3<f32>(0.22, 0.22, 0.24) + 0.08 * h2(P.xy), 0.10 * a + 0.02);

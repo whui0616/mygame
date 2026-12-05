@@ -154,7 +154,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
         println!("f{f:02} t {:6.2} ms | 포탄 {n_b}/{nb0:.0} x {:.1} (앞 {:.0}, 포구 {muzzle:.0}) vx {vx:7.1} vy {vy:6.1} m/s 깨짐 {b_brk} | 화약 {n_ex}/{nex0:.0} 가스 {npg} 안탄 {unb:.1} 부피 {vsum:.0} 최고 {pmax:.0} bar {:.0}°C 쪼갬 {} vfast {:.1} | 안 {gas_in} 앞으로 샘 {leak} 가스 최고 vx {:.0} | 포신 {n_bar} 깨짐 {n_brk} 풀림 {n_moved} 최고 {tmax_bar:.0}°C | 포신 vx {:.2} m/s | 운동량 포탄 {:.1} 가스 {:.1} 포신 {:.1} g·m/s (속도 한계 {:.0}%) ({:.0}s)",
             tg * 1000.0, bxm, bfront, tg_sum / npg.max(1) as f32, e.split, e.vfast, cells_to_ms(gas_v, sub), cells_to_ms(bar_vx / n_bar.max(1) as f32, sub), cells_to_ms(px_b as f32, sub), cells_to_ms(px_gas as f32, sub), cells_to_ms(bar_px as f32, sub), e.time_scale * 100.0, t0.elapsed().as_secs_f32());
         let _ = b_grp;
-        if out_at.is_some() && f > out_at.unwrap() + 4 { break; }
+        if out_at.is_some() && f > out_at.unwrap() + std::env::var("CANNON_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(4) { break; }
     }
     let ke = 0.5 * nb0 * m_b * 1e-3 * v_out * v_out;
     // 흑색 화약 약 3 MJ/kg (폭발열 2.7~3.1 MJ/kg)

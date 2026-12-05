@@ -98,3 +98,5 @@ pub fn count_vel() -> bool { static V: std::sync::OnceLock<bool> = std::sync::On
 
 /// PG_BURST_OFF=1: 가스 압력으로 고정 벽(포신)이 터지는 판정을 끈다 (비교용, phys pad3 8)
 pub fn burst_off() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PG_BURST_OFF").is_ok()) }
+/// PSMOKE_OFF=1: 다 탄 화약 가스가 예전처럼 짧게 사는 검은 연기가 된다 (흰 화약 연기 구름 끔)
+pub fn psmoke_off() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PSMOKE_OFF").is_ok()) }

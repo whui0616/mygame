@@ -217,6 +217,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   } else if (mat == M_SMOKE) {
     T = u.amb + (T - u.amb) * (1.0 - 0.5 / u.sub);               // 공기와 섞이며 빨리 식는다
+    // 흑색화약 연기(F_PSMOKE): 포구를 빠져나온 가스 제트는 둘레 공기와 섞여 몇 ms 안에 멈추고 구름으로 남는다 (미세 알갱이는 공기 속도를 곧바로 따른다).
+    // 4 ms 시간 상수로 공기 속도(0)로 늦춘다. 이 운동량은 포구 폭풍으로 공기에 넘어간 몫이다 (PSMOKE_OFF=1이면 표시가 안 붙어 예전대로)
+    if ((fl & 262144) != 0) { vel *= exp(-u.dt / (60.0 * u.sub * 0.004)); }
     vel += curl(pos * 0.7) * 0.0025;
     vel.y -= 0.0012 + 0.003 * clamp((T - u.amb) / 300.0, 0.0, 1.5);
   } else if (mat == M_EMBER) {
