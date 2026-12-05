@@ -9,6 +9,9 @@ const F_XFER: i32 = 4096;
 const F_XFER2: i32 = 8192;
 // 폭굉 번짐(detspread.wgsl)이 붙인 표시: 다음 세부 단계에 phys가 이 고폭약을 터뜨린다
 const F_DETGO: i32 = 16384;
+// phys: 이번 단계에 연성 금속 입자가 단단한 것(금속·뼈·돌·벽처럼 내 항복을 넘길 수 있는 것)에 닿았다. shape.wgsl이 강체 맞춤 소성 열을 이때만 센다
+// (살·뇌 같은 무른 것에 눌린 강철 공이 겹친 조각 스프링 떨림을 열로 세어, 멈춘 뒤에도 계속 달아올랐다)
+const F_HARDC: i32 = 32768;
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;

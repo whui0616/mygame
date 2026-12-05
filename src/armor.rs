@@ -158,6 +158,7 @@ impl Canvas {
 
 // ───────────────────────── 자동 시험 (창 없이) ─────────────────────────
 // ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_MS=1800 (초속 m/s), PROBE_WALL=틈 PROBE_WALLMAT=STEEL|WALL, PROBE_DROP=높이 (발사 없이 떨어뜨리기), PROBE_PLATE=STEEL)
+thread_local! { static HP_T0: std::cell::RefCell<Vec<f32>> = std::cell::RefCell::new(Vec::new()); static HP_KE0: std::cell::RefCell<f32> = std::cell::RefCell::new(0.0); }
 pub fn probe(e: &mut Engine) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let case = std::env::var("PROBE_CASE").unwrap_or("rod".into());
@@ -175,7 +176,7 @@ pub fn probe(e: &mut Engine) {
     let (w, h) = (e.w as i32, e.h as i32);
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
-    let (px, py) = (200.0f32, (h / 2) as f32);
+    let (px, py) = (env("PROBE_PX", 200.0), (h / 2) as f32);
     // PROBE_HEAD=R: 판 대신 바닥에 놓인 둥근 머리 (피부 3칸, 뼈 5칸, 안은 뇌; 각각 따로 덩어리). 공 높이 PROBE_BALLY(바닥 위)
     let head_r = env("PROBE_HEAD", 0.0);
     let plate = if head_r > 0.0 {
@@ -263,6 +264,7 @@ pub fn probe(e: &mut Engine) {
     let ss: Vec<bool> = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
     let ins = |s: usize, rg: f32| (rg - g).abs() < 0.5 || ss.get(s).copied().unwrap_or(false);
     shot_start(e, g, [v, 0.0]);
+    println!("world {}x{}", e.w, e.h);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
     let a = ang.to_radians();
     let inn = [a.cos(), a.sin()];
@@ -274,6 +276,13 @@ pub fn probe(e: &mut Engine) {
     let nf = env("PROBE_NF", 120.0) as i32;
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
+    if std::env::var("PROBE_HPLOG").is_ok() {
+        // 발사 직전 온도와 발사 운동 에너지 (빠른 탄은 첫 프레임 안에 맞으니 첫 읽기를 기준으로 삼으면 안 된다)
+        HP_T0.with(|t0| *t0.borrow_mut() = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect());
+        let cs = (crate::engine::CELL_M * 60.0 * e.db.sub as f32) as f64;
+        let ke0: f64 = (0..e.rb.n).filter(|&s| ss.get(s).copied().unwrap_or(false)).map(|s| 0.5 * e.db.table_mass(e.rb.data[s * 8 + 1][0] as usize) as f64 * 1e-3 * (v as f64 * cs).powi(2)).sum();
+        HP_KE0.with(|k| *k.borrow_mut() = ke0 as f32);
+    }
     for f in 0..nf {
         if f == 1 && std::env::var("PROBE_SUB1_AFTER").is_ok() { e.sub_steps = 1; }
         e.frame(true, false);
@@ -303,6 +312,17 @@ pub fn probe(e: &mut Engine) {
             let a: Vec<_> = pts.iter().filter(|p| p.2).collect(); let b: Vec<_> = pts.iter().filter(|p| !p.2 && p.1 < (e.h - 5) as f32).collect();
             let mut md = 9e9f32; let mut nclose = 0; for p in &b { let mut m = 9e9f32; for q in &a { m = m.min((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)); } md = md.min(m); if m < 1.0 { nclose += 1; } }
             println!("  dist f{f} 강철과 가장 가까운 다른 입자 {:.2}칸 · 1칸 안 {nclose}", md.sqrt());
+            if std::env::var("PROBE_OVK").is_ok() {
+                let mut k: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || q[0] as usize == st { continue; } let p = e.rb.data[s * 8]; if p[1] >= (e.h - 5) as f32 { continue; }
+                    if a.iter().any(|b| (b.0 - p[0]).powi(2) + (b.1 - p[1]).powi(2) < 0.64) { let r = e.rb.data[s * 8 + 2]; let x = k.entry(format!("{} g{} fl{}", e.db.mats[q[0] as usize].name, r[0] as i32, r[1] as i32)).or_default(); x.0 += 1; x.1 += p[2]; } }
+                println!("  ovk f{f} {}", k.iter().map(|(n, v)| format!("{n}: {} vx {:.3}", v.0, v.1 / v.0 as f32)).collect::<Vec<_>>().join(" · "));
+            }
+            let mut hj: std::collections::BTreeMap<String, f32> = Default::default();
+            HP_T0.with(|t0| { let t0 = t0.borrow();
+                for s in 0..e.rb.n.min(t0.len()) { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = q[0] as usize; *hj.entry(e.db.mats[m].name.clone()).or_default() += (q[1] - t0[s]) * e.heat_c(m, q[3] as usize); } });
+            let ke0 = HP_KE0.with(|k| *k.borrow()); let hsum: f32 = hj.values().sum(); let ke = e.totals().ke_j as f32;
+            println!("  heat f{f} 합 {hsum:.0} J · {} | 발사 KE {ke0:.0} J · 지금 KE {ke:.0} J · 잃은 KE 대비 열 {:.2}", hj.iter().map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join(" "), hsum / (ke0 - ke).max(1e-3));
             println!("  hp f{f} {}", m.iter().map(|(k, v)| format!("{k} {}/{}/{} 최저 {:.2}", v.0, v.1, v.2, v.3)).collect::<Vec<_>>().join(" · "));
         }
         if std::env::var("PROBE_KTOP").is_ok() {
