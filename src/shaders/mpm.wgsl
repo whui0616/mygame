@@ -44,7 +44,8 @@ var<workgroup> fit: u32;
 // 세상에 박힌 쉼 자리가 판을 둘레 강체에 계속 밀어붙여 판이 잠들지 못했다)
 var<workgroup> ancS: array<atomic<i32>, 7>;
 var<workgroup> jbF: atomic<u32>;   // 이 판 자리의 닻이 핀 없는 덩어리(JB)면 1: 고정 마디 열을 안 센다 (깊이 받침 쉼 자리가 세상에 고정이라 움직이는 상자에선 판을 끌며 열이 계속 생겼다)
-var<workgroup> ancR: vec2<f32>;   // 닻 입자의 실제(phys) 평균 속도 (판 계산 단위): 고정 마디가 지운 운동 에너지는 이 속도 기준으로 센다 (차체와 같이 움직이는 판은 열을 안 냄)
+var<workgroup> ancR: vec2<f32>;
+var<workgroup> ancO: atomic<u32>;   // 닻 끌기: 평균에서 크게 벗어난 닻 수 (맞아서 튄 닻이 섞이면 평균 속도로 판 전체를 끌어 에너지가 생겼다)   // 닻 입자의 실제(phys) 평균 속도 (판 계산 단위): 고정 마디가 지운 운동 에너지는 이 속도 기준으로 센다 (차체와 같이 움직이는 판은 열을 안 냄)
 var<workgroup> ancM: vec2<f32>;
 var<workgroup> ancV: vec2<f32>;
 var<workgroup> ancD: array<atomic<i32>, 2>;   // 수치 소산 장부: ΣD, Σ(D>0) (J×64)   // 닻(남은 강체) 평균 속도 (판 계산 단위): 고정 마디는 0이 아니라 이 속도로 (차체가 움직이면 판도 같이)
@@ -323,7 +324,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (t < 3u) { atomicStore(&ancJ[t], 0); }
   if (t < 2u) { atomicStore(&ancD[t], 0); if ((u32(u.q2) & 16u) != 0u) { atomicStore(&ctr[27u + t], 0u); } }
   if (t < 7u) { atomicStore(&ancS[t], 0); }
-  if (t == 0u) { atomicStore(&jbF, 0u); }
+  if (t == 0u) { atomicStore(&jbF, 0u); atomicStore(&ancO, 0u); }
   workgroupBarrier();
   for (var k = t; k < u.n; k += NT) { begin(k); }
   storageBarrier(); workgroupBarrier();
@@ -335,6 +336,13 @@ fn step(@builtin(local_invocation_index) t: u32) {
   workgroupBarrier();
   if (t == 0u) { let c = f32(max(atomicLoad(&ancS[2]), 1)); ancM = vec2<f32>(f32(atomicLoad(&ancS[0])), f32(atomicLoad(&ancS[1]))) / 1024.0 / c; ancV = vec2<f32>(f32(atomicLoad(&ancS[3])), f32(atomicLoad(&ancS[4]))) / 1024.0 / c; ancR = vec2<f32>(f32(atomicLoad(&ancS[5])), f32(atomicLoad(&ancS[6]))) / 1024.0 / c; }
   workgroupBarrier();
+  if ((u32(u.q2) & 2048u) != 0u) {
+    for (var k = t; k < u.n; k += NT) { if (anch(k) && ms[k * 7u + 3u].w > 0.5 && ms[k * 7u + 3u].w < 1.5 && !pinned_i(lst[k].x)) {
+      if (length(ms[k * 7u + 2u].zw - ancV) > 0.2 * length(ancV) + 2.0 * u.q1) { atomicAdd(&ancO, 1u); } } }
+    workgroupBarrier();
+    if (t == 0u && f32(atomicLoad(&ancO)) * 10.0 > f32(max(atomicLoad(&ancS[2]), 1))) { ancV = vec2<f32>(0.0); if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[29], 1u); } }
+    workgroupBarrier();
+  }
   // 판이 모두 가만히 있고 아무것도 안 닿았으면 이번 세부 단계는 풀지 않고 멈춰 둔다 (중력은 판이 버틴다고 보고 버림)
   // 큰 충격은 잠든 판만 깨운다 (깨어 있는 동안의 맞닿은 떨림은 옮긴 거리로만 본다). 새 판 입자는 늘 깨운다 (strongW = 2)
   if (t == 0u && strongW == 1u) { atomicStore(&ctr[15], 1u); }
