@@ -559,7 +559,8 @@ impl Engine {
         let nv = self.high_water;
         self.frame_no += 1;
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
-        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty();
+        // 잡기 도구가 일시정지 중에 덩어리를 옮기는 것(orient)도 도구처럼 먹인다
+        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some();
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;
