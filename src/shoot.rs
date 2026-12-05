@@ -700,6 +700,44 @@ impl Shooter {
         p.text(rect.right_bottom() - egui::vec2(4.0, 2.0), egui::Align2::RIGHT_BOTTOM, "머리 →", egui::FontId::proportional(11.0), egui::Color32::from_gray(160));
     }
 
+    /// 조준 중 판 휨 미리보기: 휘게 바꿀 입자(하늘색), 붙잡는 닻 고리(옅은 하늘색), 안 바꾸면 그 까닭
+    fn plate_preview(&self, p: &egui::Painter, to: &dyn Fn(f32, f32) -> egui::Pos2, e: &Engine, ux: f32, uy: f32, sp: f32, scale: f32) {
+        let dir = [ux, uy];
+        let side = |q: [f32; 2]| -q[0] * dir[1] + q[1] * dir[0];
+        let rect = self.lgroup;
+        let (org, lo, hi, ke, grp) = match self.press {
+            Press::Object { .. } | Press::Area => {
+                let (sl, group) = match (self.press, rect) { (Press::Object { group, .. }, _) => (Self::group_slots(e, group), Some(group)), (_, Some(r)) => (Self::rect_slots(e, r), None), _ => return };
+                if sl.is_empty() { return; }
+                let (mut fr, mut org, mut lo, mut hi) = (f32::MIN, [0.0f32; 2], f32::MAX, f32::MIN);
+                for &s in &sl { let q = rpos(e, s); let a = q[0] * dir[0] + q[1] * dir[1]; if a > fr { fr = a; org = q; } lo = lo.min(side(q)); hi = hi.max(side(q)); }
+                let v = crate::engine::cells_to_ms(sp, e.db.sub) as f64;
+                let ke: f64 = sl.iter().map(|&s| 0.5 * e.db.table_mass(rmat(e, s)) as f64 * 1e-3).sum::<f64>() * v * v;
+                let ob = side(org); (org, lo - ob, hi - ob, ke, group)
+            }
+            Press::Ammo => { let Some(a) = &self.ammo else { return }; let r = a.rad as f32;
+                ([self.start[0].floor() + 0.5 + ux * r, self.start[1].floor() + 0.5 + uy * r], -r, r, 0.0, None) }
+            _ => return,
+        };
+        let shot = |s: usize| match (grp, rect) { (Some(g), _) => (rgroup(e, s) - g).abs() < 0.5, (None, Some(r)) if matches!(self.press, Press::Area) => { let q = rpos(e, s); q[0] >= r[0] && q[0] <= r[2] && q[1] >= r[1] && q[1] <= r[3] }, _ => false };
+        let sky = egui::Color32::from_rgba_unmultiplied(90, 200, 255, 150);
+        let faint = egui::Color32::from_rgba_unmultiplied(90, 200, 255, 60);
+        let cell = |q: [f32; 2], c: egui::Color32| p.rect_filled(egui::Rect::from_center_size(to(q[0], q[1]), egui::vec2(scale, scale)), 0.0, c);
+        match e.plate_plan(org, dir, lo, hi, ke, &shot) {
+            Ok(pl) => {
+                let d = |s: usize| { let q = rpos(e, s); ((q[0] - pl.hit[0]).powi(2) + (q[1] - pl.hit[1]).powi(2)).sqrt() };
+                if pl.whole { for &s in &pl.mem { cell(rpos(e, s), sky); } }
+                else { for &s in &pl.reg { cell(rpos(e, s as usize), sky); }
+                    for &s in &pl.mem { let r = d(s); if r > pl.rad && r <= pl.rad + 3.0 { cell(rpos(e, s), faint); } } }
+                let t = if pl.whole { format!("판 휨: 이 판 통째로 ({}입자)", pl.mem.len()) } else { format!("판 휨: 맞을 자리 둘레 {:.0}칸 ({}입자)", pl.rad, pl.reg.len().min(900)) };
+                p.text(to(pl.hit[0], pl.hit[1]) + egui::vec2(0.0, -(pl.rad + 4.0) * scale), egui::Align2::CENTER_BOTTOM, t, egui::FontId::proportional(14.0), egui::Color32::from_rgb(140, 215, 255));
+            }
+            Err(why) => { if why.starts_with("탄 길에 고체 없음") { return; }
+                let short = if why.contains("연성 금속 아님") { "맞을 곳이 금속판이 아님".to_string() } else if why.contains("12 미만") { "맞을 금속이 너무 작음".to_string() } else if why.contains("구멍 모델") { "탄이 너무 세서 구멍만 냄".to_string() } else { why };
+                p.text(to(org[0], org[1]) + egui::vec2(0.0, 18.0), egui::Align2::CENTER_TOP, format!("판 휨 안 함: {short}"), egui::FontId::proportional(13.0), egui::Color32::from_rgba_unmultiplied(140, 215, 255, 200)); }
+        }
+    }
+
     /// 캔버스 위 겹쳐 그리기: 고른 덩어리, 탄 미리보기(돌린 모양), 탄도 예상선, 속도, 잡기 줄
     pub fn overlay(&self, p: &egui::Painter, origin: egui::Pos2, scale: f32, e: &Engine, tool: Option<&str>) {
         let gold = egui::Color32::from_rgba_unmultiplied(240, 172, 46, 230);
@@ -757,6 +795,8 @@ impl Shooter {
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, gold)));
             let dir = if deg.abs() < 0.5 { "수평".to_string() } else if deg > 0.0 { format!("+{:.1}° 위로", deg) } else { format!("{:.1}° 아래로", deg) };
             p.text(to(x, y) + egui::vec2(side * 14.0, 6.0), al_t, format!("각도 {dir} · {}쪽", if side > 0.0 { "오른" } else { "왼" }), egui::FontId::monospace(16.0), gold);
+            // 판 휨이 켜져 있으면 이 탄이 맞을 판 중 휘게 바꿀 자리를 하늘색으로 미리 보여 준다 (쏠 때 plate_aim과 같은 규칙)
+            if e.plate_bend_live() { self.plate_preview(p, &to, e, dx / l, dy / l, sp, scale); }
         }
     }
 }
