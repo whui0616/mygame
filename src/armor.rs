@@ -817,8 +817,16 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         // 빠른 탄은 한 화면 프레임 안에 판을 지나 뒤의 벽에 튕겨 돌아올 수 있다: 판 뒤를 지난 적이 있으면(되돌아오는 중이어도) 관통으로 확정하고,
         // 그때 앞으로 날아가는 중일 때만 잔여 속도를 잰다 (0이면 "못 잼")
         let (mut k, mut kf, mut vs) = (0usize, 0usize, 0.0f32);
+        // 판 휨: 판이 안쪽으로 오목하게 패이면 박혀 멈춘 탄도 처음 판 뒤 선을 넘는다. 표적 재질에 아직 맞닿은(2칸 안) 탄 입자는 빠져나온 것으로 세지 않는다
+        let mut tgt: std::collections::HashSet<(i32, i32)> = Default::default();
+        // 마개·꽃잎 같은 작은 조각(입자 30개 이하 덩어리)은 탄과 같이 날아가므로 빼고, 표적 몸통에 붙은 것만 본다
+        let mut tg: HashMap<i64, usize> = HashMap::new();
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == h.mat && r[0] > 0.5 && (r[0] - group).abs() >= 0.5 { *tg.entry(r[0] as i64).or_default() += 1; } }
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize != h.mat || r[0] < 0.5 || (r[0] - group).abs() < 0.5 || tg.get(&(r[0] as i64)).copied().unwrap_or(0) <= 30 { continue; } let p = e.rb.data[s * 8]; tgt.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+        let touch = |p: [f32; 4]| { let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| tgt.contains(&(x + a, y + b)))) };
         for &s in slots {
             let p = e.rb.data[s * 8];
+            if std::env::var("EXIT_OLD").is_err() && touch(p) { continue; }
             let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
             let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
             if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
@@ -869,7 +877,7 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
         match sh.exit {
             Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
             Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
-            None if sh.carried => out.push("관통 못 함 (표적을 통째로 밀고 감: 고정이 뽑혔거나 고정되지 않은 표적)".into()),
+            None if sh.carried => out.push("관통 못 함 (표적이 탄을 감싼 채 같이 움직임: 휜 판에 박혔거나, 고정이 뽑혔거나, 고정되지 않은 표적)".into()),
             None => out.push("관통 못 함".into()),
         }
     }
