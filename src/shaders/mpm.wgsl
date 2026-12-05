@@ -45,6 +45,7 @@ var<workgroup> ancV: vec2<f32>;   // 닻(남은 강체) 평균 속도 (판 계�
 // 닻 하중: 이번 세부 단계에 판 계산이 판 입자에서 뺀 운동량(고정 마디·닻 마디·깊이 받침이 받은 몫) 합 ×JSC. 끝에 고정 안 된 닻들(남은 강체)에 나눠 준다
 var<workgroup> ancJ: array<atomic<i32>, 3>;
 const JSC: f32 = 256.0;
+fn dadd(c: u32, p: vec2<f32>) { if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[c], bitcast<u32>(i32(round(p.x * JSC)))); atomicAdd(&ctr[c + 1u], bitcast<u32>(i32(round(p.y * JSC)))); } }
 fn jadd(p: vec2<f32>) { atomicAdd(&ancJ[0], i32(round(p.x * JSC))); atomicAdd(&ancJ[1], i32(round(p.y * JSC))); }
 fn wt(fx: vec2<f32>, a: i32, b: i32) -> f32 {
   let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
@@ -137,6 +138,7 @@ fn begin(k: u32) {
   ms[k * 7u + 4u] = vec4<f32>(P.xy, ms[k * 7u + 4u].zw);
   // 닻 하중 장부: 판 계산 안쪽 속도로 센다 (phys가 보는 평균 속도 P.zw로 세면 운동량이 사라지고, 접촉 충격량을 더하면 두 번 센다)
   if (!pinned(k)) { jadd(MT(ri(Q.x), 0).y * v / u.vs); }
+  if (!pinned(k)) { dadd(16u, MT(ri(Q.x), 0).y * P.zw + S.zw); dadd(18u, MT(ri(Q.x), 0).y * v / u.vs); }
 }
 
 fn gidx(n: vec2<i32>) -> i32 { if (n.x < 0 || n.y < 0 || n.x >= W || n.y >= H) { return -1; } return n.y * W + n.x; }
@@ -249,6 +251,7 @@ fn finish(k: u32, go: u32) {
   let xv = ms[k * 7u + 2u]; let x0 = ms[k * 7u + 4u].xy; var s3 = ms[k * 7u + 3u];
   let P = st[o]; let pin = pinned(k);
   var vw = (xv.xy - x0) / max(u.sdt, 1e-6);
+  if ((u32(u.q2) & 4096u) != 0u) { vw = xv.zw / u.vs; }   // 실험: 끝 속도를 그대로 phys에 (평균 속도와의 차이가 닻 끌기에서 운동량을 만듦)
   if (pin) { vw = vec2<f32>(0.0); }
   if (s3.z > u.fail && !pin) {
     // 찢어짐: 끝 속도로 떨어져 나간다 (결합은 phys가 그대로 본다)
@@ -260,6 +263,7 @@ fn finish(k: u32, go: u32) {
   }
   st[o] = vec4<f32>(P.xy, vw);
   if (!pin) { jadd(-MT(ri(st[o + 1u].x), 0).y * vw); }
+  if (!pin) { dadd(20u, MT(ri(st[o + 1u].x), 0).y * vw); dadd(22u, MT(ri(st[o + 1u].x), 0).y * xv.zw / u.vs); }
   if (go != 0u && !pin && length(xv.xy - ancM - ms[k * 7u + 6u].xy) > DQ) { ms[k * 7u + 6u] = vec4<f32>(xv.xy - ancM, ms[k * 7u + 6u].zw); atomicStore(&mvd, 1u); }
   let S = st[o + 7u]; if (!pin) { st[o + 7u] = vec4<f32>(S.xy, 0.0, 0.0); }
   ms[k * 7u + 3u] = vec4<f32>(vw, s3.zw);
@@ -429,7 +433,7 @@ fn quiet(t: u32, go: u32) {
       // 실제 충격량 통로(xfer[3NP+i], F_DPX): 다음 phys가 이 입자의 dpE에 더해 gsum이 덩어리 운동량에 나누지 않고 더한다 (z = 1e30 표시)
       // (닻 입자 속도에 바로 더하면 형상 맞춤이 일부만 덩어리로 섞어, 닻 속도로 판을 끄는 것과 되먹임이 생겨 실시간에서 폭주했다)
       let o = lst[k].x * 8u; let R = st[o + 2u]; let xa = 3u * (arrayLength(&xfer) / 4u) + lst[k].x;
-      xfer[xa] = vec4<f32>(J, 1e30, 0.0); st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) | F_DPX), R.zw);
+      xfer[xa] = vec4<f32>(J, 1e30, 0.0); dadd(24u, J); st[o + 2u] = vec4<f32>(R.x, f32(ri(R.y) | F_DPX), R.zw);
     } }
   }
   workgroupBarrier();
