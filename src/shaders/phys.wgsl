@@ -159,6 +159,7 @@ const ANC_SHEAR: f32 = 0.125;
 fn ancCap(m: i32) -> f32 {
   return MT(m, 5).x * 1e9 * CELL_M * CELL_M * (u.dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);   // g·칸/세부단계
 }
+const GRAZE_D: f32 = 0.15; const GRAZE_K: f32 = 0.5;   // 덩어리가 고정 입자 벽을 스치는 접촉 (턱 충격량 대신 용수철 + 마찰)
 const LIQ_KC: f32 = 0.05;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 0.15면 같은 크기 알갱이가 격자로 굳어 댐 수면이 5칸 비탈로 남았다 (0.05: 2칸 안)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
@@ -434,7 +435,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 닻 하중: 다가오는 낱알·고체가 고정된 입자에 주는 충격량 (같은 덩어리 안은 덩어리 하중으로 따로 센다).
             // 연성 금속은 닻이 풀리면 소성 영역(결합만)이 되니, 그 자리가 실제로 항복하는 경우만 센다: 단단한 금속이 탄도 속도(DUCT_VHIT)로 직접 칠 때, 접촉 하나씩.
             // (부서진 조각·느린 충돌까지 더하면 맞은 둘레가 줄줄이 풀려, 400 m/s 텅스텐 막대가 고정된 33 cm 강철을 마개처럼 뚫었다)
-            if (pinned && vn < 0.0 && kj <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)) {
+            // 스치며 지나가는 덩어리(아래 graze와 같은 조건, 벽 쪽에서 봄)는 벽 입자 턱의 기울기로 생긴 법선 속도라 닻을 당기지 않는다
+            let vtW = length(rv - vn * n);
+            let grazeW = jBody && delta < GRAZE_D && -vn < GRAZE_K * vtW && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
+            if (pinned && vn < 0.0 && kj <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5) && !grazeW) {
               if (!ductM(mat)) { ancJ -= n * (1.0 + e) * (-vn) * mu; }
               // 맞닿는 압력(탄 쪽 ½ρv² + 탄 항복)이 장갑 저항보다 작으면 무른 탄이 표면에서 뭉개질 뿐 장갑은 풀리지 않는다 (400 m/s 납 → 강철: 1.6 < 4.5 GPa)
               else if (kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT
@@ -494,7 +498,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var crushJ = -1.0;   // 맞닿은 자리가 짓눌려 부서지면 이 쌍이 덩어리에 줄 수 있는 충격량 상한
             var crushW = -1.0;   // 내가 짓눌려 부서질 때 그 일(J): 덩어리가 이 단계에 잃는 운동 에너지 = 버티는 충격량 × 상대 속도
             if (ductM(mat) && (ductM(mj) || n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 5).x >= 0.19 * MT(mat, 5).x)) { fl |= F_HARDC; }
-            if (vn < -u.restV && !sameBody) {
+            // 덩어리가 고정된 입자 벽을 스치며 미끄러질 때: 벽 입자가 구슬 줄이라 턱마다 중심을 잇는 법선이 앞뒤로 기울어,
+            // 다가오는 쪽 턱에서만 충격량이 법선 속도를 지우고 멀어지는 쪽 턱은 돌려주지 않아 턱 하나마다 속도를 일정 비율 잃었다
+            // (포신에 꽉 낀 포탄이 100 m/s로 들어가 다섯 칸 안에 섰다). 얕게 겹치고(delta < GRAZE_D) 접선으로 빨리 지나가면(|vn| < GRAZE_K·|vt|)
+            // 그 턱 충격량은 건너뛰고 겹침 용수철이 받친다. 마찰은 그 용수철 힘(수직 항력)으로 준다 (아래). DUCT_DBG 1로 끔
+            let graze = inBody && pinj && !sameBody && delta < GRAZE_D && -vn < GRAZE_K * vtl && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
+            // 마찰은 이 입자가 받는 용수철 수직 힘 × μ를 가속으로 (덩어리는 강체 맞춤이 입자들의 Σmv로 더한다: 덩어리 전체 마찰 = μ × 전체 수직 항력)
+            if (graze && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-3)); }
+            if (vn < -u.restV && !sameBody && !graze) {
               // 탄성 한계 속도를 넘는 충돌은 맞닿은 자리가 소성으로 눌리고 부서지며 그 넘는 몫의 에너지를 가져가 덜 튄다 (e × v_el/v). 무른 조직을 짓누르는 무거운 공이 반발 계수를 다 받아 거꾸로 튀었다
               var eP = 1.0; let vEw = min(velEl(mat), velEl(mj));
               if ((u32(u.pad2) & 1073741824u) == 0u && -vn > vEw) { eP = max(vEw, 1e-6) / -vn; }
