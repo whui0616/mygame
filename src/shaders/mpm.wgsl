@@ -117,7 +117,7 @@ fn begin(k: u32) {
   if (s3.w > 1.5) { return; }
   if (anch(k)) {   // 닻: 강체 입자가 지금 있는 자리에 멈춘 고정점으로 (덩어리 번호가 바뀌었거나 사라지면 뺀다)
     if (Q.x < 0.5 || (ri(R.y) & F_LSM) != 0) { ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
-    let va = select(vec2<f32>(0.0), P.zw * u.vs, (u32(u.q2) & 64u) == 0u && !pinned_i(lst[k].x));
+    let va = select(vec2<f32>(0.0), P.zw * u.vs, (u32(u.q2) & 320u) == 0u && !pinned_i(lst[k].x));
     ms[k * 7u + 2u] = vec4<f32>(P.xy, va); ms[k * 7u + 4u] = vec4<f32>(P.xy, 0.0, 0.0); return;
   }
   if (Q.x < 0.5 || (ri(R.y) & F_LSM) == 0 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
@@ -294,7 +294,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   let hitSeen = atomicLoad(&ctr[15]) != 0u;
   if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 7u + 2u];
     if ((lst[k].y & FB) != 0u && !anch(k) && hitSeen) { if (!pinned(k)) { jadd(-MT(ri(st[lst[k].x * 8u + 1u].x), 0).y * x.zw / u.vs); } ms[k * 7u + 2u] = vec4<f32>(x.xy, 0.0, 0.0); ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 3.0); continue; } if (snap) { ms[k * 7u + 6u] = vec4<f32>(x.xy - ancM, ms[k * 7u + 6u].zw); }
-    ms[k * 7u + 2u] = vec4<f32>(select(x.xy, ms[k * 7u + 6u].xy + ancM, !pinned(k)), select(vec2<f32>(0.0), ancV, !pinned(k)), 0.0, 0.0); } } }
+    ms[k * 7u + 2u] = vec4<f32>(select(x.xy, ms[k * 7u + 6u].xy + ancM, !pinned(k)), select(vec2<f32>(0.0), ancV, !pinned(k))); } } }
   storageBarrier(); workgroupBarrier();
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
   // 판 둘레 창: 판 입자 모두의 바운딩 박스 + 3칸. 공유 메모리에 안 들어가면(뜯겨 날아간 조각 등) 고정 입자 바운딩 박스를 들어가는 만큼 넓혀 쓰고,
@@ -421,7 +421,7 @@ fn quiet(t: u32, go: u32) {
   for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x)) { atomicAdd(&ancJ[2], 1); } }
   workgroupBarrier();
   let nA = atomicLoad(&ancJ[2]);
-  if (nA > 0 && (u32(u.q2) & 64u) == 0u) {
+  if (nA > 0 && (u32(u.q2) & 192u) == 0u) {
     let J = vec2<f32>(f32(atomicLoad(&ancJ[0])), f32(atomicLoad(&ancJ[1]))) / JSC / f32(nA);
     for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x)) {
       let o = lst[k].x * 8u; let P = st[o]; st[o] = vec4<f32>(P.xy, P.zw + J / max(MT(ri(st[o + 1u].x), 0).y, 1e-3));
