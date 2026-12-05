@@ -1170,7 +1170,7 @@ impl Engine {
         }
         let off: Vec<usize> = idx.into_iter().filter(|&k| !seen[k]).collect();
         // 덩어리 전체가 핀·닻에 안 이어졌으면(자유 판) 판 계산에 남겨 휘게 하고 잠들 때 강체로 (mark_free). 고정된 판에서 떨어져 나간 조각만 바로 강체로
-        let gm = |k: usize| self.mpm.items[k].1 & 0x1fff_ffff;
+        let gm = |k: usize| self.mpm.items[k].1 & 0x0fff_ffff;
         let held: std::collections::HashSet<u32> = (0..self.mpm.items.len()).filter(|&k| seen[k]).map(gm).collect();
         let (free, det): (Vec<usize>, Vec<usize>) = off.into_iter().partition(|&k| !held.contains(&gm(k)));
         if !det.is_empty() { self.mpm.detach(&self.queue, &det); }
@@ -1299,13 +1299,16 @@ impl Engine {
         if whole { if self.lsm_convert(g, lim) { eprintln!("판 휨: 쏘는 길의 판 덩어리 {g}({}입자)를 통째로 판 입자로", mem.len()); } return; }
         reg.truncate(900);
         let anc: Vec<u32> = mem.iter().copied().filter(|&s| { let r = dist(s); r > rad && r <= rad + 3.0 }).map(|s| s as u32).collect();
+        let free = mem.iter().all(|&s| (d[s * 8 + 2][1] as i32) & F_PIN == 0);
         self.group_seq += 1.0; let ng = self.group_seq;
         let mut rel = vec![[0.0f32; 4]; lim];
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
         self.relab_put(&rel);
         self.sup_l = 0.0;
         if !self.mpm.add(&self.queue, &reg, ng as u32 | 0x4000_0000) { eprintln!("판 휨: 판 입자 자리가 없음"); return; }
-        self.mpm.add_anchors(&self.queue, &anc, ng as u32);
+        // 떼어 낸 덩어리가 어디에도 고정되지 않았으면(바닥에 놓인 상자·떠 있는 차체) 닻 하중을 켠다: 안 켜면 판이 받은 운동량이 고정 마디로 사라져
+        // 핀 없는 강철 상자에 납 350을 쏘면 운동량 96%가 없어졌다. 고정된 덩어리는 핀이 받으니 끈다(켜면 45° 양끝 고정 판에서 열 폭주)
+        self.mpm.add_anchors(&self.queue, &anc, ng as u32 | if free { 0x1000_0000 } else { 0 });
         self.lsm_done.insert(ng as i64, reg.clone());
         eprintln!("판 휨: 덩어리 {g}의 맞을 자리 둘레 {}입자(닻 {})를 판 입자로", reg.len(), anc.len());
     }
