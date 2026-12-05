@@ -71,7 +71,10 @@ pub fn probe(e: &mut crate::engine::Engine) {
     e.frame(false, false);
     e.dt = env("PROBE_DT", 1.0);
     for _ in 0..env("PROBE_SETTLE", 2.0) as i32 { e.frame(true, false); }
-    if scene {
+    if std::env::var("CANNON_CELL").is_ok() {
+        // 전기로: 포신 뒤 바깥 벽에 전지를 붙인다 (강철 포신이 전기를 화약까지 전한다)
+        let cell = e.db.id("CELL"); e.spawn((x0 - wall) as f32 - 0.5, yc as f32 + 0.5, cell, SpawnOpt { flags: F_PIN, ..Default::default() });
+    } else if scene {
         // 점화 도구처럼: 점화 구멍 맨 위 화약 바로 위에 뜨거운 화약 한 알
         let exm = e.db.id(&ex); e.spawn(x0 as f32 + 3.5, (yc - 3 - wall) as f32 - 0.5, exm, SpawnOpt { temp: Some(3000.0), ..Default::default() });
     } else { ignite(e, &c, &ex); }
@@ -167,4 +170,53 @@ pub fn slide(e: &mut crate::engine::Engine) {
         let x = sx / n.max(1.0); let x0v = *x0.get_or_insert(x);
         if f % 5 == 0 { println!("f{f:02} t {:.0} ms | 덩어리 x {:.1} (밀린 {:.1} cm) vx {:.2} m/s", e.sim_t * 1000.0, x, (x - x0v) * CELL_M * 100.0, cells_to_ms(svx / n.max(1.0), e.db.sub)); }
     }
+}
+
+/// 전기 점화 시험 (PROBE=1 PROBE_SCENE=primer): 전지 → PRIMER_WIRE(기본 C_WIRE) 줄 → 끝에 화약 더미. 화약이 몇 프레임에 타는지
+pub fn primer(e: &mut crate::engine::Engine) {
+    e.reset();
+    let (h, w) = (e.h as i32, e.w as i32);
+    let wall = e.db.id("WALL");
+    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    let wire = std::env::var("PRIMER_WIRE").unwrap_or("C_WIRE".into());
+    let (wm, cell, gp) = (e.db.id(&wire), e.db.id("CELL"), e.db.id("GUNPOW"));
+    let y = h - 5;
+    e.spawn(40.5, y as f32 + 0.5, cell, SpawnOpt { flags: F_PIN, ..Default::default() });
+    for x in 41..61 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wm, SpawnOpt { flags: F_PIN, ..Default::default() }); }
+    if let Ok(t) = std::env::var("PRIMER_TIP") { let tm = e.db.id(&t); e.spawn(61.5, y as f32 + 0.5, tm, SpawnOpt { flags: F_PIN, ..Default::default() }); }
+    for x in 61..67 { for yy in y - 3..=y { e.spawn(x as f32 + 0.5, yy as f32 + 0.5, gp, SpawnOpt::default()); } }
+    e.frame(false, false);
+    let n0 = 24;
+    for f in 0..env("PROBE_NF", 30.0) as i32 {
+        e.frame(true, false); e.read_sync();
+        let (mut left, mut tmax) = (0, -300.0f32);
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize == gp { left += 1; } if q[0] as usize == wm { tmax = tmax.max(q[1]); } }
+        if f % 3 == 0 || left < n0 { println!("f{f:02} 남은 화약 {left}/{n0} | 전선 최고 {tmax:.0}°C"); }
+        if left == 0 { println!("다 탐: f{f}"); return; }
+    }
+    println!("안 탐");
+}
+
+/// 뇌관 시험 (PROBE=1 PROBE_SCENE=percussion): 화약 더미 옆에 고정 뇌관 한 칸, 위에서 강철 공이(2×6칸)를 PERC_V m/s(기본 15)로 내려친다
+pub fn percussion(e: &mut crate::engine::Engine) {
+    e.reset();
+    let (h, w) = (e.h as i32, e.w as i32);
+    let wall = e.db.id("WALL");
+    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    let (pr, gp, st) = (e.db.id("PRIMER"), e.db.id("GUNPOW"), e.db.id("STEEL"));
+    let y = h - 5;
+    e.spawn(60.5, y as f32 + 0.5, pr, SpawnOpt { flags: F_PIN, ..Default::default() });
+    for x in 61..67 { for yy in y - 3..=y { e.spawn(x as f32 + 0.5, yy as f32 + 0.5, gp, SpawnOpt::default()); } }
+    let v = crate::engine::ms_to_cells(env("PERC_V", 15.0), e.db.sub);
+    let g = e.new_group();
+    for x in 60..62 { for yy in y - 10..y - 4 { e.spawn(x as f32 - 0.5 + 0.5, yy as f32 + 0.5, st, SpawnOpt { group: g, vy: v, ..Default::default() }); } }
+    e.frame(false, false);
+    for f in 0..env("PROBE_NF", 20.0) as i32 {
+        e.frame(true, false); e.read_sync();
+        let (mut left, mut prl) = (0, 0);
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize == gp { left += 1; } if q[0] as usize == pr { prl += 1; } }
+        println!("f{f:02} 뇌관 {prl} 남은 화약 {left}/24");
+        if left == 0 { println!("다 탐: f{f}"); return; }
+    }
+    println!("안 탐");
 }
