@@ -190,6 +190,8 @@ fn pmass(m: i32, aux: f32) -> f32 {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  // 화약·화약 가스가 있는 장면만 (엔진이 읽어 온 상태로 정함, pad3 4 = 없음): 없으면 화약 가스 갈래를 통째로 건너뛴다
+  let pgScene = (u32(u.pad3) & 4u) == 0u;
   if (gid.x >= atomicLoad(&lst[0])) { return; }
   let i = i32(atomicLoad(&lst[1u + gid.x])); let fi = f32(i);
   // 세부 단계 시간 간격: 빠른 입자 때문에 단계를 쪼개면 1보다 작다. 확률로 일어나는 일(붕괴, 핵분열, 방사화, 화학 반응)도 여기에 비례해야
@@ -358,7 +360,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let kj = ri(n0.x); let flj = ri(Rj.y);
           // 화약 가스는 풀린 물체(포탄)와 입자 접촉을 하지 않는다: 미는 힘은 propgas가 면 압력으로 준다. 접촉까지 하면 포탄 바로 뒤 가스 알갱이가
           // 포탄과 부딪혀 운동량을 서로 빼앗아 포탄이 프레임마다 느려졌다 (가스 충격량의 절반 넘게 사라짐). 고정된 벽과는 그대로 부딪혀 갇힌다
-          if ((mat == M_PGAS) != (mj == M_PGAS) && (flj & F_PIN) == 0 && !pinned) { continue; }
+          if (pgScene && (mat == M_PGAS) != (mj == M_PGAS) && (flj & F_PIN) == 0 && !pinned) { continue; }
           // 장부: armor가 j 속도를 바꾸며 그 운동량을 나에게 달아 두었으면 내가 낸다 (작용·반작용)
           if ((flj & (F_XFER | F_XFER2)) != 0) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; } }
@@ -706,7 +708,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (mj == M_EL_O) { oxNear = true; }
           if (kj == 3 && r < 1.4) { wetNear = true; }
           if (r < 1.4 && (mj == M_FIRE || (flj & F_BURN) != 0)) { flameNear = true; }
-          if (r < 1.6 && mj == M_PGAS && Qj.y > 300.0) { flameNear = true; pgNb = max(pgNb, ld(j, 5).w); }
+          if (pgScene && r < 1.6 && mj == M_PGAS && Qj.y > 300.0) { flameNear = true; pgNb = max(pgNb, ld(j, 5).w); }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
           if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002 * dt) { newMat = M_BRINE; }
           if (mat == M_CRYO && kj <= 3) { dT -= 2.0; }
@@ -910,7 +912,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   // ---- 화약 연소 가스 압력 (propgas.wgsl이 이번 단계 칸·가스 힘을 셌다)
-  let pgOn = atomicLoad(&pg[PG_CTL]) != 0;
+  let pgOn = pgScene && atomicLoad(&pg[PG_CTL]) != 0;
   let pgS = 1.0 / (60.0 * u.sub); let pgConv = pgS * pgS / CELL_M;   // 가속 m/s² → 칸/세부단계²
   // 고체·가루·액체: 맞닿은 가스 칸 면이 민 힘 (같은 칸 입자끼리 나눔). 고정된 것은 세계에 붙어 있어 받지 않는다
   if (pgOn && kind >= 1 && kind <= 3 && !frozen) {
