@@ -83,7 +83,7 @@ impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
 impl ArmorGpu {
-    pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer) -> Self {
+    pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, xfer: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("armor"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/armor.wgsl")).into()) });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("armor"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let tab = strength_table(db);
@@ -93,6 +93,7 @@ impl ArmorGpu {
         let g = (0..MAX_SUB).map(|s| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor"), layout: &p.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()), e(3, sb.as_entire_binding()),
             e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: s as u64 * AU_STRIDE, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
+            e(5, xfer.as_entire_binding()),
         ] })).collect();
         Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default() }
     }
@@ -336,6 +337,8 @@ pub fn probe(e: &mut Engine) {
         }
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
+        // PROBE_MOM: 운동량 x 장부 (탄 / 나머지 / 고정 입자 빼고) 와 운동 에너지
+        if std::env::var("PROBE_MOM").is_ok() { let (mut pb, mut pt, mut kb, mut kt) = (0.0f64, 0.0f64, 0.0f64, 0.0f64); let mut cat = [0.0f64; 3]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let ms = e.db.table_mass(m) as f64 * 1e-3; let vx = cells_to_ms(p[2]) as f64; let vy = cells_to_ms(p[3]) as f64; let k = 0.5 * ms * (vx * vx + vy * vy); if ss.get(s).copied().unwrap_or(false) { pb += ms * vx; kb += k; } else { pt += ms * vx; kt += k; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; let c = if fl & 32 != 0 { 1 } else if r[0] > 0.5 { 0 } else { 2 }; cat[c] += ms * vx; } } let h = e.totals().heat_j; println!("  mom f{f}: 탄 {pb:.1} 나머지 {pt:.1} (덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) 합 {:.1} kg·m/s", cat[0], cat[1], cat[2], pb + pt); println!("      · 운동 탄 {kb:.0} 나머지 {kt:.0} 열 {h:.0} 합 {:.0} J", kb + kt + h as f64); }
         // PROBE_THIST: 표적 재질 입자 온도 분포 (열이 몇 입자에 몰렸는지)
         if std::env::var("PROBE_THIST").is_ok() { let pm = e.db.id(&plate_mat); let mut b = [0; 7]; let mut ex = 0.0f64; let mut top = 0.0f64; let mut ts: Vec<f32> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm || ss.get(s).copied().unwrap_or(false) { continue; } let t = q[1]; ts.push(t); let k = if t < 60.0 { 0 } else if t < 100.0 { 1 } else if t < 200.0 { 2 } else if t < 300.0 { 3 } else if t < 400.0 { 4 } else if t < 600.0 { 5 } else { 6 }; b[k] += 1; let hc = e.heat_c(pm, q[3] as usize) as f64; ex += (t as f64 - 22.0).max(0.0) * hc; } ts.sort_by(|a, b| b.partial_cmp(a).unwrap()); for t in ts.iter().take(10) { let hc = e.heat_c(pm, 0) as f64; top += (*t as f64 - 22.0).max(0.0) * hc; } println!("  thist f{f}: <60 {} | 60~100 {} | 100~200 {} | 200~300 {} | 300~400 {} | 400~600 {} | 600+ {} · 판(탄 빼고) 열 {:.0} J 중 상위 10입자 {:.0} J · 판 최고 {:.0}°C", b[0], b[1], b[2], b[3], b[4], b[5], b[6], ex, top, ts.first().copied().unwrap_or(0.0)); }
         // PROBE_SPIKE: 탄 축에서 6칸 넘게 벗어나 빠르게 움직이는 입자 종류 (가시 자국을 긋는 것)
