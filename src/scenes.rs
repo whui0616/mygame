@@ -152,30 +152,44 @@ pub fn build(db: &MatDb, key: &str) -> Option<Sketch> {
         }
         "body" => {
             let (wall, steel, lead, tung, concrete, gel, skin, fat, bone, brain, muscle, cart, organ, tendon) = m!(WALL, STEEL, LEAD, TUNG, CONCRETE, GEL, SKIN, FAT, BONE, BRAIN, MUSCLE, CART, ORGAN, TENDON);
+            let (sclera, cornea, lens, vitreous, enamel, dentin, vessel, cord, csf, marrow, tongue, mucosa, lung, hair, blood) = m!(SCLERA, CORNEA, LENS, VITREOUS, ENAMEL, DENTIN, VESSEL, CORD, CSF, MARROW, TONGUE, MUCOSA, LUNG, HAIR, BLOOD);
             b.n(0, 200, w - 1, h - 1, wall);
             b.n(0, 112, 40, 113, wall); { let g = b.n(6, 108, 17, 111, steel); b.ng(18, 109, 19, 110, steel, g); }
             b.n(0, 150, 40, 151, wall); { let g = b.n(6, 146, 17, 149, lead); b.ng(18, 147, 19, 148, lead, g); }
             b.n(0, 176, 40, 177, wall); b.n(4, 172, 31, 174, tung);
             // 받침대 위 탄도 젤라틴
             b.np(150, 186, 186, 199, concrete); b.n(152, 140, 184, 185, gel); for x in 152..=184 { b.set_pin(x, 185); }
-            // 인형 단면: 층마다 같은 덩어리, 발은 바닥에 고정
+            // 인형 단면 (얼굴은 왼쪽): 층마다 같은 덩어리, 발은 바닥에 고정
             let g = b.grp();
             let c = |b: &mut B, cx: i32, cy: i32, r: i32, t: usize| { for y in -r..=r { for x in -r..=r { if (x * x + y * y) as f32 <= (r * r) as f32 + r as f32 * 0.5 { b.put(cx + x, cy + y, t, g); } } } };
-            let xx = 330;
-            c(&mut b, xx + 15, 107, 11, skin); c(&mut b, xx + 15, 107, 10, fat); c(&mut b, xx + 15, 107, 9, bone); c(&mut b, xx + 15, 107, 7, brain);
-            b.ng(xx + 9, 117, xx + 21, 127, skin, g); b.ng(xx + 10, 118, xx + 20, 127, muscle, g); b.ng(xx + 17, 117, xx + 19, 127, bone, g); b.ng(xx + 16, 117, xx + 16, 127, cart, g);
+            let xx = 330; let (hx, hy) = (xx + 15, 107);
+            // 머리: 정수리 머리카락, 피부, 지방, 머리뼈, 뇌척수액, 뇌
+            for y in -12..=-5 { for x in -12..=12 { let d = (x * x + y * y) as f32; if d <= 156.0 && d > 132.0 && x > -8 { b.put(hx + x, hy + y, hair, g); } } }
+            c(&mut b, hx, hy, 11, skin); c(&mut b, hx, hy, 10, fat); c(&mut b, hx, hy, 9, bone); c(&mut b, hx, hy, 7, csf); c(&mut b, hx, hy, 6, brain);
+            // 눈 (앞=왼쪽): 공막 안에 유리체, 앞쪽에 수정체와 각막
+            let (ex, ey) = (hx - 9, hy - 1);
+            c(&mut b, ex, ey, 2, sclera); c(&mut b, ex, ey, 1, vitreous); b.put(ex - 1, ey, lens, g);
+            for dy in -1..=1 { b.put(ex - 2, ey + dy, cornea, g); }
+            // 입: 이(법랑질 겉, 상아질 속), 혀, 점막
+            for y in hy + 5..=hy + 7 { b.put(hx - 10, y, enamel, g); b.put(hx - 9, y, dentin, g); }
+            b.ng(hx - 8, hy + 5, hx - 4, hy + 5, mucosa, g); b.ng(hx - 8, hy + 6, hx - 4, hy + 7, tongue, g); b.ng(hx - 8, hy + 8, hx - 4, hy + 8, mucosa, g);
+            // 목: 근육, 목뼈 속 척수, 연골, 목동맥(혈관 벽 안에 피)
+            b.ng(xx + 9, 117, xx + 21, 127, skin, g); b.ng(xx + 10, 118, xx + 20, 127, muscle, g); b.ng(xx + 17, 117, xx + 19, 127, bone, g); b.ng(xx + 18, 117, xx + 18, 127, cord, g); b.ng(xx + 16, 117, xx + 16, 127, cart, g);
+            b.ng(xx + 11, 118, xx + 13, 127, vessel, g); b.ng(xx + 12, 118, xx + 12, 127, blood, g);
+            // 몸통: 위쪽은 폐, 아래쪽은 장기, 갈비뼈, 척추(속에 척수, 앞쪽에 연골 원반)
             b.ng(xx, 128, xx + 30, 186, skin, g); b.ng(xx + 1, 129, xx + 29, 185, fat, g); b.ng(xx + 3, 131, xx + 27, 183, muscle, g);
-            b.ng(xx + 6, 134, xx + 23, 170, organ, g);
-            let mut y = 134; while y <= 168 { b.ng(xx + 4, y, xx + 26, y + 1, bone, g); b.ng(xx + 6, y, xx + 23, y + 1, organ, g); y += 5; }
-            b.ng(xx + 24, 132, xx + 26, 182, bone, g); let mut y = 136; while y <= 180 { b.ng(xx + 24, y, xx + 26, y, cart, g); y += 6; }
+            b.ng(xx + 6, 134, xx + 23, 170, organ, g); b.ng(xx + 6, 134, xx + 23, 152, lung, g);
+            let mut y = 134; while y <= 168 { let t = if y < 152 { lung } else { organ }; b.ng(xx + 4, y, xx + 26, y + 1, bone, g); b.ng(xx + 6, y, xx + 23, y + 1, t, g); y += 5; }
+            b.ng(xx + 24, 132, xx + 26, 182, bone, g); b.ng(xx + 25, 132, xx + 25, 182, cord, g); let mut y = 136; while y <= 180 { b.ng(xx + 24, y, xx + 24, y, cart, g); y += 6; }
             b.ng(xx + 6, 175, xx + 24, 181, bone, g); b.ng(xx + 6, 171, xx + 23, 174, organ, g);
+            // 다리: 넙다리뼈 속 골수
             for lx in [xx + 2, xx + 17] {
-                b.ng(lx, 187, lx + 11, 199, skin, g); b.ng(lx + 1, 187, lx + 10, 199, muscle, g); b.ng(lx + 5, 187, lx + 6, 199, bone, g);
+                b.ng(lx, 187, lx + 11, 199, skin, g); b.ng(lx + 1, 187, lx + 10, 199, muscle, g); b.ng(lx + 4, 187, lx + 7, 199, bone, g); b.ng(lx + 5, 187, lx + 6, 198, marrow, g);
                 b.ng(lx + 3, 186, lx + 8, 186, tendon, g);
             }
             for x in xx..=xx + 30 { for y in [198, 199] { if b.idx(x, y).is_some_and(|i| b.s.t[i] > 0) { b.set_pin(x, y); } } }
             b.tools(tl("launch"), ERASE);
-            b.text("인체 시험", "오른쪽 인형은 피부, 지방, 근육, 갈비뼈와 척추, 장기, 머리뼈와 뇌를 겹쳐 만든 단면이에요. 가운데는 탄도 젤라틴 덩어리예요. 왼쪽 선반의 강철탄(위), 납탄(가운데), 텅스텐 막대(아래)를 발사 도구로 오른쪽으로 끌어 쏘세요. 뼈는 부러지며 뼛조각이 튀고, 근육과 장기는 찢어지면 피가 흘러요. 재질 목록 인체 칸에서 조직을 골라 직접 인형을 만들 수도 있어요.");
+            b.text("인체 시험", "오른쪽 인형은 얼굴이 왼쪽인 단면이에요. 머리는 머리카락, 피부, 지방, 머리뼈, 뇌척수액, 뇌 순서로 겹쳐 있고, 앞쪽에 눈(공막·유리체·수정체·각막)과 이(법랑질·상아질), 혀가 있어요. 목에는 목뼈 속 척수와 피가 든 목동맥, 몸통에는 폐와 장기, 갈비뼈와 척추, 다리뼈 속에는 골수가 있어요. 가운데는 탄도 젤라틴 덩어리예요. 왼쪽 선반의 강철탄(위), 납탄(가운데), 텅스텐 막대(아래)를 발사 도구로 오른쪽으로 끌어 쏘세요. 뼈는 부러지며 뼛조각이 튀고, 근육과 장기는 찢어지면 피가 흘러요. 재질 목록 인체 칸에서 조직을 골라 직접 인형을 만들 수도 있어요.");
         }
         "nuke" => {
             let (wall, co60, concrete, muscle, skin, lead, water, u235, cd, steel, glass, ra) = m!(WALL, CO60, CONCRETE, MUSCLE, SKIN, LEAD, WATER, U235, CD, STEEL, GLASS, RA);

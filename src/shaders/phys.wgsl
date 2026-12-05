@@ -177,7 +177,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let B0 = ld(i, 3); let B1 = ld(i, 4); let L0 = ld(i, 5); let L1 = ld(i, 6);
   let m0 = MT(mat, 0); let m1 = MT(mat, 1); let m2 = MT(mat, 2); let m3 = MT(mat, 3); let m4 = MT(mat, 4); let m5 = MT(mat, 5);
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
-  let bio = mat >= M_SKIN && mat <= M_BRAIN; var oxNear = false; var wreact = false; var wetNear = false;
+  let bio = isBio(mat); var oxNear = false; var wreact = false; var wetNear = false;
   let kind = ri(m0.x);
   let sleepable = sleepableMat(mat, kind, m9, MT(mat, 10).y);
   let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
