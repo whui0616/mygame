@@ -161,7 +161,7 @@ pub struct Engine {
     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
-    p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
+    p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gsum1b: wgpu::RenderPipeline, g_gsum1b: wgpu::BindGroup, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
     p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
     p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
     g_bin: wgpu::BindGroup, g_phys: Vec<wgpu::BindGroup>, g_shape: Vec<wgpu::BindGroup>, g_spawn: wgpu::BindGroup,
@@ -367,8 +367,9 @@ impl Engine {
         let p_shape = cp(&m_shape, "shape");
         let p_spawn = cp(&m_spawn, "spawn");
         let p_gsum0 = rp(&m_gsum, "vs0", "fs3", &[(GF, add), (GF, add), (GF, add)], PointList, "gsum0");
-        let p_gsum1 = rp(&m_gsum, "vs1", "fs4", &[(GF, add), (GF, add), (GF, add), (GF, add)], PointList, "gsum1");
-        let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr4", &[(GF, None), (GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr4")];
+        let p_gsum1 = rp(&m_gsum, "vs1", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1");
+        let p_gsum1b = rp(&m_gsum, "vs1b", "fs2", &[(GF, add), (GF, add)], PointList, "gsum1b");
+        let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr2", &[(GF, None), (GF, None)], TriangleList, "gsum_clr2")];
         let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
         let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
@@ -406,7 +407,8 @@ impl Engine {
         ])).collect();
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
-        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding()), bge(6, xfer.as_entire_binding())]);
+        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
+        let g_gsum1b = bg(p_gsum1b.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding()), bge(6, xfer.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
         let airwave = crate::airwave::AirWave::new(d, &consts, [&air[0].view, &air[1].view], &air_src.view, &air_bufs.faces, &at_bufs.3, aw, ah, db.sub);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
@@ -441,7 +443,7 @@ impl Engine {
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
-            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
@@ -730,10 +732,16 @@ impl Engine {
                         rp.set_pipeline(&self.p_gsum0); rp.set_bind_group(0, &self.g_gsum0, &[]); rp.draw(0..nv, 0..1);
                     }
                     {
-                        let mut rp = begin(&mut enc, &[&self.gs[3].view, &self.gs[4].view, &self.gs[5].view, &self.gs[6].view], false);
+                        let mut rp = begin(&mut enc, &[&self.gs[3].view, &self.gs[4].view], false);
                         rp.set_scissor_rect(0, 0, GSW, rows);
                         rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
                         rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..nv, 0..1);
+                    }
+                    {
+                        let mut rp = begin(&mut enc, &[&self.gs[5].view, &self.gs[6].view], false);
+                        rp.set_scissor_rect(0, 0, GSW, rows);
+                        rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
+                        rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw(0..nv, 0..1);
                     }
                 }
                 mk!("gsum");

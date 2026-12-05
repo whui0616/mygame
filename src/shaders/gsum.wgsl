@@ -42,7 +42,19 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
   let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let q = r - rb; let p = q + (uu - ub);
   o.v0 = vec4<f32>(m * p.x * q.x, m * p.x * q.y, m * p.y * q.x, m * p.y * q.y);
   o.v1 = vec4<f32>(m * (p.x * v.y - p.y * v.x), m * dot(p, p), p.x * dp.y - p.y * dp.x, 0.0);
-  if (pp.dpx && !pp.pin) { let xe = xfer[3 * i32(arrayLength(&xfer) / 4u) + pp.i]; let de = xe.xy; let dw = xe.zw; o.v2 = vec4<f32>(de, p.x * de.y - p.y * de.x, select(0.0, 1.0, dot(de, de) > 0.0)); o.v3 = vec4<f32>(dw, p.x * dw.y - p.y * dw.x, select(0.0, 1.0, dot(dw, dw) > 0.0)); }
+  return o;
+}
+// 실제 충격량(gs5)·벽 접촉(gs6) 합: F_DPX 입자(맞닿은 몇 개)만 점을 찍는다. 다른 입자는 화면 밖이라 섞기 일이 없다
+// (gsum1에 두 목표를 더 달면 모든 입자가 네 목표에 섞어 써서 gsum이 15% 느려졌다)
+@vertex fn vs1b(@builtin(vertex_index) vi: u32) -> VO {
+  var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.v0 = vec4<f32>(0.0); o.v1 = vec4<f32>(0.0); o.v2 = vec4<f32>(0.0); o.v3 = vec4<f32>(0.0);
+  let b = i32(vi) * 8; if ((ri(cur[b + 2].y) & F_DPX) == 0) { return o; }
+  let pp = pre(vi); if (!pp.ok || !pp.dpx || pp.pin) { return o; }
+  o.pos = place(pp); let uu = pp.x - pp.r;
+  let s0 = textureLoad(tGS0, pp.gt, 0); let s1 = textureLoad(tGS1, pp.gt, 0);
+  let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let p = (pp.r - rb) + (uu - ub);
+  let xe = xfer[3 * i32(arrayLength(&xfer) / 4u) + pp.i]; let de = xe.xy; let dw = xe.zw;
+  o.v0 = vec4<f32>(de, p.x * de.y - p.y * de.x, select(0.0, 1.0, dot(de, de) > 0.0)); o.v1 = vec4<f32>(dw, p.x * dw.y - p.y * dw.x, select(0.0, 1.0, dot(dw, dw) > 0.0));
   return o;
 }
 struct F3 { @location(0) a: vec4<f32>, @location(1) b: vec4<f32>, @location(2) c: vec4<f32> };
