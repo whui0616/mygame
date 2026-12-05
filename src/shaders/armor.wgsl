@@ -317,7 +317,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
           // 강체 관통은 소성 일 대부분이 표적 쪽(구멍 둘레)에서 난다. 탄 머리는 1할만 받고, 녹는점 0.8배 위로는 이 열로 못 올린다 (머리 입자 몇 개가 몸 전체 감속 일을 다 받아 텅스텐이 3500°C까지 갔다)
           if ((u32(u.p1) & 16u) == 0u) { let Tcap = 0.8 * MT(mat, 2).x; if (T < Tcap) { T = min(Tcap, T + min(600.0, 0.1 * max(dke, 0.0) * 1000.0 / max(st.w, 0.1))); } }
-          // 연성 금속 표적(포신·강철판)은 예전처럼 탄이 잃은 운동 에너지 그대로: vt 기준이면 포신 안 강철끼리 스칠 때 포구 속도가 줄었다(대포 장면 318→254 m/s, LJ_REL_ALL=1이면 모두 vt 기준)
+          // 모든 표적 vt 기준(LJ_DUCT_ABS=1이면 연성 금속 표적만 예전 방식: 대포 장면 포구 속도는 올랐지만 강철 표적 열 비율이 1.01~1.26으로 에너지가 생겨 기본은 끔)
           // 열 lj는 표적 속도 vt 기준(받는 쪽이 운동으로 받는 몫 dp·vt를 뺀 나머지)이라 장부상 에너지가 정확하다. 탄이 잃은 운동 에너지를 그대로 열로 주면(LJ_ABS=1)
           // 표적이 받아 간 운동 에너지를 한 번 더 세어 납탄→근육 열 비율이 1을 넘었다(데스크탑 1.02~1.04, 공동 찢기 열까지 넣으면 1.25)
           { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let lj = select(KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄이 잃은 운동량은 밀린 판이 받는다
