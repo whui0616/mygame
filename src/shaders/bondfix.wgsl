@@ -90,7 +90,7 @@ fn corr(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (n > 0.0 && hA > 0.0) {
     let kk = u.omega / BF_NB; let vms = CELL_M * 60.0 * u.sub;
     let E = max(0.25 * (2.0 * hA * kk - hB * kk * kk), 0.0) * vms * vms;   // J (입자 몫 절반)
-    var Ci = clamp(MT(mi, 0).y * 0.8, 0.5, 3.8); if (mi == M_STEEL || mi == M_METAL) { Ci = 3.9; } if (mi == M_COPPER) { Ci = 3.45; } if (mi == M_LEAD) { Ci = 1.45; } if (mi == M_ALUM) { Ci = 2.4; }   // shape.wgsl과 같은 입자 열용량 (J/K)
+    var Ci = clamp(MT(mi, 0).y * 0.8, 0.5, 3.8); if (mi == M_STEEL || mi == M_METAL) { Ci = 3.9; } if (mi == M_COPPER) { Ci = 3.45; } if (mi == M_LEAD) { Ci = 1.45; } if (mi == M_ALUM) { Ci = 2.4; } { let hb = bioHC(mi, MT(mi, 0).y); if (hb > 0.0) { Ci = hb; } }   // shape.wgsl과 같은 입자 열용량 (J/K)
     let Q = cur[o + 1]; cur[o + 1] = vec4<f32>(Q.x, Q.y + E / Ci * u.heat, Q.z, Q.w);
   }
   if (n > 0.0) { dx[i] = vec4<f32>(s * (u.omega / BF_NB * u.p1), sv * (u.omega / BF_NB)); }
