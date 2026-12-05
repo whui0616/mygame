@@ -12,6 +12,9 @@ const F_DETGO: i32 = 16384;
 // phys: 이번 단계에 연성 금속 입자가 단단한 것(금속·뼈·돌·벽처럼 내 항복을 넘길 수 있는 것)에 닿았다. shape.wgsl이 강체 맞춤 소성 열을 이때만 센다
 // (살·뇌 같은 무른 것에 눌린 강철 공이 겹친 조각 스프링 떨림을 열로 세어, 멈춘 뒤에도 계속 달아올랐다)
 const F_HARDC: i32 = 32768;
+// phys: 이 덩어리 입자가 xfer[3NP+i]에 (실제로 주고받은 충격량 xy, 벽·고정 입자와의 접촉 dp 평균 zw)를 썼다. gsum이 읽어
+// 실제 충격량은 나누지 않고 더하고, 벽 접촉 몫은 벽 접촉 입자 수로 따로 나눈다 (덩어리끼리 맞닿은 몫(S.zw)과 섞어 평균하면 서로 묽어져 운동량이 샜다)
+const F_DPX: i32 = 65536;
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
