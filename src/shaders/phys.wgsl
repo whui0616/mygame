@@ -637,7 +637,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 공과 주고받는 몫이 묽어져, 공만 다 받아 위로 튀거나 운동량이 새었다
                 // 강체 탄 입자가 판 입자와 맞으면: 판 입자는 쌍 충격량 ÷ 덩어리 접촉 수를 받으니, 탄 입자도 쌍마다 합으로 내야 주고받은 운동량이 같다 (판 휨 dpL)
                 if (!freeFast && (flj & F_LSM) != 0 && (fl0 & F_LSM) == 0 && PLATE_MPM && (u32(u.pad2) & 33554432u) == 0u) { dpL += dp; }
-                else if ((fl0 & F_LSM) != 0 && PLATE_MPM) { if (!freeFast) { dpSum += dp; dpN += 1.0; } }
+                // 판 입자와 낱개(덩어리 아님) 입자의 느린 쌍은 판 쪽 dp로 세지 않는다(LSM_NOLOOSE): 낱개 쪽이 장부(gImpB)로 판 입자에 이미 달아 두어 두 번 셌다
+                // (판 계산을 phys 속도로 시작한 뒤 핀 없는 상자 납 350 운동량 +40% → +8%)
+                else if ((fl0 & F_LSM) != 0 && PLATE_MPM) { if (!freeFast && !(LSM_NOLOOSE && !jBody && !pinj)) { dpSum += dp; dpN += 1.0; } }
                 else if (exJ) { } else if (crushed && !freeFast) { dpCr += dp; } else if (!freeFast) {
                   if (pinj && (u32(u.pad2) & 4096u) == 0u) { dpSumW += dp; dpNW += 1.0; } else { dpSum += dp; dpN += 1.0; } }
               }
@@ -1167,7 +1169,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 장부로 받은 운동량: 덩어리면 몸 전체로, 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   // 판 입자(F_LSM)는 장부 운동량을 그 입자 하나가 받아 운동 에너지 Δp²/2m이 크다: armor는 탄이 잃은 운동 에너지를 다 열(ledH)로 적으니
   // 그 몫을 빼야 한다 (안 빼면 판 입자가 받은 운동이 판 계산에서 또 열이 되어, 깊이 받침이 단단할수록 열이 탄이 잃은 에너지보다 커졌다)
-  if (grp > 0.5 && inBody && (fl & F_LSM) != 0 && PLATE_MPM && !pinned && ledH > 0.0 && dot(ledP, ledP) > 0.0) {
+  if (LSM_KEFIX && grp > 0.5 && inBody && (fl & F_LSM) != 0 && PLATE_MPM && !pinned && ledH > 0.0 && dot(ledP, ledP) > 0.0) {
     let cS = CELL_M * 60.0 * u.sub; let v2 = vel + ledP / max(mass, 1e-4);
     ledH = max(ledH - max(0.5 * mass * 1e-3 * cS * cS * (dot(v2, v2) - dot(vel, vel)), 0.0), 0.0);
   }
