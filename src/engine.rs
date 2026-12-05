@@ -226,6 +226,8 @@ pub struct Engine {
     joint_done: std::collections::HashMap<i64, i64>,
     joint_seen: std::collections::HashMap<i64, u32>,
     joint_never: std::collections::HashSet<i64>,
+    /// 판 휨: 발사 도구 말고 빠르게 날아가는 덩어리(대포 포탄·던진 물체)도 한 번씩 조준해 둔 덩어리 번호 (auto_aim)
+    aimed: std::collections::HashSet<i64>,
     /// 판 입자 받침을 부른 쪽이 이미 정했는지 (plate_aim → lsm_convert)
     sup_l: f32,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
@@ -503,7 +505,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -1235,6 +1237,7 @@ impl Engine {
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
         self.auto_cluster(lim);
+        self.auto_aim(lim);
         self.mpm_detach(lim);
     }
     /// 판 입자 중 고정 입자와 더는 이어지지 않은 조각(뜯겨 날아간 것)은 판 계산에서 빼 예전처럼 덩어리(강체, 지금 모양 그대로)로 돌린다.
@@ -1364,6 +1367,7 @@ impl Engine {
     /// 아니면(전차 차체처럼 꺾이고 이어진 구조, 통째로 고정한 판) 맞을 자리 둘레 반지름 PLATE_R칸만 새 덩어리로 떼어 판 계산으로 바꾸고,
     /// 그 바깥 고리 3칸의 강체 입자를 닻으로 붙잡는다: 맞은 자리만 휘고 찢어지며 나머지 구조는 모양 그대로다
     fn plate_aim(&mut self, l: &Launch) {
+        if l.kind == 1 { self.aimed.insert(l.group.round() as i64); }
         let lim = self.rb.n; if lim == 0 { return; }
         let vl = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); if vl < 1e-4 { return; }
         let dir = [l.vel[0] / vl, l.vel[1] / vl];
@@ -1434,6 +1438,37 @@ impl Engine {
         self.lsm.conv_on.store(true, std::sync::atomic::Ordering::Relaxed); self.lsm.live = true;
         self.lsm_done.insert(g, mem);
         true
+    }
+    /// 판 휨: 발사 도구로 쏜 탄이 아니어도(대포로 쏜 포탄, 던지거나 떨어뜨린 물체) 빠르게 날아가는 덩어리가 연성 금속판으로 가면
+    /// 쏠 때와 같은 규칙(plate_aim)으로 맞을 자리를 판 입자로 바꿔 둔다. 덩어리마다 한 번, 프레임마다 하나만. AUTO_AIM=0이면 끔, AUTO_AIM_MS=문턱 속도(m/s, 기본 80)
+    fn auto_aim(&mut self, lim: usize) {
+        if !self.joint_auto || !self.plate_mpm || !self.rigid || self.relab_on || self.launch.is_some() { return; }
+        if std::env::var("AUTO_AIM").map(|v| v == "0").unwrap_or(false) { return; }
+        let thr = std::env::var("AUTO_AIM_MS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(80.0);
+        let d = &self.rb.data;
+        // 덩어리별 (입자 수, 속도 합, 고정 있음)
+        let mut acc: std::collections::HashMap<i64, (usize, [f32; 2], bool)> = Default::default();
+        for s in 0..lim {
+            let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let r = d[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & F_LSM != 0 { continue; }
+            let p = d[s * 8]; let v2 = p[2] * p[2] + p[3] * p[3];
+            let g = r[0].round() as i64;
+            if v2 < 1e-6 && !acc.contains_key(&g) { continue; }
+            let e = acc.entry(g).or_insert((0, [0.0; 2], false)); e.0 += 1; e.1[0] += p[2]; e.1[1] += p[3]; if (r[1] as i32) & F_PIN != 0 { e.2 = true; }
+        }
+        let thr_c = ms_to_cells(thr, self.db.sub);
+        let mut best: Option<(i64, [f32; 2], f32)> = None;
+        for (&g, &(n, v, pin)) in &acc {
+            if pin || n < 8 || n > 4000 || self.aimed.contains(&g) || self.lsm_done.contains_key(&g) { continue; }
+            let vm = [v[0] / n as f32, v[1] / n as f32]; let sp = (vm[0] * vm[0] + vm[1] * vm[1]).sqrt();
+            if sp < thr_c { continue; }
+            if best.map(|b| sp > b.2).unwrap_or(true) { best = Some((g, vm, sp)); }
+        }
+        let Some((g, vm, _)) = best else { return };
+        self.aimed.insert(g);
+        let l = Launch { kind: 1, rect: [0.0; 4], group: g as f32, new_group: 0.0, vel: vm };
+        if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 자동 조준: 덩어리 {g} 속도 {:.0} m/s", cells_to_ms((vm[0] * vm[0] + vm[1] * vm[1]).sqrt(), self.db.sub)); }
+        self.plate_aim(&l);
     }
     fn auto_cluster(&mut self, lim: usize) {
         if !self.joint_auto || (!self.lsm_mode && !self.joint.on()) || !self.rigid || self.relab_on { return; }
