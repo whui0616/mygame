@@ -43,7 +43,10 @@ struct PU {
 // 관통 운동량 장부 (armor.wgsl): 이웃 j가 F_XFER이면 xfer[j] = (낼 입자 번호+1, j가 얻은 운동량 xy, _)
 @group(0) @binding(19) var<storage, read_write> xfer: array<vec4<f32>>;
 @group(0) @binding(21) var tGS5: texture_2d<f32>;   // 덩어리별 실제 충격량 합(xy), 지난 단계 짓눌림·장부 접촉 입자 수(w)
-@group(0) @binding(20) var tGS6: texture_2d<f32>;   // 덩어리별 벽 접촉 dp 합(xy), 회전 몫(z), 지난 단계 벽 접촉 입자 수(w)
+@group(0) @binding(20) var tGS6: texture_2d<f32>;
+// 화약 연소 가스 압력 (propgas.wgsl): 칸마다 [주인, 막힘 입자 수, 힘 x, 힘 y], 입자마다 [힘 x, 힘 y, 부피, 0], 끝에 [켜짐, 가스 수]
+@group(0) @binding(22) var<storage, read> pix: array<u32>;
+@group(0) @binding(23) var<storage, read_write> pg: array<atomic<i32>>;   // 덩어리별 벽 접촉 dp 합(xy), 회전 몫(z), 지난 단계 벽 접촉 입자 수(w)
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -93,6 +96,7 @@ fn heatC0(m: i32, kind: i32, mass: f32) -> f32 {
   if (m == M_STONE) { return 2.4; } if (m == M_STEEL || m == M_METAL) { return 3.9; }
   if (m == M_COPPER) { return 3.45; } if (m == M_LEAD) { return 1.45; } if (m == M_ALUM) { return 2.4; } if (m == M_GLASS) { return 2.1; }
   if (m == M_SAND) { return 1.3; } if (m == M_WOOD) { return 1.0; } if (m == M_OIL) { return 1.7; }
+  if (m == M_PGAS) { return EX(M_PGAS, 0).z; }
   if (kind >= 4) { return 1.0; }
   let hb = bioHC(m, mass); if (hb > 0.0) { return hb; }
   return clamp(mass * 0.8, 0.5, 3.8);
@@ -155,6 +159,7 @@ const ANC_SHEAR: f32 = 0.125;
 fn ancCap(m: i32) -> f32 {
   return MT(m, 5).x * 1e9 * CELL_M * CELL_M * (u.dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);   // g·칸/세부단계
 }
+const GRAZE_D: f32 = 0.15; const GRAZE_K: f32 = 0.5;   // 덩어리가 고정 입자 벽을 스치는 접촉 (턱 충격량 대신 용수철 + 마찰)
 const LIQ_KC: f32 = 0.05;   // 액체끼리 겹침 반발: 압력(SPH)이 주로 밀고 이건 겹침 막기만. 0.15면 같은 크기 알갱이가 격자로 굳어 댐 수면이 5칸 비탈로 남았다 (0.05: 2칸 안)
 const H_LIQ: f32 = 1.6; const RHO_LIQ: f32 = 0.62; const K_LIQ: f32 = 0.0035;
 const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
@@ -170,6 +175,7 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
 // 니트로글리세린은 아주 예민하고, TNT·성형 작약·수류탄 충전물은 소총탄에도 잘 안 터진다. 불·열·전기·뇌관(F_DET 이웃)은 따로 그대로 터뜨린다
 fn shockV(m: i32) -> f32 {
   if (m == M_NITRO) { return 3.0; } if (m == M_GUNPOW) { return 60.0; } if (m == M_HEX) { return 700.0; }
+  if (m == M_PRIMER) { return 8.0; }   // 뇌관(뇌홍): 공이로 때리는 정도에 터진다
   if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
   return 1000.0;
 }
@@ -185,6 +191,8 @@ fn pmass(m: i32, aux: f32) -> f32 {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  // 화약·화약 가스가 있는 장면만 (엔진이 읽어 온 상태로 정함, pad3 4 = 없음): 없으면 화약 가스 갈래를 통째로 건너뛴다
+  let pgScene = (u32(u.pad3) & 4u) == 0u;
   if (gid.x >= atomicLoad(&lst[0])) { return; }
   let i = i32(atomicLoad(&lst[1u + gid.x])); let fi = f32(i);
   // 세부 단계 시간 간격: 빠른 입자 때문에 단계를 쪼개면 1보다 작다. 확률로 일어나는 일(붕괴, 핵분열, 방사화, 화학 반응)도 여기에 비례해야
@@ -219,7 +227,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let frozen = u.freeze > 0.5;
   var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1;
   var accS = vec2<f32>(0.0); var accSC = vec2<f32>(0.0); var kSum = 0.0;   // 용수철 힘(결합·접촉)과 그 강성 합: 한 입자에 용수철이 많이 걸리면 단계가 클 때 터진다 (아래 이동)   // 접촉 법선 힘만 따로, 접촉 하나가 줄 수 있는 가장 큰 속도 변화
-  if (kind == 4) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
+  if (kind == 4 && mat != M_PGAS) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
@@ -229,6 +237,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let resI = kind == 5 || m5.y > -9000.0;
   let Ci = heatC(mat, kind, mass, Q.w);
   var condT = 0.0; var condK = 0.0;
+  var pgNb = 0.0; var pgInit = false;   // 맞닿은 화약 가스의 압력 (bar): 뜨거운 가스가 화약 알갱이 사이로 밀려 들어가 불이 더 빨리 번진다
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
   var newMat = -1;
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
@@ -350,6 +359,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (r < 1.3) { nNb += 1.0; }
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
+          // 화약 가스는 풀린 물체(포탄)와 입자 접촉을 하지 않는다: 미는 힘은 propgas가 면 압력으로 준다. 접촉까지 하면 포탄 바로 뒤 가스 알갱이가
+          // 포탄과 부딪혀 운동량을 서로 빼앗아 포탄이 프레임마다 느려졌다 (가스 충격량의 절반 넘게 사라짐). 고정된 벽과는 그대로 부딪혀 갇힌다
+          if (pgScene && (mat == M_PGAS) != (mj == M_PGAS) && (flj & F_PIN) == 0 && !pinned) { continue; }
           // 장부: armor가 j 속도를 바꾸며 그 운동량을 나에게 달아 두었으면 내가 낸다 (작용·반작용)
           if ((flj & (F_XFER | F_XFER2)) != 0) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; } }
@@ -426,7 +438,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 닻 하중: 다가오는 낱알·고체가 고정된 입자에 주는 충격량 (같은 덩어리 안은 덩어리 하중으로 따로 센다).
             // 연성 금속은 닻이 풀리면 소성 영역(결합만)이 되니, 그 자리가 실제로 항복하는 경우만 센다: 단단한 금속이 탄도 속도(DUCT_VHIT)로 직접 칠 때, 접촉 하나씩.
             // (부서진 조각·느린 충돌까지 더하면 맞은 둘레가 줄줄이 풀려, 400 m/s 텅스텐 막대가 고정된 33 cm 강철을 마개처럼 뚫었다)
-            if (pinned && vn < 0.0 && kj <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)) {
+            // 스치며 지나가는 덩어리(아래 graze와 같은 조건, 벽 쪽에서 봄)는 벽 입자 턱의 기울기로 생긴 법선 속도라 닻을 당기지 않는다
+            let vtW = length(rv - vn * n);
+            let grazeW = jBody && delta < GRAZE_D && -vn < GRAZE_K * vtW && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
+            if (pinned && vn < 0.0 && kj <= 2 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5) && !grazeW) {
               if (!ductM(mat)) { ancJ -= n * (1.0 + e) * (-vn) * mu; }
               // 맞닿는 압력(탄 쪽 ½ρv² + 탄 항복)이 장갑 저항보다 작으면 무른 탄이 표면에서 뭉개질 뿐 장갑은 풀리지 않는다 (400 m/s 납 → 강철: 1.6 < 4.5 GPa)
               else if (kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT
@@ -486,7 +501,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var crushJ = -1.0;   // 맞닿은 자리가 짓눌려 부서지면 이 쌍이 덩어리에 줄 수 있는 충격량 상한
             var crushW = -1.0;   // 내가 짓눌려 부서질 때 그 일(J): 덩어리가 이 단계에 잃는 운동 에너지 = 버티는 충격량 × 상대 속도
             if (ductM(mat) && (ductM(mj) || n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 5).x >= 0.19 * MT(mat, 5).x)) { fl |= F_HARDC; }
-            if (vn < -u.restV && !sameBody) {
+            // 덩어리가 고정된 입자 벽을 스치며 미끄러질 때: 벽 입자가 구슬 줄이라 턱마다 중심을 잇는 법선이 앞뒤로 기울어,
+            // 다가오는 쪽 턱에서만 충격량이 법선 속도를 지우고 멀어지는 쪽 턱은 돌려주지 않아 턱 하나마다 속도를 일정 비율 잃었다
+            // (포신에 꽉 낀 포탄이 100 m/s로 들어가 다섯 칸 안에 섰다). 얕게 겹치고(delta < GRAZE_D) 접선으로 빨리 지나가면(|vn| < GRAZE_K·|vt|)
+            // 그 턱 충격량은 건너뛰고 겹침 용수철이 받친다. 마찰은 그 용수철 힘(수직 항력)으로 준다 (아래). DUCT_DBG 1로 끔
+            let graze = inBody && pinj && !sameBody && delta < GRAZE_D && -vn < GRAZE_K * vtl && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
+            // 마찰은 이 입자가 받는 용수철 수직 힘 × μ를 가속으로 (덩어리는 강체 맞춤이 입자들의 Σmv로 더한다: 덩어리 전체 마찰 = μ × 전체 수직 항력)
+            if (graze && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-3)); }
+            if (vn < -u.restV && !sameBody && !graze) {
               // 탄성 한계 속도를 넘는 충돌은 맞닿은 자리가 소성으로 눌리고 부서지며 그 넘는 몫의 에너지를 가져가 덜 튄다 (e × v_el/v). 무른 조직을 짓누르는 무거운 공이 반발 계수를 다 받아 거꾸로 튀었다
               var eP = 1.0; let vEw = min(velEl(mat), velEl(mj));
               if ((u32(u.pad2) & 1073741824u) == 0u && -vn > vEw) { eP = max(vEw, 1e-6) / -vn; }
@@ -687,6 +709,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (mj == M_EL_O) { oxNear = true; }
           if (kj == 3 && r < 1.4) { wetNear = true; }
           if (r < 1.4 && (mj == M_FIRE || (flj & F_BURN) != 0)) { flameNear = true; }
+          if (pgScene && r < 1.6 && mj == M_PGAS && Qj.y > 300.0) { flameNear = true; pgNb = max(pgNb, ld(j, 5).w); }
           if (mat == M_ALUM && mj == M_MOLTEN && abs(Qj.w - f32(M_EL_GA)) < 0.5 && !broken) { dmg += 0.02; }
           if (mat == M_WATER && mj == M_SALT && h1(fi + f32(u.step) * 1.3) < 0.002 * dt) { newMat = M_BRINE; }
           if (mat == M_CRYO && kj <= 3) { dT -= 2.0; }
@@ -739,7 +762,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   // 기체 압력: 더 넓게(반지름 3칸) 보고, 주변 공기보다 빽빽하면 온도에 비례해 밀어낸다 → 기화하면 부푼다
-  if (kind == 4 && !frozen) {
+  if (kind == 4 && !frozen && mat != M_PGAS) {
     let Pg = K_GAS * max(rhoPrev - RHO_GAS, 0.0) * (T + 273.15) / 373.0;
     for (var dy = -3; dy <= 3; dy++) {
       for (var dx = -3; dx <= 3; dx++) {
@@ -889,6 +912,62 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (ductM(mat) && u.pad1 < 0.5 && (u32(u.pad2) & 8u) == 0u && (fl & F_LSM) == 0) { grp = 0.0; }
     }
   }
+  // ---- 화약 연소 가스 압력 (propgas.wgsl이 이번 단계 칸·가스 힘을 셌다)
+  let pgOn = pgScene && atomicLoad(&pg[PG_CTL]) != 0;
+  let pgS = 1.0 / (60.0 * u.sub); let pgConv = pgS * pgS / CELL_M;   // 가속 m/s² → 칸/세부단계²
+  // 고체·가루·액체: 맞닿은 가스 칸 면이 민 힘 (같은 칸 입자끼리 나눔). 고정된 것은 세계에 붙어 있어 받지 않는다
+  if (pgOn && kind >= 1 && kind <= 3 && !frozen) {
+    // 내가 막은 화소들(propgas mask와 같은 범위)이 받은 힘을 그 화소를 막은 입자 수로 나눠 모은다
+    var f = vec2<f32>(0.0);
+    let c0 = vec2<i32>(floor(pos - PG_HW)); let c1 = vec2<i32>(floor(pos + PG_HW));
+    for (var yy = c0.y; yy <= c1.y; yy++) { for (var xx = c0.x; xx <= c1.x; xx++) {
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) { continue; }
+      let b = (yy * W + xx) * 4; let nc = max(f32(pix[b + 1]), 1.0);
+      f += vec2<f32>(f32(bitcast<i32>(pix[b + 2])), f32(bitcast<i32>(pix[b + 3]))) / PG_FS / nc;
+    } }
+    {
+      // 장부(시험용): 받은 충격량 N·s × 1e4 — [+2] 풀린 고체, [+3] 가스, [+4] 고정된 것(세계가 받음)
+      let jx = i32(round(f.x * dt * pgS * 1e4));
+      if (pinned || fixedMat) { atomicAdd(&pg[PG_CTL + 4], jx); } else { atomicAdd(&pg[PG_CTL + 2], jx); acc += f / (max(mass, 0.01) * 1e-3) * pgConv; }
+    }
+  }
+  var pgL0 = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+  if (mat == M_PGAS) {
+    // EX(M_PGAS): (불꽃 온도 °C, 다 탔을 때 가스 mol, 열용량 J/K, 1기압 연소 시간 s), (가스 몰질량 kg/mol, 연소 압력 지수, 0, 0)
+    let e0 = EX(M_PGAS, 0); let e1 = EX(M_PGAS, 1);
+    var n = L0.x; let Vp = L0.y; var ub = L0.z;
+    var V = max(Vp, 1.0);
+    if (pgOn) {
+      let fx = atomicExchange(&pg[i * 4], 0); let fy = atomicExchange(&pg[i * 4 + 1], 0);
+      let vc = atomicExchange(&pg[i * 4 + 2], 0);
+      if (vc > 0) { V = f32(vc); }   // 막힌 칸에 끼어 칸을 못 가졌으면 지난 부피 그대로
+      // 바깥 공기 1기압까지만 팽창한다: 그보다 넓은 칸을 차지해도 가스 부피는 nRT/p_atm (열린 곳에서 끝없이 퍼지며 진공으로 팽창하듯 식지 않게)
+      if (n > 0.0) { V = min(V, max(n * 8.314 * (max(T, -200.0) + 273.15) / 101325.0 * 1e6, 1.0)); }
+      if (!frozen) { acc += vec2<f32>(f32(fx), f32(fy)) / PG_FS / (mass * 1e-3) * pgConv; atomicAdd(&pg[PG_CTL + 3], i32(round(f32(fx) / PG_FS * dt * pgS * 1e4))); }
+    }
+    if (!frozen) {
+      let ss = dt * pgS;   // 이 단계의 실제 시간 (s)
+      var Tk = max(T, -200.0) + 273.15;
+      let C = e0.z;
+      // 단열 팽창·압축: T·V^(γ−1) 일정, γ−1 = nR/C (찌꺼기까지 데우는 열용량 C). 가스가 한 일만큼 식는다
+      if (n > 0.0 && Vp > 0.0 && pgOn) { Tk *= pow(Vp / V, n * 8.314 / C); }
+      // 연소: 남은 화약 ub가 압력^지수로 빨라지며 탄다 (흑색 화약 연소 속도 r = a·p^0.5, 1기압에서 e0.w초)
+      if (ub > 0.0) {
+        let pb = n * 8.314 * Tk / (V * 1e-6) / 1e5;
+        let du = min(ub, ss / e0.w * pow(max(pb, 1.0), e1.y));
+        let dn = e0.y * du;
+        Tk = (n * Tk + dn * (e0.x + 273.15)) / max(n + dn, 1e-12);
+        n += dn; ub -= du;
+        if (ub < 1e-4) { ub = 0.0; }
+      }
+      T = Tk - 273.15;
+    }
+    let pb = pgPress(n, T, V) / 1e5;
+    pgL0 = vec4<f32>(n, V, ub, pb);
+    // 다 타고 거의 다 빠져나갔으면 연기(찌꺼기)로
+    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 0.3)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; }
+  }
+  if (mat == M_PGAS || newMat == M_PGAS) { atomicAdd(&pg[PG_CTL + 1], 1); }
   // ---- 이동
   if (!frozen && !pinned && !fixedMat) {
     // 낱알·조각의 접촉(충격량 + 법선 스프링·감쇠)으로 한 단계에 바뀌는 속도는 접촉 하나가 줄 수 있는 가장 큰 값((1+e)·환산 질량/내 질량·다가오던 속도)을 넘지 못한다.
@@ -973,7 +1052,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ex0 = EX(mat, 0); let defl = ex0.w > 0.0 && m3.y > 0.0;
   let lit = defl && burning; var deflGo = false;
   // 옆 불꽃에 옮겨붙는 것도 게임 시간으로: dt=1 세부 단계 하나에 한 번 꼴 (슬로모션에서 세부 단계마다 옮겨붙으면 불꽃이 게임 시간으로 더 빨리 번졌다)
-  if (!lit && defl && flameNear && !frozen && hq(i, 71) < dt) { detonate = true; }
+  // 화약 가스가 차지한 칸(propgas 주인 지도)이 내 둘레 칸이면 뜨거운 가스가 알갱이 겉에 닿은 것: 가스 입자 자체가 압력에 밀려 멀어져도 옮겨붙는다
+  if (pgOn && defl && !lit && !frozen) {
+    let pc = vec2<i32>(floor(pos));
+    for (var dd = 0; dd < 4; dd++) {
+      let q = pc + vec2<i32>(select(0, select(-1, 1, dd == 0), dd < 2), select(0, select(-1, 1, dd == 2), dd >= 2));
+      if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { continue; }
+      let o = pix[(q.y * W + q.x) * 4]; if (o == 0xFFFFFFFFu) { continue; }
+      let j = i32(o & 0xFFFFFu); if (u32(j) >= u.count) { continue; }
+      let Qj = ld(j, 1); if (ri(Qj.x) == M_PGAS && Qj.y > 300.0) { flameNear = true; pgNb = max(pgNb, ld(j, 5).w); }
+    }
+  }
+  if (!lit && defl && flameNear && !frozen && hq(i, 71) < dt * max(1.0, sqrt(pgNb / 10.0))) { detonate = true; }
   // 타는 시간(aux, dt=1 세부 단계 수)은 게임 시간으로 준다 (예전엔 세부 단계마다 1씩 줄어 슬로모션 10%에서 화약이 게임 시간으로 5배 빨리 탔다)
   if (lit && !frozen) { aux -= dt; T = max(T, max(ign + 80.0, ex0.x * 0.5)); if (aux <= 0.0) { deflGo = true; detonate = true; } }
   if (!frozen) {
@@ -1100,6 +1190,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (m7.z > 0.5 && cdmg > 4.0 && shockOk) { detonate = true; }
   }
+  // ---- 흑색 화약은 불이 붙으면 바로 '화약 가스'(타는 알갱이 + 연소 가스)가 되어 압력에 따라 타고 갇힌 가스 압력으로 민다 (propgas.wgsl).
+  // 예전에는 잠깐 뒤 한꺼번에 질량 없는 불꽃이 되어, 포신 속에 갇혀도 포탄을 밀지 못했다 (PG_OFF=1이면 예전 동작)
+  if (detonate && mat == M_GUNPOW && !die && (u32(u.pad3) & 1u) == 0u) { detonate = false; newMat = M_PGAS; pgInit = true; T = max(T, EX(M_PGAS, 0).x); fl &= ~(F_BURN | F_PIN); }
   // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
   if (detonate && defl && !deflGo && !die) {
     detonate = false;
@@ -1180,6 +1273,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
   if (!keepBonds) { nB0 = Z; nB1 = Z; nL0 = Z; nL1 = vec4<f32>(rhoNew, 0.0, 0.0, 0.0); }
+  if (mat == M_PGAS || pgInit) { nL0 = pgL0; }   // 막 불붙은 화약: (0 mol, 부피 0, 남은 화약 1)
   // 잠자기 장부: 이번 단계에 변한 것이 없으면 조용한 단계 수를 늘리고, 변했으면 0 (0~15면 sleep.wgsl이 둘레 구역을 깨운다)
   let ra = SLP_R0 + 2 * i; let rp = vec2<f32>(bitcast<f32>(slp[ra]), bitcast<f32>(slp[ra + 1]));
   let near = distance(pos, rp) < DEPS;

@@ -216,6 +216,23 @@ pub fn probe(e: &mut Engine) {
             for y in (cy - 9)..=(cy + 9) { for x in (cx - 9)..=(cx + 9) { let dd = (((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f32).sqrt(); if dd <= r && dd > r - t as f32 { put(x, y, y >= cy + 7); } } }
             for y in y1h..(cy - 7) { for x in (cx - 1)..=(cx + 1) { put(x, y, false); } } }
         gh
+    } else if hull.as_deref() == Some("drawn") {
+        // PROBE_HULL=drawn: 붓으로 그린 듯 두께가 들쭉날쭉한 선(반지름 th/2 ± 1칸)으로 차체 테두리·칸막이·대각 버팀대·포탑. 한 덩어리, 바닥 두 점 고정
+        let m = e.db.id(&plate_mat); let gh = e.new_group(); let (ox, oy) = (px, py);
+        let mut seed = 12345u32; let mut rnd = move || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; (seed as f32 / u32::MAX as f32) };
+        let mut cells = std::collections::HashSet::new();
+        let pts: [(f32, f32, f32, f32); 9] = [
+            (0.0, 5.0, 22.0, -15.0), (22.0, -15.0, 125.0, -12.0), (125.0, -12.0, 130.0, 22.0), (130.0, 22.0, 3.0, 20.0), (3.0, 20.0, 0.0, 5.0),
+            (70.0, -13.0, 68.0, 21.0), (70.0, 20.0, 125.0, -11.0), (40.0, -14.0, 45.0, -32.0), (45.0, -32.0, 95.0, -30.0) ];
+        let mut segs: Vec<(f32, f32, f32, f32)> = pts.to_vec(); segs.push((95.0, -30.0, 98.0, -13.0));
+        for (ax, ay, bx, by) in segs { let len = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt(); let n = (len * 2.0) as i32 + 1;
+            let mut r = th * 0.5; for k in 0..=n { let f = k as f32 / n as f32; r = (r + (rnd() - 0.5) * 0.6).clamp(th * 0.5 - 1.0, th * 0.5 + 1.0).max(0.8);
+                let (cx, cy) = (ox + ax + (bx - ax) * f, oy + ay + (by - ay) * f); let ri = r.ceil() as i32;
+                for dy in -ri..=ri { for dx in -ri..=ri { if ((dx * dx + dy * dy) as f32) <= r * r { cells.insert(((cx + 0.5) as i32 + dx, (cy + 0.5) as i32 + dy)); } } } } }
+        let ymax = cells.iter().map(|c| c.1).max().unwrap_or(0);
+        let mut np = 0; for &(x, y) in cells.iter() { let pin = y >= ymax - th.ceil() as i32 && ((x - ox as i32) < 14 || (x - ox as i32) > 116); np += pin as i32; cv.put(x, y, m, gh, pin); }
+        eprintln!("그린 차체: {}칸, 고정 {np}칸", cells.len());
+        gh
     } else if let Some(hp) = hull.as_deref() {
         let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 25, py as i32 + 25);
         for y in y0h..=y1h { for x in x0..=x1 {

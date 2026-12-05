@@ -9,7 +9,9 @@ mod lsm;
 mod mpm;
 mod airwave;
 mod armor;
+mod cannon;
 mod capture;
+mod propgas;
 mod circuit;
 mod detspread;
 mod du;
@@ -222,7 +224,7 @@ impl App {
         ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
         ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
         let mut pb = self.eng.joint_auto;
-        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("고정된 연성 금속판을 연속체(MPM)로 계산해 맞으면 휘고 늘어나고 찢어지게 한다").changed() { self.eng.set_plate_bend(pb); }
+        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("쏠 때 탄 길에서 처음 맞는 연성 금속(강철·알루미늄·구리 등) 덩어리를 연속체(MPM)로 바꿔 휘고 늘어나고 찢어지게 해요.\n· 곧은 판(1024입자 이하, 절반 넘게 고정 안 됨)은 판 통째로\n· 전차 차체처럼 꺾이거나 큰 구조는 맞을 자리 둘레 16칸만, 바깥 3칸 고리가 나머지 구조에 붙잡아요\n· 탄 하나에 첫 금속 하나만. 그 뒤 판은 예전처럼 구멍이 나요\n· 돌·세라믹·살은 안 바뀌어요. 강체 덩어리가 켜져 있어야 해요\n발사 도구로 끄는 동안 바뀔 자리를 하늘색으로 보여 줘요").changed() { self.eng.set_plate_bend(pb); }
         self.eng.circuit.ui(ui);
         self.eng.world.ui(ui);
     }
@@ -665,7 +667,10 @@ fn probe() {
         return;
     }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
-    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if sc == "det" { detspread::probe(&mut e); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
+    if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if sc == "det" { detspread::probe(&mut e); return; } if sc == "cannon" { cannon::probe(&mut e); return; }
+        if sc == "slide" { cannon::slide(&mut e); return; }
+        if sc == "primer" { cannon::primer(&mut e); return; }
+        if sc == "percussion" { cannon::percussion(&mut e); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
