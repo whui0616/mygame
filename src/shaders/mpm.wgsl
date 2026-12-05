@@ -308,9 +308,9 @@ fn step(@builtin(local_invocation_index) t: u32) {
     let nw = u32(ww * wh);
     for (var c = t; c < nw; c += NT) { atomicStore(&sgm[c], 0); atomicStore(&sgx[c], 0); atomicStore(&sgy[c], 0); }
     var rF: array<vec4<f32>, PPT>; var rC: array<vec4<f32>, PPT>; var rX: array<vec4<f32>, PPT>; var rE: array<f32, PPT>;
-    var rS: array<vec4<f32>, PPT>; var rW: array<vec2<f32>, PPT>; var rM: array<f32, PPT>; var rY: array<f32, PPT>; var rP: array<bool, PPT>; var rA: array<bool, PPT>; var rH: array<f32, PPT>;
+    var rS: array<vec4<f32>, PPT>; var rW: array<vec2<f32>, PPT>; var rM: array<f32, PPT>; var rY: array<f32, PPT>; var rP: array<bool, PPT>; var rA: array<bool, PPT>; var rH: array<f32, PPT>; var rHs: array<f32, PPT>;
     for (var j = 0u; j < PPT; j++) {
-      let k = t + j * NT; rA[j] = k < u.n && alive(k); rH[j] = 0.0;
+      let k = t + j * NT; rA[j] = k < u.n && alive(k); rH[j] = 0.0; rHs[j] = 0.0;
       if (rA[j]) {
         let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x);
         rF[j] = ms[k * 7u]; rS[j] = ms[k * 7u + 5u]; rW[j] = ms[k * 7u + 4u].zw; rC[j] = ms[k * 7u + 1u]; rX[j] = ms[k * 7u + 2u]; rE[j] = ms[k * 7u + 3u].z;
@@ -357,7 +357,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
         var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, rF[j]);
         let pf = plastic(F, rY[j]);
         if (pf.dg > 0.0) { rE[j] += pf.dg; rH[j] += rY[j] * pf.dg * rM[j] * 7.85e-3 * u.vol; F = pf.F; }
-        var sp = rS[j]; var hw = rW[j]; let su = support(x, v, &sp, &hw); rS[j] = sp; rW[j] = hw; v = su.xy; rH[j] += su.z * rM[j] * 7.85e-3 * u.vol;
+        var sp = rS[j]; var hw = rW[j]; let su = support(x, v, &sp, &hw); rS[j] = sp; rW[j] = hw; v = su.xy; rH[j] += su.z * rM[j] * 7.85e-3 * u.vol; rHs[j] += su.z * rM[j] * 7.85e-3 * u.vol;
         rF[j] = F; rC[j] = C; rX[j] = vec4<f32>(x + v * u.dti, v);
       } }
       workgroupBarrier();
@@ -367,6 +367,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
     for (var j = 0u; j < PPT; j++) { if (rA[j]) {
       let k = t + j * NT; let i = lst[k].x; let o = i * 8u;
       ms[k * 7u] = rF[j]; ms[k * 7u + 5u] = rS[j]; let s4 = ms[k * 7u + 4u]; ms[k * 7u + 4u] = vec4<f32>(s4.xy, rW[j]); ms[k * 7u + 1u] = rC[j]; ms[k * 7u + 2u] = rX[j]; let s3 = ms[k * 7u + 3u]; ms[k * 7u + 3u] = vec4<f32>(s3.xy, rE[j], s3.w);
+      if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[13], u32(rHs[j] * 1000.0 + 0.5)); atomicAdd(&ctr[14], u32((rH[j] - rHs[j]) * 1000.0 + 0.5)); }
       if (rH[j] > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * rH[j] / (3.9 * rM[j]), Q.zw); }
     } }
     storageBarrier(); workgroupBarrier();
