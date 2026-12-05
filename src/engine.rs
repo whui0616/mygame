@@ -1062,7 +1062,7 @@ impl Engine {
     /// 떨어진 조각까지 판 둘레 창에 넣으면 창이 커져 빠른 길을 못 쓰고, 날아가는 조각이 판을 계속 깨워 맞은 뒤 프레임이 수백 ms 걸렸다.
     /// 조각 나누기는 다음 읽기에 find_splits가 결합으로 한다
     fn mpm_detach(&mut self, lim: usize) {
-        if !self.plate_mpm || !self.mpm.live() { return; }
+        if !self.plate_mpm || !self.mpm.live() || self.mpm.prof == 3 { return; }
         let d = &self.rb.data;
         let on = |s: usize| s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0;
         let mut cell: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();

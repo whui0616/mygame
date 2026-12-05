@@ -13,7 +13,7 @@ const CELL_M: f64 = 0.0109;
 const RHO: f64 = 7.85e-3 / (CELL_M * CELL_M * CELL_M);
 
 pub struct Mpm {
-    ctr: wgpu::Buffer, nw: u64,
+    ctr: wgpu::Buffer, nw: u64, pub prof: u32,
     p: wgpu::ComputePipeline, g: wgpu::BindGroup, ub: wgpu::Buffer, lst: wgpu::Buffer, ms: wgpu::Buffer,
     /// 판으로 바꾼 입자 (번호, 덩어리). 목록에서 빼지 않고 되돌린 것은 GPU 상태로 끈다 (장면을 지울 때 비움)
     pub items: Vec<(u32, u32)>,
@@ -42,7 +42,7 @@ impl Mpm {
             ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(4, &gr), ent(5, &stp), ent(6, &nl), ent(7, &ctr), ent(8, &ub),
         ] });
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
-        Self { ctr, nw, p, g, ub, lst, ms, items: Vec::new(), stamp: 1,
+        Self { ctr, nw, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             c: env("MPM_C", 1500.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.016), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 2.0) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
             heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default() }
     }
@@ -103,13 +103,15 @@ impl Mpm {
         let soft = ((self.cfl * CELL_M / dti) / c).powi(2).min(1.0);   // 상한에 걸릴 때만 (MPM_MAXIT)
         let c2 = 1.0 / (CELL_M * CELL_M);   // (m/s)² → (칸/초)²
         self.last_iters.set(k);
-        let u = MU { n: self.items.len() as u32, iters: k, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
+        let u = MU { n: self.items.len() as u32, iters: if self.prof == 2 { 0 } else { k }, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
             ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
         self.stamp = self.stamp.wrapping_add(k + 1).max(1);
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&u));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>) {
         if !self.live() { return; }
+        // 시간 재기용 MPM_PROF: 1 = 판 계산을 아예 안 돌림, 2 = 돌리되 작은 단계 0번 (고정 비용만)
+        if self.prof == 1 { return; }
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(1, 1, 1);
     }
 }
