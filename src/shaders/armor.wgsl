@@ -313,7 +313,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 분류: 입자 하나가 실제 분류의 긴 토막이라, 만날 때마다 표적은 물러나고 분류는 (V−U)/U ÷ jetlen 확률로 닳는다.
       // 분류 입자 하나가 파는 깊이 = jetlen × U/(V−U) ≈ jetlen × √(ρ분류/ρ표적)
       _ = ec;
-      if (erode) {
+      // 뭉개짐(버섯 모양): 무른 연성 금속 탄(납·구리)이 자기보다 단단한 비금속(뼈·세라믹·돌)을 느리게(1 km/s 아래) 때리면
+      // 머리가 떨어져 나가지 않고 덩어리(강체)에서만 빠져 결합으로 이어진 채 옆으로 퍼진다 (phys 결합 소성이 납작하게 늘린다).
+      // 이미 퍼진 입자(덩어리 밖)가 또 깎이면 그때 떨어져 나간다
+      let mush = erode && ductile(mat) && grp > 0.5 && !isJet && tDuct < 0.5 * tgtW && Rt > 0.5 * st.x && V < 1.0 && (u32(u.p1) & 1048576u) == 0u;
+      if (mush) {
+        R.x = 0.0; fl &= ~F_PIN;
+        let side = vec2<f32>(-wd.y, wd.x);
+        var sgn = select(-1.0, 1.0, hq(i, 12) < 0.5);
+        if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
+        let uc = wc * U / max(V, 1e-4);
+        let v0 = vel;
+        vel = vt + wd * uc + side * sgn * ec * (0.25 + 0.15 * hq(i, 13));
+        let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
+        T += min(600.0, HEAT_ETA * max(dke, 0.0) * 1000.0 / max(st.w, 0.1));
+        hpOut = max(m0.z, 1e-3);
+      } else if (erode) {
         // 탄 머리가 깎여 나간다: 대부분 녹아 흩어지고, 남은 조각은 구멍 벽을 따라 옆·뒤로
         fl |= F_BROKEN; fl &= ~(F_PIN | F_JET); R.x = 0.0;
         let side = vec2<f32>(-wd.y, wd.x);
