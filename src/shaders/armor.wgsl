@@ -148,6 +148,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
   var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1; var pushG = 0.0; var aheadG = -1.0;
   var sideDuct = false; var tDuct = 0.0;
+  var tgtNO = vec2<f32>(0.0); var tgtWO = 0.0; var tRhoO = 0.0; var tRO = 0.0; var tZO = 0.0; var tVO = vec2<f32>(0.0); var tDuctO = 0.0;
   var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~(F_PEN | F_XFER);
   let ledOn = (u32(u.p1) & 1024u) == 0u && (u32(u.p1) & 131072u) == 0u;
@@ -197,11 +198,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn); }
-        if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35 && !(grzOn && abs(vel.x * dn.y - vel.y * dn.x) / sp * r > 0.8)) {
+        if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
-          if (ductile(mj)) { tDuct += wt; }
-          tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
-          if (r < tRr) { tRr = r; tJ = j; }
+          // 진행 선에서 비켜난 표적(0.8칸 넘게)은 따로 모아, 진행 선 위 표적이 하나라도 있을 때만 더한다 (아래 tGot 뒤).
+          // 옆으로만 표적이 있으면 벽을 따라 스치는 것이라 파고들지 않는다 (포신 벽을 스치는 포탄). 비스듬히 판을 칠 때는 진행 선 위 표적이 있어 그대로
+          if (grzOn && abs(vel.x * dn.y - vel.y * dn.x) / sp * r > 0.6) {
+            if (ductile(mj)) { tDuctO += wt; }
+            tgtNO += dn * wt; tgtWO += wt; tRhoO += n0.y * wt; tRO += strT[mj].y * wt; tZO += strT[mj].z * wt; tVO += Pj.zw * wt;
+          } else {
+            if (ductile(mj)) { tDuct += wt; }
+            tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
+            if (r < tRr) { tRr = r; tJ = j; }
+          }
         }
         // 표적 역할: j가 빠르게 나에게 온다
         let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
@@ -303,6 +311,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // ── 탄 역할 (떨어져 나간 조각은 빼고, 분류는 넣는다)
   var hpOut = Q.z;
+  if (tGot) { tgtN += tgtNO; tgtW += tgtWO; tRho += tRhoO; tR += tRO; tZ += tZO; tV += tVO; tDuct += tDuctO; }
   if (tGot && tgtW > 0.0 && (!broken || isJet)) {
     // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
     var n = normalize(tgtN); if (length(allN) > 0.3) { n = normalize(allN); }
