@@ -22,7 +22,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // B→A 전체 복사는 엔진이 바로 앞에서 버퍼 복사로 한다(입자마다 반복문으로 옮기는 것보다 훨씬 빠름). 여기서는 바뀌는 칸만 쓴다
   let P = cur[o]; let Q = cur[o + 1]; let R = cur[o + 2]; let S = cur[o + 7];
   let mat = ri(Q.x); if (mat == 0) { return; }
-  if (u.relabOn == 1) { let rl = relab[i]; if (rl.x > 0.5 && abs(R.x - rl.x) < 0.5) { nxt[o + 2] = vec4<f32>(rl.y, R.yzw); nxt[o + 7] = vec4<f32>(P.xy, 0.0, 0.0); return; } }
+  if (u.relabOn == 1) { let rl = relab[i]; if (rl.x > 0.5 && abs(R.x - rl.x) < 0.5) { nxt[o + 2] = vec4<f32>(rl.y, R.yzw);
+    // 판 입자의 쉼 자세(S.xy)는 lsm 격자 좌표라 그대로 둔다 (지우면 lsm이 엉뚱한 칸을 이웃으로 읽어 판이 터지고 열이 폭주했다)
+    if ((ri(R.y) & F_LSM) == 0) { nxt[o + 7] = vec4<f32>(P.xy, 0.0, 0.0); } return; } }
   let fl = ri(R.y); if (R.x < 0.5 || (fl & F_BROKEN) != 0) { return; }
   if ((fl & F_LSM) != 0) { return; }   // 판 입자: 모양은 lsm.wgsl이 입자 단위 영역으로 맞춘다 (덩어리 합은 충돌·닻 계산에 그대로 쓴다)
   let m0 = MT(mat, 0); if (ri(m0.x) != 1) { return; }

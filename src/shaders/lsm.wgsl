@@ -74,12 +74,13 @@ fn convert(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn region(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let c = i32(gid.x); if (!isL(c)) { return; }
-  let oc = orig[c]; let xc = st[c * 8].xy; let rc = st[c * 8 + 7].xy;
+  let oc = orig[c]; let xc = st[c * 8].xy; let rc = st[c * 8 + 7].xy; let gc = st[c * 8 + 2].x;
   var M = 0.0; var sx = vec2<f32>(0.0); var sr = vec2<f32>(0.0); var sv = vec2<f32>(0.0); var n = 0.0;
   var sdp = vec2<f32>(0.0); var ndp = 0.0;
   let K = u.w / u.ss;
   for (var ky = -K; ky <= K; ky++) { for (var kx = -K; kx <= K; kx++) {
     let d = vec2<i32>(kx, ky) * u.ss; let j = at(oc + d); if (j < 0) { continue; }
+    if (abs(st[j * 8 + 2].x - gc) > 0.5) { continue; }   // 찢어져 다른 덩어리가 된 조각은 섞지 않는다
     let x = st[j * 8].xy; if (!linked(xc, x, rc, st[j * 8 + 7].xy)) { continue; }
     let m = massOf(j); let pin = (ri(st[j * 8 + 2].y) & F_PIN) != 0;
     M += m; sx += m * x; sr += m * st[j * 8 + 7].xy; if (!pin) { sv += m * st[j * 8].zw; } n += 1.0;
@@ -93,6 +94,7 @@ fn region(@builtin(global_invocation_id) gid: vec3<u32>) {
   var a = vec4<f32>(0.0); var L = 0.0; var I = 0.0; var Ld = 0.0;
   for (var ky = -K; ky <= K; ky++) { for (var kx = -K; kx <= K; kx++) {
     let d = vec2<i32>(kx, ky) * u.ss; let j = at(oc + d); if (j < 0) { continue; }
+    if (abs(st[j * 8 + 2].x - gc) > 0.5) { continue; }   // 찢어져 다른 덩어리가 된 조각은 섞지 않는다
     let x = st[j * 8].xy; if (!linked(xc, x, rc, st[j * 8 + 7].xy)) { continue; }
     let m = massOf(j); let pin = (ri(st[j * 8 + 2].y) & F_PIN) != 0;
     let p = x - xb; let q = st[j * 8 + 7].xy - rb;
@@ -119,7 +121,7 @@ fn apply(@builtin(global_invocation_id) gid: vec3<u32>) {
   var mfree = 0.0;
   let K = u.w / u.ss;
   for (var ky = -K; ky <= K; ky++) { for (var kx = -K; kx <= K; kx++) {
-    let d = vec2<i32>(kx, ky) * u.ss; let c = at(oi - d); if (c < 0) { continue; }
+    let d = vec2<i32>(kx, ky) * u.ss; let c = at(oi - d); if (c < 0 || abs(st[c * 8 + 2].x - R.x) > 0.5) { continue; }
     let r2 = reg[c * 4 + 2]; if (r2.w < 2.5 || !linked(r2.xy, P.xy, st[c * 8 + 7].xy, S.xy)) { continue; }
     let r0 = reg[c * 4]; let r1 = reg[c * 4 + 1];
     let gi = rot(r1.z, S.xy - r0.zw) + r0.xy;
@@ -130,6 +132,16 @@ fn apply(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (n < 0.5) { return; }
   g /= n; vg /= n; vd /= n;
   let v0 = P.zw + vd;   // 접촉 충격량을 받은 속도
+  // 마개 파괴: 맞은 자리가 둘레 판보다 LSM_PLUG(m/s, 재질 항복에 비례)보다 빠르게 밀리면 전단으로 뜯겨 나간다.
+  // 그 입자는 판 입자 표시를 떼고 덩어리에서 빠져 결합으로만 이어진 소성 영역이 된다(판 휨을 끈 때와 같은 길).
+  // 이게 없으면 800 m/s 포탄이 맞은 자리를 못 뚫고 판을 통째로 닻에서 뽑아 갔다. 느린 탄은 이 속도를 못 넘어 판이 접시처럼 휜다
+  if (!pin && u.p1 > 0.5 && u.q3 > 0.0) {
+    let cS0 = CELL_M * 60.0 * max(u.sub, 1.0);
+    if (length(v0 - vg) * cS0 > u.q3 * MT(mat, 1).x / 0.27) {
+      st[o] = vec4<f32>(P.xy, v0); st[o + 2] = vec4<f32>(0.0, f32(fl & ~F_LSM), R.zw); st[o + 7] = vec4<f32>(P.xy, 0.0, 0.0);
+      return;
+    }
+  }
   let tavg = atan2(cs.y, cs.x);
   // 닻: 움직이지 않고, 둘레 판이 닻 쪽으로 밀거나 당기는 운동량(닻 영역 속도 × 그 영역의 닻 아닌 질량)을 닻 하중(S.zw 새는 평균)에 더한다.
   // phys가 닻 강도와 견준다 (가장 작은 단계에서만 센다)
@@ -144,7 +156,11 @@ fn apply(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m1 = MT(mat, 1); let yl = u.yld * m1.x / 0.27 * f32(max(u.w, 1));
   var dev = g - P.xy; let d = length(dev);
   var Sxy = S.xy;
+  var hpN = Q.z;
   if (yl > 0.0 && d > yl) {
+    // 파괴: 쌓인 소성 변형률(흐른 거리 ÷ w)이 LSM_FRAC을 넘으면 그 입자는 판에서 떨어져 나간 조각이 된다(F_BROKEN, shape.wgsl과 같은 표시).
+    // 체력(hp)을 그만큼 깎아 센다. 이게 없으면 판이 끝없이 늘어나기만 해 800 m/s 포탄도 8칸 판을 못 뚫고 박혔다
+    if (u.q2 > 0.0) { hpN = Q.z - max(MT(mat, 0).z, 1e-3) * ((d - yl) / f32(max(u.w, 1))) / max(u.q2, 1e-3); }
     // 소성 흐름: 목표가 지금 자리 쪽으로 오게 쉼 자세를 옮긴다 (평균 회전의 역회전으로 쉼 공간에 돌려서)
     let k = 1.0 - yl / d;
     Sxy -= rot(-tavg, dev * k);
@@ -155,8 +171,9 @@ fn apply(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 상한이 없으면 큰 영역이 맞은 순간 판 전체 운동량을 닻으로 넘겨(닻 힘이 굽힘 한계의 수십 배) 판이 곧은 채 버텼다.
   // 가속도 상한 LSM_AMAX(m/s², 재질 항복 m1.x에 비례) × 단계 시간. 중력·가벼운 하중은 이보다 훨씬 작아 다 버틴다
   var nv = mix(v0, vg + vd, b);
+  var dvm = 1e30;
   { let cS = CELL_M * 60.0 * max(u.sub, 1.0); let dts = u.dt / (60.0 * max(u.sub, 1.0));
-    let dvm = u.amax * MT(mat, 1).x / 0.27 * dts / cS; let dv = nv - v0; let l = length(dv); if (l > dvm) { nv = v0 + dv * (dvm / l); } }
+    dvm = u.amax * MT(mat, 1).x / 0.27 * dts / cS; let dv = nv - v0; let l = length(dv); if (l > dvm && u.q1 < 0.5) { nv = v0 + dv * (dvm / l); } }
   // 자리 보정은 속도에도 넘긴다(위치 기반 동역학처럼 v = 옮긴 거리 / 단계 시간): 속도 없이 옮기기만 하면 접촉(탄·이웃)과 맞서는 자리로
   // 순간이동한 몫이 다음 단계에 접촉 용수철 힘이 되어 운동 에너지가 생기고, 그걸 다시 열로 지워 열이 잃은 운동 에너지의 몇 배가 됐다
   // 되돌리는 속도는 탄성 한계 입자 속도(항복 응력 ÷ (밀도 × 소리 속도), 강철 약 20 m/s)를 넘지 않는다: 단계가 짧을 때 (옮길 거리 ÷ 단계 시간)이
@@ -165,6 +182,10 @@ fn apply(@builtin(global_invocation_id) gid: vec3<u32>) {
   var cv = dev * a * select(0.0, 1.0 / max(u.dt, 1e-3), u.p0 > 0.5);
   let cvl = length(cv); let cvm = u.p0 / cSv; if (cvl > cvm) { cv *= cvm / cvl; }
   st[o] = vec4<f32>(P.xy, nv + cv);
+  if (hpN != Q.z) {
+    if (hpN <= 0.0) { st[o + 2] = vec4<f32>(R.x, f32(fl | F_BROKEN), R.zw); st[o + 1] = vec4<f32>(Q.x, Q.y, 0.0, Q.w); }
+    else { st[o + 1] = vec4<f32>(Q.x, Q.y, hpN, Q.w); }
+  }
   { let cS = CELL_M * 60.0 * max(u.sub, 1.0); let m = MT(mat, 0).y * 1e-3 * cS * cS * 0.5; let v2 = nv + cv;
     atomicAdd(&eacc[3], i32(round((dot(v2, v2) - dot(nv, nv)) * m * 100.0))); }
   st[o + 7] = vec4<f32>(Sxy, S.zw);

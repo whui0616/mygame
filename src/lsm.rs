@@ -14,7 +14,7 @@ pub struct Lsm {
     g: Vec<wgpu::BindGroup>, ub: Vec<wgpu::Buffer>, pub conv: wgpu::Buffer,
     /// 단계마다 (반지름, 표본 간격), 큰 것부터 (LSM_LEVELS="24:6,6:2,2:1")
     pub levels: Vec<(i32, i32)>,
-    pub iters: u32, pub w: i32, pub alpha: f32, pub beta: f32, pub heat: f32, pub tear: f32, pub yld: f32, pub velk: f32, pub amax: f32,
+    pub iters: u32, pub w: i32, pub alpha: f32, pub beta: f32, pub heat: f32, pub tear: f32, pub yld: f32, pub velk: f32, pub amax: f32, pub amax_w: i32, pub frac: f32, pub plug: f32,
     /// 이번 프레임 conv 버퍼에 요청을 적었나
     pub conv_on: std::cell::Cell<bool>,
     /// 판 입자로 바꾼 적이 있나 (없으면 패스를 건너뜀)
@@ -53,7 +53,7 @@ impl Lsm {
         ] })).collect();
         let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { p_conv: mk("convert"), p_region: mk("region"), p_apply: mk("apply"), p_hsum: mk("hsum"), p_heat: mk("heat"), p_eclr: mk("eclr"), g, ub, conv, levels, eacc, edbg,
-            iters: env("LSM_ITERS", 1.0) as u32, w: env("LSM_W", 2.0) as i32, alpha: env("LSM_ALPHA", 0.9), beta: env("LSM_BETA", 0.3), heat: env("LSM_HEAT", 1.0), tear: env("LSM_TEAR", 1.6), yld: env("LSM_YIELD", 0.01), velk: env("LSM_VEL", 20.0), amax: env("LSM_AMAX", 3e4),
+            iters: env("LSM_ITERS", 1.0) as u32, w: env("LSM_W", 2.0) as i32, alpha: env("LSM_ALPHA", 0.9), beta: env("LSM_BETA", 0.3), heat: env("LSM_HEAT", 1.0), tear: env("LSM_TEAR", 1.6), yld: env("LSM_YIELD", 0.01), velk: env("LSM_VEL", 20.0), amax: env("LSM_AMAX", 3e4), amax_w: env("LSM_AMAX_W", 0.0) as i32, frac: env("LSM_FRAC", 0.0), plug: env("LSM_PLUG", 100.0),
             conv_on: Default::default(), live: false, cur: [0; 3] }
     }
     /// 판 하나(바운딩 박스 크기 bw×bh)를 놓을 격자 자리. 자리가 없으면 None
@@ -78,7 +78,7 @@ impl Lsm {
     pub fn prepare(&self, q: &wgpu::Queue, nv: u32, sub_dt: f32, sub: f32) {
         let dt = if sub_dt <= 0.0 || sub_dt >= 1.0 { 1.0 } else { sub_dt };
         for (k, (ub, l)) in self.ub.iter().zip(&self.levels).enumerate() {
-            q.write_buffer(ub, 0, bytemuck::bytes_of(&LU { count: nv, gw: GW, gh: GH, w: l.0, dt, sub, alpha: self.alpha, beta: self.beta, heat: self.heat, conv: 1, tear: self.tear, yld: self.yld, ss: l.1, lv: k as u32, p0: self.velk, p1: if k + 1 == self.levels.len() { 1.0 } else { 0.0 }, amax: self.amax, q1: 0.0, q2: 0.0, q3: 0.0 }));
+            q.write_buffer(ub, 0, bytemuck::bytes_of(&LU { count: nv, gw: GW, gh: GH, w: l.0, dt, sub, alpha: self.alpha, beta: self.beta, heat: self.heat, conv: 1, tear: self.tear, yld: self.yld, ss: l.1, lv: k as u32, p0: self.velk, p1: if k + 1 == self.levels.len() { 1.0 } else { 0.0 }, amax: self.amax, q1: if l.0 <= self.amax_w { 1.0 } else { 0.0 }, q2: self.frac, q3: self.plug }));
         }
     }
     /// shape 다음. first: 이 프레임 첫 세부 단계 (바꾸기 요청은 그때만)

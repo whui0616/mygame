@@ -694,7 +694,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // 항복할 만큼 세게 맞은 연성 금속 입자는 덩어리에서 빠진다 (shape.wgsl이 더는 강체 자세로 붙잡지 않음, 결합은 그대로)
-  if (yieldHit && grp > 0.5 && (u32(u.pad2) & 4104u) == 0u && (fl & F_LSM) == 0) { grp = 0.0; }   // 판 입자는 덩어리에 남는다 (lsm.wgsl이 입자 단위로 휘게 한다)
+  // 판 입자는 덩어리에 남는다 (lsm.wgsl이 입자 단위로 휘게 하고, 맞은 자리가 너무 빨리 밀리면 거기서 마개처럼 뜯어낸다)
+  if (yieldHit && grp > 0.5 && (u32(u.pad2) & 4104u) == 0u && (fl & F_LSM) == 0) { grp = 0.0; }
   // 파고듦 표시(F_PEN)는 armor.wgsl이 매 단계 지우고 다시 단다. 그런데 빠른 것이 하나도 없으면 armor가 돌지 않아 표시가 남고,
   // 표시가 남은 조각·탄은 고정되지 않은 물체를 모두 그냥 지나갔다. 느려진(엔진이 armor를 켜는 기준 0.3칸/단계 아래) 입자는 여기서 지운다
   // 녹은 물질·증기로 바뀐 조각(armor.wgsl은 고체만 본다)도 표시를 지운다: 남아 있으면 녹은 탄 조각이 몸·물체를 그냥 지나갔다
