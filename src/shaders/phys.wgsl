@@ -1076,9 +1076,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let pb = pgPress(n, T, V) / 1e5;
     pgL0 = vec4<f32>(n, V, ub, pb);
+    // 풀린(3 bar 아래) 가스 제트는 둘레 공기와 섞여 몇 ms 안에 멈춘다 (포구 폭풍: 운동량은 공기로). 예전엔 가스 알갱이가 600 m/s로 수 m를 날아가 과녁 앞에서 연기가 됐다
+    if (!frozen && pb < 3.0 && (u32(u.pad3) & 16u) == 0u) { vel *= exp(-dt / (60.0 * u.sub * 0.004)); }
     // 다 타고 대기압 가까이(1.2 bar 아래)까지 퍼졌으면 연기(찌꺼기)로: 그 뒤 식고 흩어지는 건 연기·공기가 맡는다.
     // (예전 0.3 bar는 열린 곳에서 1기압 부피 상한 때문에 닿지 않아, 가스가 벽 입자와 부딪혀 식지 않으면 2000°C로 계속 남아 돌을 밀었다)
-    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; }
+    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; if ((u32(u.pad3) & 16u) == 0u) { aux = 8.0 + h1(fi) * 4.0; fl |= F_PSMOKE; } }
   }
   if (mat == M_PGAS || newMat == M_PGAS) { atomicAdd(&pg[PG_CTL + 1], 1); }
   // ---- 이동
@@ -1231,7 +1233,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (aux >= L_VAP && !die) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
     }
     if (mat == M_FIRE) { aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
-    else if (mat == M_SMOKE) { aux -= dt; if (aux <= 0.0) { die = true; } }
+    else if (mat == M_SMOKE) { aux -= select(dt, dt / (60.0 * u.sub), (fl & F_PSMOKE) != 0); if (aux <= 0.0) { die = true; } }
     else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } }
     else if (mat == M_SNOW) { if (T > 2.0) { newMat = M_WATER; } }
     else if (mat == M_BRINE) {
