@@ -575,7 +575,7 @@ impl Engine {
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
-            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze);
+            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();

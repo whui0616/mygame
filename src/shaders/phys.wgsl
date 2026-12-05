@@ -814,8 +814,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 폭연 폭약(흑색 화약, 가연 가스, 수소): 불이 붙으면 잠깐 타다가 터진다. 타는 열이 옆으로 번져 줄처럼 탄다
   let ex0 = EX(mat, 0); let defl = ex0.w > 0.0 && m3.y > 0.0;
   let lit = defl && burning; var deflGo = false;
-  if (!lit && defl && flameNear && !frozen) { detonate = true; }
-  if (lit && !frozen) { aux -= 1.0; T = max(T, max(ign + 80.0, ex0.x * 0.5)); if (aux <= 0.0) { deflGo = true; detonate = true; } }
+  // 옆 불꽃에 옮겨붙는 것도 게임 시간으로: dt=1 세부 단계 하나에 한 번 꼴 (슬로모션에서 세부 단계마다 옮겨붙으면 불꽃이 게임 시간으로 더 빨리 번졌다)
+  if (!lit && defl && flameNear && !frozen && hq(i, 71) < dt) { detonate = true; }
+  // 타는 시간(aux, dt=1 세부 단계 수)은 게임 시간으로 준다 (예전엔 세부 단계마다 1씩 줄어 슬로모션 10%에서 화약이 게임 시간으로 5배 빨리 탔다)
+  if (lit && !frozen) { aux -= dt; T = max(T, max(ign + 80.0, ex0.x * 0.5)); if (aux <= 0.0) { deflGo = true; detonate = true; } }
   if (!frozen) {
     if (sparkNear && (ign > 0.0 || m3.y > 0.0) && m7.z < 0.5 && mat != M_EL_H) { if (m3.y > 0.0) { detonate = true; } else if (burnT > 0.0 || mat == M_FGAS) { T = max(T, ign + 20.0); } }
     if (ign > 0.0 && T > ign && !burning) {

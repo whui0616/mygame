@@ -71,7 +71,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
         let xs: Vec<f32> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == ex).map(|s| e.rb.data[s * 8][0]).collect();
         let t = (e.sim_t - t0) * 1000.0;
         // PROBE_BURN: 불 붙은(F_BURN) 장약 입자의 온도·남은 타는 시간
-        if std::env::var("PROBE_BURN").is_ok() { for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == ex && (r[1] as i32 & 2) != 0 { println!("   타는 입자 #{s} T {:.0} aux {:.2} fl {}", q[1], q[3], r[1]); } } }
+        if std::env::var("PROBE_BURN").is_ok() { let aw = e.awake_list(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == ex && (r[1] as i32 & 2) != 0 { println!("   타는 입자 #{s} T {:.0} aux {:.2} fl {} 깸 {}", q[1], q[3], r[1], aw.contains(&(s as u32))); } } }
         let lx = xs.iter().cloned().fold(f32::MAX, f32::min);
         if k < 12 || k % 10 == 0 || xs.is_empty() { println!("세부 {k:3} 게임 {t:7.4} ms 쪼갬 {:3}: 장약 남음 {:4}/{n0} 남은 왼쪽 끝 x {}", e.split, xs.len(), if xs.is_empty() { "-".into() } else { format!("{:.0}", lx - x0 as f32) }); }
         if xs.is_empty() { done = Some(t); break; }

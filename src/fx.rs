@@ -78,7 +78,7 @@ pub fn extend_mats(db: &mut MatDb) {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct FxU { sub: f32, step: i32, seed: f32, flags: i32, nbolt: i32, amb: f32, count: u32, c: f32, aw: i32, ah: i32, p0: f32, p1: f32 }
+struct FxU { sub: f32, step: i32, seed: f32, flags: i32, nbolt: i32, amb: f32, count: u32, c: f32, aw: i32, ah: i32, dt: f32, p1: f32 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 struct OU { aw: i32, ah: i32, d: f32, k: f32 }
@@ -248,7 +248,7 @@ impl Fx {
     }
 
     /// 한 프레임의 세부 단계 균일값을 미리 쓴다 (엔진 frame 안에서, 세부 단계 계산 전에)
-    pub fn prepare(&mut self, enc: &mut wgpu::CommandEncoder, subs: usize, sub: f32, step0: i32, amb: f32, count: u32, freeze: bool) {
+    pub fn prepare(&mut self, enc: &mut wgpu::CommandEncoder, subs: usize, sub: f32, step0: i32, amb: f32, count: u32, freeze: bool, dt: f32) {
         let mut bytes = vec![0u8; self.fx_stride as usize * subs];
         let nb = self.bolt_pending.len().min(128);
         if nb > 0 { self.queue.write_buffer(&self.bolt_buf, 0, bytemuck::cast_slice(&self.bolt_pending[..nb])); }
@@ -256,7 +256,7 @@ impl Fx {
         self.nbolt_now = nb as i32;
         for s in 0..subs {
             let flags = (if s == 0 { 1 } else { 0 }) | (if s + 1 == subs { 2 } else { 0 }) | (if freeze { 4 } else { 0 });
-            let u = FxU { sub, step: step0 + s as i32 + 1, seed: self.rand() * 100.0, flags, nbolt: if s == 0 { nb as i32 } else { 0 }, amb, count, c: LIGHT_C, aw: self.aw as i32, ah: self.ah as i32, ..Default::default() };
+            let u = FxU { sub, step: step0 + s as i32 + 1, seed: self.rand() * 100.0, flags, nbolt: if s == 0 { nb as i32 } else { 0 }, amb, count, c: LIGHT_C, aw: self.aw as i32, ah: self.ah as i32, dt: if dt > 0.0 && dt < 1.0 { dt } else { 1.0 }, ..Default::default() };
             let off = s * self.fx_stride as usize;
             bytes[off..off + std::mem::size_of::<FxU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
