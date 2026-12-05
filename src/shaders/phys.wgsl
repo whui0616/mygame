@@ -321,7 +321,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 어디에도 가지 않아, 공 속에 낀 깨진 조직이 공에 밀리기만 하고 되밀지 못해 운동량이 생겼다 (박힌 공·탄이 거꾸로 튕겨 나감)
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5 && (!broken || (u32(u.pad2) & 134217728u) != 0u)) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5;
-  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0;
+  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdJ = -1; var fwdR = 9.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0;
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var gImp = vec2<f32>(0.0); var gImpN = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
@@ -352,6 +352,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
+          // 낱개가 다 못 받은 장부 운동량을 넘길 무른 조직 덩어리 이웃 (금속 덩어리로 넘기면 받는 쪽 속도가 달라 운동 에너지가 생겼다)
+          if (kj == 1 && r < fwdR && Rj.x > 0.5 && (flj & (F_BROKEN | F_PIN)) == 0 && n0.z < 30.0) { fwdR = r; fwdJ = j; }
           if (bodyNb < 0 && kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5 && (flj & (F_BROKEN | F_PIN)) == 0 && r < 1.5) { bodyNb = j; }
           // 액체 압력 (SPH): 빽빽하면 밀어내고 성기면 살짝 당긴다. 가벼운 액체일수록 많이 밀려서 뜬다
           if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
@@ -1133,7 +1135,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 그 입자가 받는다
     else if (R.x > 0.5 && inBody) { if (exOn) { dpE += ledP; } else { dpo += ledP * nCo; } }
     // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다
-    else { var dv = ledP / mass; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv; }
+    // 다 못 받은 몫은 버리지 않고 가장 가까운 무른 조직 덩어리 이웃에게 다음 단계에 넘긴다 (버리면 강철 700 m/s → 뇌 60칸에서 운동량이 −17% 사라졌다)
+    else {
+      let dv0 = ledP / mass; var dv = dv0; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv;
+      let rest = (dv0 - dv) * mass;
+      if (dot(rest, rest) > 0.0 && ledPh && (u32(u.pad2) & 2u) == 0u && xferTo < 0 && fwdJ >= 0) { xferTo = fwdJ; xferOut = -rest; }   // 이번 단계 장부 칸을 이미 쓴(맞은 덩어리 gB에 달아 둔) 입자는 넘기지 않는다: 그 덩어리 몫에 섞으면 납탄 두개골+뇌에서 운동량이 +12% 생겼다
+    }
   }
   // 이번 단계에 깨져 덩어리에서 빠진 입자: 강체 맞춤(gsum)은 깨진 입자의 dp를 세지 않으니, 이 입자가 덩어리에 넘길 충격량을
   // 아직 붙어 있는 같은 덩어리 이웃에 장부(F_XFER2)로 넘겨 다음 단계에 덩어리가 받게 한다. 이게 없으면 상대(공)는 다 잃고 이쪽 덩어리는 못 받는다
