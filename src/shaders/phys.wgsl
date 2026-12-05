@@ -352,8 +352,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let kj = ri(n0.x); let flj = ri(Rj.y);
           // 장부: armor가 j 속도를 바꾸며 그 운동량을 나에게 달아 두었으면 내가 낸다 (작용·반작용)
           if ((flj & (F_XFER | F_XFER2)) != 0) {
-          if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; ledA -= x.yz; if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
-          if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; accDB -= x.yz / max(dt * mass, 1e-9); if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
+          if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; if (LED_DBG) { ledA -= x.yz; } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
+          if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
           let jj = f32(j + 1);
           // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
           if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
@@ -1172,7 +1172,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 못 받은 나머지는 버리지 않고 이웃(덩어리 둘, 낱개 하나 중)에게 장부(F_XFER2)로 넘긴다. 받을 이웃이 없으면 내가 다 받는다.
       // 예전엔 버려서, 탄이 낸 운동량 일부(뇌 60칸에서 탄이 잃은 것의 1~2할)가 사라졌다
       let rem = ledP - dv * mass;
-      if (LED_FWD && dot(rem, rem) > 1e-12) {
+      // 화약 알갱이·가스(kind≠1)는 넘기지 않는다: 포신 안 화약이 포탄 뒤에서 나머지를 포탄 쪽 고체로 넘기면 포구 속도가 줄었다 (LED_FWD_ALL=1이면 예전 PR 95처럼 다 넘김)
+      if (LED_FWD && (kind == 1 || LED_FWD_ALL) && dot(rem, rem) > 1e-12) {
         // 받을 이웃은 나머지 방향으로 나보다 빠르지 않은 것 중 가장 느린 것: 더 빠른 쪽(나를 민 탄)에 주면 탄이 다시 빨라지며 에너지가 생겼다
         var to = -1; var best = 0.0;
         let cand = array<i32, 4>(fwdNb, fwdNb2, fwdL, xferTo);
