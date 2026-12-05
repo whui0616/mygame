@@ -2,7 +2,7 @@
 // 프레임 안의 단계 경계마다 시각을 찍고, 라벨별로 걸린 시간을 모은다.
 use super::*;
 
-pub const CAP: u32 = 4096;
+pub const CAP: u32 = 32768;
 
 pub struct Prof { qs: wgpu::QuerySet, res: wgpu::Buffer, rd: wgpu::Buffer, labels: Vec<&'static str>, pub acc: std::collections::BTreeMap<&'static str, f64>, pub frames: u32 }
 

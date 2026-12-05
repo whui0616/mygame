@@ -266,6 +266,8 @@ pub struct Engine {
 fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
 
 impl Engine {
+    /// 시험용: GPU가 낸 일을 다 끝낼 때까지 기다린다 (프레임 시간 재기)
+    pub fn gpu_wait(&self) { let _ = self.device.poll(wgpu::PollType::wait_indefinitely()); }
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
         crate::world::add_mats(&mut db);

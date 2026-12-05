@@ -275,7 +275,16 @@ pub fn probe(e: &mut Engine) {
     if sub1 { e.sub_steps = 1; }
     for f in 0..nf {
         if f == 1 && std::env::var("PROBE_SUB1_AFTER").is_ok() { e.sub_steps = 1; }
+        // PROBE_FT=1: 프레임마다 CPU 시간(명령 만들기·읽기 처리)과 GPU 끝날 때까지 전체 시간, 세부단계 쪼갬 수. PROBE_PROF면 GPU 단계별 시간도
+        let ft = std::env::var("PROBE_FT").is_ok() || e.prof.is_some();
+        if ft { e.gpu_wait(); }
+        let t0 = std::time::Instant::now();
         e.frame(true, false);
+        if ft {
+            let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
+            let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();
+            println!("  시간 f{f}: 쪼갬 {} 세부 {} · CPU {tc:.1} ms · 전체 {tt:.1} ms {g}", e.split, e.split as usize * e.sub_steps.max(1) as usize);
+        }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
