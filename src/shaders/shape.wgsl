@@ -39,19 +39,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let M0 = max(s0.x, 1e-6); let V0 = vec2<f32>(s1.w, mvy) / M0;
   // 벽·고정 입자 통로: 접촉 입자마다 '몸 전체를 세우는 충격량'을 내고 그 평균을 받는다. 그런데 다가오는 쌍만 세니, 몸은 이미 서거나 물러나는데
   // 떨림으로 국소 속도가 다가오는 입자 하나가 몸 전체 충격량을 또 줘서 박힌 공이 세부 단계마다 뒤로 더 밀려 거꾸로 튀었다.
-  // 몸이 그 접촉점에서 실제로 다가오는 속도(선속도 + 회전, 충격량의 회전 몫으로 접촉점을 얻음)로 세우고 반발(최대 0.3)까지만 준다
+  // 몸이 그 접촉점에서 이미 물러나는 중(선속도 + 회전, 충격량의 회전 몫으로 접촉점을 얻음)이면 그만큼 줄인다
   let IW = s6b.xy / nW; let iwl = length(IW);
   if (iwl > 1e-9 && (sd & 16u) == 0u && s4.y > 1e-4) {
     let h = IW / iwl; let tq = s6b.z / nW; let w0 = s4.x / s4.y; let rh = tq / iwl;   // rh = (r × h)
     let vc = dot(V0, h) + w0 * rh; let Me = 1.0 / (1.0 / M0 + rh * rh / s4.y);
-    let Imax = Me * 1.3 * max(-vc, 0.0);
-    if (iwl > Imax) { s6b = vec4<f32>(s6b.xyz * (Imax / iwl), s6b.w); }
+    // 접촉점이 이미 벽에서 떨어지는 중이면(vc > 0) 그 몫만큼 줄여 0까지: 다가오는 중에는 그대로 둔다 (굴러가는 공의 바닥 마찰·받침까지 깎지 않게)
+    let vsl = 0.25 * iwl / Me; if (vc > 0.0) { s6b = vec4<f32>(s6b.xyz * clamp(1.0 - vc / max(vsl, 1e-6), 0.0, 1.0), s6b.w); }
   }
   // 실제 충격량(짓눌림·장부)은 맞닿은 쌍마다 더한다. 짓눌리는 건 완전 비탄성이라 덩어리를 세울 수는 있어도 거꾸로 밀어낼 수는 없다:
   // 평균 통로(덩어리끼리·벽)가 이미 세웠거나 되튀게 했으면 그 방향으로 더 얹지 않는다 (고정된 머리를 친 강철 공이 짓누른 쌍의 상한을 다 더해 받아 반대로 튀었다)
   // 접촉점(충격량의 회전 몫으로 얻음)이 그 방향으로 실제로 다가오는 속도까지만: 몸이 이미 물러나는 중이면 더 밀지 않는다
   let IE = s5.xy; let iel = length(IE);
-  if (iel > 1e-9 && (sd & 32u) == 0u && s4.y > 1e-4) {
+  // 상대 속도를 아는 건 상대가 고정일 때뿐이라 벽·고정 입자와 맞닿은 덩어리에만 건다 (가만히 있다 맞은 덩어리는 다가오는 속도가 0이라 짓눌림 몫을 못 받았다)
+  if (iel > 1e-9 && s6.w > 0.5 && (sd & 32u) == 0u && s4.y > 1e-4) {
     let h = IE / iel; let rh = s5.z / iel; let Vb = V0 + (s2c / nC + s6b.xy / nW) / M0; let wb = (s4.x + s4.z / nC + s6b.z / nW) / s4.y;
     let vc = dot(Vb, h) + wb * rh; let Me = 1.0 / (1.0 / M0 + rh * rh / s4.y);
     let Imax = Me * max(-vc, 0.0);
