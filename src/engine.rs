@@ -169,7 +169,7 @@ pub struct Engine {
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
-    p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
+    p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_phys_lite: Option<(wgpu::ComputePipeline, Vec<wgpu::BindGroup>)>, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_sclr: wgpu::ComputePipeline, p_scpy: wgpu::ComputePipeline, g_sclr: wgpu::BindGroup, g_scpy: wgpu::BindGroup, sclr_u: wgpu::Buffer,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gsum1b: wgpu::RenderPipeline, g_gsum1b: wgpu::BindGroup, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
     p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
@@ -399,6 +399,13 @@ impl Engine {
         use wgpu::PrimitiveTopology::{PointList, TriangleList};
         let p_bin = cp(&m_bin, "bin");
         let p_phys = cp(&m_phys, "phys");
+        // 판 입자가 없을 때 쓸 가벼운 phys (판↔강체 쌍 한쪽 셈 LSM_ONE 끔): 쓰지 않는 갈래라도 레지스터를 잡아 판 휨을 꺼도 사격장이 +2.5 ms(데스크탑) 느렸다.
+        // 자동 묶음 배치는 파이프라인끼리 못 나눠 바인드 그룹을 따로 만든다. PHYS_ONE_ALWAYS=1이면 늘 무거운 쪽
+        let p_phys_lite = if consts.contains("const LSM_ONE: bool = true;") && std::env::var("PHYS_ONE_ALWAYS").is_err() {
+            let src = format!("{}\n{}", consts.replace("const LSM_ONE: bool = true;", "const LSM_ONE: bool = false;"), include_str!("shaders/phys.wgsl"));
+            let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("phys_lite"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+            Some(d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("phys_lite"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None }))
+        } else { None };
         let p_wake = cp(&m_wake, "sleep");
         let p_shape = cp(&m_shape, "shape");
         let p_spawn = cp(&m_spawn, "spawn");
@@ -438,7 +445,7 @@ impl Engine {
             let g = bg(p.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
             Some((p, g)) } else { None };
         fn ub(b: &wgpu::Buffer, off: u64, size: u64) -> wgpu::BindingResource<'_> { wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: off, size: std::num::NonZeroU64::new(size) }) }
-        let g_phys: Vec<_> = (0..MAX_SUB).map(|s| bg(p_phys.get_bind_group_layout(0), &[
+        let mk_gphys = |lay: wgpu::BindGroupLayout| -> Vec<wgpu::BindGroup> { (0..MAX_SUB).map(|s| bg(lay.clone(), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
             bge(4, tv(&gs[0])), bge(5, tv(&gs[1])), bge(6, tv(&nuc[0])), bge(7, tv(&air[0])), bge(8, tv(&blast)), bge(9, BR::Sampler(&lin)),
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
@@ -446,7 +453,9 @@ impl Engine {
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
             bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
             bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()),
-        ])).collect();
+        ])).collect() };
+        let g_phys = mk_gphys(p_phys.get_bind_group_layout(0));
+        let p_phys_lite = p_phys_lite.map(|p| { let g = mk_gphys(p.get_bind_group_layout(0)); (p, g) });
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
             bge(6, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(7, slp.as_entire_binding()), bge(8, lst.as_entire_binding()), bge(9, at_bufs.3.as_entire_binding()), bge(10, st[1].as_entire_binding()),
@@ -499,7 +508,7 @@ impl Engine {
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_sclr, p_scpy, g_sclr, g_scpy, sclr_u,
-            p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_phys_lite, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
@@ -683,7 +692,8 @@ impl Engine {
                 // 잠든 입자는 sleep 패스가 A→B로 옮겨 두고(예전엔 따로 통째 복사), phys는 깨어 있는 입자만 B에 쓴다.
                 // 같은 계산 패스 안에서 이어 돌린다 (wgpu는 디스패치마다 따로 동기화하니 결과는 같고, 쪼갠 세부 단계마다 패스 하나를 덜 만든다)
                 if c.split_pass { drop(cp); mk!("sleep"); cp = enc.begin_compute_pass(&Default::default()); }
-                cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                let (pp, gp) = match &self.p_phys_lite { Some((l, g)) if !self.mpm.live() && !self.lsm.live => (l, &g[s]), _ => (&self.p_phys, &self.g_phys[s]) };
+                cp.set_pipeline(pp); cp.set_bind_group(0, gp, &[]); cp.dispatch_workgroups(c.wg, 1, 1);
             }
             mk!("phys");
             if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
