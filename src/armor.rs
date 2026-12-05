@@ -105,7 +105,7 @@ impl ArmorGpu {
         let mut bytes = vec![0u8; AU_STRIDE as usize * subs];
         for s in 0..subs {
             self.step = self.step.wrapping_add(1);
-            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, ..Default::default() };
+            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, p1: std::env::var("ARM_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), ..Default::default() };
             let o = s * AU_STRIDE as usize; bytes[o..o + std::mem::size_of::<AU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.ub, 0, &bytes);
@@ -143,7 +143,9 @@ impl Canvas {
             let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
             let d = px * inn[0] + py * inn[1]; let s = px * along[0] + py * along[1];
             // PROBE_PIN=edge: 판 양 끝 3칸만 고정 (가운데는 휘고 밀릴 수 있게)
-            let pin_here = pin && (std::env::var("PROBE_PIN").map(|v| v != "edge").unwrap_or(true) || s.abs() > len * 0.5 - 3.0);
+            // PROBE_PIN=dot: 판 양 끝 가운데 한 칸씩만 고정 (핀 몇 개로 단 물체)
+            let pp = std::env::var("PROBE_PIN").unwrap_or_default();
+            let pin_here = pin && match pp.as_str() { "edge" => s.abs() > len * 0.5 - 3.0, "dot" => s.abs() > len * 0.5 - 1.5 && (d - t * 0.5).abs() < 0.6, _ => true };
             if d >= 0.0 && d < t && s.abs() <= len * 0.5 && x >= 0 && y >= 0 && x < e.w as i32 && y < e.h as i32 { self.put(x, y, m, g, pin_here); }
         } }
         g
@@ -174,6 +176,8 @@ pub fn probe(e: &mut Engine) {
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
     let (px, py) = (200.0f32, (h / 2) as f32);
     let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None);
+    // PROBE_SKULL=n: 판 앞에 뼈 n칸 (머리 단면처럼 두개골 뒤 뇌). PROBE_SKULLMAT로 재질 바꿈
+    let skull = env("PROBE_SKULL", 0.0); if skull > 0.0 { cv.plate(e, px - skull, py, ang, skull, 70.0, &std::env::var("PROBE_SKULLMAT").unwrap_or("BONE".into()), std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None); }
     let y0 = py as i32;
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
@@ -239,6 +243,10 @@ pub fn probe(e: &mut Engine) {
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
     }
     let plate_n0 = count(e, plate);
+    let shot_n0 = count(e, g);
+    // 연성 금속 탄은 세게 부딪치면 강체에서 풀려(덩어리 번호 0) 덩어리로는 못 센다. 발사 때 탄 자리를 기억해 같이 센다
+    let ss: Vec<bool> = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
+    let ins = |s: usize, rg: f32| (rg - g).abs() < 0.5 || ss.get(s).copied().unwrap_or(false);
     shot_start(e, g, [v, 0.0]);
     println!("case={case} plate={plate_mat} t={th} ang={ang} v={v:.3} plate particles={plate_n0}");
     let a = ang.to_radians();
@@ -252,10 +260,33 @@ pub fn probe(e: &mut Engine) {
     let sub1 = std::env::var("PROBE_SUB1").is_ok();
     if sub1 { e.sub_steps = 1; }
     for f in 0..nf {
+        if f == 1 && std::env::var("PROBE_SUB1_AFTER").is_ok() { e.sub_steps = 1; }
         e.frame(true, false);
-        if !sub1 && f > 12 && f % 4 != 3 { continue; }
+        if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
+        if std::env::var("PROBE_TDIFF").is_ok() {
+            static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+            let mut pv = PREV.lock().unwrap();
+            if pv.len() == e.rb.n {
+                let mut v: Vec<(f32, usize)> = (0..e.rb.n).map(|s| ((e.rb.data[s * 8 + 1][1] - pv[s]) * e.heat_c(e.rb.data[s * 8 + 1][0] as usize, e.rb.data[s * 8 + 1][3] as usize), s)).collect();
+                let tot: f32 = v.iter().map(|x| x.0).sum(); let pos: f32 = v.iter().filter(|x| x.0 > 0.0).map(|x| x.0).sum();
+                let rod: f32 = v.iter().filter(|x| ins(x.1, e.rb.data[x.1 * 8 + 2][0])).map(|x| x.0).sum();
+                v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                println!("  tdiff f{f} 합 {tot:.0} J 양수 {pos:.0} 탄 {rod:.0} 상위:");
+                for &(dq, s) in v.iter().take(6) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    {dq:.0} J T {:.0} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} hp {:.0}", e.rb.data[s * 8 + 1][1], p[0], p[1], p[2], p[3], r[0], r[1] as i32, e.rb.data[s * 8 + 1][2]); }
+                let hot = v.iter().filter(|x| x.0 > 50.0).count(); println!("    50 J 넘게 받은 입자 {hot}");
+            }
+            *pv = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect();
+        }
+        if std::env::var("PROBE_KTOP").is_ok() {
+            let mut v: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| { let p = e.rb.data[s * 8]; (p[2] * p[2] + p[3] * p[3], s) }).collect();
+            v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            let fast = v.iter().filter(|x| x.0 > 0.01).count();
+            println!("  ktop f{f} 0.1칸 넘게 움직이는 입자 {fast}");
+            for &(_, s) in v.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let b0 = e.rb.data[s * 8 + 3]; let b1 = e.rb.data[s * 8 + 4]; let nb = b0.iter().chain(b1.iter()).filter(|x| **x > 0.5).count(); println!("    {} pos ({:.1},{:.1}) v ({:.3},{:.3}) g {} fl {} 결합 {nb}", e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); }
+        }
+        if std::env::var("PROBE_HLOG").is_ok() { let t = e.totals(); println!("  hlog f{f} 열 {:.0} J (공기 {:.0}) 운동 {:.0} J", t.heat_j, e.rb.air_heat_j, t.ke_j); }
         if std::env::var("PROBE_DBG").is_ok() && f < 3 {
             let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, (usize, f32, i32)> = HashMap::new();
             for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { let en = gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default(); en.0 += 1; en.1 = e.rb.data[s * 8][0]; en.2 |= e.rb.data[s*8+2][1] as i32; } }
@@ -268,26 +299,61 @@ pub fn probe(e: &mut Engine) {
                 let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32;
                 let (x, y) = ((p[0] - 180.0) as i32, (p[1] - (py - 7.0)) as i32);
                 if !(0..40).contains(&x) || !(0..14).contains(&y) { continue; }
-                let c = if fl & 1024 != 0 { (b'J') as char } else if (r[0] - g).abs() < 0.5 { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
+                let c = if fl & 1024 != 0 { (b'J') as char } else if ins(s, r[0]) { if fl & 2048 != 0 { 'P' } else if fl & 32 != 0 { '*' } else { 'o' } } else if fl & 32 != 0 { 'x' } else { '#' };
                 let cell = &mut grid[y as usize][x as usize]; if *cell == ' ' || c == 'P' { *cell = c; }
             }
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
         }
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:04}.png")), f as f32 / 60.0); }
+        if std::env::var("PROBE_LDUMP").is_ok() { let a = ang.to_radians(); let inn = [a.cos(), a.sin()]; let pm = e.db.id(&plate_mat); let wm = e.db.id("WALL"); let mut k = [0; 3]; let mut dh = [0; 14]; let mut unp = 0; let mut g0 = 0; let mut mk: std::collections::BTreeMap<String, i32> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 || m == wm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let d = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let along = -(p[0] - px) * inn[1] + (p[1] - py) * inn[0]; if along.abs() > 34.0 { continue; } if m == pm { if (r[1] as i32) & 1 == 0 { unp += 1; } if r[0] < 0.5 { g0 += 1; } continue; } let z = if d < 0.0 { 0 } else if d < th { 1 } else { 2 }; k[z] += 1; if z == 1 { dh[(d as usize).min(13)] += 1; *mk.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert(0) += 1; } } println!("  f{f} 앞 {} 판속 {} 뒤 {} 깊이별 {:?} | 판 고정풀림 {unp} 덩어리빠짐 {g0} | 판속 종류 {:?}", k[0], k[1], k[2], &dh[..(th as usize).min(14)], mk); }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
-                    println!("  #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0} bonds={}", if (r[0] - g).abs() < 0.5 { "탄" } else { "판" }, r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1], b.len()); } }
+                    println!("  #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0} bonds={}", if ins(s, r[0]) { "탄" } else { "판" }, r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1], b.len()); } }
         }
-        let (n, cx, cy, vx, vy, front, maxt) = body(e, g);
+        if std::env::var("PROBE_ANC").is_ok() {
+            // 닻 하중: 고정 입자 S.zw(덩어리 하중 새는 합)를 전단 한계와 견준 비율 (phys.wgsl ancCap·ANC_SHEAR·ANC_TAU와 같은 식)
+            let sub = e.db.sub as f32; let ts = e.sub_dt / (60.0 * sub); let ka = (-ts * 2880.0).exp();
+            let (mut np, mut mx, mut sum) = (0, 0.0f32, 0.0f32);
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 1 == 0 { continue; }
+                let m = q[0] as usize; let rr = e.db.table[(m * e.db.mtw + 5) * 4];
+                if rr <= 0.0 || m != e.db.id(&plate_mat) { continue; }
+                let cap = rr * 1e9 * crate::engine::CELL_M * crate::engine::CELL_M * ts / 1e-3 / (crate::engine::CELL_M * 60.0 * sub);
+                let sv = e.rb.data[s * 8 + 7]; let js = (sv[2] * sv[2] + sv[3] * sv[3]).sqrt(); let _ = ka;
+                np += 1; let rt = js / (cap * 0.125); mx = mx.max(rt); sum += js * 1e-3 * crate::engine::CELL_M * 60.0 * sub / ts;
+            }
+            let (mut pp, mut pr, mut nfree, mut vmax) = (0.0f32, 0.0f32, 0, 0.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let pv = e.rb.data[s * 8]; let m = e.db.table_mass(q[0] as usize);
+                if (r[0] - g).abs() < 0.5 { pr += m * pv[2]; } else if q[0] as usize == e.db.id(&plate_mat) { pp += m * pv[2]; if (r[1] as i32) & 1 == 0 { nfree += 1; vmax = vmax.max(pv[2].abs()); } } }
+            let ng = { let mut gs: std::collections::BTreeMap<i64, (u32, u32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == e.db.id(&plate_mat) && r[0] > 0.5 { let en = gs.entry(r[0] as i64).or_default(); en.0 += 1; if (r[1] as i32) & 1 != 0 { en.1 += 1; } } } format!("{gs:?}") };
+            println!("  닻 f{f}: 판 덩어리 {ng} · 고정 {np} · 최대 하중/한계 {mx:.3} · 닻 힘 합 {:.1} kN · 운동량 탄 {pr:.0} 판 {pp:.0} · 판 최고 vx {:.1} m/s", sum / 1000.0, cells_to_ms(vmax));
+        }
+        let (n, cx, cy, vx, vy, front, maxt) = body(e, g, &ss);
         if std::env::var("PROBE_FLY").is_ok() { println!("  fly f{f} n={n} c=({cx:.1},{cy:.2}) v=({:.0},{:.1}) m/s", cells_to_ms(vx), cells_to_ms(vy)); }
         {
-            let slots: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
+            let slots: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && ins(s, e.rb.data[s * 8 + 2][0])).collect();
             let fs = slots.iter().copied().max_by(|&a, &b| e.rb.data[a * 8][0].partial_cmp(&e.rb.data[b * 8][0]).unwrap());
             shot_observe(e, g, &slots, [vx, vy], fs.unwrap_or(usize::MAX));
         }
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
+        // PROBE_THIST: 표적 재질 입자 온도 분포 (열이 몇 입자에 몰렸는지)
+        if std::env::var("PROBE_THIST").is_ok() { let pm = e.db.id(&plate_mat); let mut b = [0; 7]; let mut ex = 0.0f64; let mut top = 0.0f64; let mut ts: Vec<f32> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm || ss.get(s).copied().unwrap_or(false) { continue; } let t = q[1]; ts.push(t); let k = if t < 60.0 { 0 } else if t < 100.0 { 1 } else if t < 200.0 { 2 } else if t < 300.0 { 3 } else if t < 400.0 { 4 } else if t < 600.0 { 5 } else { 6 }; b[k] += 1; let hc = e.heat_c(pm, q[3] as usize) as f64; ex += (t as f64 - 22.0).max(0.0) * hc; } ts.sort_by(|a, b| b.partial_cmp(a).unwrap()); for t in ts.iter().take(10) { let hc = e.heat_c(pm, 0) as f64; top += (*t as f64 - 22.0).max(0.0) * hc; } println!("  thist f{f}: <60 {} | 60~100 {} | 100~200 {} | 200~300 {} | 300~400 {} | 400~600 {} | 600+ {} · 판(탄 빼고) 열 {:.0} J 중 상위 10입자 {:.0} J · 판 최고 {:.0}°C", b[0], b[1], b[2], b[3], b[4], b[5], b[6], ex, top, ts.first().copied().unwrap_or(0.0)); }
+        // PROBE_SPIKE: 탄 축에서 6칸 넘게 벗어나 빠르게 움직이는 입자 종류 (가시 자국을 긋는 것)
+        if std::env::var("PROBE_SPIKE").is_ok() { let mut k: std::collections::BTreeMap<String, (i32, f32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if (p[1] - py).abs() < 6.0 || sp < 1.5 || p[0] < px - 6.0 { continue; } let en = k.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert((0, 0.0)); en.0 += 1; en.1 = en.1.max(cells_to_ms(sp)); if cells_to_ms(sp) > 200.0 && en.0 <= 3 { println!("    가시 {} ({:.1},{:.1}) v ({:.2},{:.2}) g {} fl {}", e.db.mats[m].name, p[0], p[1], p[2], p[3], r[0], r[1] as i32); } } println!("  가시 f{f}: {:?}", k); }
+        // PROBE_FRAG: 탄이 아닌 입자(표적 조각)와 탄에서 떨어진 조각이 탄보다 빠르거나 탄 머리보다 앞서 나가는지, 운동 에너지 합
+        if std::env::var("PROBE_FRAG").is_ok() {
+            let vb = (vx * vx + vy * vy).sqrt(); let ke = |m: usize, vv: f32| 0.5 * e.db.table_mass(m) as f64 * 1e-3 * (cells_to_ms(vv) as f64).powi(2);
+            let (mut faster, mut ahead, mut ahead_t, mut vmax, mut ke_t, mut ke_b, mut ke_bf, mut nf) = (0, 0, 0, 0.0f32, 0.0f64, 0.0f64, 0.0f64, 0);
+            let mut amax = -1e9f32; let mut akind: std::collections::BTreeMap<String, i32> = Default::default(); let (mut ymn, mut ymx, mut rel, mut rvm) = (1e9f32, -1e9f32, 0, 0.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let sp = (p[2] * p[2] + p[3] * p[3]).sqrt();
+                let r = e.rb.data[s * 8 + 2];
+                if ss.get(s).copied().unwrap_or(false) { ymn = ymn.min(p[1]); ymx = ymx.max(p[1]); if (r[0] - g).abs() > 0.5 { rel += 1; rvm = rvm.max(sp); } ke_b += ke(m, sp); if (r[0] - g).abs() > 0.5 { ke_bf += ke(m, sp); nf += 1; } if (r[0] - g).abs() > 0.5 && p[0] > front[0] + 1.5 { ahead_t += 1; amax = amax.max(p[0] - front[0]); } continue; }
+                if sp < 0.02 { continue; } ke_t += ke(m, sp); vmax = vmax.max(sp);
+                if sp > vb * 1.05 && sp > 0.1 { faster += 1; } if p[0] > front[0] + 1.5 && sp > 0.1 { ahead += 1; amax = amax.max(p[0] - front[0]); *akind.entry(format!("{}/fl{}/g{}/{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32, if sp > vb * 1.05 { "빠름" } else { "-" })).or_insert(0) += 1; } }
+            println!("  파편 f{f}: 탄 높이 {:.1}칸 풀린 {rel}(최고 {:.0} m/s) · 탄 {:.0} m/s · 탄보다 빠른 표적 입자 {faster} (최고 {:.0} m/s) · 탄 머리보다 앞선 빠른 표적 입자 {ahead} · 앞선 탄 조각 {ahead_t} (최대 {:.1}칸) · 운동 에너지 탄 {:.0} J(떨어진 조각 {nf}개 {:.0} J) 표적 {:.0} J {:?}", ymx - ymn + 1.0, cells_to_ms(rvm), cells_to_ms(vb), cells_to_ms(vmax), amax.max(0.0), ke_b, ke_bf, ke_t, akind);
+        }
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
         let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0; let mut pmaxt = -300.0f32; let mut hot = 0;
         for s in 0..e.rb.n {
@@ -296,14 +362,14 @@ pub fn probe(e: &mut Engine) {
             let p = e.rb.data[s * 8];
             let dd = (p[0] - px) * inn[0] + (p[1] - py) * inn[1];
             let is_plate_mat = q[0] as usize == e.db.id(&plate_mat) || (r[1] as i32 & 32) != 0;
-            if (r[1] as i32 & 32) != 0 && (r[0] - g).abs() > 0.5 { broken += 1; }
+            if (r[1] as i32 & 32) != 0 && !ins(s, r[0]) { broken += 1; }
             if (r[1] as i32 & F_SPALL) != 0 { flagged += 1; }
-            if (r[1] as i32 & 2048) != 0 && (r[0] - g).abs() < 0.5 { pen += 1; }
+            if (r[1] as i32 & 2048) != 0 && ins(s, r[0]) { pen += 1; }
             if (r[1] as i32 & F_JET) != 0 { jets += 1; jx = jx.max(p[0]); }
             if q[0] as usize == e.db.id("COPPER") { cu += 1; }
-            if q[0] as usize == e.db.id(&plate_mat) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
-            if (r[0] - g).abs() < 0.5 && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
-            if dd > th + 1.5 && (r[0] - g).abs() > 0.5 && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
+            if q[0] as usize == e.db.id(&plate_mat) && !ss.get(s).copied().unwrap_or(false) { pmaxt = pmaxt.max(q[1]); if q[1] > 60.0 { hot += 1; } }
+            if ins(s, r[0]) && dd > th + 1.0 && (r[1] as i32 & 32) == 0 { thru += 1; }
+            if dd > th + 1.5 && !ins(s, r[0]) && is_plate_mat && p[0] < px + 120.0 { spall += 1; if (p[2] * p[2] + p[3] * p[3]).sqrt() > 0.05 { spall_fast += 1; } }
         }
         // 구멍 깊이: 탄 축 위(±1칸)에서 판 앞면부터 처음 남아 있는 판 입자까지 (0도 판 기준)
         let pm = e.db.id(&plate_mat);
@@ -346,7 +412,7 @@ pub fn probe(e: &mut Engine) {
                 let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || wall_slots.contains(&s) { continue; }
                 let p = e.rb.data[s * 8]; let xr = wall_x1 as f32 + (p[1] - y0 as f32) * wall_diag; if p[0] <= xr + 1.5 { continue; }
                 let r = e.rb.data[s * 8 + 2];
-                if (r[0] - g).abs() < 0.5 { cross_tan += 1; } else { cross += 1; }
+                if ins(s, r[0]) { cross_tan += 1; } else { cross += 1; }
                 if std::env::var("PROBE_WDBG").is_ok() && cross + cross_tan <= 4 { println!("        넘음 {} ({:.1},{:.1}) v=({:.2},{:.2}) fl={} T={:.0}", e.db.mats[q[0] as usize].name, p[0], p[1], p[2], p[3], r[1] as i32, q[1]); }
             }
             let wall_brk = wall_slots.iter().filter(|&&s| (e.rb.data[s * 8 + 2][1] as i32 & crate::engine::F_BROKEN) != 0 || e.rb.data[s * 8 + 1][0] < 0.5).count();
@@ -358,7 +424,7 @@ pub fn probe(e: &mut Engine) {
         if n == 0 { break; }
     }
     if wall_gap >= 0.0 { println!("벽 시험: 벽이 멀쩡할 때 벽을 넘어간 파편 최대 {wall_cross_max} (0이어야 함){}", if wall_holed { " · 벽이 뚫림" } else { "" }); }
-    { let pm = e.db.id(&plate_mat); let left = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm).count(); println!("남은 표적 재질 입자 {left} / {plate_n0}"); }
+    { let pm = e.db.id(&plate_mat); let left = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm && !ss.get(s).copied().unwrap_or(false)).count(); println!("남은 표적 재질 입자 {left} / {plate_n0}"); }
     println!("기록: {}", shot_notes(e, g).join(" · "));
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {
@@ -367,16 +433,17 @@ pub fn probe(e: &mut Engine) {
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
+        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
 fn count(e: &Engine, g: f32) -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).count() }
-fn body(e: &Engine, g: f32) -> (usize, f32, f32, f32, f32, [f32; 2], f32) {
+fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2], f32) {
     let (mut n, mut cx, mut cy, mut vx, mut vy, mut fx, mut fy, mut mt) = (0, 0.0, 0.0, 0.0, 0.0, -1e9f32, 0.0, -300.0f32);
     for s in 0..e.rb.n {
         let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
-        if (e.rb.data[s * 8 + 2][0] - g).abs() > 0.5 { continue; }
+        if (e.rb.data[s * 8 + 2][0] - g).abs() > 0.5 && !ss.get(s).copied().unwrap_or(false) { continue; }
         let p = e.rb.data[s * 8];
         n += 1; cx += p[0]; cy += p[1]; vx += p[2]; vy += p[3]; mt = mt.max(q[1]);
         if p[0] > fx { fx = p[0]; fy = p[1]; }
@@ -389,7 +456,7 @@ fn body(e: &Engine, g: f32) -> (usize, f32, f32, f32, f32, [f32; 2], f32) {
 #[derive(Clone, Copy)]
 struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
 
@@ -486,8 +553,27 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
             if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
         }
-        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={}", slots.len(), h.at, h.los); }
-        if k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
+
+        // 탄 머리 바로 앞(3칸 안, 탄 길 옆 3칸 안)에 아직 표적 재질이 붙어 있으면 뚫고 나온 게 아니라 표적을 통째로 밀고 가는 중이다
+        // (핀이 뽑혀 판이 탄을 박은 채 날아가면 판 뒤 선을 넘어도 관통이 아니다)
+        let mut ahead = 0;
+        if k >= 3 {
+            let fd = slots.iter().map(|&s| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] }).fold(f32::MIN, f32::max);
+            // 표적 몸통(입자 30개 넘는 덩어리)만 본다: 뚫고 나가며 앞으로 밀어낸 마개·파편은 탄 앞에 있어도 관통이다
+            let mut gn: HashMap<i64, usize> = HashMap::new();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == h.mat && r[0] > 0.5 && (r[1] as i32) & 32 == 0 { *gn.entry(r[0] as i64).or_default() += 1; } }
+            for s in 0..e.rb.n {
+                let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; }
+                let r = e.rb.data[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & 32 != 0 || gn.get(&(r[0] as i64)).copied().unwrap_or(0) <= 30 { continue; }
+                let p = e.rb.data[s * 8]; let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]);
+                let d = rx * h.dir[0] + ry * h.dir[1]; let lat = (rx * h.dir[1] - ry * h.dir[0]).abs();
+                if d > fd && d < fd + 3.0 && lat < 3.0 { ahead += 1; }
+            }
+        }
+        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={} ahead={ahead}", slots.len(), h.at, h.los); }
+        // 한 번 통째로 밀고 간 탄은 나중에 표적이 벽에 부딪혀 떨어져도 관통으로 치지 않는다
+        if ahead >= 3 { sh.carried = true; }
+        else if !sh.carried && k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
@@ -503,6 +589,7 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
         match sh.exit {
             Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
             Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
+            None if sh.carried => out.push("관통 못 함 (표적을 통째로 밀고 감: 고정이 뽑혔거나 고정되지 않은 표적)".into()),
             None => out.push("관통 못 함".into()),
         }
     }

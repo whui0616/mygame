@@ -16,6 +16,7 @@ fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
 // 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
 // 충격 가열: 소성 일·충격이 열로 가는 비율, 1 MJ/kg 가 몇 도인지 (비열 약 0.5 kJ/kg·K)
+const PUSH_LAT: f32 = 0.3;   // 탄 몸에 끌려가는 조각이 탄 축에서 비켜나는 속도 (탄 속도 대비, 순간 공동이 벌어지는 빠르기)
 const HEAT_ETA: f32 = 0.35; const HEAT_K: f32 = 2000.0;
 fn shockMelt(o: i32, pos: vec2<f32>, vel: vec2<f32>, T: f32, Q: vec4<f32>, R: vec4<f32>) {
   let m = ri(Q.x); var nm = m; var t = T; var f = F_BROKEN;
@@ -59,7 +60,8 @@ fn solidAt(p: vec2<f32>, g: f32) -> bool {
     let j = i32(grid[gE(cell, L)]) - 1; if (j < 0) { continue; }
     let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
     let Rj = cur[j * 8 + 2];
-    if (ri(MT(mj, 0).x) == 1 && (ri(Rj.y) & F_BROKEN) == 0 && !sameBody(Rj.x, g)) { return true; }
+    // 떨어져 나간 조각도 질량이 그 자리에 있다 (무른 조직 속에서 탄 앞의 으깨진 조각을 빈칸으로 보면 맨 앞 입자가 뒷면 파편처럼 탄보다 빠르게 튀어 조직을 뚫고 나갔다)
+    if (ri(MT(mj, 0).x) == 1 && !sameBody(Rj.x, g)) { return true; }
   }
   return false;
 }
@@ -112,14 +114,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let Pj = cur[j * 8]; let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
         let Rj = cur[j * 8 + 2]; let flj = ri(Rj.y);
-        if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2) { ahead = true; } continue; }
+        if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2 && (grp > 0.5 || (u32(u.p1) & 32u) == 0u)) { ahead = true; } continue; }
         let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
         let dn = d / r;
         // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
         let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 3).y > 0.0;
         if (hard && r < 1.2) { wall = true; }
         // 떨어져 나간 조각·분출물은 빠르게(1 km/s 넘게) 스칠 때만 흘려보내고, 느리면 보통 접촉으로 밀고 밀린다
-        if (!pinned && !hard && sp > u.vmin && r < 1.2 && dot(dn, vel / sp) > -0.4 && ((flj & F_BROKEN) == 0 || length(vel - Pj.zw) > 3.0 * u.vmin)) {
+        // 구멍을 낼 수 있을 때만(테이트: ½ρpV² + Yp > Rt). 못 뚫는 탄·조각이 표면에 닿았다고 장갑 속으로 스며들지 않게
+        let vkS = length(w) * k2v;
+        let canHole = 0.5 * rho * vkS * vkS + st.x > strT[mj].y || rigidP(st.x, n0.y, strT[mj].y, vkS, u.krig);
+        if (!pinned && !hard && sp > u.vmin && r < 1.2 && canHole && dot(dn, vel / sp) > -0.4 && ((flj & F_BROKEN) == 0 || length(vel - Pj.zw) > 3.0 * u.vmin)) {
           sideT = true;
           if ((flj & F_BROKEN) == 0 && ductile(mj) && rigidP(st.x, n0.y, strT[mj].y, length(w) * k2v, u.krig)) { sideDuct = true; }
         }
@@ -142,7 +147,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
         // 이미 떨어져 나간 조각(분류 빼고)은 파고들지 않는다: 보통 물리 접촉으로 부딪힌다
         let atk = (flj & F_BROKEN) == 0 || (flj & F_JET) != 0 || (mj == M_COPPER && (flj & F_DET) != 0); // 막 터져 아직 분류 표시 전인 구리도 분류
-        if (broken && atk && spj > u.vmin && r < 1.2) { nearAtk = true; }
+        // 빠른 탄 몸이 나에게 올 때만 (가만히 있는 장갑 쪽으로 내가 날아가는 건 빼고: 그건 보통 접촉으로 튕기거나 쌓인다)
+        if (broken && atk && spj > u.vmin && length(vj) > u.vmin && dot(wj, -dn) > 0.0 && (flj & F_PIN) == 0 && r < 1.2) { nearAtk = true; }
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.0 && dot(wj, -dn) > 0.0 && spj > pushS) { pushS = spj; pushV = vj; pushD = -dn; }
         if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
           if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
@@ -202,12 +208,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 뒷면: 후면 파편. 탄 진행 방향으로 원뿔 모양 (±30°)
         fl |= F_SPALL;
         vel = rot(hitDir, (hq(i, 5) - 0.5) * 1.05) * hitVc * (0.45 + 0.5 * hq(i, 6)) * st.z + vel;
+        // 맞은 표적 입자는 탄보다 빨라질 수 없다 (비탄성: 이미 끌려가던 속도에 또 더하면 탄의 1.5~1.9배가 됐다)
+        { let vmax = max(length(P.zw), 0.95 * hitVc); let sv = length(vel); if (sv > vmax) { vel *= vmax / sv; } }
       } else {
         // 구멍 속: 지우지 않고, 뜨거운 파편(녹으면 용융물, 더 뜨거우면 증기)으로 구멍 벽 바깥과 입구 쪽으로 튄다 (크레이터 분출)
         var sgn = select(-1.0, 1.0, hq(i, 7) < 0.5);
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         // 무른 재질은 옆으로 조금 밀리고 탄을 따라 끌려갈 뿐 멀리 튀지 않는다 (좁은 통로)
         vel = vel + (side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9))) * st.z + hitDir * uc * 0.3 * (1.0 - st.z);
+        { let vmax = max(length(P.zw), 0.95 * hitVc); let sv = length(vel); if (sv > vmax) { vel *= vmax / sv; } }
         // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
         if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
       }
@@ -237,14 +246,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (rig && tDuct > 0.5 * tgtW) {
         // 연성 금속 판을 미는 느린 탄: 보통 접촉으로 민다 (파고듦 표시 없음). 판이 휘고 탄도 뭉개진다.
         // 그래도 금속을 밀어 헤치는 저항은 받는다: 표적 저항 Rt × 머리 넓이 (풀려난 판 입자가 가볍게 비켜나도 탄은 그만큼 느려진다. 이게 없으면 느린 탄이 두꺼운 강철을 뚫었다)
-        // 구멍 바닥이 단계마다 1.5·V·dt 칸 물러난다고 보고, 그 부피 × Rt 만큼의 일을 탄 머리가 낸다 (강체 맞춤이 몸 전체로 나눈다). 잃은 운동 에너지의 반은 머리가 소성 일로 데워진다(나머지는 판 쪽이 휘며 받는다)
+        // 구멍 바닥이 단계마다 1.5·V·dt 칸 물러난다고 보고, 그 부피 × Rt 만큼의 일을 탄 머리가 낸다 (강체 맞춤이 몸 전체로 나눈다). 잃은 운동 에너지의 1할만 머리가 소성 일로 데워진다(나머지는 판 쪽이 휘고 데워지며 받는다)
         if (tJ >= 0 && !ahead && tRr < 1.45 && grp > 0.5) {
           let E = Rt * min(wc * u.dt * 1.5, 1.0);
           let dvk = E / (max(rho, 0.05) * max(V, 1e-3));
           let v0 = vel;
           vel -= wd * min(dvk / k2v, wc * 0.5);
           let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
-          T += min(600.0, 0.5 * max(dke, 0.0) * 1000.0 / max(st.w, 0.1));
+          // 강체 관통은 소성 일 대부분이 표적 쪽(구멍 둘레)에서 난다. 탄 머리는 1할만 받고, 녹는점 0.8배 위로는 이 열로 못 올린다 (머리 입자 몇 개가 몸 전체 감속 일을 다 받아 텅스텐이 3500°C까지 갔다)
+          if ((u32(u.p1) & 16u) == 0u) { let Tcap = 0.8 * MT(mat, 2).x; if (T < Tcap) { T = min(Tcap, T + min(600.0, 0.1 * max(dke, 0.0) * 1000.0 / max(st.w, 0.1))); } }
           cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w);
         }
         cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
@@ -273,7 +283,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         let uc = wc * U / max(V, 1e-4);
         let v0 = vel;
-        vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.3 + 0.4 * hq(i, 13));
+        // 깎인 탄 머리는 구멍 바닥을 따라 옆으로 흘러나가는데, 그 일 대부분이 소성 변형열이 된다: 옆 속도는 깎이는 속도의 0.15~0.35배 (예전 0.3~0.7배면 납 조각이 탄보다 빨리 사방으로 튀어 조직을 뚫었다)
+        vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.15 + 0.2 * hq(i, 13));
         // 깎인 탄 머리의 충격 가열: 이 입자가 잃은 운동 에너지의 일부만 열이 된다 (잃은 것보다 많이 데우지 않는다)
         // 깎인 탄 머리가 받는 충격열: 탄 쪽 충격 압축 ½(V−U)²와 소성 일 Yp/ρp (MJ/kg). 잃은 운동 에너지의 나머지는 조각의 움직임과 표적 쪽으로 간다
         let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;    // MJ/kg
@@ -282,7 +293,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 깎인 탄 머리도 지우지 않고 일부는 녹은·증기 입자로 바꿔 속도를 유지한 채 날려 보낸다
         if (hq(i, 14) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
       } else {
-        if (!wall && U > 0.02 * V) { fl |= F_PEN; }
+        if ((u32(u.p1) & 4u) == 0u && !wall && U > 0.02 * V) { fl |= F_PEN; }
         // 깎이며 뚫을 때: 내 앞 표적이 물러나면(표적 쪽과 같은 쌍 해시) 그 표적을 데운 열 η(½U² + Rt/ρt)를 내가 낸다.
         // ΔV = E / (ρp V) (km/s). 통째로 파고들 땐 감속 힘이 이미 그 일을 하므로 따로 내지 않는다
         if (tJ >= 0 && !ahead) {
@@ -316,17 +327,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   // 옆면만 구멍 벽에 닿은 탄 입자: 구멍 벽이 몸 전체를 붙잡지 않게 (실제 구멍은 탄보다 넓다)
-  if (sideT && !sideDuct && !wall && ((grp > 0.5 && !broken) || isJet)) { fl |= F_PEN; }
+  if ((u32(u.p1) & 1u) == 0u && sideT && !sideDuct && !wall && ((grp > 0.5 && !broken) || isJet)) { fl |= F_PEN; }
   // 구멍 속 조각이 빠른 탄과 겹쳐 있으면 서로 밀어내지 않는다 (겹침 밀어내기가 탄을 가속시키지 않게). 조각은 이미 튀는 속도를 받았다
-  if (broken && !isJet && nearAtk) { fl |= F_PEN; }
+  if ((u32(u.p1) & 2u) == 0u && broken && !isJet && nearAtk) { fl |= F_PEN; }
   // 조각 역할: 탄 몸과 겹친 조각은 탄 속도로 끌려가고 탄 축에서 조금 비켜난다 (탄이 그 운동량을 위에서 냈다)
   var velOut = any(vel != P.zw);
-  if (pushS > 0.0) {
+  if (pushS > 0.0 && (u32(u.p1) & 8u) == 0u) {
     let a = pushV / max(length(pushV), 1e-5); let along = dot(vel, a);
     let tgt = length(pushV) * 0.95;
     if (along < tgt) { vel += a * (tgt - along); }
     let lat = pushD - a * dot(pushD, a);
-    if (length(lat) > 1e-3) { vel += normalize(lat) * pushS * 0.05; }
+    // 옆으로 비켜나는 속도는 목표값까지만 (단계마다 더하면 쌓여서 조각이 탄보다 빨라지고 탄 앞으로 튀어 나가 조직을 다 부쉈다)
+    if (length(lat) > 1e-3) { let ln = normalize(lat); let lv = dot(vel, ln); let lt = length(pushV) * PUSH_LAT; if (lv < lt) { vel += ln * (lt - lv); } }
+    // 끌려가는 조각은 탄보다 빠를 수 없다
+    { let vm = length(pushV); let sv = length(vel); if (sv > vm) { vel *= vm / sv; } }
     velOut = true;
   }
   if (velOut) { cur[o] = vec4<f32>(pos, vel); }
