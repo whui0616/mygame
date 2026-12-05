@@ -1033,7 +1033,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (any && shC) {
           // 압력은 그 트인 칸 주인 가스 입자의 압력 (화소 힘에는 gaswall이 막아 세운 운동량도 섞여 있어 쓰지 않는다)
           let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
-          var pG = 0.0; if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = (ld(jg, 5).w - 1.013) * 1e5; } }
+          var pG = 0.0; if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = ld(jg, 5).w * 1e5; } }
           let pb = burstS(mat) * 1e9 * pbS;
           if (pG > pb) {
             pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
