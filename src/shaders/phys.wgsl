@@ -491,12 +491,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 그보다 세게 맞으면 그만큼만 덩어리에 전하고, 맞은 입자는 덩어리(강체)에서 빠져 소성 영역이 된다 (결합으로만 이웃과 이어져 밀리고 휘고 늘어남)
                 if (ductI && !pinned) {
                   // 판 입자가 낀 쌍은 두 쪽이 같은 상한(무른 쪽 항복)으로 주고받는다: 판(강철) 쪽만 높은 상한으로 받으면 납탄이 잃은 것보다 판이 더 받아 운동량이 생겼다
-                  let lsmP = ((fl0 | flj) & F_LSM) != 0 && PLATE_MPM && ductJ && (u32(u.pad2) & 16777216u) == 0u;
+                  // 연성 금속끼리는 언제나 무른 쪽 항복이 한 쌍의 상한이다 (납탄이 강철을 칠 때 강철 쪽만 제 항복까지 받으면 탄이 잃은 것보다 더 받고,
+                  // 110 m/s 납 덩어리가 강철 벽을 풀어 차체가 위아래로 갈라졌다: 납이 낼 수 있는 압력은 강철 항복에 못 미친다)
+                  // 상대가 무른 쪽이고 그 맞닿는 압력(½ρv² + 상대 항복, 닻 규칙과 같은 식)이 내 항복에 못 미치면 나는 풀리지 않는다
+                  let vkP = -vn * CELL_M * 60.0 * u.sub * 1e-3;
+                  let weakJ = MT(mj, 1).x < 0.5 * m1.x && 0.5 * n0.y * vkP * vkP + DUCT_RGPA * MT(mj, 1).x / 0.27 < DUCT_RGPA * m1.x / 0.27;
+                  let lsmP = ductJ && ((((fl0 | flj) & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 16777216u) == 0u) || (weakJ && (u32(u.pad2) & 67108864u) == 0u));
                   let sY = DUCT_RGPA * 1e9 * select(m1.x, min(m1.x, MT(mj, 1).x), lsmP) / 0.27;
                   let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
                   // 탄도 충돌(맞닿는 속도 약 50 m/s 넘게)에서, 상대도 금속처럼 단단할 때만: 떨어지거나 굴러 부딪치는 보통 충돌은 강체로 받고,
                   // 살·물 같은 무른 것을 지날 때는 탄이 무너지지 않는다 (그 저항은 armor.wgsl 테이트 식이 정한다)
-                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if (Rj.x > 0.5 || pinj) { yieldHit = true; } }
+                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if ((Rj.x > 0.5 || pinj) && !(lsmP && MT(mj, 1).x < m1.x)) { yieldHit = true; } }
                 }
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다
