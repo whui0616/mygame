@@ -9,11 +9,8 @@ const bt = eng.slice(eng.indexOf('const MTW = 12;'), eng.indexOf('buildMatTable(
   .replace(/const MTW = 12; const matTex = [^\n]*\n/, 'const MTW = 12;\n')
   .replace(/\n\s*gl\.bindTexture[^\n]*\n/, '\n  return d;\n');
 const tools = items.slice(items.indexOf('const TOOLS = {'), items.indexOf('function m(id)'));
-// 설치형 전용 재질: 얼어붙은 물질(액체·액화 기체가 녹는점 아래로 식은 것, aux = 원래 재질)
-const matsN = mats.replace('const NM = MATS.length;', `const ICED = MATS.length;
-def(ICED, { name: '얼어붙은 물질', kind: K_SOLID, dens: 3, hp: 20, c: [200, 220, 235], v: 6, cond: .1, brittle: .4, hide: 1, d: '액체나 액화 기체가 녹는점 아래로 식어 굳은 것. 녹는점을 넘으면 다시 녹아요.' });
-const NM = MATS.length;`);
-if (matsN === mats) throw new Error('NM 줄을 못 찾음');
+// 설치형 전용 재질 '얼어붙은 물질'(ICED=165)과 그 뒤 인체 조직 2는 web/a_mats.js에 직접 정의돼 있다
+const matsN = mats;
 const src = matsN + `
 const SUB_DEFAULT = 48;
 ${bt}
@@ -29,7 +26,7 @@ const out = {
   mats: MATS.map((m, t) => ({ id: t, name: m.name, desc: m.d || '', kind: m.kind, c: m.c, sym: m.sym || null, z: m.Z || null, iso: !!m.iso, pin: ALWAYS_PIN(t), hp: m.hp === Infinity ? 1e6 : (m.hp || 1), t0: m.t0 != null ? m.t0 : AMB })),
   tools: Object.fromEntries(Object.entries(TOOLS).map(([k, v]) => [k, { name: v.name, c: v.c, desc: v.d, brush: !!v.brush }])),
   cats: CATS.map(([n, list]) => ({ name: n, items: list.map(e => e.k === 'm' ? { m: e.id } : { t: e.id }) })),
-  ids: { WALL, SAND, WATER, OIL, STONE, STEEL, WOOD, GLASS, GRAVEL, SAWDUST, SHARD, SMOKE, STEAM, FIRE, TNT, METAL, GUNPOW, ICE, MOLTEN, CLONE, VOID, ACID, SALT, BRINE, SNOW, FGAS, NITRO, VINE, RUBBER, COPPER, COAL, TUNG, CRYO, CELL, TITAN, CERAMIC, CONCRETE, LEAD, ALUM, ARAMID, PLASTIC, HEX, FRAG, THERMITE, CRYOB, EMPB, HEATER, COOLER, PUMP, SUCK, FAN, ERA, HEATC, SKIN, FAT, MUSCLE, BONE, CART, TENDON, ORGAN, BRAIN, BLOOD, BONEFRAG, GEL, VAPOR, MAGNET, FROZEN: ICED },
+  ids: { WALL, SAND, WATER, OIL, STONE, STEEL, WOOD, GLASS, GRAVEL, SAWDUST, SHARD, SMOKE, STEAM, FIRE, TNT, METAL, GUNPOW, ICE, MOLTEN, CLONE, VOID, ACID, SALT, BRINE, SNOW, FGAS, NITRO, VINE, RUBBER, COPPER, COAL, TUNG, CRYO, CELL, TITAN, CERAMIC, CONCRETE, LEAD, ALUM, ARAMID, PLASTIC, HEX, FRAG, THERMITE, CRYOB, EMPB, HEATER, COOLER, PUMP, SUCK, FAN, ERA, HEATC, SKIN, FAT, MUSCLE, BONE, CART, TENDON, ORGAN, BRAIN, BLOOD, BONEFRAG, GEL, VAPOR, MAGNET, FROZEN: ICED, SCLERA, CORNEA, LENS, VITREOUS, ENAMEL, DENTIN, VESSEL, NERVE, CORD, CSF, MARROW, TONGUE, MUCOSA, LUNG, HAIR, BIO2_LO: SCLERA, BIO2_HI: HAIR },
   el: EL,
 };
 require('fs').writeFileSync(process.argv[2], JSON.stringify(out));

@@ -39,6 +39,11 @@ const STRENGTH: &[(&str, f32, f32, f32)] = &[
     // 무른 생체 조직: 강도가 MPa 수준이라 권총탄 정도에서는 밀어내는 관성(½ρV²)이 거의 전부다
     ("SKIN", 0.01, 0.02, 0.15), ("FAT", 0.001, 0.002, 0.15), ("MUSCLE", 0.002, 0.005, 0.15), ("CART", 0.01, 0.03, 0.3),
     ("TENDON", 0.03, 0.06, 0.3), ("ORGAN", 0.001, 0.002, 0.15), ("BRAIN", 0.0005, 0.001, 0.15),
+    // 인체 조직 2: 눈·혈관·신경은 피부·힘줄 사이, 척수·골수·폐는 뇌·장기 수준. 머리카락은 가닥 사이 공기 때문에 덩어리로는 무르다. 치아는 경도(법랑질 약 3.5 GPa, 상아질 약 0.7 GPa)에서 어림
+    ("SCLERA", 0.01, 0.02, 0.15), ("CORNEA", 0.005, 0.01, 0.15), ("LENS", 0.001, 0.002, 0.15), ("VESSEL", 0.005, 0.01, 0.15),
+    ("NERVE", 0.005, 0.01, 0.15), ("CORD", 0.0007, 0.0015, 0.15), ("MARROW", 0.0005, 0.001, 0.15), ("TONGUE", 0.002, 0.005, 0.15),
+    ("MUCOSA", 0.001, 0.003, 0.15), ("LUNG", 0.0002, 0.0005, 0.15), ("HAIR", 0.001, 0.002, 0.3),
+    ("ENAMEL", 0.3, 1.4, 0.3), ("DENTIN", 0.15, 0.5, 0.3),
 ];
 pub fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     let mut t: Vec<[f32; 4]> = (0..db.mats.len()).map(|m| {
@@ -54,13 +59,16 @@ pub fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
         t[m][3] = (2.5 / rho).clamp(0.13, 4.2);
     }
     for (k, c) in [("STEEL", 0.49), ("METAL", 0.49), ("TUNG", 0.134), ("LEAD", 0.129), ("COPPER", 0.385), ("ALUM", 0.9), ("TITAN", 0.52),
-                   ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8)] {
+                   ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8),
+                   // IT'IS 조직 물성 v4.1 (법랑질·상아질·머리카락은 문헌 값)
+                   ("SCLERA", 4.2), ("CORNEA", 3.6), ("LENS", 3.1), ("VITREOUS", 4.05), ("ENAMEL", 0.75), ("DENTIN", 1.17), ("VESSEL", 3.3),
+                   ("NERVE", 3.6), ("CORD", 3.6), ("CSF", 4.1), ("MARROW", 2.7), ("TONGUE", 3.4), ("MUCOSA", 3.15), ("LUNG", 3.9), ("HAIR", 1.5)] {
         if let Some(&id) = db.ids.get(k) { t[id][3] = c; }
     }
     // 열이 되는 몫: 무른 조직은 밀려나는 움직임(h)으로, 잘 깨지는 재질은 균열·조각 운동으로 에너지가 가서 거의 데워지지 않는다.
     // 셰이더는 ΔT = η·e·1000 / st.w 로 쓰니 st.w = 비열 ÷ 몫
     for m in 0..db.mats.len() { if t[m][2] < 0.5 { t[m][3] /= t[m][2].max(0.05); } }
-    for k in ["GLASS", "CERAMIC", "STONE", "CONCRETE", "ICE", "BONE"] { if let Some(&id) = db.ids.get(k) { t[id][3] /= 0.1; } }
+    for k in ["GLASS", "CERAMIC", "STONE", "CONCRETE", "ICE", "BONE", "ENAMEL", "DENTIN"] { if let Some(&id) = db.ids.get(k) { t[id][3] /= 0.1; } }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.5 / 0.1]; }
     // 열화 우라늄 합금(U-0.75Ti): 동적 강도는 텅스텐 합금과 같게, 표적으로서는 조금 무르게. 비열 0.116 kJ/kg·K (du.rs)
     if let Some(&d) = db.ids.get("DU") { t[d] = [2.0, 5.5, 1.0, 0.116]; }

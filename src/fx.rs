@@ -518,6 +518,8 @@ pub fn shot(scene: &str) {
     let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let out = std::env::var("FXOUT").unwrap_or("/tmp".into());
+    // 파일 이름에 장면 키를 쓰되 윈도우에서 못 쓰는 글자('s:body'의 ':'는 NTFS 대체 스트림이 된다)는 '_'로
+    let fname: String = scene.chars().map(|c| if matches!(c, ':' | '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
     let mut e = Engine::new(&dev, &q);
     let id = |e: &Engine, k: &str| e.db.id(k);
     let (w, h) = (e.w as i32, e.h as i32);
@@ -609,7 +611,7 @@ pub fn shot(scene: &str) {
             let data = buf.slice(..).get_mapped_range().expect("map");
             let mut ppm = format!("P6\n{tw} {th}\n255\n").into_bytes();
             for y in 0..th { for x in 0..tw { let o = (y * bpr + x * 4) as usize; ppm.extend_from_slice(&data[o..o + 3]); } }
-            std::fs::write(format!("{out}/{scene}_v{v}_f{f}.ppm"), ppm).unwrap();
+            std::fs::write(format!("{out}/{fname}_v{v}_f{f}.ppm"), ppm).unwrap();
         }
         if f % 20 == 0 {
             let mut c = std::collections::BTreeMap::new();

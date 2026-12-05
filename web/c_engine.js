@@ -73,7 +73,7 @@ function buildMatTable() {
     const grav = kind === K_GAS || kind === K_FIRE ? (m.grav || -.1) * 1.2 : 1;
     const drag = me.drag != null ? me.drag : (kind === K_GAS || kind === K_FIRE ? .1 : kind === K_POWDER ? .004 : kind === K_LIQUID ? .003 : .0006 / Math.max(.5, m.dens));
     d.set([(m.eheat || 0) / SUB_DEFAULT * 2, grav, drag, me.visc || (kind === K_LIQUID ? .1 : 0)], o + 16);
-    const debris = (m.brittle || [STONE, CONCRETE, ICE, COAL, MUSCLE, ORGAN, BRAIN].includes(t)) && m.debris ? m.debris : 0;
+    const debris = (m.brittle || [STONE, CONCRETE, ICE, COAL, MUSCLE, ORGAN, BRAIN, VESSEL, CORD, MARROW, TONGUE, MUCOSA, LUNG].includes(t)) && m.debris ? m.debris : 0;
     d.set([m.t0 != null ? m.t0 : AMB, m.keepT != null ? m.keepT : -99999, debris, me.soft || 1], o + 20);
     d.set([m.c[0], m.c[1], m.c[2], m.v || 8], o + 24);
     d.set([m.pb && m.pb !== Infinity ? m.pb / 6 : 0, ALWAYS_PIN(t) ? 1 : 0, m.sens ? 1 : 0, t === ICE ? .4 : (m.brittle || 0)], o + 28);
