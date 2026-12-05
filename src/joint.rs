@@ -8,7 +8,7 @@ const PSLOTS: u32 = 8192;
 
 pub struct Joint { p_clr: wgpu::ComputePipeline, p_pair1: wgpu::ComputePipeline, p_pair2: wgpu::ComputePipeline, p_pinit: wgpu::ComputePipeline,
     p_solve: Vec<wgpu::ComputePipeline>, p_apply: wgpu::ComputePipeline, p_fin: wgpu::ComputePipeline, p_work: wgpu::ComputePipeline, p_flow: wgpu::ComputePipeline, p_gke: wgpu::ComputePipeline,
-    g: wgpu::BindGroup, ub: wgpu::Buffer, pst: wgpu::Buffer, dbg: wgpu::Buffer, pub iters: u32, pub dirty: std::cell::Cell<bool>, pub omega: f32, pub beta: f32, pub ycap: f32, pub heat: f32, pub csz: f32, pub hard: f32 }
+    g: wgpu::BindGroup, ub: wgpu::Buffer, pst: wgpu::Buffer, dbg: wgpu::Buffer, pub iters: u32, pub dirty: std::sync::atomic::AtomicBool, pub omega: f32, pub beta: f32, pub ycap: f32, pub heat: f32, pub csz: f32, pub hard: f32 }
 
 impl Joint {
     /// jd: 덩어리마다 관절 속도 몫 (shape.wgsl이 읽는다, 엔진이 만든다)
@@ -63,7 +63,7 @@ impl Joint {
     /// gsum 다음, shape 앞
     pub fn solve(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         if self.iters == 0 { return; }
-        self.dirty.set(true);
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
         let wgp = PSLOTS.div_ceil(128);
         cp.set_bind_group(0, &self.g, &[]);
         cp.set_pipeline(&self.p_clr); cp.dispatch_workgroups(wgg.max(wgp), 1, 1);
@@ -83,7 +83,7 @@ impl Joint {
     /// 관절을 안 푸는 단계(멈춤 등): shape가 지난 몫을 다시 더하지 않게 지운다
     /// 지난 단계에 관절을 풀었을 때만 (관절을 끄거나 조각낸 판이 없어져도 shape가 지난 몫을 계속 더하지 않게)
     pub fn clear(&self, cp: &mut wgpu::ComputePass<'_>, wgg: u32) {
-        if !self.dirty.replace(false) { return; }
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) { return; }
         cp.set_bind_group(0, &self.g, &[]); cp.set_pipeline(&self.p_clr); cp.dispatch_workgroups(wgg.max(PSLOTS.div_ceil(128)), 1, 1);
     }
     /// shape 다음

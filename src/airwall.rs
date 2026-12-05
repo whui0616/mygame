@@ -36,7 +36,7 @@ pub struct AirWall {
 
 impl AirWall {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(d: &wgpu::Device, consts: &str, mats: &wgpu::Buffer, st_a: &wgpu::Buffer, b: &Bufs, walls: &wgpu::Buffer, aw: u32, ah: u32, np: u32, cnt_u: &wgpu::Buffer) -> Self {
+    pub fn new(d: &wgpu::Device, consts: &str, mats: &wgpu::Buffer, st_a: &wgpu::Buffer, b: &Bufs, walls: &wgpu::Buffer, aw: u32, ah: u32, np: u32, cnt_u: &wgpu::Buffer, pgpix: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("airwall"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/airwall.wgsl")).into()) });
         let cp = |e: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: None, module: &m, entry_point: Some(e), compilation_options: Default::default(), cache: None });
         let p_mark = cp("mark"); let p_face = cp("face");
@@ -55,7 +55,7 @@ impl AirWall {
         let p_gsave = cpg("save"); let p_gblock = cpg("block");
         let prev = d.create_buffer(&wgpu::BufferDescriptor { label: Some("gas_prev"), size: np as u64 * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
         let g_gas = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("gaswall"), layout: &p_gblock.get_bind_group_layout(0), entries: &[
-            e(0, mats.as_entire_binding()), e(1, st_a.as_entire_binding()), e(2, b.mask.as_entire_binding()), e(3, prev.as_entire_binding()), e(4, cnt_u.as_entire_binding()),
+            e(0, mats.as_entire_binding()), e(1, st_a.as_entire_binding()), e(2, b.mask.as_entire_binding()), e(3, prev.as_entire_binding()), e(4, cnt_u.as_entire_binding()), e(5, pgpix.as_entire_binding()),
         ] });
         let g_gsave = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("gaswall_save"), layout: &p_gsave.get_bind_group_layout(0), entries: &[
             e(0, mats.as_entire_binding()), e(1, st_a.as_entire_binding()), e(3, prev.as_entire_binding()), e(4, cnt_u.as_entire_binding()),

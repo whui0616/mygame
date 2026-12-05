@@ -57,6 +57,12 @@ pub const TABLE: &[Ex] = &[
     Ex { key: "H", rho: 0.0, vod: 0.0, re: 0.0, gas: 0.0, t_det: 2100.0, deflag: 0.002, case_ratio: 0.0, gurney: 0.0 },
 ];
 
+/// 흑색 화약 연소 생성물: 질량의 약 44%가 가스(CO₂·N₂·CO 등), 나머지는 고체 찌꺼기(탄산칼륨·황산칼륨 등, 연기)
+const GP_GASFRAC: f32 = 0.44;
+/// 생성물 평균 비열 J/(g·K) (가스와 찌꺼기 합)
+const GP_CV: f32 = 1.0;
+/// 연소 속도 압력 지수 n (r = a·pⁿ, 흑색 화약 약 0.5)
+const GP_BURN_N: f32 = 0.5;
 const TNT_RHO: f32 = 1.60;
 const TNT_VOD: f32 = 6900.0;
 const TNT_GAS: f32 = 740.0;
@@ -145,6 +151,17 @@ pub fn apply(db: &mut MatDb) {
         let o = base + m * 8;
         db.table[o..o + 8].copy_from_slice(&[d.t_prod, d.air, d.heat, d.delay, d.frag_v, d.e, d.pcj, x.vod]);
     }
+    // 화약 연소 가스(PGAS, src/propgas.rs): 흑색 화약 한 입자(1 cm³)가 다 타면 내는 가스와 그 성질
+    if let (Some(&pg), Some(&gp)) = (db.ids.get("PGAS"), db.ids.get("GUNPOW")) {
+        let x = TABLE.iter().find(|x| x.key == "GUNPOW").unwrap();
+        let m_g = db.table_mass(gp);                       // 화약 입자 질량 g (재질 표 밀도 × 1 cm³)
+        db.table[(pg * db.mtw) * 4 + 1] = m_g;            // 가스 입자 질량 = 타기 전 화약 그대로 (찌꺼기 포함, 운동량 보존)
+        let n = x.gas * 1e-3 * (m_g * 1e-3) / 0.022414;     // 표준 상태 gas L/kg → mol
+        let c = m_g * GP_CV;                               // 연소 생성물(가스 + 찌꺼기) 열용량 J/K
+        let o = base + pg * 8;
+        // EX0 = (불꽃 온도 °C, 다 탔을 때 가스 mol, 열용량 J/K, 1기압에서 다 타는 시간 s), EX1 = (가스 몰질량 kg/mol, 연소 압력 지수, 0, 0)
+        db.table[o..o + 8].copy_from_slice(&[x.t_det, n, c, x.deflag, GP_GASFRAC * m_g * 1e-3 / n, GP_BURN_N, 0.0, 0.0]);
+    }
 }
 
 /// 마우스 정보 창 등에 쓸 한 줄 설명
@@ -152,7 +169,7 @@ pub fn apply(db: &mut MatDb) {
 pub fn describe(db: &MatDb, m: usize) -> Option<String> {
     let o = db.mats.len() * db.mtw * 4 + m * 8;
     let ex = db.table.get(o..o + 8)?;
-    if ex[0] <= 0.0 { return None; }
+    if ex[0] <= 0.0 || Some(&m) == db.ids.get("PGAS") { return None; }
     let kind = if ex[7] > 0.0 { format!("폭굉 {:.0} m/s, CJ 압력 {:.0} GPa", ex[7], ex[6]) } else { "폭연 (불꽃이 번지며 탐)".to_string() };
     let mut s = format!("{kind}, 폭발 온도 {:.0}°C", ex[0]);
     if ex[5] > 0.0 { s += &format!(", TNT 당량 {:.2}", ex[5]); }

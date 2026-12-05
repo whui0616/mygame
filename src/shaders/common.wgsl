@@ -62,3 +62,9 @@ fn bioHC(m: i32, mass: f32) -> f32 {
   return mass * cp;
 }
 const QUIET_LIQ: u32 = 144u * 1024u;   // 액체는 세 프레임 내내 0.01칸 안에 머물러야 잠든다 (천천히 수평을 맞추는 흐름을 멈추지 않게)
+// 화약 연소 가스 (propgas.wgsl): 보로노이 반지름(칸), 면 넓이(m², 입자 1 cm³ 약속), 힘 고정소수 배율(1/N)
+const PG_HW: f32 = 0.45;   // propgas: 입자가 막는 화소 범위 (중심 ± 반 너비)
+ const PG_A: f32 = 1e-4; const PG_FS: f32 = 16.0;
+// 가스 n mol, 온도 °C, 부피 cm³ → 게이지 압력 Pa (이상 기체 pV = nRT, 대기압 1 atm을 뺀다)
+fn pgPress(n: f32, Tc: f32, Vcm3: f32) -> f32 { return max(n * 8.314 * (Tc + 273.15) / (max(Vcm3, 0.5) * 1e-6) - 101325.0, 0.0); }
+const PG_CTL: i32 = 4 * 262144;   // pg[PG_CTL] = 이번 단계 가스 압력 계산 켜짐, [PG_CTL + 1] = phys가 센 가스 입자 수 (다음 단계용)
