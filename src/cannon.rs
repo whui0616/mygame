@@ -145,3 +145,26 @@ pub fn probe(e: &mut crate::engine::Engine) {
     println!("결과: 포구 통과 {out_at:?} 프레임, 포구 속도 {v_out:.0} m/s, 최고 {vmax:.0} m/s, 포탄 운동 에너지 {ke:.0} J = 화약 에너지의 {:.1}% (실제 포 20~35%)", ke / e_pow * 100.0);
     let _ = FRAME_S;
 }
+
+/// 미끄럼 마찰 시험 (PROBE=1 PROBE_SCENE=slide): 고정된 바닥(SLIDE_FLOOR, 기본 STEEL 고정 입자 3줄) 위에 놓인 덩어리(SLIDE_BOX, 기본 STONE 12×6)를
+/// SLIDE_V m/s(3)로 밀어 두고 프레임마다 속도·자리를 찍는다. 마찰 계수 μ면 감속 μg, 멈출 때까지 v²/(2μg)
+pub fn slide(e: &mut crate::engine::Engine) {
+    e.reset();
+    let fl = e.db.id(&std::env::var("SLIDE_FLOOR").unwrap_or("STEEL".into())); let bx = e.db.id(&std::env::var("SLIDE_BOX").unwrap_or("STONE".into()));
+    let (h, w) = (e.h as i32, e.w as i32);
+    let gf = e.new_group();
+    for x in 0..w { for y in h - 8..h - 5 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fl, SpawnOpt { group: gf, flags: F_PIN, ..Default::default() }); } }
+    let gb = e.new_group();
+    let v0 = crate::engine::ms_to_cells(env("SLIDE_V", 3.0), e.db.sub);
+    for x in 40..52 { for y in h - 14..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, bx, SpawnOpt { group: gb, vx: v0, ..Default::default() }); } }
+    e.frame(false, false); e.read_sync();
+    let ids: Vec<usize> = (0..e.rb.n).filter(|&s| (e.rb.data[s * 8 + 2][0] - gb).abs() < 0.5).collect();
+    let mut x0 = None;
+    for f in 0..env("PROBE_NF", 60.0) as i32 {
+        e.frame(true, false); e.read_sync();
+        let (mut sx, mut svx, mut n) = (0.0f32, 0.0f32, 0.0f32);
+        for &s in &ids { let p = e.rb.data[s * 8]; if (e.rb.data[s * 8 + 2][0] - gb).abs() < 0.5 { sx += p[0]; svx += p[2]; n += 1.0; } }
+        let x = sx / n.max(1.0); let x0v = *x0.get_or_insert(x);
+        if f % 5 == 0 { println!("f{f:02} t {:.0} ms | 덩어리 x {:.1} (밀린 {:.1} cm) vx {:.2} m/s", e.sim_t * 1000.0, x, (x - x0v) * CELL_M * 100.0, cells_to_ms(svx / n.max(1.0), e.db.sub)); }
+    }
+}
