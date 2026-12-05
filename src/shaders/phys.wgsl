@@ -426,6 +426,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               if (tearI || tearJ) {
                 let mu2 = mass * mjm / max(mass + mjm, 1e-4);
                 tearDv += n * vn * mu2 / max(mass, 1e-4);
+                // 완전 비탄성으로 잃은 법선 운동 에너지 ½μv²는 열로 (둘이 반씩: 상대 쪽도 같은 식으로 자기 몫을 받는다)
+                if (!CAV_NOHEAT) { dTe += 0.25 * mu2 * 1e-3 * vms * vms / max(Ci, 0.1); }
                 if (tearI) { dmg += 1e6; cavDbg = vec4<f32>(vms, f32(j), length(Pj.zw - vel), -777.0); }
                 continue;
               }
