@@ -30,6 +30,8 @@ pub fn ms_to_cells(ms: f32, sub: u32) -> f32 { ms * sub_s(sub) / CELL_M }
 pub fn cells_to_ms(c: f32, sub: u32) -> f32 { c * CELL_M / sub_s(sub) }
 pub const DRAW_S: u32 = 3;
 /// 비교 시험용: DUCT_OFF=1 이면 연성 금속의 소성 흐름(shape.wgsl)을 끄고 예전처럼 자세에서 벗어나면 바로 부서진다
+/// 시험용: LAUNCH_AIM=0이면 쏠 때 판 휨 조준을 안 해 자동 조준(auto_aim)만으로 본다
+fn launch_aim() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("LAUNCH_AIM").map(|v| v != "0").unwrap_or(true)) }
 fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| if std::env::var("DUCT_OFF").is_ok() { 1.0 } else { 0.0 }) }
 /// 시험용 비트: DUCT_DBG=2 강체 맞춤 열 끔, 4 충돌 열 끔
 fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0").unwrap_or(true)) }
@@ -577,7 +579,7 @@ impl Engine {
             self.joint_never.insert(self.launch.as_ref().map(|l| l.group.round() as i64).unwrap_or(g));
         }
         // 금속판 휨: 쏘는 순간 탄 길에 있는 연성 금속을 찾아 맞을 자리를 판 계산으로 바꿔 둔다 (기다리지 않고, 큰 구조는 그 둘레만)
-        if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
+        if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold && launch_aim() { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
         else if self.launch.is_some() && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준 안 함: auto {} mpm {} rigid {} hold {}", self.joint_auto, self.plate_mpm, self.rigid, self.launch_hold); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         self.glow_age += dt0;
