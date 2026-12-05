@@ -856,6 +856,11 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
             self.sh.pointer(self.e, None, false, "launch");
             self.sh.msg.as_ref().map(|m| m.0.clone())
         }
+        fn center_g(&mut self, g: f32) -> (f32, f32) {
+            self.e.read_sync(); self.sh.after_read(self.e);
+            let v: Vec<[f32; 2]> = Shooter::group_slots(self.e, g).iter().map(|&s| rpos(self.e, s)).collect();
+            let n = v.len().max(1) as f32; (v.iter().map(|p| p[0]).sum::<f32>() / n, v.iter().map(|p| p[1]).sum::<f32>() / n)
+        }
         fn center(&mut self, mat: &str) -> Option<(f32, f32, usize)> {
             self.e.read_sync(); self.sh.after_read(self.e);
             let t = self.e.db.id(mat);
@@ -863,6 +868,58 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
             if v.is_empty() { return None; }
             let n = v.len() as f32; Some((v.iter().map(|p| p[0]).sum::<f32>() / n, v.iter().map(|p| p[1]).sum::<f32>() / n, v.len()))
         }
+    }
+    if std::env::var("SHOOT_ANGLES").is_ok() {
+        // 발사 각도: 그린 막대를 여러 각도로 쏘고 슬로모션으로 날아가는 방향과 머리 방향을 프레임마다 잰다
+        let ms: f32 = std::env::var("MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500.0);
+        let dts: f32 = std::env::var("SDT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.002);
+        let mut ok = true;
+        for deg in [-20.0f32, -60.0, 30.0, -150.0, 160.0] {
+            e.reset();
+            if let Ok(k) = std::env::var("AERO") { e.shoot.aero = k.parse().unwrap(); }
+            let (w, h) = (e.w as i32, e.h as i32);
+            let mut a = App { e, sh: Shooter::default(), n: 0 };
+            a.sh.speed_ms = ms; a.sh.align = std::env::var("NOALIGN").is_err();
+            for _ in 0..3 { a.tick(true); }
+            let (cx, cy) = (w / 2, h / 2);
+            a.e.dt = 0.0001;
+            let g = a.stroke("STEEL", cx - 10, cx + 10, cy - 1, cy, true);
+            for _ in 0..4 { a.tick(true); }
+            let c = a.center_g(g);
+            let d = (deg.to_radians().cos() * 30.0, deg.to_radians().sin() * 30.0);
+            let paused = std::env::var("PAUSED").is_ok();
+            if let Ok(first) = std::env::var("FIRST") {
+                // 일시정지 중 다른 각도로 먼저 한 번 끌어 두고, 다시 끌어 각도를 바꾼다
+                let f: f32 = first.parse().unwrap();
+                a.shoot(c, (f.to_radians().cos() * 30.0, f.to_radians().sin() * 30.0), !paused);
+                for _ in 0..3 { a.tick(!paused); }
+            }
+            let c = a.center_g(a.sh.shots.first().map(|s| s.group).unwrap_or(g));
+            a.shoot(c, d, !paused);
+            for _ in 0..3 { if paused { a.tick(false); } }
+            let sg = a.sh.shots.first().map(|s| s.group).unwrap_or(g);
+            a.e.dt = dts;
+            let mut line = format!("{deg:+.0}°:");
+            let mut prev = a.center_g(sg); let mut last = 0.0; let mut spd = 0.0f32;
+            for f in 0..6 {
+                a.tick(true);
+                let c1 = a.center_g(sg);
+                let (mx, my) = (c1.0 - prev.0, c1.1 - prev.1);
+                let sl = Shooter::group_slots(a.e, sg);
+                if sl.len() < 4 { break; }
+                let ax = shape_of(a.e, &sl).axis.to_degrees();
+                if (mx * mx + my * my).sqrt() > 0.05 { last = my.atan2(mx).to_degrees(); }
+                spd = (mx * mx + my * my).sqrt() / (a.e.sub_steps.max(1) as f32 * dts);
+                if f % 2 == 1 { line += &format!(" [진행 {last:+.0}° 축 {ax:+.0}° 위치 ({:.0},{:.0})]", c1.0, c1.1); }
+                prev = c1;
+            }
+            // 속도: 프레임당 이동 ÷ (세부단계 수 × dt) = 칸/세부단계. 중력·공기 힘 빼고 쏜 속도와 거의 같아야 한다
+            let want = crate::armor::ms_to_cells(ms);
+            let pass = wrap((last - deg).to_radians()).abs().to_degrees() < 5.0 && spd > want * 0.7;
+            println!("{} {line} 속도 {:.0}%", if pass { "통과" } else { "실패" }, spd / want * 100.0); ok &= pass;
+            a.e.dt = 1.0;
+        }
+        return ok;
     }
     let mut ok = true;
     for (case, paused, quick, two) in [("그리고 바로 쏘기(실행 중)", false, true, false), ("그리고 조금 뒤 쏘기(실행 중)", false, false, false), ("일시정지 중 그리고 쏘기", true, false, false), ("일시정지 중 두 재질 붙여 그리고 쏘기", true, false, true), ("실행 중 두 재질 붙여 그리고 바로 쏘기", false, true, true), ("화면 정보가 오기 전에 바로 누르기", false, true, false)] {
