@@ -89,7 +89,7 @@ pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 
     pub kbal: f32 }
 impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
 
-pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes> }
+pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
 impl ArmorGpu {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, consts: &str, db: &MatDb, mat: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, xfer: &wgpu::Buffer) -> Self {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("armor"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/armor.wgsl")).into()) });
@@ -98,12 +98,14 @@ impl ArmorGpu {
         let sb = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_str"), size: (tab.len() * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         q.write_buffer(&sb, 0, bytemuck::cast_slice(&tab));
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_u"), size: AU_STRIDE * MAX_SUB as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // 이웃 읽기용 사본: armor는 자기 입자를 제자리에서 고치므로 이웃을 cur에서 읽으면 이미 고쳐진 값인지가 실행마다 달랐다
+        let snap = d.create_buffer(&wgpu::BufferDescriptor { label: Some("armor_snap"), size: st.size(), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let g = (0..MAX_SUB).map(|s| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("armor"), layout: &p.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()), e(3, sb.as_entire_binding()),
             e(4, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ub, offset: s as u64 * AU_STRIDE, size: wgpu::BufferSize::new(std::mem::size_of::<AU>() as u64) })),
-            e(5, xfer.as_entire_binding()),
+            e(5, xfer.as_entire_binding()), e(6, snap.as_entire_binding()),
         ] })).collect();
-        Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default() }
+        Self { p, g, ub, k: ArmorK::default(), step: 0, notes: Default::default(), snap }
     }
     /// 프레임마다 한 번: 세부 단계별 상수를 올린다
     /// dt: 물리 세부 단계 시간 간격 (0이거나 1 이상이면 1). 감속과 만남 판정을 dt에 맞춘다
@@ -129,7 +131,7 @@ impl ArmorGpu {
 // ───────────────────────── 시험 장면 ─────────────────────────
 // 장면은 칸 지도에 먼저 그리고(뒤에 그린 것이 덮어씀) 마지막에 한꺼번에 만든다. 겹쳐 만들면 서로 밀어내며 터진다.
 #[derive(Default)]
-pub struct Canvas { cells: HashMap<(i32, i32), (usize, f32, bool)> }
+pub struct Canvas { cells: std::collections::BTreeMap<(i32, i32), (usize, f32, bool)> }
 impl Canvas {
     pub fn put(&mut self, x: i32, y: i32, t: usize, g: f32, pin: bool) { self.cells.insert((x, y), (t, g, pin)); }
     /// 사각형. g가 없으면 고체는 새 덩어리
@@ -160,7 +162,10 @@ impl Canvas {
         g
     }
     pub fn finish(self, e: &mut Engine) {
-        for ((x, y), (t, g, pin)) in self.cells { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() }); }
+        // PROBE_ORDER=n: 입자 번호 순서를 섞는다 (n은 씨앗, 번호 순서에 결과가 얼마나 흔들리는지 보기)
+        let mut cells: Vec<_> = self.cells.into_iter().collect();
+        if let Some(sd) = std::env::var("PROBE_ORDER").ok().and_then(|v| v.parse::<u64>().ok()) { let mut r = sd.wrapping_mul(0x9E3779B97F4A7C15) | 1; for i in (1..cells.len()).rev() { r ^= r << 13; r ^= r >> 7; r ^= r << 17; cells.swap(i, (r % (i as u64 + 1)) as usize); } }
+        for ((x, y), (t, g, pin)) in cells { e.spawn(x as f32 + 0.5, y as f32 + 0.5, t, SpawnOpt { group: g, flags: if pin { F_PIN } else { 0 }, ..Default::default() }); }
     }
 }
 
@@ -359,7 +364,9 @@ pub fn probe(e: &mut Engine) {
         let ft = std::env::var("PROBE_FT").is_ok() || e.prof.is_some();
         if ft { e.gpu_wait(); }
         let t0 = std::time::Instant::now();
+        if std::env::var("LED_DBG").is_ok() { e.clear_xfer_dbg(); }
         e.frame(true, false);
+        if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
         if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
         if ft {
             let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
@@ -469,7 +476,54 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // PROBE_MOM: 운동량 x 장부 (탄 / 나머지 / 고정 입자 빼고) 와 운동 에너지
-        if std::env::var("PROBE_MOM").is_ok() { let (mut pb, mut pt, mut kb, mut kt) = (0.0f64, 0.0f64, 0.0f64, 0.0f64); let mut cat = [0.0f64; 3]; let mut msum = 0.0f64; let mut mb = 0.0f64; let mut mcat = [0.0f64; 3]; let mut py_ = 0.0f64; let mut pyc = [0.0f64; 4]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let ms = e.db.table_mass(m) as f64 * 1e-3; let vx = cells_to_ms(p[2]) as f64; let vy = cells_to_ms(p[3]) as f64; msum += ms; py_ += ms * vy; if ss.get(s).copied().unwrap_or(false) { pyc[3] += ms * vy; } else { let r2 = e.rb.data[s * 8 + 2]; let c2 = if (r2[1] as i32) & 32 != 0 { 1 } else if r2[0] > 0.5 { 0 } else { 2 }; pyc[c2] += ms * vy; } let k = 0.5 * ms * (vx * vx + vy * vy); if ss.get(s).copied().unwrap_or(false) { pb += ms * vx; kb += k; mb += ms; } else { pt += ms * vx; kt += k; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; let c = if fl & 32 != 0 { 1 } else if r[0] > 0.5 { 0 } else { 2 }; cat[c] += ms * vx; if q[0] as usize != e.db.id("WALL") as usize { mcat[c] += ms; } } } let h = e.totals().heat_j; println!("  mom f{f}: 탄 {pb:.1} 나머지 {pt:.1} (덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) 합 {:.1} kg·m/s · y {py_:.1} (탄 {:.1} 덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) · 질량 {msum:.3} kg (탄 {mb:.2} 덩어리 {:.2} 깨짐 {:.2} 낱개 {:.2})", cat[0], cat[1], cat[2], pb + pt, pyc[3], pyc[0], pyc[1], pyc[2], mcat[0], mcat[1], mcat[2]); println!("      · 운동 탄 {kb:.0} 나머지 {kt:.0} 열 {h:.0} 합 {:.0} J", kb + kt + h as f64); }
+        if std::env::var("LED_DBG").is_ok() {
+            // 장부 맞추기: armor가 적은 것(쓴 입자가 얻은 dp, 받는 쪽이 낼 것)과 phys가 실제로 받은 것 (x 성분, 운동량 단위 kg·m/s)
+            let xf = e.read_xfer(); let np = xf.len() / 6; let k = cells_to_ms(1.0) as f64 * 1e-3;
+            let cls = |s: usize| -> usize { if ss.get(s).copied().unwrap_or(false) { 0 } else { let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32 != 0 { 2 } else if r[0] > 0.5 { 1 } else { 3 } } };
+            let mut w = [[0.0f64; 4]; 4]; let mut fb = [0.0f64; 4]; let mut fl_ = [0.0f64; 4]; let mut dv = [0.0f64; 4]; let mut got = [0.0f64; 4]; let mut got2 = [0.0f64; 4]; let mut nw = 0;
+            let mut lost = [0.0f64; 4]; let mut lcat = [0.0f64; 5]; for s in 0..np.min(e.rb.n) { let a = xf[4 * np + s]; if a[0] < -0.5 { lost[cls(s)] += a[1] as f64 * k; lcat[(a[3].round() as usize).min(4)] += a[1] as f64 * k; } if a[0] > 0.5 { let t = a[0].round() as usize - 1; if t < e.rb.n { w[cls(s)][cls(t)] += a[1] as f64 * k; nw += 1; } }
+                let b = xf[5 * np + s]; got[cls(s)] += b[0] as f64 * k; got2[cls(s)] += b[2] as f64 * k; fb[cls(s)] += b[1] as f64 * k; fl_[cls(s)] += b[2] as f64 * k; dv[cls(s)] += b[3] as f64 * k; }
+            let mut dpe = [0.0f64; 4]; for s in 0..np.min(e.rb.n) { if (e.rb.data[s * 8 + 2][1] as i32) & 131072 != 0 { dpe[cls(s)] += xf[3 * np + s][0] as f64 * k; } }
+            { let gsh = e.rb.data.chunks(8).take(e.rb.n).enumerate().find(|(s, d)| ss.get(*s).copied().unwrap_or(false) && d[2][0] > 0.5).map(|(_, d)| d[2][0]).unwrap_or(0.0);
+              let (g0, g1, g2, g5, g6) = (e.read_gs(0, gsh), e.read_gs(1, gsh), e.read_gs(2, gsh), e.read_gs(5, gsh), e.read_gs(6, gsh));
+              let mut pv = 0.0f64; let mut mm = 0.0f64; for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[0] - gsh).abs() < 0.5 && (r[1] as i32) & 32 == 0 { let m = e.db.mats[e.rb.data[s * 8 + 1][0] as usize].clone(); let mass = e.db.table_mass(e.rb.data[s * 8 + 1][0] as usize) as f64; pv += mass * e.rb.data[s * 8][2] as f64; mm += mass; let _ = m; } }
+              // 판(가장 큰 다른 덩어리)과 덩어리 밖 입자
+              let mut cnt: HashMap<i64, usize> = HashMap::new(); for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if r[0] > 0.5 && (r[1] as i32) & 32 == 0 && (r[0] - gsh).abs() > 0.5 && e.rb.data[s * 8 + 1][0] > 0.5 { *cnt.entry(r[0].round() as i64).or_default() += 1; } }
+              let gp = cnt.iter().max_by_key(|x| *x.1).map(|x| *x.0 as f32).unwrap_or(0.0);
+              let (p0, p1) = (e.read_gs(0, gp), e.read_gs(1, gp)); let mut ppv = 0.0f64; let mut lpv = 0.0f64;
+              for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let mass = e.db.table_mass(q[0] as usize) as f64; let v = e.rb.data[s * 8][2] as f64;
+                if (r[0] - gp).abs() < 0.5 && (r[1] as i32) & 32 == 0 { ppv += mass * v; } else if !((r[0] - gsh).abs() < 0.5 && (r[1] as i32) & 32 == 0) && !ss.get(s).copied().unwrap_or(false) { lpv += mass * v; } else if ss.get(s).copied().unwrap_or(false) && !((r[0] - gsh).abs() < 0.5 && (r[1] as i32) & 32 == 0) { lpv += mass * v; } }
+              println!("  gsP f{f}: 판 덩어리 {gp} M {:.1} · 물리 뒤 Σmv {:.2} · 맞춤 뒤 {ppv:.2} · 덩어리 밖(풀린 탄 포함) {lpv:.2}", p0[0], p1[3]);
+              println!("  gs f{f}: 탄 덩어리 {gsh} M {:.1} (지금 {mm:.1}) · 물리 뒤 Σmv {:.2} · 평균통로 {:.3}/{:.0} · 실제 {:.3} · 벽 {:.3}/{:.0} · 맞춤 뒤 Σmv {pv:.2}", g0[0], g1[3], g2[1], g2[3], g5[0], g6[0], g6[3]); }
+            { let (a0, a1, a2) = (e.read_dbg(0), e.read_dbg(1), e.read_dbg(2)); let n = e.rb.n.min(a2.len() / 8);
+              let tot = |a: &Vec<[f32; 4]>, k: usize| -> [f64; 4] { let mut t = [0.0f64; 4]; for s in 0..n { let q = a[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = a[s * 8 + 2]; if (r[1] as i32) & 1 != 0 { continue; } let m0 = e.db.table_mass(q[0] as usize) as f64; t[cls(s)] += m0 * a[s * 8][k] as f64; } t };
+              let (t0, t1, t2) = (tot(&a0, 2), tot(&a1, 2), tot(&a2, 2)); let mut t3 = [0.0f64; 4]; for s in 0..n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 1 != 0 { continue; } t3[cls(s)] += e.db.table_mass(q[0] as usize) as f64 * e.rb.data[s * 8][2] as f64; }
+              let sm = |t: [f64; 4]| t.iter().sum::<f64>();
+              println!("  pass f{f}: Σmvx(고정 빼고) 장갑 앞 {:.1} · 장갑 {:+.2} · 물리 {:+.2} · 맞춤·나머지 {:+.2} | 물리 몫 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} | 맞춤 몫 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2}", sm(t0), sm(t1) - sm(t0), sm(t2) - sm(t1), sm(t3) - sm(t2), t2[0]-t1[0], t2[1]-t1[1], t2[2]-t1[2], t2[3]-t1[3], t3[0]-t2[0], t3[1]-t2[1], t3[2]-t2[2], t3[3]-t2[3]); }
+            { let (a0, a1) = (e.read_dbg(0), e.read_dbg(1)); let n = e.rb.n.min(a0.len() / 8).min(a1.len() / 8);
+              // 장갑 패스가 바꾼 Σm·vx (탄 덩어리 입자 / 그 밖), 받는 쪽 장부 몫(armor가 적은 dp 합)
+              let mut cs = [0.0f64; 4]; let mut ca = [0.0f64; 4]; let mut nch = [0usize; 4]; let mut big: Vec<(f64, usize, i32, f32)> = vec![];
+              for s in 0..n { let q = a0[s * 8 + 1]; if q[0] < 0.5 { continue; } let mass = e.db.table_mass(q[0] as usize) as f64; let dvx = (a1[s * 8][2] - a0[s * 8][2]) as f64 * mass;
+                let c = cls(s); cs[c] += dvx; if dvx.abs() > 1e-9 { nch[c] += 1; } if c == 0 { big.push((dvx, s, a1[s * 8 + 2][1] as i32, a1[s * 8 + 2][0])); }
+                let x = xf[s]; let _ = x; }
+              for s in 0..np.min(e.rb.n) { let a = xf[4 * np + s]; if a[0] > 0.5 { ca[cls(s)] += a[1] as f64; } }
+              big.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+              println!("  armorΔ f{f}: Σm·Δvx 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} (바뀐 입자 {:?}) · 장부 적힌 dp 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} · 탄 가장 큰 감속 {:?}", cs[0], cs[1], cs[2], cs[3], nch, ca[0], ca[1], ca[2], ca[3], &big[..big.len().min(4)]); }
+            println!("  dpE f{f}: 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2}", dpe[0], dpe[1], dpe[2], dpe[3]);
+            let nm = ["탄", "덩어리", "깨짐", "낱개"];
+            let mut line = format!("  led f{f}: 적힘 {nw}개 ·");
+            line += &format!(" 장부 없이 바뀜 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} (까닭: 표적없음 {:+.2} 낱개 {:+.2} 멈춘깨짐 {:+.2} 무른덩어리 {:+.2}) ·", lost[0], lost[1], lost[2], lost[3], lcat[1], lcat[2], lcat[3], lcat[4]);
+            for a in 0..4 { for b in 0..4 { if w[a][b].abs() > 0.05 { line += &format!(" {}→{} {:+.1}", nm[a], nm[b], w[a][b]); } } }
+            let pay: Vec<f64> = (0..4).map(|b| (0..4).map(|a| w[a][b]).sum()).collect();
+            line += &format!(" | 낼 몫(받는 쪽별) 탄 {:+.1} 덩어리 {:+.1} 깨짐 {:+.1} 낱개 {:+.1} · 받은 장부 탄 {:+.1} 덩어리 {:+.1} 깨짐 {:+.1} 낱개 {:+.1} · 빠른충돌장부 {:+.1}/{:+.1}/{:+.1}/{:+.1}", -pay[0], -pay[1], -pay[2], -pay[3], got[0], got[1], got[2], got[3], got2[0], got2[1], got2[2], got2[3]);
+            // 빠른 충돌 장부(XFER2): 이번 단계에 쓴 것(x.w가 가장 큰 단계) — 다음 단계에 받는 쪽이 읽어야 한다
+            let mut stmax = -1.0f32; for s in 0..np.min(e.rb.n) { for h in 1..3 { stmax = stmax.max(xf[h * np + s][3]); } }
+            let mut w2 = [0.0f64; 4]; let mut n2 = 0; for s in 0..np.min(e.rb.n) { for h in 1..3 { let a = xf[h * np + s]; if a[3] == stmax && a[0] > 0.5 { let t = a[0].round() as usize - 1; if t < e.rb.n { w2[cls(t)] += a[1] as f64 * k; n2 += 1; } } } }
+            line += &format!(" · 빠른충돌 이번에 씀({n2}개, 받을 쪽별 낼 몫) 탄 {:+.1} 덩어리 {:+.1} 깨짐 {:+.1} 낱개 {:+.1}", -w2[0], -w2[1], -w2[2], -w2[3]);
+            println!("{line}");
+            println!("  phys f{f}: 접촉힘(덩어리 상대) 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} · 접촉힘(낱개 상대) 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} · 물리 속도 변화 합(마지막 vel 위치 전) 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2}", fb[0], fb[1], fb[2], fb[3], fl_[0], fl_[1], fl_[2], fl_[3], dv[0], dv[1], dv[2], dv[3]);
+        }
+        if std::env::var("PROBE_MOM").is_ok() { let (mut pb, mut pt, mut kb, mut kt) = (0.0f64, 0.0f64, 0.0f64, 0.0f64); let mut cat = [0.0f64; 3]; let mut msum = 0.0f64; let mut mb = 0.0f64; let mut mcat = [0.0f64; 3]; let mut py_ = 0.0f64; let mut pyc = [0.0f64; 4]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 { continue; } let p = e.rb.data[s * 8]; let mo = e.db.id("MOLTEN") as usize; let ms = (if m == mo && q[3] > 0.5 && q[3] < 999.0 { e.db.table_mass(q[3] as usize) * 0.92 } else { e.db.table_mass(m) }) as f64 * 1e-3; let vx = cells_to_ms(p[2]) as f64; let vy = cells_to_ms(p[3]) as f64; msum += ms; py_ += ms * vy; if ss.get(s).copied().unwrap_or(false) { pyc[3] += ms * vy; } else { let r2 = e.rb.data[s * 8 + 2]; let c2 = if (r2[1] as i32) & 32 != 0 { 1 } else if r2[0] > 0.5 { 0 } else { 2 }; pyc[c2] += ms * vy; } let k = 0.5 * ms * (vx * vx + vy * vy); if ss.get(s).copied().unwrap_or(false) { pb += ms * vx; kb += k; mb += ms; } else { pt += ms * vx; kt += k; let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; let c = if fl & 32 != 0 { 1 } else if r[0] > 0.5 { 0 } else { 2 }; cat[c] += ms * vx; if q[0] as usize != e.db.id("WALL") as usize { mcat[c] += ms; } } } let h = e.totals().heat_j; println!("  mom f{f}: 탄 {pb:.1} 나머지 {pt:.1} (덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) 합 {:.1} kg·m/s · y {py_:.1} (탄 {:.1} 덩어리 {:.1} 깨짐 {:.1} 낱개 {:.1}) · 질량 {msum:.3} kg (탄 {mb:.2} 덩어리 {:.2} 깨짐 {:.2} 낱개 {:.2})", cat[0], cat[1], cat[2], pb + pt, pyc[3], pyc[0], pyc[1], pyc[2], mcat[0], mcat[1], mcat[2]); println!("      · 운동 탄 {kb:.0} 나머지 {kt:.0} 열 {h:.0} 합 {:.0} J", kb + kt + h as f64); }
         // PROBE_THIST: 표적 재질 입자 온도 분포 (열이 몇 입자에 몰렸는지)
         if std::env::var("PROBE_THIST").is_ok() { let pm = e.db.id(&plate_mat); let mut b = [0; 7]; let mut ex = 0.0f64; let mut top = 0.0f64; let mut ts: Vec<f32> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm || ss.get(s).copied().unwrap_or(false) { continue; } let t = q[1]; ts.push(t); let k = if t < 60.0 { 0 } else if t < 100.0 { 1 } else if t < 200.0 { 2 } else if t < 300.0 { 3 } else if t < 400.0 { 4 } else if t < 600.0 { 5 } else { 6 }; b[k] += 1; let hc = e.heat_c(pm, q[3] as usize) as f64; ex += (t as f64 - 22.0).max(0.0) * hc; } ts.sort_by(|a, b| b.partial_cmp(a).unwrap()); for t in ts.iter().take(10) { let hc = e.heat_c(pm, 0) as f64; top += (*t as f64 - 22.0).max(0.0) * hc; } println!("  thist f{f}: <60 {} | 60~100 {} | 100~200 {} | 200~300 {} | 300~400 {} | 400~600 {} | 600+ {} · 판(탄 빼고) 열 {:.0} J 중 상위 10입자 {:.0} J · 판 최고 {:.0}°C", b[0], b[1], b[2], b[3], b[4], b[5], b[6], ex, top, ts.first().copied().unwrap_or(0.0)); }
         // PROBE_SPIKE: 탄 축에서 6칸 넘게 벗어나 빠르게 움직이는 입자 종류 (가시 자국을 긋는 것)
