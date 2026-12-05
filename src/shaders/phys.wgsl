@@ -130,6 +130,8 @@ const BAND_TAU: f32 = 0.021;
 fn ductM(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }
 // 연성 금속이 덩어리에서 빠져 소성 흐름을 시작하는 충돌 속도 (m/s)
 const DUCT_VHIT: f32 = 50.0;
+// 짓눌림(phys 덩어리 충돌): 맞닿은 입자 하나당 덩어리 입자 수가 이보다 많은 무거운 둔기만 (24 kg 강철 공은 약 100, 납탄 96입자는 10~20)
+const CRUSH_NPC: f32 = 40.0;
 // ---- 닻 (F_PIN): 고정은 입자를 세상에 붙든 닻이다. 닻 입자는 제자리에 있고(속도 0), 받아낸 힘이 닻 강도를 넘으면 그 닻만 뽑힌다.
 // 닻 강도 = 재질 강도 R (GPa, armor.rs 표적 저항. 강철 4.5, 돌 0.6, 나무 0.12. GPU 재질표 5행 x) × 단면 1칸².
 // 한 세부단계에 닻이 받아낼 수 있는 충격량 = 강도 × 단면 × 세부단계 시간 (힘 한계). 맞닿은 입자가 직접 주는 충격은 응력파가 한 칸을 지나는 시간(약 2 µs)이
@@ -513,6 +515,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let nAll = (u32(u.pad2) & 4096u) == 0u && (u32(u.pad2) & 1048576u) == 0u;
                   var nCi = 1.0; if (inBody) { nCi = select(nCg(grp), nCt(grp), nAll); }
                   var nCj = 1.0; if (jBody) { nCj = select(nCg(Rj.x), nCt(Rj.x), nAll); }
+                  // 짓누르는 쪽(부수는 상대)이 맞닿은 입자 하나당 떠받치는 질량이 큰 무거운 둔기일 때만 (쌍 양쪽이 같은 판단: 상대 쪽 계산에서는 나와 상대가 바뀐다)
+                  let rI = Mi / (mass * nCi) > CRUSH_NPC || (u32(u.pad2) & 16777216u) != 0u;
+                  let rJ = Mj / (mjm * nCj) > CRUSH_NPC || (u32(u.pad2) & 16777216u) != 0u;
                   let Jc = (1.0 + eE) * (-vn) * mu / max(nCi, nCj);
                   let jS = CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub) * 1e9;   // 강도 1 GPa가 한 칸·한 세부단계에 버티는 충격량
                   let canI = !ductI && !infinite && m0.z < 1e5 && -vn > velEl(mat);
@@ -523,14 +528,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let JRi = max(MT(mat, 5).x + MT(mat, 0).y * qK, 1e-4) * jS; let JRj = max(MT(mj, 5).x + MT(mj, 0).y * qK, 1e-4) * jS;
                   // 짓눌리는 입자를 상대가 반 칸 넘게 파고들었으면 이미 으깨진 것: 바로 부서진다. 견딤 상한만 받은 덩어리는 멀쩡한 입자 속으로 겹쳐 들어가고,
                   // 그 겹침 스프링이 멈출 때 한꺼번에 풀려 공이 거꾸로 튀었다
-                  if (canI && Jc > JRi && (u32(u.pad2) & 32u) == 0u) { var dP = max(m0.z, 1.0) * min(Jc / JRi - 1.0, 4.0) / max(dt, 1e-3);
+                  // 조직을 짓눌러 부수는 것도 그런 둔기만: 작은 탄이 걸면 맞닿은 근육이 줄줄이 부서져 굴이 넓어지고 납탄이 고정 근육 80칸을 140 m/s로 뚫었다
+                  if (canI && Jc > JRi && rJ && (u32(u.pad2) & 32u) == 0u) { var dP = max(m0.z, 1.0) * min(Jc / JRi - 1.0, 4.0) / max(dt, 1e-3);
                     if (delta > 0.5 && (u32(u.pad2) & 16777216u) == 0u) { dP = max(dP, (max(hp, 0.0) + 1.0) / max(dt, 1e-3)); } dmg += dP; cdmg += dP;
                     let cS = CELL_M * 60.0 * u.sub; crushW = JRi * 1e-3 * cS * (-vn) * cS; }
-                  var JRw = 1e30; if (canI && Jc > JRi) { JRw = JRi; } if (canJ && -vn > velEl(mj) && Jc > JRj) { JRw = min(JRw, JRj); }
-                  // 견딤 상한으로 충격량을 줄이는 건 무거운 둔기(1 kg 넘는 덩어리)만: 작은 탄은 armor.wgsl 테이트 저항과 부서진 조각 장부가 저항을 맡는다.
+                  var JRw = 1e30; if (canI && Jc > JRi && rJ) { JRw = JRi; } if (canJ && -vn > velEl(mj) && Jc > JRj && rI) { JRw = min(JRw, JRj); }
+                  // 견딤 상한으로 충격량을 줄이는 건 맞닿은 입자 하나가 제 몫으로 떠받치는 질량이 큰(입자 CRUSH_NPC개 넘게) 둔기만: 작은 탄은 armor.wgsl 테이트 저항과 부서진 조각 장부가 저항을 맡는다.
                   // 작은 탄에도 걸면 맞닿은 조직이 부서지며 저항이 강도 몫으로만 줄어, 납탄이 두개골+뇌 40칸을 130~160 m/s로 뚫었다 (main은 멈춤)
-                  let heavyI = Mi > 1000.0 || (u32(u.pad2) & 16777216u) != 0u;
-                  if (JRw < 1e29 && (u32(u.pad2) & 64u) == 0u && heavyI) { crushJ = JRw * select(nCi, 1.0, (u32(u.pad2) & 4096u) == 0u); }
+                  if (JRw < 1e29 && (u32(u.pad2) & 64u) == 0u) { crushJ = JRw * select(nCi, 1.0, (u32(u.pad2) & 4096u) == 0u); }
                 }
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
