@@ -11,6 +11,8 @@ struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, vcap: f32,
 @group(0) @binding(8) var<storage, read> relab: array<vec4<f32>>;
 @group(0) @binding(9) var<uniform> u: SU;
 @group(0) @binding(10) var<storage, read> jd: array<vec4<f32>>;   // 소성 관절(joint.wgsl)이 이번 단계에 바꾼 덩어리 속도·각속도
+@group(0) @binding(11) var tGS5: texture_2d<f32>;   // 실제 충격량 합(xy)과 그 회전 몫(z): 접촉 수로 나누지 않는다
+@group(0) @binding(12) var tGS6: texture_2d<f32>;   // 벽·고정 입자와의 접촉 dp 합(xy), 회전 몫(z), 벽 접촉 입자 수(w): 벽 접촉끼리만 평균
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 연성 금속 입자가 덩어리에서 빠져 소성 영역이 되는 벗어남 (항복 거리의 배수)
 const DUCT_REL: f32 = 3.0;
@@ -31,19 +33,44 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl & F_PIN) != 0 || MT(mat, 7).y > 0.5 || m0.z > 1e5) { return; }
   let g = gIdx(R.x); let gt = vec2<i32>(g % GSW, g / GSW);
   let s0 = textureLoad(tGS0, gt, 0); let s1 = textureLoad(tGS1, gt, 0); let s2 = textureLoad(tGS3, gt, 0); let s4 = textureLoad(tGS4, gt, 0);
-  let s2b = textureLoad(tGS2, gt, 0); let mvy = s2b.x; let nC = max(s2b.w, 1.0);
+  let s2b = textureLoad(tGS2, gt, 0); let mvy = s2b.x; let nC = max(s2b.w, 1.0); let s5r = textureLoad(tGS5, gt, 0);
+  let pm = u.p1 % 4.0; let s6 = textureLoad(tGS6, gt, 0); let nW = max(s6.w, 1.0);
+  let sd = u32(u.p1) / 4u; var s5 = s5r; if ((sd & 1u) != 0u) { s5 = vec4<f32>(0.0); } var s6b = s6; if ((sd & 2u) != 0u) { s6b = vec4<f32>(0.0); } var s2c = s2b.yz; if ((sd & 4u) != 0u) { s2c = vec2<f32>(0.0); }
+  let M0 = max(s0.x, 1e-6); let V0 = vec2<f32>(s1.w, mvy) / M0;
+  // 벽·고정 입자 통로: 접촉 입자마다 '몸 전체를 세우는 충격량'을 내고 그 평균을 받는다. 그런데 다가오는 쌍만 세니, 몸은 이미 서거나 물러나는데
+  // 떨림으로 국소 속도가 다가오는 입자 하나가 몸 전체 충격량을 또 줘서 박힌 공이 세부 단계마다 뒤로 더 밀려 거꾸로 튀었다.
+  // 몸이 그 접촉점에서 이미 물러나는 중(선속도 + 회전, 충격량의 회전 몫으로 접촉점을 얻음)이면 그만큼 줄인다
+  let IW = s6b.xy / nW; let iwl = length(IW);
+  if (iwl > 1e-9 && (sd & 16u) == 0u && s4.y > 1e-4) {
+    let h = IW / iwl; let tq = s6b.z / nW; let w0 = s4.x / s4.y; let rh = tq / iwl;   // rh = (r × h)
+    let vc = dot(V0, h) + w0 * rh; let Me = 1.0 / (1.0 / M0 + rh * rh / s4.y);
+    // 접촉점이 이미 벽에서 떨어지는 중이면(vc > 0) 그 몫만큼 줄여 0까지: 다가오는 중에는 그대로 둔다 (굴러가는 공의 바닥 마찰·받침까지 깎지 않게)
+    let Imax = Me * 1.3 * max(-vc, 0.0); if (iwl > Imax) { s6b = vec4<f32>(s6b.xyz * (Imax / iwl), s6b.w); }
+  }
+  // 실제 충격량(짓눌림·장부)은 맞닿은 쌍마다 더한다. 짓눌리는 건 완전 비탄성이라 덩어리를 세울 수는 있어도 거꾸로 밀어낼 수는 없다:
+  // 평균 통로(덩어리끼리·벽)가 이미 세웠거나 되튀게 했으면 그 방향으로 더 얹지 않는다 (고정된 머리를 친 강철 공이 짓누른 쌍의 상한을 다 더해 받아 반대로 튀었다)
+  // 접촉점(충격량의 회전 몫으로 얻음)이 그 방향으로 실제로 다가오는 속도까지만: 몸이 이미 물러나는 중이면 더 밀지 않는다
+  let IE = s5.xy; let iel = length(IE);
+  // 상대 속도를 아는 건 상대가 고정일 때뿐이라 벽·고정 입자와 맞닿은 덩어리에만 건다 (가만히 있다 맞은 덩어리는 다가오는 속도가 0이라 짓눌림 몫을 못 받았다)
+  if (iel > 1e-9 && s6.w > 0.5 && (sd & 32u) == 0u && s4.y > 1e-4) {
+    let h = IE / iel; let rh = s5.z / iel; let Vb = V0 + (s2c / nC + s6b.xy / nW) / M0; let wb = (s4.x + s4.z / nC + s6b.z / nW) / s4.y;
+    let vc = dot(Vb, h) + wb * rh; let Me = 1.0 / (1.0 / M0 + rh * rh / s4.y);
+    let Imax = Me * max(-vc, 0.0);
+    if (iel > Imax) { s5 = vec4<f32>(s5.xyz * (Imax / iel), s5.w); }
+  }
+  let Dp = s2c / nC + s5.xy + s6b.xy / nW; let touch = s2b.w > 0.5 || s6.w > 0.5; let hit = touch || dot(s5.xy, s5.xy) > 0.0;
   let M = s0.x; if (M < m0.y * 1.5) { return; }
   let ub = s0.yz / M; let rb = s1.xy / M; let c = rb + ub;
   let a00 = s2.x; let a01 = s2.y; let a10 = s2.z; let a11 = s2.w;
   let th = atan2(a10 - a01, a00 + a11); let cs = cos(th); let sn = sin(th);
   let q = S.xy - rb; let Rq = vec2<f32>(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
-  var dev = (S.xy - P.xy) + ub + (Rq - q); let d = length(dev);
+  var dev = (S.xy - P.xy) + ub + (Rq - q); let d = length(dev); let dev0 = dev;
   let m1 = MT(mat, 1); let m5 = MT(mat, 5);
   let brk = m0.w * 0.6; let yl = m1.x * 0.6;
   // 연성 금속(항복이 있는 재질): 한 단계에 자세에서 벗어난 양이 아니라 결합이 끊어져야 떨어져 나간다.
   // 휘고 늘어나는 판은 결합(phys.wgsl, 변형 한계 m0.w)이 찢어질 때까지 이어져 있고, 결합을 다 잃은 입자만 조각이 된다
-  let duct = yl > 0.0 && MT(mat, 5).w >= 0.69 && u.p1 < 0.5;   // 연성 금속만
-  let noHeat = u.p1 > 1.5;
+  let duct = yl > 0.0 && MT(mat, 5).w >= 0.69 && pm < 0.5;   // 연성 금속만
+  let noHeat = pm > 1.5;
   var lone = false;
   // 결합이 하나도 없는 연성 금속 = 다 끊어진 조각. 단, 아직 결합을 맺을 기회가 없던 새 입자(F_FRESH: 일시정지 중에 그림)와
   // 막 옮겨져 다시 붙을 입자(F_WELD)는 빼야 한다: 일시정지 중 그린 획이 핀 박기 등 도구 한 단계에 통째로 '깨짐'이 돼
@@ -60,9 +87,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let k = 1.0 - yl / d; nxt[o + 7] = vec4<f32>(S.xy + (rc - S.xy) * k, S.zw); dev *= yl / d;
   }
   let a = clamp(m5.w, 0.05, 1.0) * 0.9;
-  var V = (vec2<f32>(s1.w, mvy) + s2b.yz / nC) / M;
-  var w = 0.0; if (s4.y > 1e-4) { w = (s4.x + s4.z / nC) / s4.y; }
-  if (s2b.w > 0.5 && u.sleep > 0.0) {
+  var V = (vec2<f32>(s1.w, mvy) + Dp) / M;
+  var w = 0.0; if (s4.y > 1e-4) { w = (s4.x + s4.z / nC + s5.z + s6b.z / nW) / s4.y; }
+  if (touch && u.sleep > 0.0) {
     let rg = sqrt(max(s4.y, 0.0) / M); let sl = length(V) + abs(w) * rg;
     let k = (1.0 - smoothstep(u.sleep * 0.3, u.sleep, sl)) * 0.6; V *= 1.0 - k; w *= 1.0 - k;
   }
@@ -71,20 +98,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dJ = jv.xy + jv.z * vec2<f32>(-Rq.y, Rq.x);
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
   // 닿아 있을 때는 속도를 강체 속도로 바로 맞춘다: 충돌 충격량(dpSum)이 몸 전체에 한 단계 안에 걸리게 (빠른 탄이 벽을 지나가지 않게)
-  let av = select(a, 1.0, s2b.w > 0.5 && length(s2b.yz) / (nC * M) > 0.05);
+  let av = select(a, 1.0, hit && length(Dp) / M > 0.05);
   // 접촉 충격량으로 덩어리 속도가 바뀐 몫(dV)은 입자 쪽에도 다 더한 뒤 섞는다: 그냥 섞으면 그 몫의 α만 들어가서 (무른 몸일수록) 충격량이 새어 운동량이 사라졌다
-  let dVc = s2b.yz / (nC * M);
+  let dVc = Dp / M;
   var nv = mix(P.zw + dVc + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
-  let vk = select(0.0, u.velK, s2b.w > 0.5);
-  nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dev * a * vk * plast);
+  let vk = select(0.0, u.velK, touch && ((u32(u.p1) / 4u) & 8u) == 0u);
+  // 자세 보정을 속도로 넘기는 몫은 항복으로 줄이기 전 벗어남(dev0)으로: 덩어리 전체 합이 0이라 운동량을 만들지 않는다.
+  // 줄인 dev로 넘기면 맞닿아 항복한 앞면만 덜 당겨지고 나머지는 다 당겨져, 박힌 강철 공·탄이 몸 전체 속도를 얻어 뒤로 계속 밀려 나갔다
+  let dvk = select(dev0, dev, ((u32(u.p1) / 4u) & 64u) != 0u);
+  nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dvk * a * vk * plast);
   // 강체 맞춤이 입자 속도를 덩어리 속도로 끌어당기며 지우는 운동 에너지 ½·m·α(2−α)·|v − V|² 는 충돌·변형의 소성 일이다 (덩어리 전체를 더하면 정확히 사라진 운동 에너지).
   // 연성 금속은 그만큼 데워진다: 세게 맞은 자리일수록 덩어리 속도와 많이 달라서 가장 뜨거워진다. 잔떨림(5 m/s 아래)은 세지 않는다
   if (duct) {
     let al = av * plast; let cS = CELL_M * 60.0 * max(u.sub, 1.0);
     // 충돌 충격량(dp)으로 덩어리 속도가 바뀐 몫은 빼고 잰다 (그건 충돌 열로 phys가 셈): 입자끼리 서로 다른 속도를 맞추며 지운 몫만
-    let dvm = length(P.zw + dJ - (vr - s2b.yz / (nC * M))) * cS;   // 관절 몫(dJ)은 관절이 따로 셈
-    if (dvm > 5.0 && !noHeat) {
+    let dvm = length(P.zw + dJ - (vr - Dp / M)) * cS;
+    if (dvm > 5.0 && !noHeat && (fl & F_HARDC) != 0) {
       var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; }
       let E = 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm;
       nxt[o + 1] = vec4<f32>(Q.x, Q.y + E / C, Q.z, Q.w);

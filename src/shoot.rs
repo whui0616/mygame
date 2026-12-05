@@ -741,7 +741,22 @@ impl Shooter {
             let g = e.phys.g0 * e.grav_dir; let sub = e.sub_steps.max(1) as usize;
             for k in 0..40 * sub { qy += g; px += qx; py += qy; if px < 0.0 || py < 0.0 || px > e.w as f32 || py > e.h as f32 { break; } if k % sub == 0 { p.circle_filled(to(px, py), 2.0, gold); } }
             p.line_segment([to(self.start[0], self.start[1]), to(x, y)], egui::Stroke::new(1.5, gold));
-            p.text(to(x, y) + egui::vec2(12.0, -10.0), egui::Align2::LEFT_BOTTOM, format!("초속 {:.0} m/s", crate::armor::cells_to_ms(sp)), egui::FontId::monospace(16.0), gold);
+            // 글씨는 끄는 쪽 바깥에 (왼쪽으로 끌면 왼쪽에) 놓아 조준선과 겹치지 않게
+            let side = if dx >= 0.0 { 1.0 } else { -1.0 };
+            let (al_b, al_t) = if side > 0.0 { (egui::Align2::LEFT_BOTTOM, egui::Align2::LEFT_TOP) } else { (egui::Align2::RIGHT_BOTTOM, egui::Align2::RIGHT_TOP) };
+            p.text(to(x, y) + egui::vec2(side * 14.0, -6.0), al_b, format!("초속 {:.0} m/s", crate::armor::cells_to_ms(sp)), egui::FontId::monospace(16.0), gold);
+            // 발사 각도: 쏘는 쪽 수평선에서 위(+)·아래(−)로 잰 앙각. 수평 기준선과 호를 같이 그린다
+            let elev = (-dy).atan2(dx.abs());
+            let deg = elev.to_degrees();
+            let s0 = to(self.start[0], self.start[1]);
+            let rl = (l * scale).min(70.0).max(24.0);
+            let faint = egui::Color32::from_rgba_unmultiplied(240, 172, 46, 120);
+            p.line_segment([s0, s0 + egui::vec2(side * rl * 1.15, 0.0)], egui::Stroke::new(1.0, faint));
+            let ra = rl * 0.6; let n = 16;
+            let pts: Vec<egui::Pos2> = (0..=n).map(|k| { let a = elev * k as f32 / n as f32; s0 + egui::vec2(side * ra * a.cos(), -ra * a.sin()) }).collect();
+            p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, gold)));
+            let dir = if deg.abs() < 0.5 { "수평".to_string() } else if deg > 0.0 { format!("+{:.1}° 위로", deg) } else { format!("{:.1}° 아래로", deg) };
+            p.text(to(x, y) + egui::vec2(side * 14.0, 6.0), al_t, format!("각도 {dir} · {}쪽", if side > 0.0 { "오른" } else { "왼" }), egui::FontId::monospace(16.0), gold);
         }
     }
 }
