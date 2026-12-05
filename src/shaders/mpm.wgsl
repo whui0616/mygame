@@ -83,7 +83,10 @@ const AB: u32 = 0x80000000u;
 fn anch(k: u32) -> bool { return (lst[k].y & AB) != 0u; }
 // 둘레만 바꾼 판 입자(다음 비트): 고정(핀)을 풀고 바깥 닻 고리가 붙잡는다 (통째로 고정한 구조도 맞은 자리는 휘게)
 const UB: u32 = 0x40000000u;
-const GM: u32 = 0x3fffffffu;
+// 핀·닻에 안 이어진 판(통째로 바꾼 자유 판, 엔진 mpm_detach가 표시): 맞은 뒤 잠들면 지금 모양 그대로 강체로 되돌린다
+// (잠든 판은 잠든 자리에 붙들기 때문에 자유 판이 그대로면 공중에 멈춘다)
+const FB: u32 = 0x20000000u;
+const GM: u32 = 0x1fffffffu;
 fn pinned(k: u32) -> bool { return anch(k) || pinned_i(lst[k].x); }
 
 // 세부 단계 시작: 새 입자 받아들이기, 되돌리기, 시작 속도(phys가 바꾼 몫 + 접촉 충격량)
@@ -265,6 +268,8 @@ fn step(@builtin(local_invocation_index) t: u32) {
   workgroupBarrier();
   // 판이 모두 가만히 있고 아무것도 안 닿았으면 이번 세부 단계는 풀지 않고 멈춰 둔다 (중력은 판이 버틴다고 보고 버림)
   // 큰 충격은 잠든 판만 깨운다 (깨어 있는 동안의 맞닿은 떨림은 옮긴 거리로만 본다). 새 판 입자는 늘 깨운다 (strongW = 2)
+  if (t == 0u && strongW == 1u) { atomicStore(&ctr[15], 1u); }
+  if (t == 0u && strongW > 1u) { atomicStore(&ctr[15], 0u); }
   if (t == 0u) { let q = atomicLoad(&ctr[5]); if (strongW > 1u || (strongW != 0u && q >= QN)) { atomicStore(&ctr[5], 0u); } else if (q >= QN) { awake = 0u; } }
   let go = workgroupUniformLoad(&awake);
   if (t == 0u && go == 0u && (u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[6], 1u); }
@@ -274,7 +279,9 @@ fn step(@builtin(local_invocation_index) t: u32) {
   let snap = go == 0u && atomicLoad(&ctr[12]) != 0u;
   storageBarrier(); workgroupBarrier();
   if (t == 0u) { atomicStore(&ctr[12], go); }
-  if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 7u + 2u]; if (snap) { ms[k * 7u + 6u] = vec4<f32>(x.xy, ms[k * 7u + 6u].zw); }
+  let hitSeen = atomicLoad(&ctr[15]) != 0u;
+  if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 7u + 2u];
+    if ((lst[k].y & FB) != 0u && !anch(k) && hitSeen) { ms[k * 7u + 2u] = vec4<f32>(x.xy, 0.0, 0.0); ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 3.0); continue; } if (snap) { ms[k * 7u + 6u] = vec4<f32>(x.xy, ms[k * 7u + 6u].zw); }
     ms[k * 7u + 2u] = vec4<f32>(select(x.xy, ms[k * 7u + 6u].xy, !pinned(k)), 0.0, 0.0); } } }
   storageBarrier(); workgroupBarrier();
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸

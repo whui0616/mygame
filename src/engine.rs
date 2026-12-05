@@ -1117,7 +1117,12 @@ impl Engine {
             } } } } }
         }
         let off: Vec<usize> = idx.into_iter().filter(|&k| !seen[k]).collect();
-        if !off.is_empty() { self.mpm.detach(&self.queue, &off); }
+        // 덩어리 전체가 핀·닻에 안 이어졌으면(자유 판) 판 계산에 남겨 휘게 하고 잠들 때 강체로 (mark_free). 고정된 판에서 떨어져 나간 조각만 바로 강체로
+        let gm = |k: usize| self.mpm.items[k].1 & 0x1fff_ffff;
+        let held: std::collections::HashSet<u32> = (0..self.mpm.items.len()).filter(|&k| seen[k]).map(gm).collect();
+        let (free, det): (Vec<usize>, Vec<usize>) = off.into_iter().partition(|&k| !held.contains(&gm(k)));
+        if !det.is_empty() { self.mpm.detach(&self.queue, &det); }
+        if !free.is_empty() { self.mpm.mark_free(&self.queue, &free); }
     }
 
     /// 판 휨(실험, joint_auto): 닻으로 고정된 연성 금속 덩어리를 조각으로 나눠 조각 사이를 소성 관절로 잇는다.
@@ -1189,7 +1194,7 @@ impl Engine {
             t += 0.5;
         }
         let dbg = std::env::var("PLATE_DBG").is_ok();
-        let Some(hs) = hit else { if dbg { eprintln!("판 휨 조준: 탄 길에 고체 없음"); } return; };
+        let Some(hs) = hit else { if dbg { eprintln!("판 휨 조준: 탄 길에 고체 없음 (앞끝 {org:?} 방향 {dir:?} 폭 {lo:.1}~{hi:.1} 고체 칸 {} 입자 {lim})", cell.len()); } return; };
         if !duct(d[hs * 8 + 1][0] as usize) || (d[hs * 8 + 2][1] as i32) & F_LSM != 0 { if dbg { eprintln!("판 휨 조준: 맞을 입자 #{hs}가 연성 금속 아님 또는 이미 판"); } return; }
         let g = d[hs * 8 + 2][0].round() as i64; if self.joint_never.contains(&g) { if dbg { eprintln!("판 휨 조준: 덩어리 {g}는 바꾸지 않기로 한 것"); } return; }
         let hp = [d[hs * 8][0], d[hs * 8][1]];

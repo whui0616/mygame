@@ -102,8 +102,13 @@ impl Mpm {
     pub fn add_anchors(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add(q, mem, g | 0x8000_0000) }
     pub fn remove(&mut self, q: &wgpu::Queue, g: Option<u32>) {
         for (k, it) in self.items.iter().enumerate() {
-            if g.is_none_or(|x| x == it.1 & 0x3fff_ffff) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
+            if g.is_none_or(|x| x == it.1 & 0x1fff_ffff) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
         }
+    }
+    /// 목록 자리 ks를 자유 판으로 표시한다 (맞은 뒤 잠들면 셰이더가 강체로 되돌림)
+    pub fn mark_free(&mut self, q: &wgpu::Queue, ks: &[usize]) {
+        for &k in ks { if k >= self.items.len() || self.items[k].1 & 0x2000_0000 != 0 { continue; } self.items[k].1 |= 0x2000_0000;
+            q.write_buffer(&self.lst, k as u64 * 8, bytemuck::cast_slice(&[self.items[k].0, self.items[k].1])); }
     }
     /// 목록 자리 ks의 입자를 강체로 되돌린다
     pub fn detach(&self, q: &wgpu::Queue, ks: &[usize]) {

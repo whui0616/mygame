@@ -184,7 +184,7 @@ pub fn probe(e: &mut Engine) {
     let (w, h) = (e.w as i32, e.h as i32);
     let mut cv = Canvas::default();
     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
-    let (px, py) = (env("PROBE_PX", 200.0), (h / 2) as f32);
+    let (px, py) = (env("PROBE_PX", 200.0), env("PROBE_PY", (h / 2) as f32));
     // PROBE_HEAD=R: 판 대신 바닥에 놓인 둥근 머리 (피부 3칸, 뼈 5칸, 안은 뇌; 각각 따로 덩어리). 공 높이 PROBE_BALLY(바닥 위)
     let head_r = env("PROBE_HEAD", 0.0);
     // PROBE_HULL=all|bottom|none: 판 대신 전차 차체 단면 같은 속 빈 상자(두께 PROBE_T, 앞 위는 비스듬한 장갑)를 한 덩어리로. 값은 핀 박는 곳
