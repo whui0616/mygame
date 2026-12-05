@@ -99,6 +99,7 @@ fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if
 const DUCT_KV: f32 = 0.11;
 // 장부로 낱개 입자가 한 단계에 받을 수 있는 속도 변화 (칸/단계, 약 3 m/s)
 const LED_DVMAX: f32 = 0.1;
+const DRAG_V0: f32 = 0.5;
 // 연성 금속 결합이 버티는 응력 (GPa, 강철 기준. 재질 표 항복 값에 비례)
 const DUCT_YGPA: f32 = 1.0;
 // 맞은 자리가 버티는 압력: 테이트 식의 표적 저항 Rt (강철 약 4.5 GPa, armor.rs STRENGTH 표와 같은 값). 항복 응력(1 GPa)보다 큰 까닭은 둘레 금속이 옆으로 못 퍼지게 붙잡기 때문(구속)
@@ -292,8 +293,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var liqN = 0.0; var liqV = vec2<f32>(0.0);
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5;
-  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0;
+  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var fwdJ = -1; var fwdR = 9.0; var medV = vec2<f32>(0.0); var medN = 0.0; var medRho = 0.0; var pusher = false;
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
+  // 조직 저항을 받을 수 있는 입자(덩어리 밖이고 결합 없는 고체 조각)만 둘레 조직을 센다 (나머지 입자는 텍스처를 읽지 않게)
+  let mayDrag = kind == 1 && (grp < 0.5 || (ri(R.y) & F_BROKEN) != 0) && !any(B0 > vec4<f32>(0.5)) && !any(B1 > vec4<f32>(0.5)) && (u32(u.pad2) & 2147483648u) == 0u;
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var gImp = vec2<f32>(0.0); var gImpN = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
@@ -317,11 +320,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if ((flj & (F_XFER | F_XFER2)) != 0) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; } }
           if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * i32(arrayLength(&xfer) / 3u) + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; } } }
+          if (kj == 1 && r < fwdR && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_PIN) == 0 && n0.z < 30.0) { fwdR = r; fwdJ = j; }   // 낱개가 다 못 받은 장부 운동량을 넘길 무른 조직 덩어리 이웃 (금속 덩어리로 넘기면 받는 쪽 속도가 달라 운동 에너지가 생겨 포탄 30° 열 비율이 1.08로 올랐다)
+          // 무른 조직(뇌·근육·젤 같은 것) 덩어리 속을 지나는 낱개 조각: 둘러싼 조직이 끄는 힘(유체 저항)을 받는다.
+          // 기준 속도는 그 덩어리 전체 속도(장부 운동량을 받는 것도 덩어리라서): 입자 하나 속도로 재면 그 차이만큼 에너지가 생겼다
+          if (mayDrag && r < 1.3 && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_PIN) == 0 && n0.z < 30.0) { let gt = gTex(Rj.x); let Mg = textureLoad(tGS0, gt, 0).x; medV += select(Pj.zw, vec2<f32>(textureLoad(tGS1, gt, 0).w, textureLoad(tGS2, gt, 0).x) / max(Mg, 1e-4), Mg > 0.0 && (u32(u.pad2) & 16777216u) == 0u); medN += 1.0; medRho += n0.y; }
           let jj = f32(j + 1);
           // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
           if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
+          if (mayDrag && r < 1.3 && !bonded && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && n0.z >= 30.0 && (u32(u.pad2) & 16384u) == 0u) { pusher = true; }   // 탄·뼈 같은 단단한 덩어리에 밀리는 중이면 그 저항은 탄 쪽 테이트 식이 이미 센다
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
           // 액체 압력 (SPH): 빽빽하면 밀어내고 성기면 살짝 당긴다. 가벼운 액체일수록 많이 밀려서 뜬다
           if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
@@ -972,17 +980,41 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat == M_STEAM && kind == 3) { fl |= F_VAPOR; vel += vec2<f32>(h1(fi + 31.0) - 0.5, h1(fi + 37.0) - 0.8) * 0.06; }
     mat = newMat;
   }
-  if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * i32(arrayLength(&xfer) / 3u) + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step)); fl |= F_XFER2; }
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpo = vec2<f32>(0.0); if (dpN > 0.0) { dpo = dpSum / dpN; }
   // 장부로 받은 운동량: 덩어리면 몸 전체로(강체 맞춤이 dp 합을 접촉 입자 수로 나누니 미리 곱한다), 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
+  // 낱개(덩어리에서 떨어지고 결합도 없는) 조각이 무른 조직 속을 날면 저항 ½·Cd·ρ조직·v²·A를 받는다: 한 칸 크기 조각은
+  // 조직 밀도/제 밀도 만큼의 비율로 한 칸 갈 때마다 상대 속도를 잃는다 (뇌 조각이 뇌 속을 탄 속도로 수십 칸 날아가 탄 앞에 붉은 구름을 만들었다).
+  // 잃은 운동량은 그 조직 덩어리가 받고(장부), 상대 운동 에너지는 열이 된다
+  let lone = (grp < 0.5 || (fl0 & F_BROKEN) != 0) && !any(nB0 > vec4<f32>(0.5)) && !any(nB1 > vec4<f32>(0.5));
+  if (mayDrag && medN > 0.0 && lone && !pusher && !pinned && !fixedMat) {
+    let vM = medV / medN; let rel = vel - vM; let rl = length(rel);
+    if (rl > DRAG_V0) {
+      let fr = min(0.5 * (medRho / medN) / max(m0.y, 0.1) * rl * dt * min(medN / 4.0, 1.0), 0.8);
+      let dv = -rel * fr; vel += dv;
+      let to = select(fwdJ, xferTo, xferTo >= 0);
+      if (to >= 0 && (u32(u.pad2) & 64u) == 0u) { xferTo = to; xferOut += dv * mass; }
+      let vr0 = rl * CELL_M * 60.0 * u.sub; let vr1 = rl * (1.0 - fr) * CELL_M * 60.0 * u.sub;
+      if ((u32(u.pad2) & 32u) == 0u) { T += 0.5 * mass * 1e-3 * (vr0 * vr0 - vr1 * vr1) / max(Ci, 0.1); }
+    }
+  }
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
   if (dot(ledP, ledP) > 0.0 && !pinned) {
-    if (grp > 0.5 && inBody) { dpo += ledP * max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
-    // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다
-    else { var dv = ledP / mass; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv; }
+    if (grp > 0.5 && inBody && (fl0 & F_BROKEN) == 0) { dpo += ledP * max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); }
+    // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다.
+    // 다 못 받은 몫은 버리지 않고 가장 가까운 덩어리 이웃에게 다음 단계에 넘긴다 (운동량 보존)
+    else {
+      let dv0 = ledP / mass; var dv = dv0; let sv = length(vel); var l = length(dv);
+      if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; }
+      vel += dv;
+      let rest = (dv0 - dv) * mass;
+      if (dot(rest, rest) > 0.0 && (u32(u.pad2) & 1073741824u) == 0u) {
+        if (xferTo < 0 && fwdJ >= 0) { xferTo = fwdJ; xferOut = -rest; } else if (xferTo >= 0) { xferOut -= rest; }
+      }
+    }
   }
+  if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * i32(arrayLength(&xfer) / 3u) + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step)); fl |= F_XFER2; }
   if (pinned) { dpo = ancA; }   // 고정된 입자: S.zw = 덩어리 하중 누적 (gsum은 고정 입자의 dp를 세지 않는다)
   var sxy = S.xy; if (resetS) { sxy = pos; }
   let keepBonds = ri(MT(mat, 0).x) == 1 && (fl & F_BROKEN) == 0;
