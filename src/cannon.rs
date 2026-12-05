@@ -52,6 +52,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
     let pow = env("CANNON_POW", 12.0) as i32; let shot = env("CANNON_SHOT", 8.0) as i32; let gap = env("CANNON_GAP", 0.0) as i32;
     let ex = std::env::var("CANNON_EX").unwrap_or("GUNPOW".into()); let ball = std::env::var("CANNON_BALL").unwrap_or("STEEL".into());
     let pin = env("CANNON_PIN", 1.0) > 0.5;
+    if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+    e.armor.k.vmin_kms = env("CANNON_VMIN", e.armor.k.vmin_kms);   // 관통 모델이 켜지는 속도 km/s (시험용)
     let scene = std::env::var("CANNON_SCENE").is_ok();   // 기본 장면 '화약 대포'를 그대로 불러 점화 구멍에 불을 붙인다
     let (x0, yc) = if scene { (40, 180) } else { (40, e.h as i32 / 2) };
     let c = if scene {
