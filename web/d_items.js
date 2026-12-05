@@ -21,11 +21,12 @@ const TOOLS = {
   grab:   { name: '잡기', c: [220, 220, 220], d: '움직이는 덩어리를 잡아 끌고, 놓으면 던져져요.' },
   launch: { name: '발사', c: [255, 220, 120], d: '내가 그린 물체를 눌러서 끌었다 놓으면 날아가요. 영역 모드에서는 상자로 감싼 고체를 재질이 섞여 있어도 통째로 날려요. 쏜 모양은 탄으로 등록돼서 빈 곳에서 끌면 같은 모양이 계속 나가요.' },
   ptable: { name: '주기율표 열기', c: [120, 200, 160], d: '원소를 주기율표에서 골라요. 왼쪽 클릭은 주 재질, 오른쪽 클릭은 보조 재질이에요. 단축키 P.' },
-  weld:   { name: '용접', c: [255, 190, 90], brush: 1, d: '붓이 지나간 고체들을 하나로 이어 붙여요. 서로 다른 재질로 따로 그린 덩어리도 한 덩어리가 되어 같이 움직이고 같이 날아가요. 복합 탄이나 복합 장갑을 만들 때 쓰세요.' },
+  weld:   { name: '붙이기', c: [255, 190, 90], brush: 1, d: '붓이 지나간 자리에서 맞닿은 고체끼리 결합을 맺어 하나의 물체로 만들어요. 피부·뼈·뇌처럼 재질마다 따로 그린 것도 한 덩어리가 되어 같이 움직이고(잡기·발사도 통째로) 맞으면 같이 밀려요. 재질 사이 결합은 두 재질 중 약한 쪽만큼만 버텨서 세게 맞으면 그 경계가 먼저 찢어져 떨어져 나가요. 붙일 경계를 붓으로 문지르세요. 단축키 W.' },
+  unweld: { name: '떼기', c: [150, 200, 255], brush: 1, d: '붓이 지나간 자리에서 서로 다른 재질 사이의 결합을 끊어요. 떨어진 부분은 따로 움직이는 덩어리가 돼요. 같은 재질 안의 결합은 그대로예요. 단축키 Shift+W.' },
 };
 const CATS = [
   ['고체', [WALL, STONE, CONCRETE, STEEL, TITAN, TUNG, CERAMIC, ARAMID, ERA, LEAD, COPPER, ALUM, WOOD, PLASTIC, GLASS, ICE, RUBBER, COAL, VINE].map(m)],
-  ['인체', [SKIN, FAT, MUSCLE, TENDON, CART, BONE, ORGAN, BRAIN, BLOOD, BONEFRAG, GEL].map(m)],
+  ['인체', [SKIN, FAT, MUSCLE, TENDON, CART, BONE, MARROW, ORGAN, LUNG, VESSEL, BRAIN, CSF, CORD, NERVE, SCLERA, CORNEA, LENS, VITREOUS, ENAMEL, DENTIN, TONGUE, MUCOSA, HAIR, BLOOD, BONEFRAG, GEL].map(m)],
   ['원소', ['ptable'].map(tl).concat(ELEMS.slice().sort((a, b) => MATS[a].Z - MATS[b].Z || (MATS[a].iso ? 1 : -1)).map(m))],
   ['방사능·자기', ['ptable'].map(tl).concat([EL.U, EL.U235, EL.PU, EL.TH, EL.RA, EL.RN, EL.PO, EL.CO60, EL.CF, EL.CM, EL.AM, EL.ES, EL.B, EL.CD, EL.GD, EL.HF, EL.C, EL.BE, LEAD, WATER, EL.ZR, MAGNET, EL.FE, EL.CO, EL.NI, STEEL, METAL].map(m))],
   ['가루', [SAND, GRAVEL, SAWDUST, METAL, SHARD, SALT, SNOW].map(m)],
@@ -35,7 +36,7 @@ const CATS = [
   ['포스', ['heat', 'cool', 'settemp', 'push', 'vac', 'wind', 'attract', 'repel', 'vortex', 'mix', 'fire', 'zap', 'boom'].map(tl)],
   ['장치', [HEATER, COOLER, PUMP, SUCK, FAN, CELL, CLONE, VOID].map(m)],
   ['전기', [CELL, COPPER, ALUM, STEEL, TITAN, LEAD, BRINE].map(m).concat([tl('zap')])],
-  ['도구', ['launch', 'weld', 'grab', 'pin', 'unpin', 'paint', 'unpaint'].map(tl).concat([m(E)])],
+  ['도구', ['launch', 'weld', 'unweld', 'grab', 'pin', 'unpin', 'paint', 'unpaint'].map(tl).concat([m(E)])],
 ];
 function m(id) { return { k: 'm', id }; }
 function tl(id) { return { k: 't', id }; }

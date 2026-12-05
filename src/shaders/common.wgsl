@@ -9,12 +9,13 @@ const F_XFER: i32 = 4096;
 const F_XFER2: i32 = 8192;
 // 폭굉 번짐(detspread.wgsl)이 붙인 표시: 다음 세부 단계에 phys가 이 고폭약을 터뜨린다
 const F_DETGO: i32 = 16384;
+const F_LSM: i32 = 32768;   // 판 입자 (lsm.wgsl: 입자 단위 겹침 영역 모양 맞추기)
 // phys: 이번 단계에 연성 금속 입자가 단단한 것(금속·뼈·돌·벽처럼 내 항복을 넘길 수 있는 것)에 닿았다. shape.wgsl이 강체 맞춤 소성 열을 이때만 센다
 // (살·뇌 같은 무른 것에 눌린 강철 공이 겹친 조각 스프링 떨림을 열로 세어, 멈춘 뒤에도 계속 달아올랐다)
-const F_HARDC: i32 = 32768;
+const F_HARDC: i32 = 65536;
 // phys: 이 덩어리 입자가 xfer[3NP+i]에 (실제로 주고받은 충격량 xy, 벽·고정 입자와의 접촉 dp 평균 zw)를 썼다. gsum이 읽어
 // 실제 충격량은 나누지 않고 더하고, 벽 접촉 몫은 벽 접촉 입자 수로 따로 나눈다 (덩어리끼리 맞닿은 몫(S.zw)과 섞어 평균하면 서로 묽어져 운동량이 샜다)
-const F_DPX: i32 = 65536;
+const F_DPX: i32 = 131072;
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
@@ -47,8 +48,10 @@ const QUIET_N: u32 = 16u * 1024u;   // 게임 시간으로 이만큼(dt=1 세부
 const WAKE_W: u32 = 24u;    // 둘레 구역에 이 단계 안에 움직임·변화가 있었으면 깨어 있는다
 fn blk(p: vec2<f32>) -> i32 { let c = clamp(vec2<i32>(floor(p)) / SB, vec2<i32>(0), vec2<i32>(BW - 1, BH - 1)); return c.y * BW + c.x; }
 // 잠들 수 있는 재질: 고체·가루 가운데 생물·복제·세포·방사성·핵분열성·물과 반응하는 것·소금(물에 녹음)은 빼고, 액체는 물·기름만
+// 살아 있는 인체 조직 (피·뼛조각·젤라틴 빼고): 피부~뇌, 그리고 166번부터 붙인 인체 조직 2
+fn isBio(m: i32) -> bool { return (m >= M_SKIN && m <= M_BRAIN) || (m >= M_BIO2_LO && m <= M_BIO2_HI); }
 fn sleepableMat(mat: i32, kind: i32, m9: vec4<f32>, wrE: f32) -> bool {
   if (kind == 3) { return mat == M_WATER || mat == M_OIL; }
-  return (kind == 1 || kind == 2) && !(mat >= M_SKIN && mat <= M_BRAIN) && mat != M_CLONE && mat != M_CELL && mat != M_SALT && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
+  return (kind == 1 || kind == 2) && !isBio(mat) && mat != M_CLONE && mat != M_CELL && mat != M_SALT && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
 }
 const QUIET_LIQ: u32 = 144u * 1024u;   // 액체는 세 프레임 내내 0.01칸 안에 머물러야 잠든다 (천천히 수평을 맞추는 흐름을 멈추지 않게)

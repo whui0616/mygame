@@ -19,6 +19,8 @@ pub const AREA_MASK: i32 = 2;
 pub const MODE_SET: i32 = 0;
 pub const MODE_ADD: i32 = 1;
 pub const MODE_KILL: i32 = 2;
+/// 다른 재질과의 결합 끊기 (떼기 도구)
+pub const MODE_UNBOND: i32 = 3;
 
 pub struct PropPass {
     pipe: wgpu::ComputePipeline, bg: wgpu::BindGroup, ubuf: wgpu::Buffer, mbuf: wgpu::Buffer,

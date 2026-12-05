@@ -178,6 +178,8 @@ pub struct Shooter {
     pub area_mode: bool,
     /// 누를 때 Shift: 영역 상자 그리기 (main.rs가 매 프레임 넣는다)
     pub shift: bool,
+    /// 탄이 나갔음 (main.rs가 손을 뗀 뒤 보고 일시정지로 바꾼다)
+    pub fired: bool,
     /// 누른 물체에 맞닿은 다른 덩어리(다른 재질)도 한 탄으로 묶기
     pub with_touching: bool,
     pub fixed_speed: bool,
@@ -222,7 +224,7 @@ pub fn handles(tool: &str) -> bool { tool == "launch" }
 
 impl Default for Shooter {
     fn default() -> Self {
-        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, shift: false, with_touching: true, fixed_speed: true, auto: false, rpm: 600.0, next_t: 0.0, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
+        Self { power: 40.0, speed_ms: 1500.0, area_mode: false, shift: false, fired: false, with_touching: true, fixed_speed: true, auto: false, rpm: 600.0, next_t: 0.0, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
             lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None, posed: Vec::new() }
     }
 }
@@ -561,6 +563,7 @@ impl Shooter {
 
     // ───────── 기록
     fn start_shot(&mut self, e: &Engine, group: f32, name: String, v0: [f32; 2], elong: bool) {
+        self.fired = true;
         let sp = (v0[0] * v0[0] + v0[1] * v0[1]).sqrt();
         self.shots.insert(0, Shot { group, name, v0, t0: e.frame_no, n0: 0, x0: 0.0, y0: 0.0, max_t: 0.0, ric: None, touched: Vec::new(), sp, cx: 0.0, cy: 0.0, n: 0, lost: 0,
             nose: [v0[0] / sp.max(1e-6), v0[1] / sp.max(1e-6)], elong, max_aoa: 0.0, flipped: false });

@@ -39,6 +39,11 @@ const STRENGTH: &[(&str, f32, f32, f32)] = &[
     // 무른 생체 조직: 강도가 MPa 수준이라 권총탄 정도에서는 밀어내는 관성(½ρV²)이 거의 전부다
     ("SKIN", 0.01, 0.02, 0.15), ("FAT", 0.001, 0.002, 0.15), ("MUSCLE", 0.002, 0.005, 0.15), ("CART", 0.01, 0.03, 0.3),
     ("TENDON", 0.03, 0.06, 0.3), ("ORGAN", 0.001, 0.002, 0.15), ("BRAIN", 0.0005, 0.001, 0.15),
+    // 인체 조직 2: 눈·혈관·신경은 피부·힘줄 사이, 척수·골수·폐는 뇌·장기 수준. 머리카락은 가닥 사이 공기 때문에 덩어리로는 무르다. 치아는 경도(법랑질 약 3.5 GPa, 상아질 약 0.7 GPa)에서 어림
+    ("SCLERA", 0.01, 0.02, 0.15), ("CORNEA", 0.005, 0.01, 0.15), ("LENS", 0.001, 0.002, 0.15), ("VESSEL", 0.005, 0.01, 0.15),
+    ("NERVE", 0.005, 0.01, 0.15), ("CORD", 0.0007, 0.0015, 0.15), ("MARROW", 0.0005, 0.001, 0.15), ("TONGUE", 0.002, 0.005, 0.15),
+    ("MUCOSA", 0.001, 0.003, 0.15), ("LUNG", 0.0002, 0.0005, 0.15), ("HAIR", 0.001, 0.002, 0.3),
+    ("ENAMEL", 0.3, 1.4, 0.3), ("DENTIN", 0.15, 0.5, 0.3),
 ];
 pub fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
     let mut t: Vec<[f32; 4]> = (0..db.mats.len()).map(|m| {
@@ -54,13 +59,16 @@ pub fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
         t[m][3] = (2.5 / rho).clamp(0.13, 4.2);
     }
     for (k, c) in [("STEEL", 0.49), ("METAL", 0.49), ("TUNG", 0.134), ("LEAD", 0.129), ("COPPER", 0.385), ("ALUM", 0.9), ("TITAN", 0.52),
-                   ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8)] {
+                   ("SKIN", 3.5), ("FAT", 2.3), ("MUSCLE", 3.5), ("ORGAN", 3.6), ("BRAIN", 3.6), ("CART", 3.5), ("TENDON", 3.5), ("BONE", 1.3), ("GEL", 3.8),
+                   // IT'IS 조직 물성 v4.1 (법랑질·상아질·머리카락은 문헌 값)
+                   ("SCLERA", 4.2), ("CORNEA", 3.6), ("LENS", 3.1), ("VITREOUS", 4.05), ("ENAMEL", 0.75), ("DENTIN", 1.17), ("VESSEL", 3.3),
+                   ("NERVE", 3.6), ("CORD", 3.6), ("CSF", 4.1), ("MARROW", 2.7), ("TONGUE", 3.4), ("MUCOSA", 3.15), ("LUNG", 3.9), ("HAIR", 1.5)] {
         if let Some(&id) = db.ids.get(k) { t[id][3] = c; }
     }
     // 열이 되는 몫: 무른 조직은 밀려나는 움직임(h)으로, 잘 깨지는 재질은 균열·조각 운동으로 에너지가 가서 거의 데워지지 않는다.
     // 셰이더는 ΔT = η·e·1000 / st.w 로 쓰니 st.w = 비열 ÷ 몫
     for m in 0..db.mats.len() { if t[m][2] < 0.5 { t[m][3] /= t[m][2].max(0.05); } }
-    for k in ["GLASS", "CERAMIC", "STONE", "CONCRETE", "ICE", "BONE"] { if let Some(&id) = db.ids.get(k) { t[id][3] /= 0.1; } }
+    for k in ["GLASS", "CERAMIC", "STONE", "CONCRETE", "ICE", "BONE", "ENAMEL", "DENTIN"] { if let Some(&id) = db.ids.get(k) { t[id][3] /= 0.1; } }
     if let Some(&d) = db.el.get("DIAMOND") { t[d] = [8.0, 18.0, 0.5, 0.5 / 0.1]; }
     // 열화 우라늄 합금(U-0.75Ti): 동적 강도는 텅스텐 합금과 같게, 표적으로서는 조금 무르게. 비열 0.116 kJ/kg·K (du.rs)
     if let Some(&d) = db.ids.get("DU") { t[d] = [2.0, 5.5, 1.0, 0.116]; }
@@ -235,7 +243,11 @@ pub fn probe(e: &mut Engine) {
     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
     let plate = if head_r > 0.0 { plate } else { e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate) };
     // PROBE_CLUSTER=n: 판을 n칸 조각 덩어리로 나눠 (결합으로만 이어져) 판째로 휘게 하는 실험
+    // PROBE_CLUSTER=0: 판을 덩어리 없이 결합으로만 잇는다 (bondfix가 결합 전체를 맞춤)
+    if std::env::var("PROBE_CLUSTER").as_deref() == Ok("0") { e.ungroup(plate); println!("판 덩어리 풀기"); e.frame(true, false); e.read_sync(); } else
     if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
+    // 판 휨 자동 조각내기(JOINT_AUTO)는 고정된 판이 가만히 있어야 나눈다: 쏘기 전에 기다린다 (게임에서 판을 그려 두고 쏘는 것과 같게)
+    if e.joint_auto { for _ in 0..30 { e.frame(true, false); e.read_sync(); } }
     if std::env::var("PROBE_DBG").is_ok() {
         let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, usize> = HashMap::new();
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
@@ -258,7 +270,10 @@ pub fn probe(e: &mut Engine) {
     // 탄 입자에 속도를 준다: 다시 만들어 넣지 않고, 발사 요청(덩어리 통째로)을 쓴다
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
     }
-    let plate_n0 = count(e, plate);
+    // 판은 조각으로 나뉠 수 있어 덩어리 번호가 아니라 재질로 센다 (탄 덩어리 빼고)
+    let pm = e.db.id(&plate_mat);
+    let plate_n0 = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm && (e.rb.data[s * 8 + 2][0] - g).abs() > 0.5).count();
+    let _ = plate;
     let shot_n0 = count(e, g);
     // 연성 금속 탄은 세게 부딪치면 강체에서 풀려(덩어리 번호 0) 덩어리로는 못 센다. 발사 때 탄 자리를 기억해 같이 센다
     let ss: Vec<bool> = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();
@@ -440,7 +455,25 @@ pub fn probe(e: &mut Engine) {
                 let en = gsm.entry(r[0] as i64).or_default(); en.0 += 1; if r[1] as i32 & 1 != 0 { en.1 += 1; } }
             println!("  판 운동량 x {mx:.1} · 입자 {nn} · 고정 {np} · 최고 vx {mxp:.2} · 덩어리 {gsm:?}");
         }
+        if std::env::var("PROBE_KE").is_ok() {
+            // 탄·판 운동 에너지와 열 (J): 에너지가 어디서 생기는지 보려고
+            let (mut kr, mut kp, mut ko) = (0.0f64, 0.0f64, 0.0f64);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                let ms = e.db.table_mass(q[0] as usize) as f64; let vr = crate::engine::cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt(), e.db.sub) as f64; let k = 0.5 * ms * 1e-3 * vr * vr;
+                if (r[0] - g).abs() < 0.5 { kr += k; } else if q[0] as usize == pm { kp += k; } else { ko += k; } }
+            let t = e.totals(); if std::env::var("JOINT_DBG").is_ok() { println!("    탄 덩어리 {g}"); e.joint_dump(); }
+            if std::env::var("PROBE_KE").as_deref() == Ok("2") {
+                let mut hot: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| (e.rb.data[s * 8 + 1][1], s)).collect();
+                hot.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                for &(t, s) in hot.iter().take(5) { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; println!("    뜨거움 {t:.0}°C ({:.1},{:.1}) 덩어리 {} 깃발 {} 재질 {}", p[0], p[1], r[0], r[1] as i32, e.db.mats[e.rb.data[s * 8 + 1][0] as usize].name); }
+            }
+            println!("  KE 탄 {kr:.0} · 판 {kp:.0} · 기타 {ko:.0} · 합 {:.0} · 열 {:.0} · 합+열 {:.0}", kr + kp + ko, t.heat_j, kr + kp + ko + t.heat_j);
+        }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
+        if std::env::var("MPM_DBG").is_ok() { e.mpm_dump(&[0, 30, 60, 100, 105, 150, 209]); }
+        if std::env::var("MPM_PATH").is_ok() { let p = e.mpm_paths(); println!("    MPM 길: 빠른 {} · 전역 {} · 작은 단계 합 {} · 공유 마디 {}", p[0], p[1], p[2], p[3]); }
+        if std::env::var("LSM_E").is_ok() { let (a, b) = e.lsm_energy(); let (mut hl, mut hp, mut ho) = (0.0f64, 0.0f64, 0.0f64); let (mut kl, mut kp, mut ko) = (0.0f64, 0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; let p = e.rb.data[s * 8]; let k = 0.5 * 7.85e-3 * ((p[2] * p[2] + p[3] * p[3]) as f64) * (cells_to_ms(1.0) as f64).powi(2); let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32768 != 0 { hl += h; kl += k; } else if (r[0] - g).abs() < 0.5 { hp += h; kp += k; } else { ho += h; ko += k; } }
+            println!("    판 입자 맞추기: 섞기로 줄임 {a:.1} J · 보정 속도로 늘림 {b:.1} J | 열 판 {hl:.0} 탄 {hp:.0} 나머지 {ho:.0} | 운동 판 {kl:.0} 탄 {kp:.0} 나머지 {ko:.0}"); }
         println!("f{f:3} tan n={n:3} c=({cx:5.1},{cy:5.1}) v=({vx:+.3},{vy:+.3}) |v|={:.3} 깊이={depth:+5.1} 최고{maxt:.0}°C | 판 부서짐 {broken} 뒤로 나감 {spall} (빠름 {spall_fast}) 파편표시 {flagged} | 판 뒤 탄 {thru} 파고듦 {pen} 분류 {jets}(앞끝 x {jx:.0}) 구리 {cu} | 표적 최고 {pmaxt:.0}°C 60°C 넘음 {hot}", (vx * vx + vy * vy).sqrt());
         if wall_gap >= 0.0 {
             // 벽 뒷면을 넘어간 입자: 벽 조각과 탄 몸통은 빼고 센다 (넘어가면 안 된다)
@@ -470,6 +503,7 @@ pub fn probe(e: &mut Engine) {
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
+        if std::env::var("LSM_E").is_ok() { let (mut hl, mut ho) = (0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { hl += h; } else { ho += h; } } println!("    열 나눔(강철 3.9 J/K 가정): 판 입자 {hl:.0} J · 나머지 {ho:.0} J");  let mut rows: std::collections::BTreeMap<i32, (f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; let r = rows.entry((p[1] / 5.0).floor() as i32).or_insert((0.0, 0.0, 0.0)); r.0 += p[0]; r.1 += 1.0; r.2 += e.rb.data[s * 8 + 7][0]; } println!("    판 모양(5칸 줄마다 평균 x / 쉼 x): {}", rows.iter().map(|(y, r)| format!("{}:{:.1}/{:.1}", y * 5, r.0 / r.1, r.2 / r.1)).collect::<Vec<_>>().join(" ")); }
         println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
@@ -493,7 +527,7 @@ fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2]
 #[derive(Clone, Copy)]
 struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8 }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
 
@@ -578,6 +612,28 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         }
     }
     let Some(sh) = nb.shots.get_mut(&group.to_bits()) else { return };
+    // 판이 휘며 탄과 같이 밀려가면(판 휨) 탄 꼬리가 판 뒤 선을 넘은 뒤에도 한동안 더 느려진다:
+    // 처음 넘은 순간에 재면 화면 프레임이 짧은 슬로모션일수록 덜 느려진 값을 재서 슬로와 실시간 잔여 속도가 달랐다.
+    // 그래서 넘은 뒤에도 앞으로 날아가는 동안은 가장 느린 값으로 고쳐 잰다 (벽에 튕겨 돌아오면 앞으로 가는 입자가 줄어 멈춘다)
+    // 판(표적 재질)과 2칸 안에 닿아 있는 동안만 고치고, 떨어진 첫 프레임에 한 번 더 잰 뒤 굳힌다 (뒤의 벽이나 다른 것에 맞아 느려진 건 안 셈)
+    if let (Some(h), Some(v0)) = (sh.hit, sh.exit) {
+        if v0 > 0.0 && !sh.carried && !sh.settled {
+            let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; } let p = e.rb.data[s * 8]; cells.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+            let touch = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| cells.contains(&(x + a, y + b)))) });
+            // 판 뒤 40칸 넘게 지나가면(꼬리 기준) 굳힌다: 떨어져 나간 판 조각과 같이 바닥까지 굴러가며 닿은 것을 판이 늦춘 것으로 세지 않게
+            let tail = slots.iter().map(|&s| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] }).fold(f32::MAX, f32::min);
+            if !touch || tail > h.los + 40.0 { sh.settled = true; }
+            let (mut k, mut kf, mut vs) = (0usize, 0usize, 0.0f32);
+            for &s in slots {
+                let p = e.rb.data[s * 8];
+                let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
+                let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
+                if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
+            }
+            if tail <= h.los + 40.0 && k >= 3 && kf * 2 >= k && kf * 5 >= slots.len() { sh.exit = Some(v0.min(vs / kf as f32)); }
+        }
+    }
     if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
         // 판 뒤로 빠져나와 앞으로 날아가는 탄 입자: 일부가 판에 박혀 남아도(덩어리가 둘로 갈라짐) 빠져나온 쪽의 속도를 잔여 속도로 본다
@@ -599,9 +655,11 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             // 표적 몸통(입자 30개 넘는 덩어리)만 본다: 뚫고 나가며 앞으로 밀어낸 마개·파편은 탄 앞에 있어도 관통이다
             let mut gn: HashMap<i64, usize> = HashMap::new();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == h.mat && r[0] > 0.5 && (r[1] as i32) & 32 == 0 { *gn.entry(r[0] as i64).or_default() += 1; } }
+            // 판 휨에서는 판이 꽃잎처럼 찢겨 조각(덩어리)이 탄과 같이 날아간다: 표적 재질 절반 넘는 덩어리가 탄 앞에 있어야 통째로 밀고 가는 것
+            let big = 30usize.max(gn.values().sum::<usize>() / 2);
             for s in 0..e.rb.n {
                 let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; }
-                let r = e.rb.data[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & 32 != 0 || gn.get(&(r[0] as i64)).copied().unwrap_or(0) <= 30 { continue; }
+                let r = e.rb.data[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & 32 != 0 || gn.get(&(r[0] as i64)).copied().unwrap_or(0) <= big { continue; }
                 let p = e.rb.data[s * 8]; let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]);
                 let d = rx * h.dir[0] + ry * h.dir[1]; let lat = (rx * h.dir[1] - ry * h.dir[0]).abs();
                 if d > fd && d < fd + 3.0 && lat < 3.0 { ahead += 1; }
@@ -609,7 +667,9 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         }
         if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={} ahead={ahead}", slots.len(), h.at, h.los); }
         // 한 번 통째로 밀고 간 탄은 나중에 표적이 벽에 부딪혀 떨어져도 관통으로 치지 않는다
-        if ahead >= 3 { sh.carried = true; }
+        // 뚫고 나가는 순간에는 아직 안 떨어진 마개·꽃잎이 한 프레임쯤 탄 앞에 붙어 있다: 3프레임 내리 앞에 있어야 통째로 밀고 가는 것
+        if ahead >= 3 { sh.ahead_n = sh.ahead_n.saturating_add(1); if sh.ahead_n >= 3 { sh.carried = true; } } else { sh.ahead_n = 0; }
+        if ahead >= 3 {}
         else if !sh.carried && k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
         if sp < 0.01 { sh.stuck = true; }
     }
