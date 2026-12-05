@@ -421,7 +421,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var velOut = any(vel != P.zw); var Tchg = false;
   // 탄 몸 옆에 낀 조각(같은 탄 몸이 내 앞에도 있음)은 다시 끌지 않는다: 이미 밀려난 조각을 탄이 지나가는 내내 끌면
   // 조각이 구멍 벽에 비벼 잃는 운동량을 탄이 계속 대신 내서 무른 조직(뇌)에서 감속이 2배쯤 됐다. 탄 머리 앞의 조각만 끈다
-  if (PUSH_NOSE && pushS > 0.0 && abs(aheadG - pushG) < 0.5) { pushS = 0.0; }
+  // 연성 금속 조각(강철판에서 떨어진 것)은 빼고 무른 조직 조각에만: 데스크탑 1700 m/s 55° 강철에서 잔여 속도가 22.96→17.87로 떨어졌다
+  if (PUSH_NOSE && !ductile(mat) && pushS > 0.0 && abs(aheadG - pushG) < 0.5) { pushS = 0.0; }
   if (pushS > 0.0 && (u32(u.p1) & 8u) == 0u) {
     let a = pushV / max(length(pushV), 1e-5); let along = dot(vel, a);
     let tgt = length(pushV) * PUSH_AX;
