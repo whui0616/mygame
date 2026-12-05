@@ -33,6 +33,7 @@ fn aHC(m: i32, mass: f32) -> f32 {
   if (m == M_STONE) { return 2.4; } if (m == M_STEEL || m == M_METAL) { return 3.9; }
   if (m == M_COPPER) { return 3.45; } if (m == M_LEAD) { return 1.45; } if (m == M_ALUM) { return 2.4; } if (m == M_GLASS) { return 2.1; }
   if (m == M_SAND) { return 1.3; } if (m == M_WOOD) { return 1.0; } if (m == M_OIL) { return 1.7; }
+  let hb = bioHC(m, mass); if (hb > 0.0) { return hb; }
   return clamp(mass * 0.8, 0.5, 3.8);
 }
 // (받을 표적이 낱개면 운동량은 못 넘기고 열만 그 표적에 준다: 탄 자신을 데우면 뜨거워진 탄이 물러져 잘 안 뚫었다)

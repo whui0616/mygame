@@ -215,7 +215,7 @@ fn heat(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (e <= 0.0 || net <= 0.0 || pos <= 0.0 || u.heat <= 0.0) { return; }
   let E = e * min(net / pos, 1.0) * u.heat;
   let Q = st[i * 8 + 1]; let mat = ri(Q.x);
-  var C = clamp(MT(mat, 0).y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; }
+  var C = clamp(MT(mat, 0).y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, MT(mat, 0).y); if (hb > 0.0) { C = hb; } }
   st[i * 8 + 1] = vec4<f32>(Q.x, Q.y + E / C, Q.z, Q.w);
 }
 @compute @workgroup_size(1)

@@ -54,4 +54,11 @@ fn sleepableMat(mat: i32, kind: i32, m9: vec4<f32>, wrE: f32) -> bool {
   if (kind == 3) { return mat == M_WATER || mat == M_OIL; }
   return (kind == 1 || kind == 2) && !isBio(mat) && mat != M_CLONE && mat != M_CELL && mat != M_SALT && m9.x <= 0.0 && m9.w <= 0.0 && wrE <= 0.0;
 }
+// 인체 조직 입자 하나(1 cm³)의 열용량 J/K = 밀도 × 비열 (근육·뇌·피부 약 3.5 J/g·K, 지방 2.4, 뼈·상아질 1.3, 법랑질 0.75). 조직이 아니면 −1.
+// (예전엔 표 질량 × 0.8이라 뇌가 0.83 J/K였고 피는 3.8이라, 뇌가 부서져 피로 바뀌면 같은 온도에서 열이 4.6배로 뛰었다)
+fn bioHC(m: i32, mass: f32) -> f32 {
+  if (!isBio(m) && m != M_BONEFRAG && m != M_GEL) { return -1.0; }
+  var cp = 3.5; if (m == M_FAT) { cp = 2.4; } if (m == M_BONE || m == M_BONEFRAG || m == M_DENTIN) { cp = 1.3; } if (m == M_ENAMEL) { cp = 0.75; } if (m == M_GEL) { cp = 3.7; }
+  return mass * cp;
+}
 const QUIET_LIQ: u32 = 144u * 1024u;   // 액체는 세 프레임 내내 0.01칸 안에 머물러야 잠든다 (천천히 수평을 맞추는 흐름을 멈추지 않게)
