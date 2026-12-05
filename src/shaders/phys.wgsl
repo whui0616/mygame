@@ -42,6 +42,7 @@ struct PU {
 @group(0) @binding(18) var tGS2: texture_2d<f32>;
 // 관통 운동량 장부 (armor.wgsl): 이웃 j가 F_XFER이면 xfer[j] = (낼 입자 번호+1, j가 얻은 운동량 xy, _)
 @group(0) @binding(19) var<storage, read_write> xfer: array<vec4<f32>>;
+@group(0) @binding(21) var tGS5: texture_2d<f32>;   // 덩어리별 실제 충격량 합(xy), 지난 단계 짓눌림·장부 접촉 입자 수(w)
 @group(0) @binding(20) var tGS6: texture_2d<f32>;   // 덩어리별 벽 접촉 dp 합(xy), 회전 몫(z), 지난 단계 벽 접촉 입자 수(w)
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
@@ -64,6 +65,9 @@ fn velEl(m: i32) -> f32 { let t = MT(m, 0); if (t.z > 1e5 || t.y <= 0.0) { retur
 fn bodyM(g: f32, m: f32) -> f32 { if (g < 0.5) { return m; } let M = textureLoad(tGS0, gTex(g), 0).x; return max(m, M); }
 // 덩어리 g의 지난 단계 접촉 입자 수 (덩어리·탄과 맞닿은 입자, 벽·고정 입자와의 접촉은 따로 tGS6.w)
 fn nCg(g: f32) -> f32 { return max(textureLoad(tGS2, gTex(g), 0).w, 1.0); }
+// 짓눌림 판정에 쓰는 맞닿은 입자 수: 덩어리끼리·짓눌림(실제 충격량)·벽(고정) 접촉을 다 센다. 덩어리끼리만 세면 고정된 머리를 치는 공은 nC=1로 보여
+// 맞닿은 쌍마다 몸 전체를 세우는 충격량을 견딤 상한과 비교해 모두 짓눌렸고, 그 상한을 다 더한 게 공을 세우는 충격량을 넘어 공이 거꾸로 튀었다
+fn nCt(g: f32) -> f32 { let t = gTex(g); return max(textureLoad(tGS2, t, 0).w + textureLoad(tGS5, t, 0).w + textureLoad(tGS6, t, 0).w, 1.0); }
 fn XNP() -> i32 { return i32(arrayLength(&xfer) / 4u); }   // 입자 수 NP (xfer = 4×NP)
 fn h1(a: f32) -> f32 { return fract(sin(a * 12.9898 + u.seed * 78.233) * 43758.5453); }
 fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 3u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
@@ -445,7 +449,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 감쇠가 한 세부단계에 법선 상대 속도를 다 지우고도 남으면 거꾸로 밀어 에너지가 생긴다(부서진 조각끼리 서로 키워 속도 상한까지 튀었다). 양쪽이 각각 절반까지만
             cdm = min(cdm, 0.5 / max(red * dt, 1e-3));
             if (!inBody && !jBody) { delta = min(delta, 0.5); }   // 깊이 겹친 낱알이 한꺼번에 튕겨 나가지 않게
-            let fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
+            var fn_ = kc * delta - select(0.0, cdm * vn, vn < 0.0);
+            // 겹친 깊이를 미는 스프링은 겹침을 풀기만 하고 서로 떨어지는 속도는 약 1 m/s까지만 만든다 (분리 속도 상한, 강체 엔진의 위치 보정과 같은 뜻).
+            // 덩어리(강체)가 깊이 파고들었다 멈추면 그 겹침에 쌓인 스프링 에너지가 한꺼번에 풀려, 박힌 탄·공이 거꾸로 세게 튀어 나갔다
+            if ((inBody || jBody) && !sameGrp(grp, Rj.x) && kind <= 2 && kj <= 2 && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) {
+              let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0));
+              fn_ = min(fn_, max(vsep - vn, 0.0) / max(red * select(dt, 2.0 * dt, !pinj), 1e-4));
+            }
             acc -= n * fn_ * red; accC -= n * fn_ * red;
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
             let vt = rv - vn * n; let vtl = length(vt);
@@ -466,7 +476,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var crushW = -1.0;   // 내가 짓눌려 부서질 때 그 일(J): 덩어리가 이 단계에 잃는 운동 에너지 = 버티는 충격량 × 상대 속도
             if (ductM(mat) && (ductM(mj) || n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 5).x >= 0.19 * MT(mat, 5).x)) { fl |= F_HARDC; }
             if (vn < -u.restV && !sameBody) {
-              let eE = select(e, 0.0, vn > -0.02);
+              // 탄성 한계 속도를 넘는 충돌은 맞닿은 자리가 소성으로 눌리고 부서지며 그 넘는 몫의 에너지를 가져가 덜 튄다 (e × v_el/v). 무른 조직을 짓누르는 무거운 공이 반발 계수를 다 받아 거꾸로 튀었다
+              var eP = 1.0; let vEw = min(velEl(mat), velEl(mj));
+              if ((u32(u.pad2) & 1073741824u) == 0u && -vn > vEw) { eP = max(vEw, 1e-6) / -vn; }
+              let eE = select(e * eP, 0.0, vn > -0.02);
               var mud = mu;
               if (min(Mi, select(Mj, 1e9, pinj)) > 0.0) { mud = min(mu, 8.0 * min(mass, select(mjm, mass, pinj))); }
               let Ef = 0.5 * mud * vn * vn * (1.0 - eE * eE); var Eu = Ef; var brk = false; var brkI = false;
@@ -497,14 +510,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 탄성 한계 속도(velEl)보다 느리면 맞닿은 자리가 탄성으로 버틴다 (떨어진 돌 바닥면, 바닥에 놓인 물체는 그대로).
                 // (예전에는 에너지 식만 있어 환산 질량을 입자 8개로 묶었고, 24 kg 강철 공이 50 m/s로 고정된 머리를 쳐도 피부 두 칸만 다치고 공이 그 자리에 멈췄다)
                 if (kind <= 2 && kj <= 2 && !fixedMat && (u32(u.pad2) & 33554432u) == 0u) {
-                  var nCi = 1.0; if (inBody) { nCi = nCg(grp); }
-                  var nCj = 1.0; if (jBody) { nCj = nCg(Rj.x); }
+                  let nAll = (u32(u.pad2) & 4096u) == 0u && (u32(u.pad2) & 1048576u) == 0u;
+                  var nCi = 1.0; if (inBody) { nCi = select(nCg(grp), nCt(grp), nAll); }
+                  var nCj = 1.0; if (jBody) { nCj = select(nCg(Rj.x), nCt(Rj.x), nAll); }
                   let Jc = (1.0 + eE) * (-vn) * mu / max(nCi, nCj);
                   let jS = CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub) * 1e9;   // 강도 1 GPa가 한 칸·한 세부단계에 버티는 충격량
                   let canI = !ductI && !infinite && m0.z < 1e5 && -vn > velEl(mat);
                   let canJ = !ductJ && n0.z < 1e5 && MT(mj, 7).y < 0.5;
                   let JRi = max(MT(mat, 5).x, 1e-4) * jS; let JRj = max(MT(mj, 5).x, 1e-4) * jS;
-                  if (canI && Jc > JRi && (u32(u.pad2) & 32u) == 0u) { let dP = max(m0.z, 1.0) * min(Jc / JRi - 1.0, 4.0) / max(dt, 1e-3); dmg += dP; cdmg += dP;
+                  // 짓눌리는 입자를 상대가 반 칸 넘게 파고들었으면 이미 으깨진 것: 바로 부서진다. 견딤 상한만 받은 덩어리는 멀쩡한 입자 속으로 겹쳐 들어가고,
+                  // 그 겹침 스프링이 멈출 때 한꺼번에 풀려 공이 거꾸로 튀었다
+                  if (canI && Jc > JRi && (u32(u.pad2) & 32u) == 0u) { var dP = max(m0.z, 1.0) * min(Jc / JRi - 1.0, 4.0) / max(dt, 1e-3);
+                    if (delta > 0.5 && (u32(u.pad2) & 16777216u) == 0u) { dP = max(dP, (max(hp, 0.0) + 1.0) / max(dt, 1e-3)); } dmg += dP; cdmg += dP;
                     let cS = CELL_M * 60.0 * u.sub; crushW = JRi * 1e-3 * cS * (-vn) * cS; }
                   var JRw = 1e30; if (canI && Jc > JRi) { JRw = JRi; } if (canJ && -vn > velEl(mj) && Jc > JRj) { JRw = min(JRw, JRj); }
                   if (JRw < 1e29 && (u32(u.pad2) & 64u) == 0u) { crushJ = JRw * select(nCi, 1.0, (u32(u.pad2) & 4096u) == 0u); }

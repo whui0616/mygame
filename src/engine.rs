@@ -33,6 +33,8 @@ pub const DRAW_S: u32 = 3;
 fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| if std::env::var("DUCT_OFF").is_ok() { 1.0 } else { 0.0 }) }
 /// 시험용 비트: DUCT_DBG=2 강체 맞춤 열 끔, 4 충돌 열 끔
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
+/// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
+fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 const RF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
@@ -390,7 +392,7 @@ impl Engine {
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
-            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])),
+            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
@@ -648,7 +650,7 @@ impl Engine {
                 }
                 let off = s * self.pu_stride as usize;
                 pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
-                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 }, p2: self.db.sub as f32 };
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 } + 4.0 * shape_dbg(), p2: self.db.sub as f32 };
                 let off = s * self.su_stride as usize;
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
