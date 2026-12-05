@@ -21,8 +21,6 @@ const JOINT_WAIT: u32 = 20;
 pub const VCAP: f32 = 170.0;
 /// 실제 척도: 칸 하나의 길이(m)와 화면 프레임(초). 세부단계 dt=1 = FRAME_S / sub 초. 모든 힘이 이 척도를 쓴다
 pub const CELL_M: f32 = 0.0109;
-/// 공기 1(압력·속도)을 한 프레임에 도는 횟수 (shaders/field.wgsl AIR_IT와 같아야 한다)
-const AIR_IT: u32 = 16;
 pub const FRAME_S: f32 = 1.0 / 60.0;
 pub const G_REAL: f32 = 9.81;
 /// dt=1 세부단계 하나의 실제 시간(초)
@@ -40,8 +38,11 @@ const GF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 pub const F_PIN: i32 = 1;
 pub const F_FRESH: i32 = 4;
+pub const F_WELD: i32 = 8;
+/// 물리 셰이더 도구 번호: 붙이기(용접 표시) (tools.rs tool_op의 "weld")
+pub const T_WELD_CODE: i32 = 15;
 pub const F_BROKEN: i32 = 32;
-pub const F_LSM: i32 = 4096;
+pub const F_LSM: i32 = 32768;
 
 pub struct Phys {
     pub kc: f32, pub kb: f32, pub cd: f32, pub cb: f32, pub heat: f32, pub dmg: f32, pub blast: f32, pub impd: f32,
@@ -125,11 +126,14 @@ pub struct Readback {
 }
 
 struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
-fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex {
+fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex { mk_tex_u(d, w, h, f, label, wgpu::TextureUsages::empty()) }
+/// 계산 패스가 쓰는 텍스처 (공기 압력파 airwave.wgsl)
+fn mk_tex_st(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex { mk_tex_u(d, w, h, f, label, wgpu::TextureUsages::STORAGE_BINDING) }
+fn mk_tex_u(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str, extra: wgpu::TextureUsages) -> Tex {
     let tex = d.create_texture(&wgpu::TextureDescriptor {
         label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
         dimension: wgpu::TextureDimension::D2, format: f,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | extra,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
@@ -156,11 +160,11 @@ pub struct Engine {
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
-    p_air1: wgpu::RenderPipeline, p_air1p: wgpu::RenderPipeline, g_air1p: wgpu::BindGroup, p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
+    p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
     p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
     g_bin: wgpu::BindGroup, g_phys: Vec<wgpu::BindGroup>, g_shape: Vec<wgpu::BindGroup>, g_spawn: wgpu::BindGroup,
     g_gsum0: wgpu::BindGroup, g_gsum1: wgpu::BindGroup, g_splat: [wgpu::BindGroup; 4],
-    g_air1: wgpu::BindGroup, g_air2: wgpu::BindGroup, g_nuc: [wgpu::BindGroup; 2], g_nsplat: wgpu::BindGroup, g_bg: wgpu::BindGroup, g_draw: wgpu::BindGroup,
+    g_air2: wgpu::BindGroup, g_nuc: [wgpu::BindGroup; 2], g_nsplat: wgpu::BindGroup, g_bg: wgpu::BindGroup, g_draw: wgpu::BindGroup,
     pu_stride: u64, su_stride: u64,
     // CPU 쪽
     pub high_water: u32,
@@ -174,6 +178,10 @@ pub struct Engine {
     pub grav_dir: f32, pub edge_mode: i32, pub sub_steps: u32,
     pub group_seq: f32,
     relab_on: bool,
+    /// relab 버퍼에 올려 둔 내용 (relab_on인 동안). 덩어리 나누기(find_splits)와 붙이기(merge_groups)가 같은 프레임에 서로 덮어쓰지 않게 모은다
+    relab_cpu: Vec<[f32; 4]>,
+    /// 붙이기로 합친 덩어리: 옛 번호 → 새 번호, 합친 프레임 (읽기 결과가 따라올 때까지 나누기·다시 합치기에 쓴다)
+    merged: std::collections::HashMap<u32, (f32, u64)>,
     pub rb: Readback,
     pending_rb: Option<(wgpu::Buffer, u32, u64, Arc<Mutex<Option<bool>>>)>,
     pending_nuc: Option<nuc_read::NucPending>,
@@ -182,6 +190,10 @@ pub struct Engine {
     pub airtemp: crate::airtemp::AirTemp,
     /// 공기 습기 (airvap.rs): pool(µg)·hum은 phys 묶음 16·17번
     pub airvap: crate::airvap::AirVap,
+    /// 공기 압력파 (실제 소리 속도, 세부 단계마다)
+    pub airwave: crate::airwave::AirWave,
+    /// 폭굉 번짐 (실제 폭속, 세부 단계마다)
+    pub detspread: crate::detspread::DetSpread,
     /// 과포화 공기 칸의 수증기를 물방울로 맺기 (condense.rs). 칸마다 마지막으로 맺은 프레임
     pub condense_on: bool, cond_last: Vec<u64>,
     /// 일시정지 중에 새 입자가 생겨 아직 결합을 못 맺음: 재생하는 첫 세부단계에 모두 깨운다
@@ -304,6 +316,8 @@ impl Engine {
         let field_u = buf("field_u", 16, uu);
         let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
+        // 관통 운동량 장부 (armor.wgsl → phys.wgsl): 입자마다 (받을 입자 번호+1, 이번 단계에 내가 얻은 운동량 xy, _)
+        let xfer = buf("xfer", 3 * NP as u64 * 16, su);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
@@ -312,7 +326,7 @@ impl Engine {
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
         let blast = mk_tex(d, bw, bh, RF, "blast");
-        let air = [mk_tex(d, aw, ah, RF, "air0"), mk_tex(d, aw, ah, RF, "air1")];
+        let air = [mk_tex_st(d, aw, ah, RF, "air0"), mk_tex_st(d, aw, ah, RF, "air1")];
         let air_src = mk_tex(d, aw, ah, RF, "air_src");
         let air_bufs = crate::airwall::Bufs::new(d, queue, w, h, aw, ah);
         let at_bufs = crate::airtemp::AirTemp::bufs(d, aw, ah);
@@ -350,8 +364,6 @@ impl Engine {
         let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr2", &[(GF, None), (GF, None)], TriangleList, "gsum_clr2")];
         let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
         let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
-        let p_air1 = rp(&m_field, "vs", "air1", &[(RF, None)], TriangleList, "air1");
-        let p_air1p = rp(&m_field, "vs", "air1p", &[(RF, None)], TriangleList, "air1p");
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
         let p_nuc = rp(&m_field, "vs", "nuc", &[(RF, None)], TriangleList, "nuc");
         let p_nsplat = rp(&m_nsplat, "vs", "fs", &[(RF, add), (RF, add)], PointList, "nsplat");
@@ -364,6 +376,7 @@ impl Engine {
         let bg = |layout: wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries });
         use wgpu::BindingResource as BR;
         fn tv(t: &Tex) -> wgpu::BindingResource<'_> { wgpu::BindingResource::TextureView(&t.view) }
+        let detspread = crate::detspread::DetSpread::new(d, &consts, &st[0], &grid, &mat_buf, &slp, &lst);
         let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
         fn ub(b: &wgpu::Buffer, off: u64, size: u64) -> wgpu::BindingResource<'_> { wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: off, size: std::num::NonZeroU64::new(size) }) }
         let g_phys: Vec<_> = (0..MAX_SUB).map(|s| bg(p_phys.get_bind_group_layout(0), &[
@@ -372,7 +385,7 @@ impl Engine {
             bge(10, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(11, imp.as_entire_binding()),
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
-            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])),
+            bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()),
         ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
@@ -388,8 +401,7 @@ impl Engine {
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
-        let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
-        let g_air1p = bg(p_air1p.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
+        let airwave = crate::airwave::AirWave::new(d, &consts, [&air[0].view, &air[1].view], &air_src.view, &air_bufs.faces, &at_bufs.3, aw, ah, db.sub);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
         let g_nuc = [0, 1].map(|k| bg(p_nuc.get_bind_group_layout(0), &[bge(0, tv(&nuc[k])), bge(1, tv(&n_src)), bge(2, tv(&n_abs)), bge(4, field_u.as_entire_binding())]));
         let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
@@ -412,22 +424,22 @@ impl Engine {
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
         let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u);
-        let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid);
+        let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid, &xfer);
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp, airvap, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
+            airwall, air_bufs, airtemp, airvap, airwave, detspread, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
-            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air1, p_air1p, g_air1p, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
-            g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
+            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
-            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
+            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
             rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, lsm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
@@ -502,6 +514,7 @@ impl Engine {
         enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None); enc.clear_buffer(&self.slp, 0, None);
         for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
         for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
+        self.airwave.reset();
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
         self.lsm.reset(); self.lsm_done.clear();
@@ -587,12 +600,15 @@ impl Engine {
         let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
         let wake0 = wake_new || (run && self.fresh_wait);
         if run { self.fresh_wait = false; } else if wake_new { self.fresh_wait = true; }
+        // 일시정지 중에 붙이기(용접 표시)를 칠했으면 재생하는 첫 단계에 모두 깨운다: 잠든 입자는 결합을 맺지 못하고 표시만 남는다
+        if !run && (self.op.tool == T_WELD_CODE || self.tool_q.iter().any(|o| o.tool == T_WELD_CODE)) { self.fresh_wait = true; }
         self.flush_spawns(&mut enc);
         mk!("spawns");
         let nv = self.high_water;
         self.frame_no += 1;
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
-        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty();
+        // 잡기 도구가 일시정지 중에 덩어리를 옮기는 것(orient)도 도구처럼 먹인다
+        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some();
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;
@@ -602,7 +618,7 @@ impl Engine {
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
-            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze);
+            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
             for s in 0..subs {
                 self.step_count += 1;
                 let qo = self.tool_q.pop_front();
@@ -647,6 +663,7 @@ impl Engine {
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off());
                 let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
                 self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); }
+            self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
             let wg = nv.div_ceil(128);
             // 이 장면에 없는 기능의 단계별 패스는 건너뛴다 (사건 뒤 8프레임은 읽기가 따라올 때까지 모두 켬)
             let all = self.frame_no < self.ev_frame + 8 || self.rb.frame <= self.ev_frame || std::env::var("NO_GATE").is_ok();   // 사건 뒤에 읽은 적이 없으면 모르니 모두 켬
@@ -661,8 +678,11 @@ impl Engine {
             let split_pass = self.prof.is_some();
             mk!("pre");
             enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
+            // 공기 압력파는 세부 단계마다 그 시간 간격만큼 (airwave.rs). 원천은 그 단계의 폭발 가스까지 바로 들어간다
+            let air_on = run && std::env::var("AIR_FRAME").is_err();
             for s in 0..subs {
                 if idle {
+                    if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
                     if s == 0 {
                         enc.clear_buffer(&self.lst, 0, Some(4));
                         let mut cp = enc.begin_compute_pass(&Default::default());
@@ -690,7 +710,9 @@ impl Engine {
                     cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 mk!("phys");
-                if !freeze && self.rigid {
+                // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
+                // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
+                if self.rigid {
                     // 덩어리 번호 g는 텍스처 (g % GSW, g / GSW) 칸: 쓰는 줄까지만 지우고 그린다
                     let rows = ((self.gmax.max(self.group_seq).max(0.0) as u64 / GSW as u64) + 1).min(GSW as u64) as u32;
                     {
@@ -721,6 +743,8 @@ impl Engine {
                     if split_pass { drop(cp); mk!("shape"); cp = enc.begin_compute_pass(&Default::default()); }
                     // 불·연기·증기 입자가 고체를 뚫고 지나가지 않게 (airwall.rs)
                     if !freeze && do_gas { self.airwall.gas_block(&mut cp, wg); }
+                    // 고폭약 반응 면을 실제 폭속으로 번지게 (폭발이 있던 세부 단계에만 돈다)
+                    if !freeze && do_splat { self.detspread.dispatch(&mut cp); }
                 }
                 mk!("gas_block");
                 if do_world { self.world.step(&mut enc, s, nv); }
@@ -742,8 +766,10 @@ impl Engine {
                     }
                 } else if clear_blast && s == 0 { clear_tex(&mut enc, &self.blast.view); self.blast_dirty = false; }
                 mk!("splat_air");
+                if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
+                mk!("airwave");
             }
-            if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
+            if self.relab_on { self.relab_on = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
@@ -785,22 +811,17 @@ impl Engine {
         self.airtemp.step(&self.queue, enc);
         // 공기 습기: 입자가 넣고 가져간 뒤의 수증기를 걷어 바람에 나르고, 이슬점을 구해 다시 pool에 둔다
         self.airvap.step(&self.queue, enc);
-        // 공기 1을 AIR_IT번: 속도(air[0] + 원천 → air[1]), 압력(air[1] → air[0]). 원천은 첫 번째에만 더한다
-        for k in 0..AIR_IT {
-            {
-                let mut rp = begin(enc, &[&self.air[1].view], true);
-                rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
-            }
-            if k == 0 { clear_tex(enc, &self.air_src.view); }
-            let mut rp = begin(enc, &[&self.air[0].view], true);
-            rp.set_pipeline(&self.p_air1p); rp.set_bind_group(0, &self.g_air1p, &[]); rp.draw(0..3, 0..1);
+        // 압력파(속도·압력)는 세부 단계마다 돈다 (airwave.rs). AIR_FRAME=1이면 예전처럼 여기서 한 프레임 몫을 한꺼번에 (비교용)
+        if std::env::var("AIR_FRAME").is_ok() {
+            let n = self.airwave.it_per_sub * self.db.sub as f32;
+            if self.airwave.substep(enc, n / self.airwave.it_per_sub) { clear_tex(enc, &self.air_src.view); }
         }
         enc.copy_texture_to_texture(self.air[0].tex.as_image_copy(), self.air[1].tex.as_image_copy(), wgpu::Extent3d { width: self.aw, height: self.ah, depth_or_array_layers: 1 });
         {
             let mut rp = begin(enc, &[&self.air[0].view], true);
             rp.set_pipeline(&self.p_air2); rp.set_bind_group(0, &self.g_air2, &[]); rp.draw(0..3, 0..1);
         }
-        clear_tex(enc, &self.air_src.view);
+        // 원천(air_src)은 비우지 않는다: 방금 더한 장치 바람은 다음 압력파 계산이 가져가며 비운다
         // 방사선·중성자·자기
         {
             let mut rp = begin(enc, &[&self.n_src.view, &self.n_abs.view], true);
@@ -929,10 +950,16 @@ impl Engine {
     pub fn joint_dump(&self) { self.joint.dump(&self.device, &self.queue); }
     pub fn lsm_energy(&self) -> (f32, f32) { self.lsm.energy(&self.device, &self.queue) }
     pub fn read_sync(&mut self) {
-        self.read_start();
-        while self.pending_rb.is_some() || self.pending_air.is_some() {
-            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-            self.read_poll();
+        // 이미 걸려 있던 읽기는 지금보다 앞 프레임의 상태다: 그것을 마저 받은 뒤 지금 프레임으로 한 번 더 읽는다
+        // (예전에는 걸린 읽기만 기다려서, 빠른 GPU에서는 방금 바꾼 것이 안 보인 옛 상태를 돌려줬다)
+        for _ in 0..2 {
+            let want = self.frame_no;
+            self.read_start();
+            while self.pending_rb.is_some() || self.pending_air.is_some() {
+                let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+                self.read_poll();
+            }
+            if self.rb.frame >= want || self.high_water == 0 { break; }
         }
     }
     /// 읽어 온 상태의 합계: (입자 수, 질량, 운동량 x·y, 운동 에너지, 열 에너지 근사). 질량은 녹은·증기·언 물질이면 원래 재질 질량.
@@ -1147,8 +1174,14 @@ impl Engine {
             let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32);
             *groups.entry(g).or_default().entry(r).or_default() += 1;
         }
+        // 붙이기가 걸린 덩어리는 아직 나누지 않는다: 용접 표시(F_WELD)가 남은 입자가 있거나(일시정지 중엔 결합을 안 맺고 기다림)
+        // 읽은 상태가 합치기 전 것이면 (재질 사이 결합이 맺히기 전이라 따로 떨어진 조각으로 보인다)
+        let mut hold: std::collections::HashSet<u32> = Default::default();
+        for s in 0..lim { if oks[s] && (d[s * 8 + 2][1] as i32 & F_WELD) != 0 { hold.insert(d[s * 8 + 2][0].to_bits()); } }
+        for (g, (t, f)) in &self.merged { if *f >= frame { hold.insert(*g); hold.insert(t.to_bits()); } }
         let mut remap: std::collections::HashMap<u32, f32> = Default::default();
-        for m in groups.values() {
+        for (g, m) in &groups {
+            if hold.contains(g) { continue; }
             if m.len() < 2 { continue; }
             let best = m.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
             for (r, c) in m { if *r != best { remap.insert(*r, if *c > 1 { self.group_seq += 1.0; self.group_seq } else { 0.0 }); } }
@@ -1160,8 +1193,55 @@ impl Engine {
             let r = find(&mut par, s as u32);
             if let Some(ng) = remap.get(&r) { rel[s] = [d[s * 8 + 2][0], if *ng == 0.0 { 0.25 } else { *ng }, 0.0, 0.0]; }
         }
-        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel));
+        self.relab_put(&rel);
+    }
+
+    /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
+    fn relab_put(&mut self, rel: &[[f32; 4]]) {
+        if !self.relab_on { self.relab_cpu.clear(); }
+        if self.relab_cpu.len() < rel.len() { self.relab_cpu.resize(rel.len(), [0.0; 4]); }
+        for (k, r) in rel.iter().enumerate() { if r[0] > 0.5 { self.relab_cpu[k] = *r; } }
+        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&self.relab_cpu));
         self.relab_on = true;
+    }
+
+    /// 붙이기: 칸들(cells, 칸 번호 y*W+x) 안에 있는 고체가 속한 덩어리들을 한 덩어리로 합친다 (사람 머리처럼 여러 재질로 그린 것을 하나의 물체로).
+    /// 합친 덩어리는 기준 자세를 지금 자리로 새로 잡는다(shape relab). 재질 사이 결합은 같은 붓이 거는 용접 표시(F_WELD, phys)가 다음 세부단계에 맺는다.
+    /// 결합으로 이어지지 않은 부분은 다음 읽기에서 find_splits가 다시 나눈다 (맞닿지 않은 덩어리는 합쳐지지 않음).
+    /// 돌려주는 값: 합친 덩어리 수 (1이면 이미 한 덩어리)
+    pub fn merge_groups(&mut self, cells: &std::collections::HashSet<usize>) -> usize {
+        if cells.is_empty() || !self.rigid { return 0; }
+        let rbf = self.rb.frame;
+        self.merged.retain(|_, (_, f)| *f >= rbf);
+        let resolve = |m: &std::collections::HashMap<u32, (f32, u64)>, mut g: f32| { for _ in 0..8 { match m.get(&g.to_bits()) { Some((t, _)) if *t != g => g = *t, _ => break } } g };
+        let (lim, w, h, mtw) = (self.rb.n, self.w as i32, self.h as i32, self.db.mtw);
+        let movable = |e: &Self, s: usize| -> Option<f32> {
+            let d = &e.rb.data; let t = d[s * 8 + 1][0] as usize; let r = d[s * 8 + 2];
+            if t == 0 || t >= e.db.mats.len() || e.db.mats[t].kind != K_SOLID || r[0] < 0.5 || (r[1] as i32 & F_BROKEN) != 0 { return None; }
+            if e.db.table[(t * mtw + 7) * 4 + 1] > 0.5 || e.db.table[(t * mtw) * 4 + 2] > 1e5 { return None; }
+            Some(r[0])
+        };
+        let mut gs: std::collections::HashMap<u32, usize> = Default::default();
+        for s in 0..lim {
+            let Some(g) = movable(self, s) else { continue };
+            let p = self.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32);
+            if x < 0 || y < 0 || x >= w || y >= h || !cells.contains(&((y * w + x) as usize)) { continue; }
+            gs.entry(resolve(&self.merged, g).to_bits()).or_insert(0);
+        }
+        if gs.len() < 2 { return gs.len(); }
+        let mut rel = vec![[0.0f32; 4]; lim];
+        let mut members = vec![];
+        for s in 0..lim {
+            let Some(g) = movable(self, s) else { continue };
+            let rg = resolve(&self.merged, g);
+            if let Some(c) = gs.get_mut(&rg.to_bits()) { *c += 1; members.push((s, g)); }
+        }
+        let target = f32::from_bits(*gs.iter().max_by_key(|(g, c)| (**c, std::cmp::Reverse(**g))).unwrap().0);
+        for (s, g) in members { rel[s] = [g, target, 0.0, 0.0]; }
+        let fno = self.frame_no;
+        for g in gs.keys() { self.merged.insert(*g, (target, fno)); }
+        self.relab_put(&rel);
+        gs.len()
     }
 
     pub fn new_group(&mut self) -> f32 { self.group_seq += 1.0; self.group_seq }
@@ -1187,7 +1267,7 @@ impl Engine {
             let ng = match ids.get(&key) { Some(v) => *v, None => { let v = if ids.is_empty() { g } else { self.group_seq += 1.0; self.group_seq }; ids.insert(key, v); v } };
             if ng != g { rel[s] = [g, ng, 0.0, 0.0]; }
         }
-        if ids.len() > 1 { self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true; }
+        if ids.len() > 1 { self.relab_put(&rel); }
         ids.len()
     }
 
@@ -1228,14 +1308,23 @@ impl Engine {
     pub fn load_state(&mut self, data: &[[f32; 4]], group_seq: f32) {
         self.reset();
         let hw = ((data.len() / 8) as u32).min(NP);
-        if hw > 0 { self.queue.write_buffer(&self.st[0], 0, bytemuck::cast_slice(&data[..hw as usize * 8])); }
+        // 예전 판에서 일시정지 중 그린 획에 도구를 쓰면 결합을 맺기 전에 통째로 '깨짐'이 된 채 고정돼 저장됐다(어두운 강철, 탄이 겹쳐 지나감).
+        // 덩어리 번호가 있고 고정된 채 결합이 하나도 없는 깨진 고체는 그렇게 생긴 것이니, 새 입자처럼 되돌려 첫 단계에 같은 덩어리 이웃과 다시 결합하게 한다
+        let mut data = data[..hw as usize * 8].to_vec();
+        for p in data.chunks_mut(8) {
+            let t = p[1][0].round() as usize; let fl = p[2][1] as i32;
+            let solid = t > 0 && t < self.db.mats.len() && self.db.mats[t].kind == K_SOLID && !self.db.mats[t].pin;
+            let nob = p[3].iter().chain(p[4].iter()).all(|&b| b < 0.5);
+            if solid && p[2][0] > 0.5 && fl & (F_PIN | F_BROKEN) == (F_PIN | F_BROKEN) && nob { p[2][1] = ((fl & !F_BROKEN) | F_FRESH) as f32; }
+        }
+        if hw > 0 { self.queue.write_buffer(&self.st[0], 0, bytemuck::cast_slice(&data)); }
         self.after_restore(hw, group_seq);
     }
     fn after_restore(&mut self, hw: u32, group_seq: f32) {
         self.high_water = hw;
         self.free_list.clear(); self.in_free.fill(false);
         self.spawned_at[..hw as usize].fill(0); self.spawned_at[hw as usize..].fill(u64::MAX);
-        self.relab_on = false; self.pending_rb = None; self.fiss_clear = true;
+        self.relab_on = false; self.relab_cpu.clear(); self.merged.clear(); self.pending_rb = None; self.fiss_clear = true;
         self.launch = None; self.rel = None; self.booms.clear();
         self.group_seq = self.group_seq.max(group_seq);
         if hw == 0 { self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0; self.rb.moving = 0; }

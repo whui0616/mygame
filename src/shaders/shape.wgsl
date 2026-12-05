@@ -45,7 +45,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let duct = yl > 0.0 && MT(mat, 5).w >= 0.69 && u.p1 < 0.5;   // 연성 금속만
   let noHeat = u.p1 > 1.5;
   var lone = false;
-  if (duct) { let B0 = cur[o + 3]; let B1 = cur[o + 4]; lone = all(B0 < vec4<f32>(0.5)) && all(B1 < vec4<f32>(0.5)); }
+  // 결합이 하나도 없는 연성 금속 = 다 끊어진 조각. 단, 아직 결합을 맺을 기회가 없던 새 입자(F_FRESH: 일시정지 중에 그림)와
+  // 막 옮겨져 다시 붙을 입자(F_WELD)는 빼야 한다: 일시정지 중 그린 획이 핀 박기 등 도구 한 단계에 통째로 '깨짐'이 돼
+  // 어둡게 남고(결합 없이 제자리), 그 강철은 탄이 겹쳐 지나가는 분출물로 취급됐다
+  if (duct && (fl & (F_FRESH | F_WELD)) == 0) { let B0 = cur[o + 3]; let B1 = cur[o + 4]; lone = all(B0 < vec4<f32>(0.5)) && all(B1 < vec4<f32>(0.5)); }
   if ((!duct && d > brk) || (duct && (lone || d > brk * 4.0))) { nxt[o + 2] = vec4<f32>(R.x, f32(fl | F_BROKEN), R.zw); return; }
   // 소성 흐름: 항복한 입자는 탄성 몫(yl)만큼만 덩어리 자세로 당기고, 속도도 그 비율로만 덩어리 속도에 맞춘다.
   // 그래야 밀린 자리가 덩어리 전체에 붙잡혀 되돌아오지 않고 움푹 꺼지고 휘어진다
@@ -69,7 +72,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
   // 닿아 있을 때는 속도를 강체 속도로 바로 맞춘다: 충돌 충격량(dpSum)이 몸 전체에 한 단계 안에 걸리게 (빠른 탄이 벽을 지나가지 않게)
   let av = select(a, 1.0, s2b.w > 0.5 && length(s2b.yz) / (nC * M) > 0.05);
-  var nv = mix(P.zw + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
+  // 접촉 충격량으로 덩어리 속도가 바뀐 몫(dV)은 입자 쪽에도 다 더한 뒤 섞는다: 그냥 섞으면 그 몫의 α만 들어가서 (무른 몸일수록) 충격량이 새어 운동량이 사라졌다
+  let dVc = s2b.yz / (nC * M);
+  var nv = mix(P.zw + dVc + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
   let vk = select(0.0, u.velK, s2b.w > 0.5);
   nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dev * a * vk * plast);

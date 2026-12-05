@@ -279,6 +279,8 @@ pub struct SaveLab {
     pub scenes: Vec<(&'static str, Option<String>)>,
     /// main이 불러올 기본 장면 (저장 창에서 고르거나 리셋)
     pub scene_req: Option<usize>,
+    /// 재시작: 게임을 켰을 때의 처음 화면으로 (아직 불러오거나 저장한 게 없을 때)
+    pub start_req: bool,
     /// 리셋(Ctrl+R)으로 돌아갈 곳: 마지막으로 불러오거나 저장한 것
     reset_src: Option<Src>,
 }
@@ -314,11 +316,15 @@ impl SaveLab {
         // 낮은 구간이 넓은 로그 눈금 + 숫자 직접 입력 (1% 미만은 0.01% 단위)
         let tip = "슬로모션은 느릴수록 계산을 더 잘게 나눠서 더 정밀해져요 (10%면 10배, 1% 이하는 100배 촘촘히).\n- / = 키: 0.01·0.02·0.05·0.1·0.2·0.5·1·2·5·10·20·30·50·75·100%";
         let mut v = self.time.speed.max(SPEED_MIN);
+        // 0.01%~100% 로그 눈금이라 기본 폭(100px)으로는 세밀하게 맞추기 어려워서 길게
+        ui.spacing_mut().slider_width = 420.0;
         let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=100.0).logarithmic(true).show_value(false).text("속도")).on_hover_text(tip);
         if r.changed() { self.time.set(v); }
         let mut d = self.time.speed; let (ds, dd) = if d < 1.0 { (0.01, 2) } else { (0.1, 1) };
         if ui.add(egui::DragValue::new(&mut d).range(0.0..=100.0).speed(ds).max_decimals(2).min_decimals(dd).suffix("%")).on_hover_text(tip).changed() { self.time.set(d); }
         if ui.small_button("100%").clicked() { self.time.set(100.0); }
+        // 맵 재시작: Ctrl+R / F5와 같다 (마지막으로 불러오거나 저장한 상태로)
+        if ui.button("재시작").on_hover_text("마지막으로 불러오거나 저장한 상태로 되돌려요 (Ctrl+R / F5). Ctrl+Z로 다시 돌아갈 수 있어요.").clicked() { self.acts.push(Act::Reset); }
         let mut f = self.time.step_speed; let (fs, fd) = if f < 1.0 { (0.01, 2) } else { (0.1, 1) };
         if ui.add(egui::DragValue::new(&mut f).range(SPEED_MIN..=100.0).speed(fs).max_decimals(2).min_decimals(fd).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = snap_speed(f).clamp(SPEED_MIN, 100.0); }
     }
@@ -413,7 +419,8 @@ impl SaveLab {
             match a {
                 Act::Scene(k) => { self.scene_req = Some(k); self.reset_src = Some(Src::Scene(k)); self.open = false; }
                 Act::Reset => match self.reset_src.clone() {
-                    None => self.flash("아직 불러오거나 저장한 게 없어서 되돌아갈 곳이 없어요. Ctrl+S로 장면이나 저장을 불러오세요."),
+                    // 아직 아무것도 안 불러왔으면 게임을 켰을 때의 처음 화면으로
+                    None => { self.start_req = true; }
                     Some(Src::Scene(k)) => { self.scene_req = Some(k); }
                     Some(Src::Slot(k)) => { if !slot_path(k).exists() { self.flash(format!("{k}번 칸이 비워져서 되돌아갈 수 없어요.")); } else { changed |= self.load_file(e, &slot_path(k), &format!("{k}번 칸 처음 상태")); } }
                     Some(Src::File(p)) => { changed |= self.load_file(e, &p, &format!("{} 처음 상태", name(&p))); }
