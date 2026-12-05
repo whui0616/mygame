@@ -59,13 +59,19 @@ pub fn probe(e: &mut crate::engine::Engine) {
     // 몇 프레임 두어 자리 잡고 잠들게 (잠든 장약도 번져야 한다)
     let settle: usize = std::env::var("PROBE_SETTLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     for _ in 0..settle { e.frame(true, false); }
-    e.spawn(x0 as f32 - 0.5, (h - 6) as f32 + 0.5, ex, SpawnOpt { temp: Some(3000.0), ..Default::default() });
-    let base = e.sub_steps; let t0 = e.sim_t; let n0 = len * 3;
+    // 기폭: 왼쪽 끝에 3000 °C 장약 한 줄(3칸). 남은 수에는 이 기폭 장약도 들어간다
+    for y in h - 7..h - 4 { e.spawn(x0 as f32 - 0.5, y as f32 + 0.5, ex, SpawnOpt { temp: Some(3000.0), ..Default::default() }); }
+    let base = e.sub_steps; let t0 = e.sim_t; let n0 = len * 3 + 3;
+    let nsub: usize = std::env::var("PROBE_NSUB").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
     let mut done = None;
-    for k in 0..400 {
-        e.sub_steps = 1; e.dt = dt; e.frame(true, false); e.read_sync();
+    // PROBE_FR: 한 번 부를 때 도는 세부 단계 수 (게임처럼 48이면 프레임 단위)
+    let fr: u32 = std::env::var("PROBE_FR").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    for k in 0..nsub {
+        e.sub_steps = fr; e.dt = dt; e.frame(true, false); e.read_sync();
         let xs: Vec<f32> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == ex).map(|s| e.rb.data[s * 8][0]).collect();
         let t = (e.sim_t - t0) * 1000.0;
+        // PROBE_BURN: 불 붙은(F_BURN) 장약 입자의 온도·남은 타는 시간
+        if std::env::var("PROBE_BURN").is_ok() { for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == ex && (r[1] as i32 & 2) != 0 { println!("   타는 입자 #{s} T {:.0} aux {:.2} fl {}", q[1], q[3], r[1]); } } }
         let lx = xs.iter().cloned().fold(f32::MAX, f32::min);
         if k < 12 || k % 10 == 0 || xs.is_empty() { println!("세부 {k:3} 게임 {t:7.4} ms 쪼갬 {:3}: 장약 남음 {:4}/{n0} 남은 왼쪽 끝 x {}", e.split, xs.len(), if xs.is_empty() { "-".into() } else { format!("{:.0}", lx - x0 as f32) }); }
         if xs.is_empty() { done = Some(t); break; }
@@ -73,6 +79,6 @@ pub fn probe(e: &mut crate::engine::Engine) {
     e.sub_steps = base; e.dt = 1.0;
     match done {
         Some(t) => println!("{key} {len}칸({:.2} m) 다 터짐: {t:.3} ms → 번지는 속도 약 {:.0} m/s (표 폭속 {})", len as f32 * CELL_M, len as f32 * CELL_M / (t as f32 / 1000.0), crate::explosives::TABLE.iter().find(|x| x.key == key).map(|x| x.vod).unwrap_or(0.0)),
-        None => println!("{key}: 400 세부 단계 안에 다 안 터짐"),
+        None => println!("{key}: {nsub} 세부 단계 안에 다 안 터짐"),
     }
 }
