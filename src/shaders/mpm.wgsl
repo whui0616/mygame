@@ -33,7 +33,10 @@ const PPT: u32 = 4u;
 const PINW: f32 = 1024.0;   // 고정 입자 질량 배수: 걸친 마디 속도가 거의 0이 된다
 const KQ: i32 = 4194304;    // 빠른 길: 고정 입자 질량은 이 단위로 묶어 더한다 (나머지 = 움직이는 입자 질량, 고정 마디가 지운 운동 에너지를 열로)
 const PH_V2: f32 = 75625.0;   // 고정 마디 열 문턱 (판 계산 단위 속도², 약 3 m/s): 박힌 탄 둘레 제자리 떨림(약 0.5 m/s)이 세부 단계마다 열이 되어 쌓이지 않게
-fn pinHeat() -> bool { return (u32(u.q2) & 262144u) == 0u && atomicLoad(&jbF) == 0u; }
+// 고정 마디 열은 큰 충격(새 판·큰 깨움) 뒤 PH_N 세부 단계 안에서만: 박혀 멈춘 탄이 맞닿은 판 입자를 세부 단계마다 같은 힘으로 밀고
+// 고정 마디가 그 속도를 지우는 것은 실제로 잃는 에너지가 아니다 (켜 두면 실시간 강철막대 400 → 고정 33 cm에서 멈춘 뒤에도 열이 프레임마다 쌓여 1.17)
+const PH_N: u32 = 64u;
+fn pinHeat() -> bool { return (u32(u.q2) & 262144u) == 0u && atomicLoad(&jbF) == 0u && ((u32(u.q2) & 524288u) != 0u || atomicLoad(&ctr[30]) < PH_N); }
 var<workgroup> sgm: array<atomic<i32>, NW>;
 var<workgroup> sgx: array<atomic<i32>, NW>;
 var<workgroup> sgy: array<atomic<i32>, NW>;
@@ -345,6 +348,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   }
   // 판이 모두 가만히 있고 아무것도 안 닿았으면 이번 세부 단계는 풀지 않고 멈춰 둔다 (중력은 판이 버틴다고 보고 버림)
   // 큰 충격은 잠든 판만 깨운다 (깨어 있는 동안의 맞닿은 떨림은 옮긴 거리로만 본다). 새 판 입자는 늘 깨운다 (strongW = 2)
+  if (t == 0u) { if (strongW != 0u) { atomicStore(&ctr[30], 0u); } else { atomicAdd(&ctr[30], 1u); } }
   if (t == 0u && strongW == 1u) { atomicStore(&ctr[15], 1u); }
   if (t == 0u && strongW > 1u) { atomicStore(&ctr[15], 0u); }
   if (t == 0u) { let q = atomicLoad(&ctr[5]); if (strongW > 1u || (strongW != 0u && q >= QN)) { atomicStore(&ctr[5], 0u); } else if (q >= QN) { awake = 0u; } }

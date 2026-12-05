@@ -621,14 +621,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let freeFast = ledPh && !jBody && !pinj && (!(ductM(mat) && ductM(mj)) || DUCT_LED || ((fl0 & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5;
                 // 판 입자가 강체 덩어리(탄)와 맞으면: 덩어리는 접촉 충격량 합을 접촉 입자 수로 나눠 받으니(강체 맞춤), 판 입자도 같은 수로 나눠 받아야
                 // 주고받은 운동량이 같다 (안 나누면 판이 탄이 잃은 운동량의 접촉 수 배를 받아 에너지가 생겼다)
-                if ((fl0 & F_LSM) != 0 && jBody && (flj & F_LSM) == 0 && PLATE_MPM) { dp /= max(textureLoad(tGS2, gTex(Rj.x), 0).w, 1.0); }
+                if ((fl0 & F_LSM) != 0 && jBody && (flj & F_LSM) == 0 && PLATE_MPM && !LSM_FULL) { dp /= max(textureLoad(tGS2, gTex(Rj.x), 0).w, 1.0); }
                 // 낱개·조각(덩어리 아님, 고정 아님)과의 느린 쌍은 덩어리 쪽에서 속도 충격량을 주지 않는다: 조각 쪽은 용수철로만 받으니(빠른 쌍은 장부),
                 // 여기서 dp를 더하면 덩어리만 잃고 조각은 못 받는다. 용수철 힘은 양쪽이 같게 받고 덩어리 쪽은 강체 맞춤의 Σmv로 들어간다.
                 // (예전에는 이 dp가 맞닿은 수 nC를 부풀려 공과 맞닿아 받는 충격량까지 묽혔고, 짓눌리는 머리에서 운동량이 3프레임에 60% 사라져 공이 거꾸로 튀었다)
                 let loneJ = NEW_EXJ && !bonded && -vn * CELL_M * 60.0 * u.sub < SLOW_EXJ;   // 나와 결합 안 된 조각과 천천히 맞닿은 쌍 (화면 끝 벽과 탄 사이에 낀 판 마개 조각)
                 let exJ = !jBody && !pinj && ((flj & F_BROKEN) != 0 || kj != 1 || loneJ) && (!(ductM(mat) && ductM(mj)) || loneJ) && (u32(u.pad2) & 4096u) == 0u;   // 덩어리에서 풀린 연성 금속(소성 영역)은 결합으로 이어져 있어 예전대로
                 // 덩어리 쌍이 지운 운동 에너지: 실제로 걸린 충격량 J(덩어리 추정 ÷ 접촉 수)로 J·v − J²/2μ (완전 비탄성이면 ½μv²(1−e²)). 둘 다 덩어리면 반씩
-                if (!crushed && !freeFast && !exJ && kind <= 2 && kj <= 2 && !ductM(mat) && !ductM(mj) && (u32(u.pad2) & 8192u) == 0u && vn < -ithr) {
+                if (!crushed && !freeFast && !exJ && kind <= 2 && kj <= 2 && ((!ductM(mat) && !ductM(mj)) || (LSM_EBH && PLATE_MPM && ((fl0 | flj) & F_LSM) != 0)) && (u32(u.pad2) & 8192u) == 0u && vn < -ithr) {
                   let cS = CELL_M * 60.0 * u.sub; let Jn = dvn * mu / nCg(grp) * 1e-3 * cS;
                   let vv = -vn * cS; let muS = mu * 1e-3;
                   ebH += max(Jn * vv - Jn * Jn / (2.0 * max(muS, 1e-9)), 0.0) * select(0.5, 1.0, pinj);
@@ -1151,7 +1151,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 판 입자와의 쌍(dpL): 판 입자는 쌍 충격량 ÷ 이 덩어리의 지난 단계 접촉 수(tGS2.w)를 받으니, 덩어리 쪽도 같은 값으로 나눠 실제 충격량 통로(dpE)로 내야
   // 주고받는 운동량이 정확히 같다 (평균 통로로 내면 gsum이 이번 단계 접촉 수로 나눠 차이만큼 운동량이 생기거나 사라졌다). 접촉 수에는 남게 아주 작은 몫만 평균 통로에
   var dpLE = vec2<f32>(0.0);
-  if (dot(dpL, dpL) > 0.0) { if (grp > 0.5 && inBody && LSM_EXACT) { dpLE = dpL / max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); dpo += dpL * 1e-6; } else { dpo += dpL; } }
+  if (dot(dpL, dpL) > 0.0) { if (grp > 0.5 && inBody && LSM_FULL) { dpLE = dpL; dpo += dpL * 1e-6; } else if (grp > 0.5 && inBody && LSM_EXACT) { dpLE = dpL / max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); dpo += dpL * 1e-6; } else { dpo += dpL; } }
   var dpE = dpLE;
   // 판 계산(mpm.wgsl)이 닻 입자에 남긴 판 하중: 실제 충격량으로 덩어리에 (표시 z = 1e30)
   if ((fl0 & F_DPX) != 0) { let xm = xfer[3 * XNP() + i]; if (xm.z > 1e29) { dpE += xm.xy; } }

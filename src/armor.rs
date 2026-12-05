@@ -611,6 +611,14 @@ pub fn probe(e: &mut Engine) {
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         if std::env::var("MPM_DBG").is_ok() { e.mpm_dump(&[0, 30, 60, 100, 105, 150, 209]); }
+        if let Ok(tg) = std::env::var("PROBE_TOUCH") { let tg: f32 = tg.parse().unwrap_or(12.0); let mut cnt: std::collections::BTreeMap<(i64, i32, String), (u32, f32)> = Default::default();
+            let rod: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - tg).abs() < 0.5).collect();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[0] - tg).abs() < 0.5 { continue; } let p = e.rb.data[s * 8];
+                let mut best = 9.0f32; for &k in &rod { let o = e.rb.data[k * 8]; let d = ((p[0] - o[0]).powi(2) + (p[1] - o[1]).powi(2)).sqrt(); best = best.min(d); }
+                if best < 1.1 && std::env::var("PROBE_TOUCHP").is_ok() { println!("      닿은 s{s} ({:.2},{:.2}) v=({:.3},{:.3}) 덩어리 {} 깃발 {:x}", p[0], p[1], p[2], p[3], r[0], r[1] as i32); }
+                if best < 1.1 { let c = cnt.entry((r[0] as i64, r[1] as i32, e.db.mats[q[0] as usize].name.clone())).or_insert((0, 0.0)); c.0 += 1; c.1 += p[2]; } }
+            { let (mut x0, mut x1, mut y0, mut y1) = (1e9f32, -1e9f32, 1e9f32, -1e9f32); for &k in &rod { let o = e.rb.data[k * 8]; x0 = x0.min(o[0]); x1 = x1.max(o[0]); y0 = y0.min(o[1]); y1 = y1.max(o[1]); } println!("    탄 상자 x {x0:.1}~{x1:.1} y {y0:.1}~{y1:.1}"); }
+            for ((g, f, m), (n, vx)) in &cnt { println!("    탄 닿음: 덩어리 {g} 깃발 {f:x} 재질 {m} {n}개 평균 vx {:.3}", vx / *n as f32); } }
         if let Ok(nv) = std::env::var("PROBE_NEAR") { let c: Vec<f32> = nv.split(',').filter_map(|x| x.parse().ok()).collect(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - c[0]).abs() < 2.5 && (p[1] - c[1]).abs() < 2.5 { let r = e.rb.data[s * 8 + 2]; println!("   근처 s{s} p=({:.2},{:.2}) v=({:.3},{:.3}) 덩어리 {} 깃발 {:x} 재질 {} T {:.0}", p[0], p[1], p[2], p[3], r[0], r[1] as i32, e.db.mats[q[0] as usize].name, q[1]); } } }
         if std::env::var("MPM_PATH").is_ok() { let p = e.mpm_paths(); println!("    MPM 길: 빠른 {} · 전역 {} · 작은 단계 합 {} · 공유 마디 {}", p[0], p[1], p[2], p[3]); }
         if std::env::var("LSM_E").is_ok() { let (a, b) = e.lsm_energy(); let (mut hl, mut hp, mut ho) = (0.0f64, 0.0f64, 0.0f64); let (mut kl, mut kp, mut ko) = (0.0f64, 0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; let p = e.rb.data[s * 8]; let k = 0.5 * 7.85e-3 * ((p[2] * p[2] + p[3] * p[3]) as f64) * (cells_to_ms(1.0) as f64).powi(2); let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32768 != 0 { hl += h; kl += k; } else if (r[0] - g).abs() < 0.5 { hp += h; kp += k; } else { ho += h; ko += k; } }
