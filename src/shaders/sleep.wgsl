@@ -34,6 +34,7 @@ fn decide(i: i32) -> bool {
   let Q = cur[o + 1]; let mat = ri(Q.x); let qi = SLP_Q0 + i; let q = slp[qi];
   if (mat == 0) { if (q == SLP_DIED) { mark(cur[o].xy); } if (q != 0u) { slp[qi] = 0u; } return false; }
   if (mat == M_PHOTON) { return false; }   // 빛 입자는 fx.wgsl이 움직인다
+  if (mat == M_PGAS) { mark(cur[o].xy); return true; }   // 화약 가스는 늘 깨어 있고 둘레(포탄·포신)도 깨운다
   let P = cur[o]; let R = cur[o + 2];
   let kind = ri(MT(mat, 0).x); let fl = ri(R.y);
   var awake = true;
@@ -68,7 +69,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   var awake = false;
   if (gid.x < u.count) { awake = decide(i32(gid.x)); }
   // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다
-  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON) { let v = length(cur[o].zw); if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
+  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON) { var v = length(cur[o].zw);
+    // 화약 가스: 압력이 큰 가스가 한 단계에 0.3칸 넘게 밀리지 않을 만큼 세부 단계를 쪼개게 '가상 속도'를 낸다 (propgas.wgsl 상한과 같은 식)
+    if (m == M_PGAS) { let pb = cur[o + 5].w * 1e5; if (pb > 0.0) { let s = 1.0 / (60.0 * u.sub); let a1 = 3.0 * PG_A * pb / (MT(M_PGAS, 0).y * 1e-3) * s * s / CELL_M; v = max(v, 0.5 * sqrt(a1 / 0.3)); } } if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
   wk[li] = select(0u, 1u, awake || gid.x >= u.count);
   var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
