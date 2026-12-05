@@ -19,8 +19,6 @@ pub const MAX_SUB: usize = 256;
 pub const VCAP: f32 = 170.0;
 /// 실제 척도: 칸 하나의 길이(m)와 화면 프레임(초). 세부단계 dt=1 = FRAME_S / sub 초. 모든 힘이 이 척도를 쓴다
 pub const CELL_M: f32 = 0.0109;
-/// 공기 1(압력·속도)을 한 프레임에 도는 횟수 (shaders/field.wgsl AIR_IT와 같아야 한다)
-const AIR_IT: u32 = 16;
 pub const FRAME_S: f32 = 1.0 / 60.0;
 pub const G_REAL: f32 = 9.81;
 /// dt=1 세부단계 하나의 실제 시간(초)
@@ -122,11 +120,14 @@ pub struct Readback {
 }
 
 struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
-fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex {
+fn mk_tex(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex { mk_tex_u(d, w, h, f, label, wgpu::TextureUsages::empty()) }
+/// 계산 패스가 쓰는 텍스처 (공기 압력파 airwave.wgsl)
+fn mk_tex_st(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str) -> Tex { mk_tex_u(d, w, h, f, label, wgpu::TextureUsages::STORAGE_BINDING) }
+fn mk_tex_u(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &str, extra: wgpu::TextureUsages) -> Tex {
     let tex = d.create_texture(&wgpu::TextureDescriptor {
         label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
         dimension: wgpu::TextureDimension::D2, format: f,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | extra,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
@@ -153,11 +154,11 @@ pub struct Engine {
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
-    p_air1: wgpu::RenderPipeline, p_air1p: wgpu::RenderPipeline, g_air1p: wgpu::BindGroup, p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
+    p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
     p_bg: wgpu::RenderPipeline, p_draw: wgpu::RenderPipeline,
     g_bin: wgpu::BindGroup, g_phys: Vec<wgpu::BindGroup>, g_shape: Vec<wgpu::BindGroup>, g_spawn: wgpu::BindGroup,
     g_gsum0: wgpu::BindGroup, g_gsum1: wgpu::BindGroup, g_splat: [wgpu::BindGroup; 4],
-    g_air1: wgpu::BindGroup, g_air2: wgpu::BindGroup, g_nuc: [wgpu::BindGroup; 2], g_nsplat: wgpu::BindGroup, g_bg: wgpu::BindGroup, g_draw: wgpu::BindGroup,
+    g_air2: wgpu::BindGroup, g_nuc: [wgpu::BindGroup; 2], g_nsplat: wgpu::BindGroup, g_bg: wgpu::BindGroup, g_draw: wgpu::BindGroup,
     pu_stride: u64, su_stride: u64,
     // CPU 쪽
     pub high_water: u32,
@@ -179,6 +180,8 @@ pub struct Engine {
     pub airtemp: crate::airtemp::AirTemp,
     /// 공기 습기 (airvap.rs): pool(µg)·hum은 phys 묶음 16·17번
     pub airvap: crate::airvap::AirVap,
+    /// 공기 압력파 (실제 소리 속도, 세부 단계마다)
+    pub airwave: crate::airwave::AirWave,
     /// 과포화 공기 칸의 수증기를 물방울로 맺기 (condense.rs). 칸마다 마지막으로 맺은 프레임
     pub condense_on: bool, cond_last: Vec<u64>,
     /// 일시정지 중에 새 입자가 생겨 아직 결합을 못 맺음: 재생하는 첫 세부단계에 모두 깨운다
@@ -294,7 +297,7 @@ impl Engine {
 
         let gs: Vec<Tex> = (0..5).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
         let blast = mk_tex(d, bw, bh, RF, "blast");
-        let air = [mk_tex(d, aw, ah, RF, "air0"), mk_tex(d, aw, ah, RF, "air1")];
+        let air = [mk_tex_st(d, aw, ah, RF, "air0"), mk_tex_st(d, aw, ah, RF, "air1")];
         let air_src = mk_tex(d, aw, ah, RF, "air_src");
         let air_bufs = crate::airwall::Bufs::new(d, queue, w, h, aw, ah);
         let at_bufs = crate::airtemp::AirTemp::bufs(d, aw, ah);
@@ -332,8 +335,6 @@ impl Engine {
         let p_gclr = [rp(&m_gsum, "vsClr", "fsClr3", &[(GF, None), (GF, None), (GF, None)], TriangleList, "gsum_clr3"), rp(&m_gsum, "vsClr", "fsClr2", &[(GF, None), (GF, None)], TriangleList, "gsum_clr2")];
         let p_splat_blast = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_blast");
         let p_splat_air = rp(&m_splat, "vs", "fs", &[(RF, add)], TriangleList, "splat_air");
-        let p_air1 = rp(&m_field, "vs", "air1", &[(RF, None)], TriangleList, "air1");
-        let p_air1p = rp(&m_field, "vs", "air1p", &[(RF, None)], TriangleList, "air1p");
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
         let p_nuc = rp(&m_field, "vs", "nuc", &[(RF, None)], TriangleList, "nuc");
         let p_nsplat = rp(&m_nsplat, "vs", "fs", &[(RF, add), (RF, add)], PointList, "nsplat");
@@ -369,8 +370,7 @@ impl Engine {
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
         let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
-        let g_air1 = bg(p_air1.get_bind_group_layout(0), &[bge(0, tv(&air[0])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
-        let g_air1p = bg(p_air1p.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(1, tv(&air_src)), bge(5, air_bufs.faces.as_entire_binding()), bge(6, at_bufs.3.as_entire_binding())]);
+        let airwave = crate::airwave::AirWave::new(d, &consts, [&air[0].view, &air[1].view], &air_src.view, &air_bufs.faces, &at_bufs.3, aw, ah, db.sub);
         let g_air2 = bg(p_air2.get_bind_group_layout(0), &[bge(0, tv(&air[1])), bge(3, BR::Sampler(&lin)), bge(5, air_bufs.faces.as_entire_binding())]);
         let g_nuc = [0, 1].map(|k| bg(p_nuc.get_bind_group_layout(0), &[bge(0, tv(&nuc[k])), bge(1, tv(&n_src)), bge(2, tv(&n_abs)), bge(4, field_u.as_entire_binding())]));
         let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
@@ -394,13 +394,13 @@ impl Engine {
         let n = NP as usize;
         let mut e = Engine {
             circuit,
-            airwall, air_bufs, airtemp, airvap, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
+            airwall, air_bufs, airtemp, airvap, airwave, condense_on: true, cond_last: Vec::new(), fresh_wait: false,
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
-            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air1, p_air1p, g_air1p, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
-            g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air1, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
+            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
             frame_no: 0, step_count: 0, fiss_clear: true,
@@ -480,6 +480,7 @@ impl Engine {
         enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None); enc.clear_buffer(&self.slp, 0, None);
         for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
         for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
+        self.airwave.reset();
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
@@ -627,8 +628,11 @@ impl Engine {
             let split_pass = self.prof.is_some();
             mk!("pre");
             enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
+            // 공기 압력파는 세부 단계마다 그 시간 간격만큼 (airwave.rs). 원천은 그 단계의 폭발 가스까지 바로 들어간다
+            let air_on = run && std::env::var("AIR_FRAME").is_err();
             for s in 0..subs {
                 if idle {
+                    if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
                     if s == 0 {
                         enc.clear_buffer(&self.lst, 0, Some(4));
                         let mut cp = enc.begin_compute_pass(&Default::default());
@@ -702,6 +706,8 @@ impl Engine {
                     }
                 } else if clear_blast && s == 0 { clear_tex(&mut enc, &self.blast.view); self.blast_dirty = false; }
                 mk!("splat_air");
+                if air_on && self.airwave.substep(&mut enc, pdt) { clear_tex(&mut enc, &self.air_src.view); }
+                mk!("airwave");
             }
             if self.relab_on { self.relab_on = false; enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
@@ -745,22 +751,17 @@ impl Engine {
         self.airtemp.step(&self.queue, enc);
         // 공기 습기: 입자가 넣고 가져간 뒤의 수증기를 걷어 바람에 나르고, 이슬점을 구해 다시 pool에 둔다
         self.airvap.step(&self.queue, enc);
-        // 공기 1을 AIR_IT번: 속도(air[0] + 원천 → air[1]), 압력(air[1] → air[0]). 원천은 첫 번째에만 더한다
-        for k in 0..AIR_IT {
-            {
-                let mut rp = begin(enc, &[&self.air[1].view], true);
-                rp.set_pipeline(&self.p_air1); rp.set_bind_group(0, &self.g_air1, &[]); rp.draw(0..3, 0..1);
-            }
-            if k == 0 { clear_tex(enc, &self.air_src.view); }
-            let mut rp = begin(enc, &[&self.air[0].view], true);
-            rp.set_pipeline(&self.p_air1p); rp.set_bind_group(0, &self.g_air1p, &[]); rp.draw(0..3, 0..1);
+        // 압력파(속도·압력)는 세부 단계마다 돈다 (airwave.rs). AIR_FRAME=1이면 예전처럼 여기서 한 프레임 몫을 한꺼번에 (비교용)
+        if std::env::var("AIR_FRAME").is_ok() {
+            let n = self.airwave.it_per_sub * self.db.sub as f32;
+            if self.airwave.substep(enc, n / self.airwave.it_per_sub) { clear_tex(enc, &self.air_src.view); }
         }
         enc.copy_texture_to_texture(self.air[0].tex.as_image_copy(), self.air[1].tex.as_image_copy(), wgpu::Extent3d { width: self.aw, height: self.ah, depth_or_array_layers: 1 });
         {
             let mut rp = begin(enc, &[&self.air[0].view], true);
             rp.set_pipeline(&self.p_air2); rp.set_bind_group(0, &self.g_air2, &[]); rp.draw(0..3, 0..1);
         }
-        clear_tex(enc, &self.air_src.view);
+        // 원천(air_src)은 비우지 않는다: 방금 더한 장치 바람은 다음 압력파 계산이 가져가며 비운다
         // 방사선·중성자·자기
         {
             let mut rp = begin(enc, &[&self.n_src.view, &self.n_abs.view], true);
