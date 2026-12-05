@@ -35,6 +35,8 @@ run "텅스텐막대 1500 m/s → 근육 33cm" pass PROBE_PIN=edge PROBE_CASE=ro
 run "열화우라늄 5000 m/s → 근육 33cm" pass PROBE_PIN=edge PROBE_CASE=du PROBE_PLATE=MUSCLE PROBE_T=30 PROBE_MS=5000 PROBE_NF=16
 run "납탄 350 m/s → 근육 33cm" pass PROBE_PIN=edge PROBE_CASE=lead PROBE_PLATE=MUSCLE PROBE_T=30 PROBE_MS=350 PROBE_NF=16
 run "납 권총탄 350 m/s → 양끝고정 세라믹 8칸" stop PROBE_PIN=edge PROBE_CASE=pistol PROBE_PLATE=CERAMIC PROBE_T=8 PROBE_MS=350 PROBE_NF=16
+# 전차 상자(3칸 강철판 두 장, 고정 안 함): 37 cm·1 kg 강철막대 300 m/s(35.8 kJ)는 판마다 마개 전단 일 약 7 kJ라 두 장을 다 뚫어야 맞다 (예전 2%는 저항 과다)
+run "강철막대 300 m/s → 전차 3칸판 두 장" pass PROBE_HULL=tank PROBE_CASE=steelrod PROBE_MS=300 PROBE_T=3 PROBE_NF=40 PROBE_DT=0.05
 run_rt "강철막대 400 m/s → 고정 강철 33cm 실시간" PROBE_PIN=full PROBE_CASE=steelrod PROBE_PLATE=STEEL PROBE_T=30 PROBE_MS=400 PROBE_NF=12
 run_rt "텅스텐막대 1000 m/s → 양끝고정 강철 실시간" PROBE_PIN=edge PROBE_CASE=rod PROBE_PLATE=STEEL PROBE_T=30 PROBE_MS=1000 PROBE_NF=12
 exit $fail
