@@ -483,6 +483,12 @@ pub fn probe(e: &mut Engine) {
             let pc = |k: f32| if n > 0 { angs[((n - 1) as f32 * k) as usize] } else { 0.0 };
             println!("  bad f{f} 판 뒤 파편(녹은 것 포함): 판 {nb} 탄 조각 {nbt} · 평균 {:.0} 최고 {:.0} m/s · 각 중앙 {:.0}° 90% {:.0}° · 판에 붙은 채 빛나는 입자 525°C {g525} 800°C {g800} 최고 {gmax:.0}°C", cells_to_ms(vsum / n.max(1) as f32), cells_to_ms(vmax), pc(0.5), pc(0.9));
         }
+        if std::env::var("PROBE_EMB").is_ok() { let (mut n, mut xs, mut vx, mut xmx, mut xmn, mut nb) = (0, 0.0f32, 0.0f32, -1e9f32, 1e9f32, 0); for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; n += 1; xs += p[0]; vx += p[2]; xmx = xmx.max(p[0]); xmn = xmn.min(p[0]); if (r[1] as i32) & 32 != 0 { nb += 1; } }
+            let (mut n2, mut v2) = (0, 0.0f32); for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; if p[0] > xmx - 40.0 { n2 += 1; v2 += p[2]; } } { let mine: Vec<[f32; 4]> = (0..e.rb.n).filter(|&s| ss.get(s).copied().unwrap_or(false) && (e.rb.data[s * 8 + 2][1] as i32) & 32 == 0).map(|s| e.rb.data[s * 8]).collect(); let mut tl: Vec<String> = Vec::new();
+              for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let mineb = ss.get(s).copied().unwrap_or(false) && (r[1] as i32) & 32 == 0; if mineb { continue; } let p = e.rb.data[s * 8]; if p[0] < xmn - 2.0 || p[0] > xmx + 2.0 { continue; }
+                if mine.iter().any(|m| (m[0] - p[0]).powi(2) + (m[1] - p[1]).powi(2) < 1.44) && tl.len() < 6 { tl.push(format!("{}#{} fl{} g{:.0} v({:.1},{:.1})", e.db.mats[q[0] as usize].name, s, r[1] as i32, r[0], cells_to_ms(p[2]), cells_to_ms(p[3]))); } }
+              println!("    emb 닿은 것 {:?}", tl); }
+            println!("    emb 앞쪽 40칸 {n2}개 vx {:.1} m/s", cells_to_ms(v2 / n2.max(1) as f32)); let nf = n.max(1) as f32; println!("  emb f{f}: 탄 {n}개 x 평균 {:.1} [{xmn:.1}..{xmx:.1}] 화면 폭 {} vx {:.1} m/s 깨짐 {nb}", xs / nf, e.w, cells_to_ms(vx / nf)); }
         // 판 뒤쪽으로 나간 판 입자 (후면 파편)
         let mut spall = 0; let mut spall_fast = 0; let mut broken = 0; let mut thru = 0; let mut flagged = 0; let mut pen = 0; let mut jets = 0; let mut jx = 0.0f32; let mut cu = 0; let mut pmaxt = -300.0f32; let mut hot = 0;
         for s in 0..e.rb.n {
