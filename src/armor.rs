@@ -455,6 +455,16 @@ pub fn probe(e: &mut Engine) {
             for row in grid { println!("    |{}|", row.into_iter().collect::<String>()); }
         }
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:04}.png")), f as f32 / 60.0); }
+        if std::env::var("PROBE_SEEP").is_ok() {
+            // 판 재질이 아닌 입자 중 판 입자에 둘러싸인 것(1.1칸 안 판 입자 5개 이상) = 장갑 속에 스며든 것, 가장 가까운 판 입자 0.6칸 안 = 겹침
+            let pm = e.db.id(&plate_mat); let mut cell: HashMap<(i32, i32), Vec<[f32; 2]>> = HashMap::new();
+            for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize != pm || ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; cell.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default().push([p[0], p[1]]); }
+            let (mut emb, mut ovl, mut n, mut th) = (0, 0, 0, 0.0f64);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || q[0] as usize == pm || q[0] as usize == e.db.id("WALL") { continue; } let p = e.rb.data[s * 8]; let (cx, cy) = (p[0].floor() as i32, p[1].floor() as i32);
+                let (mut k, mut dmin) = (0, 9.0f32); for dy in -2..=2 { for dx in -2..=2 { if let Some(v) = cell.get(&(cx + dx, cy + dy)) { for w in v { let d = ((w[0] - p[0]).powi(2) + (w[1] - p[1]).powi(2)).sqrt(); dmin = dmin.min(d); if d < 1.1 { k += 1; } } } } }
+                if dmin < 3.0 { n += 1; } if k >= 5 { emb += 1; th += e.heat_c(q[0] as usize, q[0] as usize) as f64 * (q[1] as f64 - 22.0); } if dmin < 0.6 { ovl += 1; } }
+            println!("  seep f{f}: 판 3칸 안 다른 입자 {n} · 판에 둘러싸임 {emb} (열 {th:.0} J) · 판 입자와 0.6칸 안 겹침 {ovl}");
+        }
         if std::env::var("PROBE_LDUMP").is_ok() { let a = ang.to_radians(); let inn = [a.cos(), a.sin()]; let pm = e.db.id(&plate_mat); let wm = e.db.id("WALL"); let mut k = [0; 3]; let mut dh = [0; 14]; let mut unp = 0; let mut g0 = 0; let mut mk: std::collections::BTreeMap<String, i32> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 || m == wm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let d = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let along = -(p[0] - px) * inn[1] + (p[1] - py) * inn[0]; if along.abs() > 34.0 { continue; } if m == pm { if (r[1] as i32) & 1 == 0 { unp += 1; } if r[0] < 0.5 { g0 += 1; } continue; } let z = if d < 0.0 { 0 } else if d < th { 1 } else { 2 }; k[z] += 1; if z == 1 { dh[(d as usize).min(13)] += 1; *mk.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert(0) += 1; } } println!("  f{f} 앞 {} 판속 {} 뒤 {} 깊이별 {:?} | 판 고정풀림 {unp} 덩어리빠짐 {g0} | 판속 종류 {:?}", k[0], k[1], k[2], &dh[..(th as usize).min(14)], mk); }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
