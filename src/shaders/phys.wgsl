@@ -132,6 +132,13 @@ fn realK(m: i32) -> f32 {
   if (m == M_BONE || m == M_BONEFRAG || m == M_DENTIN || m == M_ENAMEL) { return 0.5; } if (isBio(m) || m == M_GEL) { return 0.5; }
   return -1.0;
 }
+// 인장 강도 GPa (포·통이 터지는 압력용). 모르는 재질은 침투 저항 R의 1/10
+fn burstS(m: i32) -> f32 {
+  if (m == M_STEEL) { return 0.45; } if (m == M_TUNG) { return 0.98; } if (m == M_TITAN) { return 0.9; } if (m == M_COPPER) { return 0.22; }
+  if (m == M_ALUM) { return 0.3; } if (m == M_LEAD) { return 0.018; } if (m == M_STONE) { return 0.008; } if (m == M_CONCRETE) { return 0.003; }
+  if (m == M_WOOD) { return 0.05; } if (m == M_GLASS || m == M_SHARD) { return 0.04; } if (m == M_CERAMIC) { return 0.3; }
+  return MT(m, 5).x * 0.1;
+}
 const PG_HCONV: f32 = 30000.0;   // 화약 가스 → 맞닿은 면 대류 열전달 계수 W/m²·K (포 안 발사 중 1e4~1e5)
 const COND_WQ: f32 = 0.085;   // 한 쌍의 열전도 계수 × dt 상한 (이웃 10개가 다 걸려도 한 단계에 온도 차의 85%를 넘지 않게)
 const DUCT_QV: f32 = 5.0;   // 이보다 느린(m/s) 결합 상대 속도는 소성 열로 세지 않는다 (끼인 입자 잔떨림)   // 한 입자의 용수철 강성 합 × dt² 상한 (반복 없는 명시적 적분의 안정 한계 4보다 여유 있게)
@@ -993,17 +1000,53 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 고체·가루·액체: 맞닿은 가스 칸 면이 민 힘 (같은 칸 입자끼리 나눔). 고정된 것은 세계에 붙어 있어 받지 않는다
   if (pgOn && kind >= 1 && kind <= 3 && !frozen) {
     // 내가 막은 화소들(propgas mask와 같은 범위)이 받은 힘을 그 화소를 막은 입자 수로 나눠 모은다
-    var f = vec2<f32>(0.0);
+    var f = vec2<f32>(0.0); var fPx = vec2<f32>(0.0);   // fPx: 가장 센 화소 하나의 힘 (그 화소 면의 압력 p·A)
     let c0 = vec2<i32>(floor(pos - PG_HW)); let c1 = vec2<i32>(floor(pos + PG_HW));
     for (var yy = c0.y; yy <= c1.y; yy++) { for (var xx = c0.x; xx <= c1.x; xx++) {
       if (xx < 0 || yy < 0 || xx >= W || yy >= H) { continue; }
       let b = (yy * W + xx) * 4; let nc = max(f32(pix[b + 1]), 1.0);
-      f += vec2<f32>(f32(bitcast<i32>(pix[b + 2])), f32(bitcast<i32>(pix[b + 3]))) / PG_FS / nc;
+      let fp = vec2<f32>(f32(bitcast<i32>(pix[b + 2])), f32(bitcast<i32>(pix[b + 3]))) / PG_FS;
+      f += fp / nc; if (dot(fp, fp) > dot(fPx, fPx)) { fPx = fp; }
     } }
     {
       // 장부(시험용): 받은 충격량 N·s × 1e4 — [+2] 풀린 고체, [+3] 가스, [+4] 고정된 것(세계가 받음)
       let jx = i32(round(f.x * dt * pgS * 1e4));
       if (pinned || fixedMat) { atomicAdd(&pg[PG_CTL + 4], jx); } else { atomicAdd(&pg[PG_CTL + 2], jx); acc += f / (max(mass, 0.01) * 1e-3) * pgConv; }
+    }
+    // 터짐: 가스를 가둔 고정 벽(포신)은 원통 벽처럼 둘레 응력으로 버틴다. 두꺼운 벽 파열 압력 p_b = σ_인장 · ln(1 + 2t/D)
+    // (t = 힘 방향 뒤로 이어진 벽 두께, D = 가스를 가로질러 마주 보는 벽까지 = 안지름). 넘으면 그 입자가 닻·덩어리에서 풀려 가스에 밀려 나간다.
+    // 고정 안 한 덩어리(포탄·고정 안 한 포신)는 아직 안 터진다 (포탄 가장자리가 같이 풀렸다)
+    // (연성 금속은 결합으로 이어진 채 늘어나다 찢어진다). 화약을 너무 많이 넣은 포는 약실부터 터진다. pad3 8이면 끔
+    let pPx = length(fPx) / PG_A;
+    if (kind == 1 && !fixedMat && !infinite && pinned && pPx > 1e7 && (u32(u.pad3) & 8u) == 0u) {
+      let nr = fPx / length(fPx);
+      var t = 0.0; var q = pos;
+      for (var k = 0; k < 16; k++) { let c = vec2<i32>(floor(q)); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H || pix[(c.y * W + c.x) * 4 + 1] == 0u) { break; } t += 1.0; q += nr; }
+      // 힘 반대쪽(가스 쪽)으로 처음 트인 칸을 찾아 그 칸에서 옆으로(힘에 수직) 트인 폭과 앞으로 트인 길이 중 작은 것을 안지름으로
+      var g = pos - nr; var found = false;
+      for (var k = 0; k < 4; k++) { let c = vec2<i32>(floor(g)); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { break; } if (pix[(c.y * W + c.x) * 4 + 1] == 0u) { found = true; break; } g -= nr; }
+      if (found) {
+        let pd = vec2<f32>(-nr.y, nr.x);
+        var wA = 0.0; var wB = 0.0; var wC = 0.0; var shA = false; var shB = false; var shC = false;
+        for (var k = 1; k < 48; k++) { let c = vec2<i32>(floor(g + pd * f32(k))); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { break; } if (pix[(c.y * W + c.x) * 4 + 1] != 0u) { shA = true; break; } wA += 1.0; }
+        for (var k = 1; k < 48; k++) { let c = vec2<i32>(floor(g - pd * f32(k))); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { break; } if (pix[(c.y * W + c.x) * 4 + 1] != 0u) { shB = true; break; } wB += 1.0; }
+        for (var k = 1; k < 48; k++) { let c = vec2<i32>(floor(g - nr * f32(k))); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { break; } if (pix[(c.y * W + c.x) * 4 + 1] != 0u) { shC = true; break; } wC += 1.0; }
+        // 둘레 응력(원통 옆벽): 가로질러 마주 보는 벽까지 D = 안지름. 막힌 끝판(약실 뒤): 옆으로 막힌 폭 Wp를 지름으로 하는 고정 원판, p_b = σ·(4/3)·(2t/Wp)².
+        // 둘 중 버티는 쪽이 큰 값 (옆벽은 둘레 응력, 끝판은 판 굽힘으로 버틴다)
+        var pbS = 0.0; var any = false;
+        if (shC) { pbS = max(pbS, log(1.0 + 2.0 * t / (1.0 + wC))); any = true; }
+        if (shA && shB) { let Wp = 1.0 + wA + wB; pbS = max(pbS, 1.333 * pow(2.0 * t / Wp, 2.0)); any = true; }
+        if (any) {
+          // 압력은 그 트인 칸 주인 가스 입자의 압력 (화소 힘에는 gaswall이 막아 세운 운동량도 섞여 있어 쓰지 않는다)
+          let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
+          var pG = 0.0; if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = (ld(jg, 5).w - 1.013) * 1e5; } }
+          let pb = burstS(mat) * 1e9 * pbS;
+          if (pG > pb) {
+            pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
+            if (ductM(mat) && u.pad1 < 0.5) { grp = 0.0; } else { fl |= F_BROKEN; grp = 0.0; }
+          }
+        }
+      }
     }
   }
   var pgL0 = vec4<f32>(0.0, 0.0, 1.0, 0.0);

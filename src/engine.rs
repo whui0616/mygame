@@ -834,7 +834,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + if do_pg { 0.0 } else { 4.0 }, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + if crate::propgas::burst_off() { 8.0 } else { 0.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
