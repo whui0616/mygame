@@ -348,6 +348,11 @@ MECH_X[CORD] = { st: .2, y: .1, soft: .25, re: .02 }; MECH_X[MARROW] = { st: .15
 MECH_X[TONGUE] = { st: .45, y: .15, soft: .45, re: .05, fr: .8 }; MECH_X[MUCOSA] = { st: .35, y: .12, soft: .4, re: .05, fr: .3 };
 MECH_X[LUNG] = { st: .35, y: .1, soft: .2, re: .05 }; MECH_X[HAIR] = { st: .4, y: .2, soft: .5, re: .1, fr: .5 };
 BURN_X[TONGUE] = 2; BURN_X[HAIR] = 1;
+// ── 181: 화약 연소 가스 (2026-12-05, 설치형 전용). 불붙은 흑색 화약 입자가 이것이 되어 타면서 가스를 낸다.
+// 질량은 화약 그대로(타고 남은 고체 찌꺼기 포함), 압력은 갇힌 부피에서 이상 기체식으로 셈한다 (src/propgas.rs). 공기 끌림 없음
+const PGAS = 181;
+def(PGAS, { name: '화약 가스', kind: K_GAS, dens: 1.2, c: [236, 176, 96], v: 10, drag: 0, grav: 1, cond: .05, t0: 2100, hide: 1, d: '타고 있는 흑색 화약과 그 연소 가스. 갇혀 있으면 압력이 수천 기압까지 올라 포탄을 밀어내고, 열린 곳으로는 빠르게 새어 나가 연기가 돼요.' });
+MECH_X[PGAS] = { drag: 0 };
 const NM = MATS.length;
 const KIND = new Uint8Array(NM); for (let t = 0; t < NM; t++) KIND[t] = MATS[t].kind;
 const ALWAYS_PIN = t => t === WALL || t === CLONE || t === VOID || t === CELL || !!MATS[t].fixed;

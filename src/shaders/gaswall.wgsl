@@ -29,7 +29,14 @@ fn px(q: vec2<i32>) -> u32 {
   if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return 0u; }
   return amask[q.y * W + q.x];
 }
-fn shut(q: vec2<i32>, salt: u32) -> bool { return (px(q) & 24u) != 0u; }
+// 화약 가스(M_PGAS)는 이 세부 단계 끝 자리로 다시 그린 propgas 막힘 지도로 막는다. 공기 막힘 지도는 프레임에 한 번 그려져
+// 한 프레임에 몇 칸씩 나가는 포탄의 예전 자리에 뒤따르던 가스가 걸려 튕겼다 (포탄을 미는 가스 운동량이 사라짐)
+@group(0) @binding(5) var<storage, read> pgpix: array<u32>;
+var<private> pgMode: bool;
+fn shut(q: vec2<i32>, salt: u32) -> bool {
+  if (pgMode) { if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return false; } return pgpix[(q.y * W + q.x) * 4 + 1] != 0u; }
+  return (px(q) & 24u) != 0u;
+}
 
 // 세부 단계 끝(강체 맞춤 뒤): 지나온 길 검사
 @compute @workgroup_size(128)
@@ -39,6 +46,7 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   let o = i32(gid.x) * 8;
   let mat = ri(cur[o + 1].x); if (mat <= 0 || mat >= NM || !gasLike(mat)) { return; }
   if ((ri(cur[o + 2].y) & F_PIN) != 0) { return; }
+  pgMode = mat == M_PGAS;
   let P = cur[o]; let a = pv.xy; let d = P.xy - a; let len = length(d);
   if (len < 1e-5 || len > 4.0) { return; }   // 멀리 뛴 것(가장자리 이어짐, 순간 이동)은 건너뛴다
   var c = vec2<i32>(floor(a));
