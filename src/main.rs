@@ -729,9 +729,11 @@ fn armor_probe() {
     let inst = wgpu::Instance::default();
     let ad = pollster::block_on(inst.request_adapter(&Default::default())).expect("adapter");
     { let i = ad.get_info(); println!("GPU: {} ({:?}, {:?})", i.name, i.backend, i.device_type); }
-    let want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    let mut want = wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::FLOAT32_BLENDABLE;
+    if std::env::var("PROBE_PROF").is_ok() { want |= wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS; }
     let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
     let mut e = Engine::new(&dev, &q);
+    if std::env::var("PROBE_PROF").is_ok() { e.prof = engine::prof::Prof::new(&dev); println!("GPU 단계 시간: {}", if e.prof.is_some() { "켬" } else { "이 장치는 지원 안 함" }); }
     armor::probe(&mut e);
 }
 

@@ -2,21 +2,23 @@
 // 프레임 안의 단계 경계마다 시각을 찍고, 라벨별로 걸린 시간을 모은다.
 use super::*;
 
-pub const CAP: u32 = 4096;
+/// 쿼리 세트 하나는 4096개까지라 여러 개로 나눈다
+pub const SET: u32 = 4096;
+pub const CAP: u32 = SET * 8;
 
-pub struct Prof { qs: wgpu::QuerySet, res: wgpu::Buffer, rd: wgpu::Buffer, labels: Vec<&'static str>, pub acc: std::collections::BTreeMap<&'static str, f64>, pub frames: u32 }
+pub struct Prof { qs: Vec<wgpu::QuerySet>, res: wgpu::Buffer, rd: wgpu::Buffer, labels: Vec<&'static str>, pub acc: std::collections::BTreeMap<&'static str, f64>, pub frames: u32 }
 
 impl Prof {
     pub fn new(d: &wgpu::Device) -> Option<Prof> {
         if !d.features().contains(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) { return None; }
-        let qs = d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("prof"), ty: wgpu::QueryType::Timestamp, count: CAP });
+        let qs = (0..CAP / SET).map(|_| d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("prof"), ty: wgpu::QueryType::Timestamp, count: SET })).collect();
         let res = d.create_buffer(&wgpu::BufferDescriptor { label: Some("prof_res"), size: CAP as u64 * 8, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let rd = d.create_buffer(&wgpu::BufferDescriptor { label: Some("prof_rd"), size: CAP as u64 * 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         Some(Prof { qs, res, rd, labels: Vec::new(), acc: Default::default(), frames: 0 })
     }
     pub fn mark(&mut self, enc: &mut wgpu::CommandEncoder, label: &'static str) {
         if self.labels.len() as u32 >= CAP { return; }
-        enc.write_timestamp(&self.qs, self.labels.len() as u32);
+        let k = self.labels.len() as u32; enc.write_timestamp(&self.qs[(k / SET) as usize], k % SET);
         self.labels.push(label);
     }
     /// 찍은 시각을 읽어 라벨별로 더한다 (기다려서 읽는다: 시험용)
@@ -24,7 +26,7 @@ impl Prof {
         let n = self.labels.len() as u32;
         if n < 2 { self.labels.clear(); return; }
         let mut enc = d.create_command_encoder(&Default::default());
-        enc.resolve_query_set(&self.qs, 0..n, &self.res, 0);
+        for (i, q) in self.qs.iter().enumerate() { let a = i as u32 * SET; if a >= n { break; } let b = (a + SET).min(n); enc.resolve_query_set(q, 0..b - a, &self.res, a as u64 * 8); }
         enc.copy_buffer_to_buffer(&self.res, 0, &self.rd, 0, n as u64 * 8);
         q.submit([enc.finish()]);
         self.rd.slice(..n as u64 * 8).map_async(wgpu::MapMode::Read, |_| {});
