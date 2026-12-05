@@ -8,7 +8,7 @@ const PSLOTS: u32 = 8192;
 
 pub struct Joint { p_clr: wgpu::ComputePipeline, p_pair1: wgpu::ComputePipeline, p_pair2: wgpu::ComputePipeline, p_pinit: wgpu::ComputePipeline,
     p_solve: Vec<wgpu::ComputePipeline>, p_apply: wgpu::ComputePipeline, p_fin: wgpu::ComputePipeline, p_work: wgpu::ComputePipeline, p_flow: wgpu::ComputePipeline, p_gke: wgpu::ComputePipeline,
-    g: wgpu::BindGroup, ub: wgpu::Buffer, pst: wgpu::Buffer, dbg: wgpu::Buffer, pub iters: u32, pub dirty: std::cell::Cell<bool>, pub omega: f32, pub beta: f32, pub ycap: f32, pub heat: f32, pub csz: f32 }
+    g: wgpu::BindGroup, ub: wgpu::Buffer, pst: wgpu::Buffer, dbg: wgpu::Buffer, pub iters: u32, pub dirty: std::cell::Cell<bool>, pub omega: f32, pub beta: f32, pub ycap: f32, pub heat: f32, pub csz: f32, pub hard: f32 }
 
 impl Joint {
     /// jd: 덩어리마다 관절 속도 몫 (shape.wgsl이 읽는다, 엔진이 만든다)
@@ -40,7 +40,7 @@ impl Joint {
         ] });
         let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { p_clr: mk("clrG"), p_pair1: mk("pair1"), p_pair2: mk("pair2"), p_pinit: mk("pinit"), p_solve: (0..8).map(|c| mkc("psolve", c as f64)).collect(), p_apply: mk("applyG"), p_fin: mk("fin"), p_work: mk("pwork"), p_flow: mk("flow"), p_gke: mk("gke"),
-            g, ub, pst, dbg, iters: env("JOINT_ITERS", 0.0) as u32, dirty: Default::default(), omega: env("JOINT_OMEGA", 1.0), beta: env("JOINT_BETA", 0.2), ycap: env("JOINT_YCAP", 1.0), heat: env("JOINT_HEAT", 1.0), csz: env("JOINT_CSZ", 4.0) }
+            g, ub, pst, dbg, iters: env("JOINT_ITERS", 0.0) as u32, dirty: Default::default(), omega: env("JOINT_OMEGA", 1.0), beta: env("JOINT_BETA", 0.2), ycap: env("JOINT_YCAP", 1.0), heat: env("JOINT_HEAT", 1.0), csz: env("JOINT_CSZ", 4.0), hard: env("JOINT_HARD", 0.0) }
     }
     pub fn on(&self) -> bool { self.iters > 0 }
     /// 시험용: 지난 세부 단계의 관절 쌍 상태를 읽어 요약을 찍는다 (JOINT_DBG)
@@ -58,7 +58,7 @@ impl Joint {
     }
     pub fn prepare(&self, q: &wgpu::Queue, nv: u32, ngroups: u32, sub_dt: f32, sub: f32, off: f32) {
         let dt = if sub_dt <= 0.0 || sub_dt >= 1.0 { 1.0 } else { sub_dt };
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&JU { count: nv, ngroups, iter: self.iters, flags: if off > 0.5 { 1 } else { 0 }, dt, sub, omega: self.omega, beta: self.beta, ycap: self.ycap, heat: self.heat, csz: self.csz, ..Default::default() }));
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&JU { count: nv, ngroups, iter: self.iters, flags: if off > 0.5 { 1 } else { 0 }, dt, sub, omega: self.omega, beta: self.beta, ycap: self.ycap, heat: self.heat, csz: self.csz, p1: self.hard }));
     }
     /// gsum 다음, shape 앞
     pub fn solve(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {

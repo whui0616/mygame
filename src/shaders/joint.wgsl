@@ -71,6 +71,13 @@ fn seamJ(i: i32, k: i32) -> i32 {
 }
 fn rest(i: i32, k: i32) -> f32 { return select(st[i * 8 + 6][k % 4], st[i * 8 + 5][k % 4], k < 4); }
 // 결합 하나의 한 세부 단계 충격량 한계 (질량 g · 칸/세부단계): 항복 응력 × 결합 단면(1칸²의 절반) × 세부 단계 시간
+// 가공 경화: 이미 소성으로 늘거나 줄어든 결합(쉼 길이가 원래 길이에서 벗어난 만큼)은 더 세게 버틴다 (강철은 항복 뒤 늘어날수록 응력이 오른다).
+// 없으면 한 번 항복한 이음매가 가장 약해 같은 자리만 계속 꺾여, 판이 곡면으로 휘지 않고 고정 뿌리 한 칸에서 경첩처럼 접혔다
+fn hardJ(i: i32, k: i32, j: i32) -> f32 {
+  let d = st[j * 8].xy - st[i * 8].xy;
+  let orig = select(1.0, 1.4142, abs(round(d.x)) + abs(round(d.y)) > 1.5);   // phys.wgsl 찢어짐 판정과 같은 식
+  return 1.0 + u.p1 * min(abs(rest(i, k) / orig - 1.0), 0.5);
+}
 fn capJ(mi: i32, mj: i32) -> f32 {
   let sY = J_YGPA * 1e9 * min(MT(mi, 1).x, MT(mj, 1).x) / 0.27;
   let tS = u.dt / (60.0 * u.sub);
@@ -116,7 +123,7 @@ fn pair1(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mid = 0.5 * (st[o].xy + st[j * 8].xy);
     atomicAdd(&ptab[s * PW + 1], 1u);
     atomicAdd(&ptab[s * PW + 2], fx(mid.x, FX_MID)); atomicAdd(&ptab[s * PW + 3], fx(mid.y, FX_MID));
-    atomicAdd(&ptab[s * PW + 4], fx(capJ(mi, ri(st[j * 8 + 1].x)), FX_CAP));
+    atomicAdd(&ptab[s * PW + 4], fx(capJ(mi, ri(st[j * 8 + 1].x)) * hardJ(i, k, j), FX_CAP));
   }
 }
 // 2: 관절 점(가운데점 평균) 기준으로 A = Σ a·aᵀ, c = Σ a·(길이 오차), 모멘트 한계 = Σ 힘 한계·|팔| (a = 결합 방향, 팔 × 방향)
@@ -139,7 +146,7 @@ fn pair2(@builtin(global_invocation_id) gid: vec3<u32>) {
     atomicAdd(&ptab[s * PW + 5], fx(n.x * n.x, FX_A)); atomicAdd(&ptab[s * PW + 6], fx(n.x * n.y, FX_A)); atomicAdd(&ptab[s * PW + 7], fx(n.x * rn, FX_A));
     atomicAdd(&ptab[s * PW + 8], fx(n.y * n.y, FX_A)); atomicAdd(&ptab[s * PW + 9], fx(n.y * rn, FX_A)); atomicAdd(&ptab[s * PW + 10], fx(rn * rn, FX_A));
     atomicAdd(&ptab[s * PW + 11], fx(n.x * C, FX_C)); atomicAdd(&ptab[s * PW + 12], fx(n.y * C, FX_C)); atomicAdd(&ptab[s * PW + 13], fx(rn * C, FX_C));
-    atomicAdd(&ptab[s * PW + 14], fx(capJ(mi, ri(st[j * 8 + 1].x)) * abs(rn), FX_M));
+    atomicAdd(&ptab[s * PW + 14], fx(capJ(mi, ri(st[j * 8 + 1].x)) * hardJ(i, k, j) * abs(rn), FX_M));
   }
 }
 fn inv3(m: mat3x3<f32>) -> mat3x3<f32> {
