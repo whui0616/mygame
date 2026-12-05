@@ -283,6 +283,8 @@ pub fn probe(e: &mut Engine) {
     if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
     // 판 휨 자동 조각내기(JOINT_AUTO)는 고정된 판이 가만히 있어야 나눈다: 쏘기 전에 기다린다 (게임에서 판을 그려 두고 쏘는 것과 같게)
     if e.joint_auto { for _ in 0..30 { e.frame(true, false); e.read_sync(); } }
+    // PROBE_SETTLE=n: 쏘기 전에 n프레임 그대로 둔다 (게임에서 물체를 놓아 두고 나중에 쏘는 것과 같게: 발사 렉 재기)
+    for _ in 0..env("PROBE_SETTLE", 0.0) as i32 { e.frame(true, false); e.read_sync(); }
     if std::env::var("PROBE_DBG").is_ok() {
         let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, usize> = HashMap::new();
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
@@ -341,6 +343,7 @@ pub fn probe(e: &mut Engine) {
         if ft { e.gpu_wait(); }
         let t0 = std::time::Instant::now();
         e.frame(true, false);
+        if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
         if ft {
             let tc = t0.elapsed().as_secs_f64() * 1e3; e.gpu_wait(); let tt = t0.elapsed().as_secs_f64() * 1e3;
             let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();
@@ -667,9 +670,15 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         if v0 > 0.0 && !sh.carried && !sh.settled {
             let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; } let p = e.rb.data[s * 8]; cells.insert((p[0].floor() as i32, p[1].floor() as i32)); }
-            let touch = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| cells.contains(&(x + a, y + b)))) });
-            // 판 뒤 40칸 넘게 지나가면(꼬리 기준) 굳힌다: 떨어져 나간 판 조각과 같이 바닥까지 굴러가며 닿은 것을 판이 늦춘 것으로 세지 않게
-            let tail = slots.iter().map(|&s| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] }).fold(f32::MAX, f32::min);
+            // 판 뒤로 빠져나온 탄 입자만 본다: 판에 박혀 남은 탄 입자 하나가 계속 '닿음'·'꼬리'로 잡혀, 빠져나간 탄이 화면 끝 벽에 막혀 멈춘 속도를 잔여 속도로 재서
+            // 같은 조건에서 잔여 속도가 70%와 2%로 갈렸다
+            let past = |s: usize| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] > h.los + 1.0 };
+            // 빠져나온 입자 절반 넘게 판에 닿아 있을 때만 '닿음', 꼬리 대신 빠져나온 입자 평균 거리로 굳힌다 (판 바로 뒤에 떨어져 남은 탄 조각 몇 개가 재기를 붙잡지 않게)
+            let (mut np, mut nt, mut dsum) = (0usize, 0usize, 0.0f32);
+            for &s in slots.iter() { if !past(s) { continue; } let p = e.rb.data[s * 8]; np += 1; dsum += (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
+              let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); if (-2..=2).any(|a| (-2..=2).any(|b| cells.contains(&(x + a, y + b)))) { nt += 1; } }
+            let touch = nt * 2 > np;
+            let tail = if np > 0 { dsum / np as f32 } else { f32::MAX };
             if !touch || tail > h.los + 40.0 { sh.settled = true; }
             let (mut k, mut kf, mut vs) = (0usize, 0usize, 0.0f32);
             for &s in slots {
