@@ -248,6 +248,8 @@ pub fn probe(e: &mut Engine) {
     if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
     // 판 휨 자동 조각내기(JOINT_AUTO)는 고정된 판이 가만히 있어야 나눈다: 쏘기 전에 기다린다 (게임에서 판을 그려 두고 쏘는 것과 같게)
     if e.joint_auto { for _ in 0..30 { e.frame(true, false); e.read_sync(); } }
+    // PROBE_SETTLE=n: 쏘기 전에 n프레임 그대로 둔다 (게임에서 물체를 놓아 두고 나중에 쏘는 것과 같게: 발사 렉 재기)
+    for _ in 0..env("PROBE_SETTLE", 0.0) as i32 { e.frame(true, false); e.read_sync(); }
     if std::env::var("PROBE_DBG").is_ok() {
         let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, usize> = HashMap::new();
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
@@ -301,7 +303,9 @@ pub fn probe(e: &mut Engine) {
     }
     for f in 0..nf {
         if f == 1 && std::env::var("PROBE_SUB1_AFTER").is_ok() { e.sub_steps = 1; }
+        let t0 = std::time::Instant::now();
         e.frame(true, false);
+        if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, t0.elapsed().as_secs_f64() * 1e3); }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if tot0.is_none() { tot0 = Some(e.totals()); }
