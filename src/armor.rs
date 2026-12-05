@@ -582,6 +582,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
                 if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
             }
             if tail <= h.los + 40.0 && k >= 3 && kf * 2 >= k && kf * 5 >= slots.len() { sh.exit = Some(v0.min(vs / kf as f32)); }
+            if std::env::var("PROBE_XDBG").is_ok() { println!("    exit upd v0={v0:.3} now={:.3} k={k} kf={kf} tail={tail:.1} touch={touch}", vs / kf.max(1) as f32); }
         }
     }
     if sh.hit.is_some() && sh.exit.is_none() {
@@ -620,7 +621,13 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         // 뚫고 나가는 순간에는 아직 안 떨어진 마개·꽃잎이 한 프레임쯤 탄 앞에 붙어 있다: 3프레임 내리 앞에 있어야 통째로 밀고 가는 것
         if ahead >= 3 { sh.ahead_n = sh.ahead_n.saturating_add(1); if sh.ahead_n >= 3 { sh.carried = true; } } else { sh.ahead_n = 0; }
         if ahead >= 3 {}
-        else if !sh.carried && k >= 3 && k * 5 >= slots.len() { sh.exit = Some(if kf * 2 >= k { vs / kf as f32 } else { 0.0 }); }
+        else if !sh.carried && k >= 3 && k * 5 >= slots.len() {
+            // 실시간은 한 프레임에 판을 지나 뒤 벽까지 갈 수 있다: 처음 잡힐 때 표적 아닌 다른 물체(벽·바닥)에 닿아 있으면 그 뒤 속도라 못 잼으로 둔다
+            let mut other: std::collections::HashSet<(i32, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] < 0.5 || q[0] as usize == h.mat || (r[0] - group).abs() < 0.5 || e.db.table_kind(q[0] as usize) != 1 { continue; } let p = e.rb.data[s * 8]; other.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+            let hit_other = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| other.contains(&(x + a, y + b)))) });
+            sh.exit = Some(if kf * 2 >= k && !hit_other { vs / kf as f32 } else { 0.0 });
+        }
         if sp < 0.01 { sh.stuck = true; }
     }
 }
