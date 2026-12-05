@@ -658,7 +658,9 @@ impl Engine {
                     cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                 }
                 mk!("phys");
-                if !freeze && self.rigid {
+                // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
+                // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
+                if self.rigid {
                     // 덩어리 번호 g는 텍스처 (g % GSW, g / GSW) 칸: 쓰는 줄까지만 지우고 그린다
                     let rows = ((self.gmax.max(self.group_seq).max(0.0) as u64 / GSW as u64) + 1).min(GSW as u64) as u32;
                     {
@@ -887,10 +889,16 @@ impl Engine {
         (aw, ah, out)
     }
     pub fn read_sync(&mut self) {
-        self.read_start();
-        while self.pending_rb.is_some() || self.pending_air.is_some() {
-            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-            self.read_poll();
+        // 이미 걸려 있던 읽기는 지금보다 앞 프레임의 상태다: 그것을 마저 받은 뒤 지금 프레임으로 한 번 더 읽는다
+        // (예전에는 걸린 읽기만 기다려서, 빠른 GPU에서는 방금 바꾼 것이 안 보인 옛 상태를 돌려줬다)
+        for _ in 0..2 {
+            let want = self.frame_no;
+            self.read_start();
+            while self.pending_rb.is_some() || self.pending_air.is_some() {
+                let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+                self.read_poll();
+            }
+            if self.rb.frame >= want || self.high_water == 0 { break; }
         }
     }
     /// 읽어 온 상태의 합계: (입자 수, 질량, 운동량 x·y, 운동 에너지, 열 에너지 근사). 질량은 녹은·증기·언 물질이면 원래 재질 질량.

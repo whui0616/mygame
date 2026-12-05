@@ -194,6 +194,25 @@ pub struct Shooter {
     shots: Vec<Shot>,
     pub last: Option<String>,
     pub msg: Option<(String, std::time::Instant)>,
+    /// 보낸 자세 돌리기(orient) 중 아직 읽어 온 상태에 안 보이는 것 (빠른 GPU는 읽기가 몇 프레임 늦게 도착한다)
+    posed: Vec<Posed>,
+}
+
+/// 탄을 돌려 놓으라고 보낸 요청: 그 뒤에 시작한 읽기가 오기 전까지는 읽어 온 상태에 같은 변환을 덮어 둔다.
+/// 안 그러면 일시정지 중 다시 끌 때 돌리기 전 자세로 각도를 재서, 탄이 날아가는 방향과 90°쯤 어긋나 누운 채 날아갔다.
+struct Posed { slots: Vec<usize>, frame: u64, c: [f32; 2], cs: [f32; 2], off: [f32; 2], newg: Option<f32> }
+impl Posed {
+    /// orient.wgsl과 같은 변환을 읽어 온 상태에 (위치를 돌리고 속도는 0)
+    fn apply(&self, e: &mut Engine) {
+        let (w, h) = (e.w as f32, e.h as f32);
+        for &s in &self.slots {
+            if s >= e.rb.n { continue; }
+            let q = e.rb.data[s * 8]; let d = [q[0] - self.c[0], q[1] - self.c[1]];
+            let np = [(self.c[0] + self.off[0] + self.cs[0] * d[0] - self.cs[1] * d[1]).clamp(0.5, w - 0.5), (self.c[1] + self.off[1] + self.cs[1] * d[0] + self.cs[0] * d[1]).clamp(0.5, h - 0.5)];
+            e.rb.data[s * 8] = [np[0], np[1], 0.0, 0.0];
+            if let Some(g) = self.newg { e.rb.data[s * 8 + 2][0] = g; }
+        }
+    }
 }
 
 pub fn handles(tool: &str) -> bool { tool == "launch" }
@@ -201,7 +220,7 @@ pub fn handles(tool: &str) -> bool { tool == "launch" }
 impl Default for Shooter {
     fn default() -> Self {
         Self { power: 40.0, speed_ms: 1500.0, area_mode: false, with_touching: true, fixed_speed: true, auto: false, rpm: 600.0, next_t: 0.0, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
-            lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None }
+            lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None, posed: Vec::new() }
     }
 }
 
@@ -215,7 +234,25 @@ impl Shooter {
     }
 
     // 읽어 온 상태로 칸 → 입자 색인 (고체 우선)
-    pub fn after_read(&mut self, e: &Engine) {
+    pub fn after_read(&mut self, e: &mut Engine) {
+        self.apply_posed(e);
+        self.index(e);
+        self.track(e);
+    }
+    /// 아직 안 보이는 자세 돌리기를 읽어 온 상태에 덮는다 (orient.wgsl과 같은 변환). 그 뒤에 시작한 읽기가 왔으면 버린다.
+    fn apply_posed(&mut self, e: &mut Engine) {
+        let fr = e.rb.frame;
+        self.posed.retain(|p| fr <= p.frame);
+        for p in &self.posed { p.apply(e); }
+    }
+    /// 자세 돌리기를 보내면서 읽어 온 상태에도 바로 반영한다
+    fn pose(&mut self, e: &mut Engine, slots: &[usize], o: &Orient) {
+        let p = Posed { slots: slots.to_vec(), frame: e.frame_no, c: o.c, cs: [o.ang.cos(), o.ang.sin()], off: o.off, newg: if o.kind >= 2 { Some(o.new_group) } else { None } };
+        p.apply(e);
+        self.posed.push(p);
+        self.index(e);
+    }
+    fn index(&mut self, e: &Engine) {
         let (w, h) = (e.w as usize, e.h as usize);
         self.cell_idx.clear(); self.cell_idx.resize(w * h, -1);
         for s in 0..e.rb.n {
@@ -224,7 +261,6 @@ impl Shooter {
             let i = y * w + x; let o = self.cell_idx[i];
             if o < 0 || (e.db.mats[t].kind == K_SOLID && e.db.mats[rmat(e, o as usize)].kind != K_SOLID) { self.cell_idx[i] = s as i32; }
         }
-        self.track(e);
     }
     fn at_cell(&self, e: &Engine, x: i32, y: i32) -> Option<usize> {
         if x < 0 || y < 0 || x >= e.w as i32 || y >= e.h as i32 { return None; }
@@ -440,7 +476,7 @@ impl Shooter {
         let sh = shape_of(e, &slots);
         let (nose, turn, round) = self.plan(&sh, dir);
         self.ammo = Some(make_ammo(e, &slots, sh.c, nose, round));
-        if turn.abs() > 0.01 && let Some(off) = self.clear_offset(e, &slots, sh.c, turn, dir) { e.shoot.orient = Some(Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn, groups: [0.0; 8], off }); }
+        if turn.abs() > 0.01 && let Some(off) = self.clear_offset(e, &slots, sh.c, turn, dir) { let o = Orient { kind: 1, group: g, new_group: 0.0, rect: [0.0; 4], c: sh.c, ang: turn, groups: [0.0; 8], off }; self.pose(e, &slots, &o); e.shoot.orient = Some(o); }
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, g, name, v, !round);
@@ -458,7 +494,7 @@ impl Shooter {
         let ng = e.new_group();
         // 상자 안을 새 덩어리로 묶고(용접) 돌린 뒤, 그 덩어리 번호로 쏜다
         let (off, turn) = match self.clear_offset(e, &slots, sh.c, turn, dir) { Some(o) => (o, turn), None => ([0.0; 2], 0.0) };
-        e.shoot.orient = Some(Orient { kind: 2, group: 0.0, new_group: ng, rect: r, c: sh.c, ang: turn, groups: [0.0; 8], off });
+        let o = Orient { kind: 2, group: 0.0, new_group: ng, rect: r, c: sh.c, ang: turn, groups: [0.0; 8], off }; self.pose(e, &slots, &o); e.shoot.orient = Some(o);
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, ng, name, v, !round);
@@ -476,7 +512,7 @@ impl Shooter {
         let ng = e.new_group();
         let mut gl = [0.0f32; 8]; for (k, g) in gs.iter().take(8).enumerate() { gl[k] = *g; }
         let (off, turn) = match self.clear_offset(e, &slots, sh.c, turn, dir) { Some(o) => (o, turn), None => ([0.0; 2], 0.0) };
-        e.shoot.orient = Some(Orient { kind: 3, group: 0.0, new_group: ng, rect: [0.0; 4], c: sh.c, ang: turn, groups: gl, off });
+        let o = Orient { kind: 3, group: 0.0, new_group: ng, rect: [0.0; 4], c: sh.c, ang: turn, groups: gl, off }; self.pose(e, &slots, &o); e.shoot.orient = Some(o);
         e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: ng, new_group: 0.0, vel: v });
         let name = format!("{} (입자 {}개)", self.ammo.as_ref().unwrap().name, slots.len());
         self.start_shot(e, ng, name, v, !round);
@@ -629,7 +665,7 @@ impl Shooter {
             if ui.button("탄 자세 시험").clicked() { e.reset(); scene_attitude(e); self.reset(); }
         });
     }
-    pub fn reset(&mut self) { self.shots.clear(); self.lgroup = None; self.press = Press::None; self.last = None; self.cell_idx.clear(); }
+    pub fn reset(&mut self) { self.posed.clear(); self.shots.clear(); self.lgroup = None; self.press = Press::None; self.last = None; self.cell_idx.clear(); }
 
     fn ammo_preview(&self, ui: &mut egui::Ui, e: &Engine) {
         let Some(a) = &self.ammo else { return };
@@ -836,7 +872,8 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
             self.e.frame(run, false);
             self.n += 1;
             if self.e.read_poll() { self.sh.after_read(self.e); }
-            if self.n % 4 == 0 { self.e.read_start(); }
+            let every = std::env::var("READ_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(4u32);
+            if self.n % every == 0 { self.e.read_start(); }
         }
         // 붓 획 하나: 프레임마다 몇 칸씩, 고정해 두었다가 끝에 풀기 (tools.rs와 같은 방식)
         fn stroke(&mut self, mat: &str, x0: i32, x1: i32, y0: i32, y1: i32, run: bool) -> f32 {
@@ -856,6 +893,11 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
             self.sh.pointer(self.e, None, false, "launch");
             self.sh.msg.as_ref().map(|m| m.0.clone())
         }
+        fn center_g(&mut self, g: f32) -> (f32, f32) {
+            self.e.read_sync(); self.sh.after_read(self.e);
+            let v: Vec<[f32; 2]> = Shooter::group_slots(self.e, g).iter().map(|&s| rpos(self.e, s)).collect();
+            let n = v.len().max(1) as f32; (v.iter().map(|p| p[0]).sum::<f32>() / n, v.iter().map(|p| p[1]).sum::<f32>() / n)
+        }
         fn center(&mut self, mat: &str) -> Option<(f32, f32, usize)> {
             self.e.read_sync(); self.sh.after_read(self.e);
             let t = self.e.db.id(mat);
@@ -863,6 +905,68 @@ pub fn probe_drawn(e: &mut Engine) -> bool {
             if v.is_empty() { return None; }
             let n = v.len() as f32; Some((v.iter().map(|p| p[0]).sum::<f32>() / n, v.iter().map(|p| p[1]).sum::<f32>() / n, v.len()))
         }
+    }
+    if std::env::var("SHOOT_ANGLES").is_ok() {
+        // 발사 각도: 그린 막대를 여러 각도로 쏘고 슬로모션으로 날아가는 방향과 머리 방향을 프레임마다 잰다
+        let ms: f32 = std::env::var("MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500.0);
+        let dts: f32 = std::env::var("SDT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.002);
+        let mut ok = true;
+        for deg in [-20.0f32, -60.0, 30.0, -150.0, 160.0] {
+            e.reset();
+            if let Ok(k) = std::env::var("AERO") { e.shoot.aero = k.parse().unwrap(); }
+            let (w, h) = (e.w as i32, e.h as i32);
+            let mut a = App { e, sh: Shooter::default(), n: 0 };
+            a.sh.speed_ms = ms; a.sh.align = std::env::var("NOALIGN").is_err();
+            for _ in 0..3 { a.tick(true); }
+            let (cx, cy) = (w / 2, h / 2);
+            a.e.dt = 0.0001;
+            let g = a.stroke("STEEL", cx - 10, cx + 10, cy - 1, cy, true);
+            for _ in 0..4 { a.tick(true); }
+            let c = a.center_g(g);
+            let d = (deg.to_radians().cos() * 30.0, deg.to_radians().sin() * 30.0);
+            let paused = std::env::var("PAUSED").is_ok();
+            // STALE=1: 두 번째로 끌 때 읽어 온 상태가 첫 번째 돌리기 전 것인 경우 (빠른 GPU에서 읽기가 늦게 오는 것 흉내)
+            let stale = std::env::var("STALE").is_ok().then(|| (a.e.rb.data.clone(), a.e.rb.frame));
+            if let Ok(first) = std::env::var("FIRST") {
+                // 일시정지 중 다른 각도로 먼저 한 번 끌어 두고, 다시 끌어 각도를 바꾼다
+                let f: f32 = first.parse().unwrap();
+                a.shoot(c, (f.to_radians().cos() * 30.0, f.to_radians().sin() * 30.0), !paused);
+                for _ in 0..3 { a.tick(!paused); }
+            }
+            let g1 = a.sh.shots.first().map(|s| s.group).unwrap_or(g);
+            let c = if let Some((data, fr)) = &stale {
+                // 늦게 온 옛 읽기를 받은 것처럼: 새로 읽지 않고 그 상태로 잰다
+                a.e.rb.data.clone_from(data); a.e.rb.frame = *fr; a.sh.after_read(a.e);
+                let v: Vec<[f32; 2]> = Shooter::group_slots(a.e, g1).iter().map(|&s| rpos(a.e, s)).collect();
+                let n = v.len().max(1) as f32; (v.iter().map(|p| p[0]).sum::<f32>() / n, v.iter().map(|p| p[1]).sum::<f32>() / n)
+            } else { a.center_g(g1) };
+            a.shoot(c, d, !paused);
+            for _ in 0..3 { if paused { a.tick(false); } }
+            let sg = a.sh.shots.first().map(|s| s.group).unwrap_or(g);
+            a.e.dt = dts;
+            let mut line = format!("{deg:+.0}°:");
+            let mut prev = a.center_g(sg); let mut last = 0.0; let mut spd = 0.0f32; let mut axl = 0.0f32;
+            for f in 0..6 {
+                a.tick(true);
+                let c1 = a.center_g(sg);
+                let (mx, my) = (c1.0 - prev.0, c1.1 - prev.1);
+                let sl = Shooter::group_slots(a.e, sg);
+                if sl.len() < 4 { break; }
+                let ax = shape_of(a.e, &sl).axis.to_degrees(); axl = ax;
+                if (mx * mx + my * my).sqrt() > 0.05 { last = my.atan2(mx).to_degrees(); }
+                spd = (mx * mx + my * my).sqrt() / (a.e.sub_steps.max(1) as f32 * dts);
+                if f % 2 == 1 { line += &format!(" [진행 {last:+.0}° 축 {ax:+.0}° 위치 ({:.0},{:.0})]", c1.0, c1.1); }
+                prev = c1;
+            }
+            // 속도: 프레임당 이동 ÷ (세부단계 수 × dt) = 칸/세부단계. 중력·공기 힘 빼고 쏜 속도와 거의 같아야 한다
+            let want = crate::armor::ms_to_cells(ms);
+            // 자세: 긴 축(앞뒤 구분 없이)이 날아가는 방향을 따라야 한다 (탄은 발사 방향을 향한다)
+            let axe = { let d = wrap((axl - deg).to_radians()).abs().to_degrees(); d.min(180.0 - d) };
+            let pass = wrap((last - deg).to_radians()).abs().to_degrees() < 5.0 && spd > want * 0.7 && axe < 10.0;
+            println!("{} {line} 속도 {:.0}% 축 어긋남 {axe:.0}°", if pass { "통과" } else { "실패" }, spd / want * 100.0); ok &= pass;
+            a.e.dt = 1.0;
+        }
+        return ok;
     }
     let mut ok = true;
     for (case, paused, quick, two) in [("그리고 바로 쏘기(실행 중)", false, true, false), ("그리고 조금 뒤 쏘기(실행 중)", false, false, false), ("일시정지 중 그리고 쏘기", true, false, false), ("일시정지 중 두 재질 붙여 그리고 쏘기", true, false, true), ("실행 중 두 재질 붙여 그리고 바로 쏘기", false, true, true), ("화면 정보가 오기 전에 바로 누르기", false, true, false)] {
