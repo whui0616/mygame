@@ -261,8 +261,10 @@ fn finish(k: u32, go: u32) {
     jadd(-MT(ri(st[o + 1u].x), 0).y * xv.zw / u.vs);
     ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return;
   }
-  st[o] = vec4<f32>(P.xy, vw);
-  if (!pin) { jadd(-MT(ri(st[o + 1u].x), 0).y * vw); }
+  // 비트 4096: phys에 끝 속도를 주고, phys가 그 속도로 옮겼을 때 판 계산 자리에 닿게 시작 자리를 되짚어 둔다 (평균 속도와 끝 속도가 달라 운동량이 어긋나던 것)
+  if ((u32(u.q2) & 4096u) != 0u && !pin) { st[o] = vec4<f32>(xv.xy - vw * u.sdt, vw); } else { st[o] = vec4<f32>(P.xy, vw); }
+  // 닻 하중 장부 끝: phys에 넘기는 평균 속도(vw)로 (비트 16384 = 끝 마디 속도: 끌기 중 흐름은 줄지만 맞는 순간 운동량이 1.4배)
+  if (!pin) { jadd(-MT(ri(st[o + 1u].x), 0).y * select(vw, xv.zw / u.vs, (u32(u.q2) & 16384u) != 0u)); }
   if (!pin) { dadd(20u, MT(ri(st[o + 1u].x), 0).y * vw); dadd(22u, MT(ri(st[o + 1u].x), 0).y * xv.zw / u.vs); }
   if (go != 0u && !pin && length(xv.xy - ancM - ms[k * 7u + 6u].xy) > DQ) { ms[k * 7u + 6u] = vec4<f32>(xv.xy - ancM, ms[k * 7u + 6u].zw); atomicStore(&mvd, 1u); }
   let S = st[o + 7u]; if (!pin) { st[o + 7u] = vec4<f32>(S.xy, 0.0, 0.0); }
