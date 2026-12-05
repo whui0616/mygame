@@ -1197,7 +1197,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl & F_BROKEN) != 0 && (fl0 & (F_BROKEN | F_PIN)) == 0 && inBody && xferTo < 0 && bodyNb >= 0 && ledPh && (dot(dpo, dpo) + dot(dpE, dpE) + dpNW) > 0.0 && (u32(u.pad2) & 32768u) == 0u) {
     xferTo = bodyNb; xferOut = -(dpo / nCo + dpE + select(vec2<f32>(0.0), dpSumW / max(dpNW, 1.0) / max(textureLoad(tGS6, gTex(R.x), 0).w, 1.0), dpNW > 0.0)); dpSumW = vec2<f32>(0.0); dpNW = 0.0; dpo = vec2<f32>(0.0); dpE = vec2<f32>(0.0);
   }
-  if (LED_DBG) { xfer[5 * XNP() + i] = vec4<f32>(ledA.x, accDB.x * dt * mass, accDL.x * dt * mass, (vel.x - P.z) * mass); }
+  if (LED_DBG) { xfer[5 * XNP() + i] = select(vec4<f32>(ledA.x, accDB.x * dt * mass, accDL.x * dt * mass, (vel.x - P.z) * mass), select(vec4<f32>(0.0), vec4<f32>(ledP.x, (vel.x - P.z) * mass, P.z * mass, dpo.x), (fl0 & F_LSM) != 0), LSM_PDBG); }
   if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step)); fl |= F_XFER2; }
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }

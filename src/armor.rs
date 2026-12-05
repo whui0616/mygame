@@ -509,6 +509,7 @@ pub fn probe(e: &mut Engine) {
               for s in 0..np.min(e.rb.n) { let a = xf[4 * np + s]; if a[0] > 0.5 { ca[cls(s)] += a[1] as f64; } }
               big.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
               println!("  armorΔ f{f}: Σm·Δvx 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} (바뀐 입자 {:?}) · 장부 적힌 dp 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2} · 탄 가장 큰 감속 {:?}", cs[0], cs[1], cs[2], cs[3], nch, ca[0], ca[1], ca[2], ca[3], &big[..big.len().min(4)]); }
+            if std::env::var("LSM_PDBG").is_ok() { let mut t = [0.0f64; 4]; for s in 0..np.min(e.rb.n) { let x = xf[5 * np + s]; for k in 0..4 { t[k] += x[k] as f64; } } println!("  lsmP f{f}: 판 장부 {:+.2} · 판 phys 속도 변화 {:+.2} · phys 시작 판 운동량 {:+.2} · 판 S.zw {:+.2}", t[0], t[1], t[2], t[3]); }
             println!("  dpE f{f}: 탄 {:+.2} 덩어리 {:+.2} 깨짐 {:+.2} 낱개 {:+.2}", dpe[0], dpe[1], dpe[2], dpe[3]);
             let nm = ["탄", "덩어리", "깨짐", "낱개"];
             let mut line = format!("  led f{f}: 적힘 {nw}개 ·");
