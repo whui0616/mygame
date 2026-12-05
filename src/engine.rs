@@ -565,6 +565,7 @@ impl Engine {
         }
         // 금속판 휨: 쏘는 순간 탄 길에 있는 연성 금속을 찾아 맞을 자리를 판 계산으로 바꿔 둔다 (기다리지 않고, 큰 구조는 그 둘레만)
         if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
+        else if self.launch.is_some() && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준 안 함: auto {} mpm {} rigid {} hold {}", self.joint_auto, self.plate_mpm, self.rigid, self.launch_hold); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         self.glow_age += dt0;
         let base = self.sub_steps.max(1) as usize;
@@ -1187,15 +1188,16 @@ impl Engine {
                 bb += 1.0; }
             t += 0.5;
         }
-        let Some(hs) = hit else { return; };
-        if !duct(d[hs * 8 + 1][0] as usize) || (d[hs * 8 + 2][1] as i32) & F_LSM != 0 { return; }
-        let g = d[hs * 8 + 2][0].round() as i64; if self.joint_never.contains(&g) { return; }
+        let dbg = std::env::var("PLATE_DBG").is_ok();
+        let Some(hs) = hit else { if dbg { eprintln!("판 휨 조준: 탄 길에 고체 없음"); } return; };
+        if !duct(d[hs * 8 + 1][0] as usize) || (d[hs * 8 + 2][1] as i32) & F_LSM != 0 { if dbg { eprintln!("판 휨 조준: 맞을 입자 #{hs}가 연성 금속 아님 또는 이미 판"); } return; }
+        let g = d[hs * 8 + 2][0].round() as i64; if self.joint_never.contains(&g) { if dbg { eprintln!("판 휨 조준: 덩어리 {g}는 바꾸지 않기로 한 것"); } return; }
         let hp = [d[hs * 8][0], d[hs * 8][1]];
         let mem: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).collect();
         let rad = std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0);
         let dist = |s: usize| { let p = d[s * 8]; ((p[0] - hp[0]).powi(2) + (p[1] - hp[1]).powi(2)).sqrt() };
         let mut reg: Vec<u32> = mem.iter().copied().filter(|&s| dist(s) <= rad && duct(d[s * 8 + 1][0] as usize)).map(|s| s as u32).collect();
-        if reg.len() < 12 { return; }
+        if reg.len() < 12 { if dbg { eprintln!("판 휨 조준: 덩어리 {g} 둘레 입자 {}개 (12 미만)", reg.len()); } return; }
         // 판이 받아 낼 수 있는 일 = 항복 응력 × 부피 × 변형률 PLATE_EPS (기본 끔: 깊이 방향 받침을 넣은 뒤로는 센 탄도 판 입자로. 0.5면 예전 문턱)를 바꿀 입자 모두 더한 것. 탄 에너지가 이보다 크면 판이 뚫린다:
         // 그때 판 입자로 바꾸면 3칸 두께 판이 탄 앞에 천처럼 감겨 바꾼 영역 둘레(닻 고리)에서 통째로 뜯겨 탄과 같이 날아가 구멍이 탄보다 몇 배 크고
         // 그 원판이 뒤판까지 부쉈다 (납 350 m/s, 포탄 800 m/s). 뚫리는 탄은 판 휨을 끈 것처럼 구멍 모델로 둔다
