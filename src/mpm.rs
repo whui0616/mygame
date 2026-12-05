@@ -47,7 +47,7 @@ impl Mpm {
         ] });
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { ctr, nw, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
-            c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 0.3) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
+            c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 0.35) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
             heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default(), sup: [0.0; 2], sup_t: 0.0 }
     }
     /// 확인용: 판 입자 몇 개의 상태 (F, C, x·v, 적은 속도·εp·상태)
