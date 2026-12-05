@@ -15,6 +15,8 @@ pub mod prof;
 pub const NP: u32 = 1 << 18;
 pub const GSW: u32 = 256;
 pub const MAX_SUB: usize = 256;
+/// 판 휨 자동 조각내기: 고정된 채 가만히 있는 걸 이만큼 읽은 뒤에 나눈다
+const JOINT_WAIT: u32 = 20;
 /// 속도 상한 (칸/dt=1 세부단계, sub=48에서 약 5,340 m/s). 한 세부단계 이동은 phys가 0.5칸으로 막고, 엔진이 세부단계를 쪼갠다.
 pub const VCAP: f32 = 170.0;
 /// 실제 척도: 칸 하나의 길이(m)와 화면 프레임(초). 세부단계 dt=1 = FRAME_S / sub 초. 모든 힘이 이 척도를 쓴다
@@ -196,7 +198,10 @@ pub struct Engine {
     pub rigid: bool,
     /// 판 휨(실험): 고정된 연성 금속판을 자동으로 조각내 관절로 잇기
     pub joint_auto: bool,
-    joint_done: std::collections::HashMap<i64, i64>,   // 조각 덩어리 번호 → 원래 덩어리 번호
+    joint_done: std::collections::HashMap<i64, i64>,
+    joint_seen: std::collections::HashMap<i64, u32>,
+    joint_never: std::collections::HashSet<i64>,
+    launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
     /// 중력장과 환경 설정 (world.rs)
     pub world: crate::world::World,
     pub fx: crate::fx::Fx,
@@ -417,7 +422,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false,
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), launch_hold: false, glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: 48 * 32, time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -512,6 +517,15 @@ impl Engine {
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
         if !run { self.time_scale = 1.0; return self.frame_chunk(false, freeze_once, 0, self.dt); }
         if let Some(l) = &self.launch { let v = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); self.bump_v(v); }
+        self.launch_hold = false;
+        // 조각낸 판을 통째로 발사하면: 이번 프레임에 조각을 원래 덩어리로 합치고 다음 프레임에 쏜다 (발사는 덩어리 하나만 고른다)
+        if let Some(g) = self.launch.as_ref().filter(|l| l.kind == 1).map(|l| l.group.round() as i64) {
+            if let Some(&o) = self.joint_done.get(&g) {
+                if !self.relab_on { self.unjoint(Some(o)); if let Some(l) = self.launch.as_mut() { l.group = o as f32; } }
+                self.launch_hold = true;
+            }
+            self.joint_never.insert(self.launch.as_ref().map(|l| l.group.round() as i64).unwrap_or(g));
+        }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         self.glow_age += dt0;
         let base = self.sub_steps.max(1) as usize;
@@ -594,11 +608,11 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint.on() { 128 } else { 0 }) as f32, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
-                    if let Some(l) = self.launch.take() { u.launch = l.kind; u.lrect = l.rect; u.lgroup = l.group; u.lnew = l.new_group; u.lvel = l.vel; }
+                    if let Some(l) = if self.launch_hold { None } else { self.launch.take() } { u.launch = l.kind; u.lrect = l.rect; u.lgroup = l.group; u.lnew = l.new_group; u.lvel = l.vel; }
                     if let Some((from, to)) = self.rel.take() { for (k, g) in from.iter().take(16).enumerate() { u.rel[k / 4][k % 4] = *g; } u.nrel = from.len().min(16) as i32; u.rel_to = to; }
                 }
                 let off = s * self.pu_stride as usize;
@@ -687,9 +701,9 @@ impl Engine {
                     // 강체를 끈 경우에도 B→A 복사를 겸한다 (덩어리 질량이 없으면 그대로 복사)
                     enc.copy_buffer_to_buffer(&self.st[1], 0, &self.st[0], 0, nv as u64 * 128);
                     let mut cp = enc.begin_compute_pass(&Default::default());
-                    let jon = !freeze && self.rigid && self.joint.on();
+                    let jon = !freeze && self.rigid && self.joint_live();
                     { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
-                      if jon { self.joint.solve(&mut cp, wg, wgg); } else if self.joint.on() { self.joint.clear(&mut cp, wgg); } }
+                      if jon { self.joint.solve(&mut cp, wg, wgg); } else { self.joint.clear(&mut cp, wgg); } }
                     cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(wg, 1, 1);
                     if jon { self.joint.finish(&mut cp, wg); }
                     if !freeze && self.rigid { self.bondfix.dispatch(&mut cp, wg); }
@@ -899,6 +913,8 @@ impl Engine {
         for y in 0..ah { for x in 0..aw { let o = (y * bpr + x * 8) as usize; for k in 0..4 { out[(y * aw + x) as usize][k] = h2f(u16::from_le_bytes([raw[o + 2 * k], raw[o + 2 * k + 1]])); } } }
         (aw, ah, out)
     }
+    /// 관절 패스를 돌릴지: 자동 조각내기면 조각낸 판이 있을 때만 (판 없는 장면에서 관절 패스가 늘 돌아 프레임이 10 ms 느려졌다)
+    fn joint_live(&self) -> bool { self.joint.on() && (!self.joint_auto || !self.joint_done.is_empty()) }
     pub fn joint_dump(&self) { self.joint.dump(&self.device, &self.queue); }
     pub fn read_sync(&mut self) {
         self.read_start();
@@ -1001,14 +1017,18 @@ impl Engine {
     pub fn set_plate_bend(&mut self, on: bool) {
         if on { if self.joint.iters == 0 { self.joint.iters = 4; } self.joint_auto = true; return; }
         self.joint_auto = false; self.joint.iters = 0;
+        self.unjoint(None);
+    }
+    /// 조각낸 판을 원래 덩어리로 다시 합친다 (origin이 None이면 모두)
+    fn unjoint(&mut self, origin: Option<i64>) {
         if self.joint_done.is_empty() { return; }
         let d = &self.rb.data; let lim = self.rb.n;
         let rel: Vec<[f32; 4]> = (0..lim).map(|s| {
             let g = d[s * 8 + 2][0].round() as i64;
-            match self.joint_done.get(&g) { Some(&o) if d[s * 8 + 1][0] > 0.5 && o != g => [g as f32, o as f32, 0.0, 0.0], _ => [0.0; 4] }
+            match self.joint_done.get(&g) { Some(&o) if d[s * 8 + 1][0] > 0.5 && o != g && origin.is_none_or(|x| x == o) => [g as f32, o as f32, 0.0, 0.0], _ => [0.0; 4] }
         }).collect();
         self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true;
-        self.joint_done.clear();
+        match origin { None => self.joint_done.clear(), Some(o) => { self.joint_done.retain(|_, v| *v != o); self.joint_never.insert(o); } }
     }
     fn auto_cluster(&mut self, lim: usize) {
         if !self.joint_auto || !self.joint.on() || !self.rigid || self.relab_on { return; }
@@ -1016,6 +1036,7 @@ impl Engine {
         let duct = |m: usize| self.db.table.get(m * mtw + 4).copied().unwrap_or(0.0) > 0.0 && self.db.table.get(m * mtw + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69;
         let csz = self.joint.csz.max(2.0);
         let mut info: std::collections::HashMap<i64, (usize, bool, bool)> = Default::default();
+        let mut moving: std::collections::HashSet<i64> = Default::default();
         let mut bb: std::collections::HashMap<i64, [f32; 4]> = Default::default();
         for s in 0..lim {
             let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
@@ -1023,13 +1044,21 @@ impl Engine {
             let g = r[0].round() as i64; if self.joint_done.contains_key(&g) { continue; }
             let e = info.entry(g).or_insert((0, false, true));
             e.0 += 1; if (r[1] as i32) & F_PIN != 0 { e.1 = true; } if !duct(q[0] as usize) { e.2 = false; }
-            let p = d[s * 8]; let b = bb.entry(g).or_insert([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+            let p = d[s * 8]; if p[2].abs() + p[3].abs() > 1e-3 { moving.insert(g); } let b = bb.entry(g).or_insert([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
             b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]); b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]);
         }
         let min_n = (csz * csz * 3.0) as usize;
         // 판 두께 ≈ 입자 수 / 긴 변: 조각 한 칸보다 얇으면(막대 탄 등) 나누지 않는다
         let thick = |g: &i64, n: usize| bb.get(g).map(|b| n as f32 / ((b[2] - b[0]).max(b[3] - b[1]) + 1.0)).unwrap_or(0.0);
-        let Some(g) = info.iter().filter(|e| e.1.1 && e.1.2 && e.1.0 >= min_n && thick(e.0, e.1.0) >= csz).max_by_key(|e| e.1.0).map(|e| *e.0) else { return; };
+        // 판처럼 납작한 것(긴 변 ≥ 두께 × 4)만: 포탄·덩어리 같은 뭉툭한 물체는 판째로 휘는 게 아니다
+        let flat = |g: &i64, n: usize| bb.get(g).map(|b| { let l = (b[2] - b[0]).max(b[3] - b[1]) + 1.0; l * l >= 4.0 * n as f32 }).unwrap_or(false);
+        // 고정된 채 가만히 JOINT_WAIT번 넘게 읽힌 판만 나눈다: 쏘려고 고정해 그린 탄(발사하면 핀이 풀림)이 쏘기 전에 조각나지 않게.
+        // 발사된 적 있는 덩어리는 나누지 않는다
+        let ok: Vec<i64> = info.iter().filter(|e| e.1.1 && e.1.2 && e.1.0 >= min_n && thick(e.0, e.1.0) >= csz && flat(e.0, e.1.0) && !moving.contains(e.0) && !self.joint_never.contains(e.0)).map(|e| *e.0).collect();
+        self.joint_seen.retain(|g, _| ok.contains(g));
+        for g in &ok { *self.joint_seen.entry(*g).or_default() += 1; }
+        let Some(g) = ok.iter().copied().filter(|g| self.joint_seen[g] > JOINT_WAIT).max_by_key(|g| info[g].0) else { return; };
+        self.joint_seen.remove(&g);
         let before = self.group_seq;
         let k = self.cluster_group(g as f32, csz);
         self.joint_done.insert(g, g);

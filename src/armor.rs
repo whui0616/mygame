@@ -220,6 +220,8 @@ pub fn probe(e: &mut Engine) {
     // PROBE_CLUSTER=0: 판을 덩어리 없이 결합으로만 잇는다 (bondfix가 결합 전체를 맞춤)
     if std::env::var("PROBE_CLUSTER").as_deref() == Ok("0") { e.ungroup(plate); println!("판 덩어리 풀기"); e.frame(true, false); e.read_sync(); } else
     if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
+    // 판 휨 자동 조각내기(JOINT_AUTO)는 고정된 판이 가만히 있어야 나눈다: 쏘기 전에 기다린다 (게임에서 판을 그려 두고 쏘는 것과 같게)
+    if e.joint_auto { for _ in 0..30 { e.frame(true, false); e.read_sync(); } }
     if std::env::var("PROBE_DBG").is_ok() {
         let tg = e.db.id("TUNG"); let mut gs: HashMap<i64, usize> = HashMap::new();
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == tg { *gs.entry(e.rb.data[s * 8 + 2][0] as i64).or_default() += 1; } }
@@ -242,7 +244,10 @@ pub fn probe(e: &mut Engine) {
     // 탄 입자에 속도를 준다: 다시 만들어 넣지 않고, 발사 요청(덩어리 통째로)을 쓴다
     e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] });
     }
-    let plate_n0 = count(e, plate);
+    // 판은 조각으로 나뉠 수 있어 덩어리 번호가 아니라 재질로 센다 (탄 덩어리 빼고)
+    let pm = e.db.id(&plate_mat);
+    let plate_n0 = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == pm && (e.rb.data[s * 8 + 2][0] - g).abs() > 0.5).count();
+    let _ = plate;
     let shot_n0 = count(e, g);
     // 연성 금속 탄은 세게 부딪치면 강체에서 풀려(덩어리 번호 0) 덩어리로는 못 센다. 발사 때 탄 자리를 기억해 같이 센다
     let ss: Vec<bool> = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).collect();

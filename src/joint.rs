@@ -8,7 +8,7 @@ const PSLOTS: u32 = 8192;
 
 pub struct Joint { p_clr: wgpu::ComputePipeline, p_pair1: wgpu::ComputePipeline, p_pair2: wgpu::ComputePipeline, p_pinit: wgpu::ComputePipeline,
     p_solve: Vec<wgpu::ComputePipeline>, p_apply: wgpu::ComputePipeline, p_fin: wgpu::ComputePipeline, p_work: wgpu::ComputePipeline, p_flow: wgpu::ComputePipeline, p_gke: wgpu::ComputePipeline,
-    g: wgpu::BindGroup, ub: wgpu::Buffer, pst: wgpu::Buffer, dbg: wgpu::Buffer, pub iters: u32, pub omega: f32, pub beta: f32, pub ycap: f32, pub heat: f32, pub csz: f32 }
+    g: wgpu::BindGroup, ub: wgpu::Buffer, pst: wgpu::Buffer, dbg: wgpu::Buffer, pub iters: u32, pub dirty: std::cell::Cell<bool>, pub omega: f32, pub beta: f32, pub ycap: f32, pub heat: f32, pub csz: f32 }
 
 impl Joint {
     /// jd: 덩어리마다 관절 속도 몫 (shape.wgsl이 읽는다, 엔진이 만든다)
@@ -40,7 +40,7 @@ impl Joint {
         ] });
         let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { p_clr: mk("clrG"), p_pair1: mk("pair1"), p_pair2: mk("pair2"), p_pinit: mk("pinit"), p_solve: (0..8).map(|c| mkc("psolve", c as f64)).collect(), p_apply: mk("applyG"), p_fin: mk("fin"), p_work: mk("pwork"), p_flow: mk("flow"), p_gke: mk("gke"),
-            g, ub, pst, dbg, iters: env("JOINT_ITERS", 0.0) as u32, omega: env("JOINT_OMEGA", 1.0), beta: env("JOINT_BETA", 0.2), ycap: env("JOINT_YCAP", 1.0), heat: env("JOINT_HEAT", 1.0), csz: env("JOINT_CSZ", 4.0) }
+            g, ub, pst, dbg, iters: env("JOINT_ITERS", 0.0) as u32, dirty: Default::default(), omega: env("JOINT_OMEGA", 1.0), beta: env("JOINT_BETA", 0.2), ycap: env("JOINT_YCAP", 1.0), heat: env("JOINT_HEAT", 1.0), csz: env("JOINT_CSZ", 4.0) }
     }
     pub fn on(&self) -> bool { self.iters > 0 }
     /// 시험용: 지난 세부 단계의 관절 쌍 상태를 읽어 요약을 찍는다 (JOINT_DBG)
@@ -63,6 +63,7 @@ impl Joint {
     /// gsum 다음, shape 앞
     pub fn solve(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         if self.iters == 0 { return; }
+        self.dirty.set(true);
         let wgp = PSLOTS.div_ceil(128);
         cp.set_bind_group(0, &self.g, &[]);
         cp.set_pipeline(&self.p_clr); cp.dispatch_workgroups(wgg.max(wgp), 1, 1);
@@ -80,8 +81,9 @@ impl Joint {
         cp.set_pipeline(&self.p_flow); cp.dispatch_workgroups(wg, 1, 1);
     }
     /// 관절을 안 푸는 단계(멈춤 등): shape가 지난 몫을 다시 더하지 않게 지운다
+    /// 지난 단계에 관절을 풀었을 때만 (관절을 끄거나 조각낸 판이 없어져도 shape가 지난 몫을 계속 더하지 않게)
     pub fn clear(&self, cp: &mut wgpu::ComputePass<'_>, wgg: u32) {
-        if self.iters == 0 { return; }
+        if !self.dirty.replace(false) { return; }
         cp.set_bind_group(0, &self.g, &[]); cp.set_pipeline(&self.p_clr); cp.dispatch_workgroups(wgg.max(PSLOTS.div_ceil(128)), 1, 1);
     }
     /// shape 다음
