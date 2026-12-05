@@ -26,7 +26,8 @@ const PINW: f32 = 1024.0;   // 고정 입자 질량 배수: 걸친 마디 속도
 var<workgroup> sgm: array<atomic<i32>, NW>;
 var<workgroup> sgx: array<atomic<i32>, NW>;
 var<workgroup> sgy: array<atomic<i32>, NW>;
-var<workgroup> bbx: array<atomic<i32>, 4>;
+var<workgroup> bbx: array<atomic<i32>, 8>;
+var<workgroup> win: vec4<i32>;
 var<workgroup> fit: u32;
 fn wt(fx: vec2<f32>, a: i32, b: i32) -> f32 {
   let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
@@ -213,18 +214,33 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 5u + 2u]; ms[k * 5u + 2u] = vec4<f32>(x.xy, 0.0, 0.0); } } }
   storageBarrier(); workgroupBarrier();
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
-  if (t == 0u) { atomicStore(&bbx[0], 1 << 30); atomicStore(&bbx[1], 1 << 30); atomicStore(&bbx[2], -(1 << 30)); atomicStore(&bbx[3], -(1 << 30)); }
+  // 판 둘레 창: 판 입자 모두의 바운딩 박스 + 3칸. 공유 메모리에 안 들어가면(뜯겨 날아간 조각 등) 고정 입자 바운딩 박스를 들어가는 만큼 넓혀 쓰고,
+  // 창 밖으로 나간 입자는 이번 세부 단계 동안 그냥 날아간다(속도 그대로). 다음 읽기에 엔진이 고정과 끊긴 조각을 강체로 돌린다
+  if (t < 2u) { atomicStore(&bbx[t * 4u], 1 << 30); atomicStore(&bbx[t * 4u + 1u], 1 << 30); atomicStore(&bbx[t * 4u + 2u], -(1 << 30)); atomicStore(&bbx[t * 4u + 3u], -(1 << 30)); }
   workgroupBarrier();
-  for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = vec2<i32>(floor(ms[k * 5u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y); } }
+  for (var k = t; k < u.n; k += NT) { if (alive(k)) {
+    let x = vec2<i32>(floor(ms[k * 5u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
+    if (pinned(lst[k].x)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
+  } }
   workgroupBarrier();
   if (t == 0u) {
-    let ww = atomicLoad(&bbx[2]) - atomicLoad(&bbx[0]) + 7; let wh = atomicLoad(&bbx[3]) - atomicLoad(&bbx[1]) + 7;
-    fit = select(0u, 1u, u.n <= NT * PPT && ww > 0 && wh > 0 && u32(ww * wh) <= NW && u.q3 < 0.5);
+    var a = vec4<i32>(atomicLoad(&bbx[0]) - 3, atomicLoad(&bbx[1]) - 3, atomicLoad(&bbx[2]) + 4, atomicLoad(&bbx[3]) + 4);
+    var ok = u.n <= NT * PPT && u.q3 < 0.5 && a.z > a.x && a.w > a.y;
+    if (ok && u32((a.z - a.x) * (a.w - a.y)) > NW) {
+      let pb = vec4<i32>(atomicLoad(&bbx[4]), atomicLoad(&bbx[5]), atomicLoad(&bbx[6]), atomicLoad(&bbx[7]));
+      ok = pb.z >= pb.x;
+      var m = 40;
+      loop { let b = vec4<i32>(max(pb.x - m, a.x), max(pb.y - m, a.y), min(pb.z + m + 1, a.z), min(pb.w + m + 1, a.w));
+        if (u32((b.z - b.x) * (b.w - b.y)) <= NW || m <= 3) { a = b; break; } m -= 1; }
+      ok = ok && u32((a.z - a.x) * (a.w - a.y)) <= NW;
+    }
+    win = a; fit = select(0u, 1u, ok);
   }
   let fast = workgroupUniformLoad(&fit);
+  if (t == 0u && iters > 0u) { atomicAdd(&ctr[select(3u, 2u, fast != 0u)], 1u); atomicAdd(&ctr[4u], iters); }
   if (fast != 0u && iters > 0u) {
-    let org = vec2<i32>(atomicLoad(&bbx[0]) - 3, atomicLoad(&bbx[1]) - 3);
-    let ww = atomicLoad(&bbx[2]) - atomicLoad(&bbx[0]) + 7; let wh = atomicLoad(&bbx[3]) - atomicLoad(&bbx[1]) + 7;
+    let wv = win;
+    let org = wv.xy; let ww = wv.z - wv.x; let wh = wv.w - wv.y;
     let nw = u32(ww * wh);
     for (var c = t; c < nw; c += NT) { atomicStore(&sgm[c], 0); atomicStore(&sgx[c], 0); atomicStore(&sgy[c], 0); }
     var rF: array<vec4<f32>, PPT>; var rC: array<vec4<f32>, PPT>; var rX: array<vec4<f32>, PPT>; var rE: array<f32, PPT>;
@@ -241,6 +257,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
     for (var it = 0u; it < iters; it++) {
       for (var j = 0u; j < PPT; j++) { if (rA[j]) {
         let x = rX[j].xy; let v = rX[j].zw; let pin = rP[j];
+        let lb = vec2<i32>(floor(x - 0.5)) - org; if (lb.x < 0 || lb.y < 0 || lb.x + 3 > ww || lb.y + 3 > wh) { continue; }
         var aff = rC[j] - kstress(rF[j]) * (4.0 * u.dti); var mp = rM[j];
         if (pin) { aff = vec4<f32>(0.0); mp *= PINW; }
         let vv = select(v, vec2<f32>(0.0), pin);
@@ -263,6 +280,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
       for (var j = 0u; j < PPT; j++) { if (rA[j]) {
         let x = rX[j].xy;
         if (rP[j]) { rX[j] = vec4<f32>(x, 0.0, 0.0); rC[j] = vec4<f32>(0.0); continue; }
+        let lb = vec2<i32>(floor(x - 0.5)) - org; if (lb.x < 0 || lb.y < 0 || lb.x + 3 > ww || lb.y + 3 > wh) { rX[j] = vec4<f32>(x + rX[j].zw * u.dti, rX[j].zw); rC[j] = vec4<f32>(0.0); continue; }
         let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
         var v = vec2<f32>(0.0); var B = vec4<f32>(0.0);
         for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) {

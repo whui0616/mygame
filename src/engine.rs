@@ -956,6 +956,7 @@ impl Engine {
     pub fn joint_dump(&self) { self.joint.dump(&self.device, &self.queue); }
     pub fn lsm_energy(&self) -> (f32, f32) { self.lsm.energy(&self.device, &self.queue) }
     pub fn mpm_dump(&self, ks: &[usize]) { self.mpm.dump(&self.device, &self.queue, ks); }
+    pub fn mpm_paths(&self) -> [u64; 4] { self.mpm.paths(&self.device, &self.queue) }
     pub fn read_sync(&mut self) {
         // 이미 걸려 있던 읽기는 지금보다 앞 프레임의 상태다: 그것을 마저 받은 뒤 지금 프레임으로 한 번 더 읽는다
         // (예전에는 걸린 읽기만 기다려서, 빠른 GPU에서는 방금 바꾼 것이 안 보인 옛 상태를 돌려줬다)
@@ -1055,6 +1056,31 @@ impl Engine {
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
         self.auto_cluster(lim);
+        self.mpm_detach(lim);
+    }
+    /// 판 입자 중 고정 입자와 더는 이어지지 않은 조각(뜯겨 날아간 것)은 판 계산에서 빼 예전처럼 덩어리(강체, 지금 모양 그대로)로 돌린다.
+    /// 떨어진 조각까지 판 둘레 창에 넣으면 창이 커져 빠른 길을 못 쓰고, 날아가는 조각이 판을 계속 깨워 맞은 뒤 프레임이 수백 ms 걸렸다.
+    /// 조각 나누기는 다음 읽기에 find_splits가 결합으로 한다
+    fn mpm_detach(&mut self, lim: usize) {
+        if !self.plate_mpm || !self.mpm.live() { return; }
+        let d = &self.rb.data;
+        let on = |s: usize| s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0;
+        let mut cell: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+        let mut idx: Vec<usize> = Vec::new();
+        for (k, it) in self.mpm.items.iter().enumerate() { let s = it.0 as usize; if on(s) { let p = d[s * 8]; cell.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default().push(k); idx.push(k); } }
+        if idx.is_empty() { return; }
+        let mut seen = vec![false; self.mpm.items.len()];
+        let mut q: Vec<usize> = idx.iter().copied().filter(|&k| { let s = self.mpm.items[k].0 as usize; (d[s * 8 + 2][1] as i32) & F_PIN != 0 }).collect();
+        for &k in &q { seen[k] = true; }
+        while let Some(k) = q.pop() {
+            let s = self.mpm.items[k].0 as usize; let p = d[s * 8]; let (cx, cy) = (p[0].floor() as i32, p[1].floor() as i32);
+            for dy in -2..=2 { for dx in -2..=2 { if let Some(v) = cell.get(&(cx + dx, cy + dy)) { for &j in v { if !seen[j] {
+                let pj = d[self.mpm.items[j].0 as usize * 8]; let (ex, ey) = (pj[0] - p[0], pj[1] - p[1]);
+                if ex * ex + ey * ey < 1.6 * 1.6 { seen[j] = true; q.push(j); }
+            } } } } }
+        }
+        let off: Vec<usize> = idx.into_iter().filter(|&k| !seen[k]).collect();
+        if !off.is_empty() { self.mpm.detach(&self.queue, &off); }
     }
 
     /// 판 휨(실험, joint_auto): 닻으로 고정된 연성 금속 덩어리를 조각으로 나눠 조각 사이를 소성 관절로 잇는다.
