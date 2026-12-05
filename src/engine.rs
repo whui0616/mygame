@@ -484,7 +484,7 @@ impl Engine {
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
         let airtemp = crate::airtemp::AirTemp::new(d, &consts, at_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, aw, ah, db.amb);
         let airvap = crate::airvap::AirVap::new(d, &consts, av_bufs, &air_bufs.mask, &air_bufs.faces, &air[0].view, &airtemp.tc, aw, ah);
-        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u, &propgas.pix);
+        let airwall = crate::airwall::AirWall::new(d, &consts, &mat_buf, &st[0], &air_bufs, circuit.wall_buf(), aw, ah, NP, &cnt_u, &propgas.pix, &propgas.wall);
         let armor = crate::armor::ArmorGpu::new(d, queue, &consts, &db, &mat_buf, &st[0], &grid, &xfer);
         let n = NP as usize;
         let mut e = Engine {

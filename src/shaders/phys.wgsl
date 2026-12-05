@@ -132,6 +132,7 @@ fn realK(m: i32) -> f32 {
   if (m == M_BONE || m == M_BONEFRAG || m == M_DENTIN || m == M_ENAMEL) { return 0.5; } if (isBio(m) || m == M_GEL) { return 0.5; }
   return -1.0;
 }
+const PG_HCONV: f32 = 30000.0;   // 화약 가스 → 맞닿은 면 대류 열전달 계수 W/m²·K (포 안 발사 중 1e4~1e5)
 const COND_WQ: f32 = 0.085;   // 한 쌍의 열전도 계수 × dt 상한 (이웃 10개가 다 걸려도 한 단계에 온도 차의 85%를 넘지 않게)
 const DUCT_QV: f32 = 5.0;   // 이보다 느린(m/s) 결합 상대 속도는 소성 열로 세지 않는다 (끼인 입자 잔떨림)   // 한 입자의 용수철 강성 합 × dt² 상한 (반복 없는 명시적 적분의 안정 한계 4보다 여유 있게)
 // 연성 금속 소성 일의 온도 상승 (K / 변형 1): 동적 항복 응력 약 1 GPa × 1 cm³ = 1000 J, 강철 열용량 3.9 J/K → 약 256 K. 찢긴 결합의 마지막 늘어남은 두 입자에 반씩
@@ -386,9 +387,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (r < 1.3) { nNb += 1.0; }
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
-          // 화약 가스는 풀린 물체(포탄)와 입자 접촉을 하지 않는다: 미는 힘은 propgas가 면 압력으로 준다. 접촉까지 하면 포탄 바로 뒤 가스 알갱이가
-          // 포탄과 부딪혀 운동량을 서로 빼앗아 포탄이 프레임마다 느려졌다 (가스 충격량의 절반 넘게 사라짐). 고정된 벽과는 그대로 부딪혀 갇힌다
-          if (pgScene && (mat == M_PGAS) != (mj == M_PGAS) && (flj & F_PIN) == 0 && !pinned) { continue; }
+          // 화약 가스는 다른 재질과 입자 접촉(밀기)을 하지 않는다: 미는 힘은 propgas가 면 압력 p·A로 주고, 벽은 gaswall이 막는다(막힌 운동량은 벽이 받음).
+          // 포탄과 부딪히면 가스 알갱이와 포탄이 운동량을 서로 빼앗아 포탄이 프레임마다 느려졌고(가스 충격량의 절반 넘게 사라짐),
+          // 고정된 포신 벽과 부딪히면 가스가 벽 입자 줄에 부딪혀 에너지를 잃어 화약 효율이 11%에 머물렀다 (빼니 15%, 실제 포 10~20%).
+          // 열은 주고받는다: 맞닿은 면의 대류 열전달 h·A (포 안 발사 중 h ≈ 수만 W/m²·K)
+          if (pgScene && (mat == M_PGAS) != (mj == M_PGAS)) {
+            if (!resI && kj != 5 && MT(mj, 5).y <= -9000.0 && (u32(u.pad2) & 128u) == 0u) {
+              let Cj = heatC(mj, kj, n0.y, Qj.w);
+              let wq = min(PG_HCONV * CELL_M * CELL_M / (60.0 * max(u.sub, 1.0)) * (Ci + Cj) / (2.0 * Ci * Cj) * clamp(1.6 - r, 0.0, 1.0), COND_WQ / dt);
+              let fq = 2.0 * Cj / (Ci + Cj); condT += wq * fq * (Qj.y - T); condK += wq * fq;
+            }
+            if (r < 1.6 && mj == M_PGAS && Qj.y > 300.0) { flameNear = true; pgNb = max(pgNb, ld(j, 5).w); }
+            continue;
+          }
           // 장부: armor가 j 속도를 바꾸며 그 운동량을 나에게 달아 두었으면 내가 낸다 (작용·반작용)
           if ((flj & (F_XFER | F_XFER2)) != 0) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; if (LED_DBG) { ledA -= x.yz; } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
@@ -557,7 +568,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 다가오는 쪽 턱에서만 충격량이 법선 속도를 지우고 멀어지는 쪽 턱은 돌려주지 않아 턱 하나마다 속도를 일정 비율 잃었다
             // (포신에 꽉 낀 포탄이 100 m/s로 들어가 다섯 칸 안에 섰다). 얕게 겹치고(delta < GRAZE_D) 접선으로 빨리 지나가면(|vn| < GRAZE_K·|vt|)
             // 그 턱 충격량은 건너뛰고 겹침 용수철이 받친다. 마찰은 그 용수철 힘(수직 항력)으로 준다 (아래). DUCT_DBG 1로 끔
-            let graze = inBody && pinj && !sameBody && delta < GRAZE_D && -vn < GRAZE_K * vtl && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
+            let graze = inBody && (pinj || jBody) && !sameBody && delta < GRAZE_D && -vn < GRAZE_K * vtl && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
             // 마찰은 이 입자가 받는 용수철 수직 힘 × μ를 가속으로 (덩어리는 강체 맞춤이 입자들의 Σmv로 더한다: 덩어리 전체 마찰 = μ × 전체 수직 항력)
             if (graze && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-3)); }
             if (vn < -u.restV && !sameBody && !graze) {
@@ -1021,8 +1032,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let pb = pgPress(n, T, V) / 1e5;
     pgL0 = vec4<f32>(n, V, ub, pb);
-    // 다 타고 거의 다 빠져나갔으면 연기(찌꺼기)로
-    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 0.3)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; }
+    // 다 타고 대기압 가까이(1.2 bar 아래)까지 퍼졌으면 연기(찌꺼기)로: 그 뒤 식고 흩어지는 건 연기·공기가 맡는다.
+    // (예전 0.3 bar는 열린 곳에서 1기압 부피 상한 때문에 닿지 않아, 가스가 벽 입자와 부딪혀 식지 않으면 2000°C로 계속 남아 돌을 밀었다)
+    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; }
   }
   if (mat == M_PGAS || newMat == M_PGAS) { atomicAdd(&pg[PG_CTL + 1], 1); }
   // ---- 이동

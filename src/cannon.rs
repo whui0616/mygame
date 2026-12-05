@@ -91,6 +91,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
         e.read_sync();
         let (mut n_ex, mut n_b, mut bx, mut bvx, mut bvy, mut bfront, mut bback) = (0, 0, 0.0f32, 0.0f32, 0.0f32, -1e9f32, 1e9f32);
         let (mut n_brk, mut n_moved, mut n_bar, mut leak, mut gas_in, mut b_brk, mut b_grp) = (0, 0, 0, 0, 0, 0, 0);
+        let mut bar_vx = 0.0f32; let mut bar_px = 0.0f64;   // 포신 덩어리 평균 속도·운동량 (고정 안 한 포신의 반동)
         let mut tmax_bar = -300.0f32; let mut gas_v = 0.0f32; let pgm = e.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let (mut npg, mut pmax, mut tg_sum, mut unb, mut vsum) = (0, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
         let mut px_gas = 0.0f64; let mut px_b = 0.0f64;
         for s in 0..e.rb.n {
@@ -107,7 +108,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 px_b += (e.db.table_mass(m) * p[2]) as f64;
                 continue;
             }
-            if (r[0] - c.barrel).abs() < 0.5 { n_bar += 1; if fl & F_BROKEN != 0 { n_brk += 1; } if fl & F_PIN == 0 && pin { n_moved += 1; } tmax_bar = tmax_bar.max(q[1]); continue; }
+            if (r[0] - c.barrel).abs() < 0.5 { n_bar += 1; bar_vx += p[2]; bar_px += (e.db.table_mass(m) * p[2]) as f64; if fl & F_BROKEN != 0 { n_brk += 1; } if fl & F_PIN == 0 && pin { n_moved += 1; } tmax_bar = tmax_bar.max(q[1]); continue; }
             if m == st && fl & F_BROKEN != 0 { n_brk += 1; continue; }
             if m == st && fl & F_PIN == 0 && pin { n_moved += 1; continue; }   // 덩어리에서 떨어진 강철 (뜯긴 포신 벽, 처진 포탄 조각)
             let kind = e.db.mats[m].kind;
@@ -146,8 +147,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
         let bxm = bx / nb; last_vx = bvx / nb; last_x = bxm;
         if out_at.is_none() && bback > muzzle { out_at = Some(f); v_out = vx; }
         let tg = e.sim_t;
-        println!("f{f:02} t {:6.2} ms | 포탄 {n_b}/{nb0:.0} x {:.1} (앞 {:.0}, 포구 {muzzle:.0}) vx {vx:7.1} vy {vy:6.1} m/s 깨짐 {b_brk} | 화약 {n_ex}/{nex0:.0} 가스 {npg} 안탄 {unb:.1} 부피 {vsum:.0} 최고 {pmax:.0} bar {:.0}°C 쪼갬 {} vfast {:.1} | 안 {gas_in} 앞으로 샘 {leak} 가스 최고 vx {:.0} | 포신 {n_bar} 깨짐 {n_brk} 풀림 {n_moved} 최고 {tmax_bar:.0}°C | 운동량 포탄 {:.1} 가스 {:.1} g·m/s (속도 한계 {:.0}%) ({:.0}s)",
-            tg * 1000.0, bxm, bfront, tg_sum / npg.max(1) as f32, e.split, e.vfast, cells_to_ms(gas_v, sub), cells_to_ms(px_b as f32, sub), cells_to_ms(px_gas as f32, sub), e.time_scale * 100.0, t0.elapsed().as_secs_f32());
+        println!("f{f:02} t {:6.2} ms | 포탄 {n_b}/{nb0:.0} x {:.1} (앞 {:.0}, 포구 {muzzle:.0}) vx {vx:7.1} vy {vy:6.1} m/s 깨짐 {b_brk} | 화약 {n_ex}/{nex0:.0} 가스 {npg} 안탄 {unb:.1} 부피 {vsum:.0} 최고 {pmax:.0} bar {:.0}°C 쪼갬 {} vfast {:.1} | 안 {gas_in} 앞으로 샘 {leak} 가스 최고 vx {:.0} | 포신 {n_bar} 깨짐 {n_brk} 풀림 {n_moved} 최고 {tmax_bar:.0}°C | 포신 vx {:.2} m/s | 운동량 포탄 {:.1} 가스 {:.1} 포신 {:.1} g·m/s (속도 한계 {:.0}%) ({:.0}s)",
+            tg * 1000.0, bxm, bfront, tg_sum / npg.max(1) as f32, e.split, e.vfast, cells_to_ms(gas_v, sub), cells_to_ms(bar_vx / n_bar.max(1) as f32, sub), cells_to_ms(px_b as f32, sub), cells_to_ms(px_gas as f32, sub), cells_to_ms(bar_px as f32, sub), e.time_scale * 100.0, t0.elapsed().as_secs_f32());
         let _ = b_grp;
         if out_at.is_some() && f > out_at.unwrap() + 4 { break; }
     }
