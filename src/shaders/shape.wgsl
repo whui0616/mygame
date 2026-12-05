@@ -114,9 +114,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let al = av * plast; let cS = CELL_M * 60.0 * max(u.sub, 1.0);
     // 충돌 충격량(dp)으로 덩어리 속도가 바뀐 몫은 빼고 잰다 (그건 충돌 열로 phys가 셈): 입자끼리 서로 다른 속도를 맞추며 지운 몫만
     let dvm = length(P.zw + dJ - (vr - Dp / M)) * cS;
-    if (dvm > 5.0 && !noHeat && (fl & F_HARDC) != 0) {
+    var E = 0.0;
+    if (dvm > 5.0 && !noHeat && (fl & F_HARDC) != 0) { E = 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm; }
+    // 벽·고정 입자에 부딪혀 덩어리가 잃은 운동 에너지 −(V0·Dw + Dw²/2M): 벽은 움직이지 않으니 잃은 몫이 다 열이다.
+    // phys는 연성 금속과 비연성(벽) 쌍의 충돌 열을 세지 않아, 납탄이 끝 벽에 박히면 운동 에너지가 열 없이 사라졌다(실시간 열 비율이 낮던 주원인).
+    // 몸 전체에 질량 비율로 나눈다 (WALL_KE=0이면 예전)
+    if (WALL_KE && !noHeat && s6.w > 0.5) { let Dw = s6b.xy / nW + select(vec2<f32>(0.0), s5.xy, WALL_S5); let dK = -(dot(V0, Dw) + dot(Dw, Dw) / (2.0 * M)); if (dK > 0.0) { E += dK * 1e-3 * cS * cS * m0.y / M; } }
+    if (E > 0.0) {
       var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } }
-      let E = 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm;
       nxt[o + 1] = vec4<f32>(Q.x, Q.y + E / C, Q.z, Q.w);
     }
   }
