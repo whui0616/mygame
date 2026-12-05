@@ -1,0 +1,6 @@
+ball50_HEAD1 NF16 pr 1 wall=1894ms
+ball50_HEAD1 NF16 main 1 wall=1786ms
+ball50_HEAD1 NF16 pr 2 wall=1839ms
+ball50_HEAD1 NF16 main 2 wall=1796ms
+ball50_HEAD1 NF16 pr 3 wall=1947ms
+ball50_HEAD1 NF16 main 3 wall=1800ms

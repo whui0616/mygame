@@ -1,0 +1,62 @@
+diff --git a/src/armor.rs b/src/armor.rs
+index 1b772b0..43449be 100644
+--- a/src/armor.rs
++++ b/src/armor.rs
+@@ -176,13 +176,29 @@ pub fn probe(e: &mut Engine) {
+     let mut cv = Canvas::default();
+     cv.rect(e, 0, h - 4, w - 1, h - 1, "WALL", false, None);
+     let (px, py) = (200.0f32, (h / 2) as f32);
+-    let plate = cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None);
++    // PROBE_HEAD=R: 판 대신 바닥에 놓인 둥근 머리 (피부 3칸, 뼈 5칸, 안은 뇌; 각각 따로 덩어리). 공 높이 PROBE_BALLY(바닥 위)
++    let head_r = env("PROBE_HEAD", 0.0);
++    let plate = if head_r > 0.0 {
++        let (cx, cy) = (px + head_r, (h - 5) as f32 - head_r);
++        let (sk, bo, br) = (e.db.id("SKIN"), e.db.id("BONE"), e.db.id("BRAIN"));
++        let (gs, gb, gr) = if std::env::var("PROBE_HEAD1").is_ok() { let g = e.new_group(); (g, g, g) } else { (e.new_group(), e.new_group(), e.new_group()) };
++        let r = head_r as i32;
++        for y in -r..=r { for x in -r..=r { let d = ((x * x + y * y) as f32).sqrt(); if d > head_r { continue; }
++            let (m, g) = if d > head_r - 3.0 { (sk, gs) } else if d > head_r - 8.0 { (bo, gb) } else { (br, gr) };
++            cv.put(cx as i32 + x, cy as i32 + y, m, g, std::env::var("PROBE_HEADPIN").is_ok()); } }
++        gr
++    } else { cv.plate(e, px, py, ang, th, 70.0, &plate_mat, std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None) };
++    let py = if head_r > 0.0 { (h - 5) as f32 - env("PROBE_BALLY", head_r) } else { py };
+     // PROBE_SKULL=n: 판 앞에 뼈 n칸 (머리 단면처럼 두개골 뒤 뇌). PROBE_SKULLMAT로 재질 바꿈
+     let skull = env("PROBE_SKULL", 0.0); if skull > 0.0 { cv.plate(e, px - skull, py, ang, skull, 70.0, &std::env::var("PROBE_SKULLMAT").unwrap_or("BONE".into()), std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None); }
++    // PROBE_SKIN=n: 맨 앞에 피부 n칸
++    let skin = env("PROBE_SKIN", 0.0); if skin > 0.0 { cv.plate(e, px - skull - skin, py, ang, skin, 70.0, "SKIN", std::env::var("PROBE_PIN").map(|v| v != "none").unwrap_or(true), None); }
+     let y0 = py as i32;
+     let g = match case.as_str() {
+         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
+         "lead" => cv.rect(e, 150, y0 - 3, 165, y0 + 2, "LEAD", true, None),
++        // 큰 강철 공 (반지름 PROBE_BALLR칸, 오른쪽 끝 166칸): 느리고 무거운 둔기가 머리를 짓누르고 미는지 본다
++        "ball" => { let r = env("PROBE_BALLR", 20.0) as i32; let m = e.db.id("STEEL"); let gb = e.new_group(); for dy in -r..=r { for dx in -r..=r { if dx * dx + dy * dy <= r * r { cv.put(166 - r + dx, y0 + dy, m, gb, false); } } } gb }
+         // 큰 포탄: 굵은 강철 몸통 + 뾰족한 머리 (느리고 무거운 탄이 판을 휘고 찢는지 본다)
+         "shell" => { let g = cv.rect(e, 130, y0 - 6, 160, y0 + 5, "STEEL", true, None); for k in 0..6 { cv.rect(e, 161 + k, y0 - 5 + k, 161 + k, y0 + 4 - k, "STEEL", true, Some(g)); } g }
+         // 복합 탄: 따로 그린 강철 피갑과 텅스텐 심 (덩어리가 둘). 발사 도구로 누른 물체를 쏘면 하나로 묶여야 한다
+@@ -216,7 +232,7 @@ pub fn probe(e: &mut Engine) {
+     let wall_slots: std::collections::HashSet<usize> = if wall_gap >= 0.0 { (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= wall_x0 as f32 + (p[1] - y0 as f32) * wall_diag - 0.5 }).collect() } else { Default::default() };
+     // 덩어리 번호는 첫 단계에서 다시 매겨질 수 있으니 자리로 다시 찾는다
+     let g = e.particle_at(160.5, y0 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g);
+-    let plate = e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate);
++    let plate = if head_r > 0.0 { plate } else { e.particle_at(px + inn0(ang) * 2.0, py).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(plate) };
+     // PROBE_CLUSTER=n: 판을 n칸 조각 덩어리로 나눠 (결합으로만 이어져) 판째로 휘게 하는 실험
+     if let Some(n) = std::env::var("PROBE_CLUSTER").ok().and_then(|v| v.parse::<f32>().ok()) { let k = e.cluster_group(plate, n); println!("판 조각 {k}개"); e.frame(true, false); e.read_sync(); }
+     if std::env::var("PROBE_DBG").is_ok() {
+@@ -278,6 +294,17 @@ pub fn probe(e: &mut Engine) {
+             }
+             *pv = (0..e.rb.n).map(|s| e.rb.data[s * 8 + 1][1]).collect();
+         }
++        if std::env::var("PROBE_HPLOG").is_ok() {
++            // 재질별: 입자 수 · 체력 깎인 수 · 깨짐 표시 수 · 최저 체력 비율
++            let w = e.db.mtw * 4; let mut m: std::collections::BTreeMap<String, (usize, usize, usize, f32)> = Default::default();
++            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let id = q[0] as usize; let hp0 = e.db.table[id * w + 2]; if hp0 <= 0.0 || hp0 > 1e5 { continue; }
++                let x = m.entry(e.db.mats[id].name.clone()).or_insert((0, 0, 0, 1.0)); x.0 += 1; let fr = q[2] / hp0; if fr < 0.99 { x.1 += 1; } if (e.rb.data[s * 8 + 2][1] as i32) & 32 != 0 { x.2 += 1; } x.3 = x.3.min(fr); }
++            let st = e.db.id("STEEL"); let pts: Vec<(f32, f32, bool)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| (e.rb.data[s * 8][0], e.rb.data[s * 8][1], e.rb.data[s * 8 + 1][0] as usize == st)).collect();
++            let a: Vec<_> = pts.iter().filter(|p| p.2).collect(); let b: Vec<_> = pts.iter().filter(|p| !p.2 && p.1 < (e.h - 5) as f32).collect();
++            let mut md = 9e9f32; let mut nclose = 0; for p in &b { let mut m = 9e9f32; for q in &a { m = m.min((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)); } md = md.min(m); if m < 1.0 { nclose += 1; } }
++            println!("  dist f{f} 강철과 가장 가까운 다른 입자 {:.2}칸 · 1칸 안 {nclose}", md.sqrt());
++            println!("  hp f{f} {}", m.iter().map(|(k, v)| format!("{k} {}/{}/{} 최저 {:.2}", v.0, v.1, v.2, v.3)).collect::<Vec<_>>().join(" · "));
++        }
+         if std::env::var("PROBE_KTOP").is_ok() {
+             let mut v: Vec<(f32, usize)> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5).map(|s| { let p = e.rb.data[s * 8]; (p[2] * p[2] + p[3] * p[3], s) }).collect();
+             v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
