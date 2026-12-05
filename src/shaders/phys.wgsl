@@ -581,8 +581,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
+                // 연성 금속끼리도 장부로 낸다(DUCT_LED): 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
+                // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
                 // 덩어리 입자에 맞은 낱개 입자: 실제로 받은 만큼(아래 평균·상한 뒤) 장부로 그 덩어리에 달아 둔다 (덩어리 쪽은 이 쌍을 dp로 따로 세지 않는다)
-                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
+                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || DUCT_LED || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -616,7 +618,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다
-                let freeFast = ledPh && !jBody && !pinj && (!(ductM(mat) && ductM(mj)) || ((fl0 & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5;
+                let freeFast = ledPh && !jBody && !pinj && (!(ductM(mat) && ductM(mj)) || DUCT_LED || ((fl0 & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5;
                 // 판 입자가 강체 덩어리(탄)와 맞으면: 덩어리는 접촉 충격량 합을 접촉 입자 수로 나눠 받으니(강체 맞춤), 판 입자도 같은 수로 나눠 받아야
                 // 주고받은 운동량이 같다 (안 나누면 판이 탄이 잃은 운동량의 접촉 수 배를 받아 에너지가 생겼다)
                 if ((fl0 & F_LSM) != 0 && jBody && (flj & F_LSM) == 0 && PLATE_MPM) { dp /= max(textureLoad(tGS2, gTex(Rj.x), 0).w, 1.0); }
@@ -909,7 +911,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     vel += dvc + (acc - accC) * dt;
     // 고정된 판·벽 쪽으로 남은 법선 속도는 지운다 (조각 무더기가 뒤에서 밀어도, 깨지지 않은 고정 장갑 속으로 스며들지 않는다)
     // 고체·낱알 조각만: 기체·액체는 원래대로 (고체 벽 기체 막기는 airwall이 따로 맡는다)
-    if (!inBody && kind <= 2 && length(wallN) > 0.3) { let wn = normalize(wallN); let vw = dot(vel, wn); if (vw > 0.0) { vel -= wn * vw; } }
+    // 지운 속도의 운동 에너지는 열로 (WALL_HEAT): 고정 판과 탄 사이에 낀 조각이 탄을 세운 일이 열 없이 사라지지 않게
+    if (!inBody && kind <= 2 && length(wallN) > 0.3) { let wn = normalize(wallN); let vw = dot(vel, wn); if (vw > 0.0) { vel -= wn * vw; if (WALL_HEAT) { let vm = vw * CELL_M * 60.0 * u.sub; dTe += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); } } }
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
