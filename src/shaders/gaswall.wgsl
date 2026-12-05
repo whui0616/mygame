@@ -32,6 +32,7 @@ fn px(q: vec2<i32>) -> u32 {
 // 화약 가스(M_PGAS)는 이 세부 단계 끝 자리로 다시 그린 propgas 막힘 지도로 막는다. 공기 막힘 지도는 프레임에 한 번 그려져
 // 한 프레임에 몇 칸씩 나가는 포탄의 예전 자리에 뒤따르던 가스가 걸려 튕겼다 (포탄을 미는 가스 운동량이 사라짐)
 @group(0) @binding(5) var<storage, read> pgpix: array<u32>;
+@group(0) @binding(6) var<storage, read_write> pgw: array<atomic<i32>>;   // 막아 세운 화약 가스 운동량 → 막은 화소 (propgas face가 고체 힘으로)
 var<private> pgMode: bool;
 fn shut(q: vec2<i32>, salt: u32) -> bool {
   if (pgMode) { if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return false; } return pgpix[(q.y * W + q.x) * 4 + 1] != 0u; }
@@ -52,7 +53,7 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   var c = vec2<i32>(floor(a));
   if (all(c == vec2<i32>(floor(P.xy)))) { return; }
   let n = i32(ceil(len * 3.0)) + 1;
-  var last = a; var hitX = false; var hitY = false; var hit = false;
+  var last = a; var hitX = false; var hitY = false; var hit = false; var qcHit = vec2<i32>(-1);
   let salt0 = gid.x * 2654435761u ^ bitcast<u32>(P.x * 977.0 + P.y);
   for (var k = 1; k <= n; k++) {
     let q = a + d * (f32(k) / f32(n)); let qc = vec2<i32>(floor(q));
@@ -63,7 +64,7 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 대각선 걸음: 옆의 두 화소가 모두 막혀 있으면 그 사이로 빠질 수 없다
     if (!b && mx && my) { b = shut(vec2<i32>(qc.x, c.y), s + 1u) && shut(vec2<i32>(c.x, qc.y), s + 2u); }
     if (b) {
-      hit = true;
+      hit = true; qcHit = qc;
       if (mx && my) {
         // 어느 쪽 면에 부딪혔나: 옆 화소로 보아 막힌 쪽
         hitX = shut(vec2<i32>(qc.x, c.y), s + 3u) || !shut(vec2<i32>(c.x, qc.y), s + 4u);
@@ -77,6 +78,11 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   var v = P.zw;
   if (hitX) { v.x = -0.2 * v.x; }
   if (hitY) { v.y = -0.2 * v.y; }
+  // 화약 가스가 잃은 운동량은 막은 화소의 고체가 받는다 (작용·반작용)
+  if (pgMode && all(qcHit >= vec2<i32>(0)) && qcHit.x < W && qcHit.y < H) {
+    let dp = (P.zw - v) * MT(M_PGAS, 0).y * PGW_S; let b = (qcHit.y * W + qcHit.x) * 2;
+    atomicAdd(&pgw[b], i32(round(dp.x))); atomicAdd(&pgw[b + 1], i32(round(dp.y)));
+  }
   // 막히기 직전 자리 (화소 경계에서 살짝 안쪽)
   let cf = vec2<f32>(c);
   let pos = clamp(last, cf + 0.02, cf + 0.98);
