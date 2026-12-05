@@ -95,3 +95,6 @@ pub fn vsig(p_bar: f32, mass_g: f32, sub: u32) -> f32 {
 
 /// PGAS_V=1: 화약 가스 알갱이 속도도 세부 단계 쪼개기에 넣는다 (예전 동작, 비교용)
 pub fn count_vel() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PGAS_V").is_ok()) }
+
+/// PG_BURST_OFF=1: 가스 압력으로 고정 벽(포신)이 터지는 판정을 끈다 (비교용, phys pad3 8)
+pub fn burst_off() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PG_BURST_OFF").is_ok()) }
