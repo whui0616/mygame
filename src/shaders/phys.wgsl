@@ -1072,7 +1072,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 한 단계에 이웃 온도를 넘어서지 않게 (이웃이 많고 열용량 차가 클 때만 줄어든다)
   if (condK * dt > 0.85 && (u32(u.pad2) & 256u) == 0u) { condT *= 0.85 / (condK * dt); }
   dT += condT;
-  T += dT * dt + dTe;
+  T += dT * dt + dTe; let dTe1 = dTe;   // 아래(덩어리 쌍 열 ebH·짓누르는 일)에서 dTe에 더 붙는 몫은 끝에서 따로 더한다
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
   // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
   // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
@@ -1372,5 +1372,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 1000000u) + max(1u, u32(round(select(u.dt, 1.0, u.dt <= 0.0) * QTICK))), still && qn != SLP_DIED);   // 조용했던 게임 시간(QTICK 단위)
   if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
+  // 덩어리끼리 맞닿은 쌍의 열(ebH)과 짓누르는 일은 위에서 T에 dTe를 더한 뒤에 셈해져서 예전엔 그대로 버려졌다(에너지가 열 없이 사라짐). LATE_HEAT_OFF=1이면 예전
+  if (LATE_HEAT && dTe > dTe1) { T += dTe - dTe1; }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
