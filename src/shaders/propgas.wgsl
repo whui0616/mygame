@@ -57,7 +57,19 @@ fn mask(@builtin(global_invocation_id) gid: vec3<u32>) {
   } }
 }
 fn alive(o: u32) -> bool { if (o == NOWN) { return false; } let i = i32(o & 0xFFFFFu); return u32(i) < u.count && ri(cur[i * 8 + 1].x) == M_PGAS; }
-fn keyFor(o: u32, c: vec2<i32>) -> u32 { let i = i32(o & 0xFFFFFu); let d = vec2<f32>(c) + 0.5 - cur[i * 8].xy; return (u32(min(dot(d, d) * 4.0, 4095.0)) << 20u) | u32(i); }
+// 칸 주인 열쇠 = 거리² (작을수록 가까움). PG_EQA > 0이면 '곱 가중 보로노이': 거리²를 그 가스의 nRT(다 탄 한 알갱이 기준 비)^PG_EQA로 나눈다.
+// 갇힌 공간에서 입자마다 부피가 nRT에 비례하게 나뉘어 압력이 고르게 된다 (실제 가스는 약실 크기를 음속으로 수십 µs에 고름).
+// 예전(거리만)에는 칸 하나를 겨우 가진 입자 압력이 평균의 5~10배로 튀어 포탄 뒷면 위·아래 힘이 달라 포탄이 돌며 포신 벽에 부딪혔다.
+// 부피만 나눌 뿐 힘을 주지 않으므로 운동량은 그대로다
+fn keyFor(o: u32, c: vec2<i32>) -> u32 {
+  let i = i32(o & 0xFFFFFu); let d = vec2<f32>(c) + 0.5 - cur[i * 8].xy; var k = dot(d, d) * 4.0;
+  if (PG_EQA > 0.0) {
+    let e0 = EXp(M_PGAS, 0); let ref_ = e0.y * (e0.x + 273.15);
+    let w = max(cur[i * 8 + 5].x * (max(cur[i * 8 + 1].y, -200.0) + 273.15) / ref_, 1e-3);
+    k = k / pow(w, PG_EQA);
+  }
+  return (u32(clamp(k, 0.0, 4095.0)) << 20u) | u32(i);
+}
 const DIRS = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1));
 // 2) 넓히기·다시 나누기: 막히지 않은 칸은 자기와 네 이웃 칸 주인 가운데 가장 가까운 가스 입자를 주인으로 한다.
 // 막히지 않은 칸으로만 한 칸씩 번지므로 벽을 넘지 못하고 (포신 바깥 칸을 차지하지 않음), 갇힌 공간은 몇 단계 안에 다 찬다.

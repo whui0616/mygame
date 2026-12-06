@@ -147,6 +147,32 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 let en = g.entry(r[0] as i64).or_insert((0, 1e9, -1e9, 1e9, -1e9, 0)); en.0 += 1; en.1 = en.1.min(p[0]); en.2 = en.2.max(p[0]); en.3 = en.3.min(p[1]); en.4 = en.4.max(p[1]); if (r[1] as i32) & F_PIN != 0 { en.5 += 1; } }
             for (k, v) in g.iter().filter(|v| v.1.0 > 3) { println!("     강철 덩어리 {k}: {}개 x {:.0}~{:.0} y {:.0}~{:.0} 고정 {}", v.0, v.1, v.2, v.3, v.4, v.5); }
         }
+        if std::env::var("CANNON_TORQ").is_ok() {
+            // 포탄 자세: 무게중심 둘레 각속도 ω(rad/s, 반시계 +), 뒷면 바로 뒤(3칸) 가스의 위·아래 평균 압력과 그 차가 만드는 돌림힘 방향,
+            // 그리고 가스 장부(내부 에너지 ΣC·T, 운동 에너지, x·y 운동량)와 포탄 운동 에너지
+            let (mut m0, mut cx, mut cy, mut pxs, mut pys) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            let isb = |r: [f32; 4]| (r[0] - c.ball).abs() < 0.5;
+            for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if !isb(r) { continue; } let p = e.rb.data[s * 8]; let m = e.db.table_mass(e.rb.data[s * 8 + 1][0] as usize) as f64; m0 += m; cx += m * p[0] as f64; cy += m * p[1] as f64; pxs += m * p[2] as f64; pys += m * p[3] as f64; }
+            if m0 > 0.0 { cx /= m0; cy /= m0; let (vcx, vcy) = (pxs / m0, pys / m0);
+                let (mut l, mut ii, mut keb) = (0.0f64, 0.0f64, 0.0f64);
+                for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if !isb(r) { continue; } let p = e.rb.data[s * 8]; let m = e.db.table_mass(e.rb.data[s * 8 + 1][0] as usize) as f64;
+                    let (dx, dy) = (p[0] as f64 - cx, p[1] as f64 - cy); let (vx, vy) = (p[2] as f64 - vcx, p[3] as f64 - vcy); l += m * (dx * vy - dy * vx); ii += m * (dx * dx + dy * dy);
+                    let (ax, ay) = (cells_to_ms(p[2], sub) as f64, cells_to_ms(p[3], sub) as f64); keb += 0.5 * m * 1e-3 * (ax * ax + ay * ay); }
+                // 칸 단위 ω (rad/세부 단계 칸) → rad/s: 속도를 m/s로 바꾸는 비율을 칸에 곱하고 칸 길이로 나눔
+                let w = l / ii.max(1e-9); let w_s = cells_to_ms(w as f32, sub) as f64 / crate::engine::CELL_M as f64;
+                let (mut pu, mut nu, mut pd, mut nd) = (0.0f64, 0, 0.0f64, 0);
+                let (mut ug, mut kg, mut gx, mut gy, mut ng) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0); let (mut nrt, mut vv, mut pmx, mut nb3) = (0.0f64, 0.0f64, 0.0f32, 0);
+                let mut hst = 0.0f64; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize == st { hst += 3.9 * (q[1] as f64 - 20.0); } }
+                let cpg = e.db.table[e.db.mats.len() * e.db.mtw * 4 + pgm * 8 + 2] as f64; let mg = e.db.table_mass(pgm) as f64;
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pgm { continue; } let p = e.rb.data[s * 8]; let l0 = e.rb.data[s * 8 + 5];
+                    let (ax, ay) = (cells_to_ms(p[2], sub) as f64, cells_to_ms(p[3], sub) as f64);
+                    ug += cpg * (q[1] as f64 + 273.15); if p[0] < bback && l0[1] > 0.0 { nrt += l0[0] as f64 * 8.314 * (q[1] as f64 + 273.15); vv += l0[1] as f64; pmx = pmx.max(l0[3]); if l0[3] > 3.0 * (nrt / (vv * 1e-6) / 1e5) as f32 { nb3 += 1; } } kg += 0.5 * mg * 1e-3 * (ax * ax + ay * ay); gx += mg * 1e-3 * ax; gy += mg * 1e-3 * ay; ng += 1;
+                    if p[0] < bback && p[0] > bback - 3.0 { if (p[1] as f64) < cy { pu += l0[3] as f64; nu += 1; } else { pd += l0[3] as f64; nd += 1; } } }
+                let (pu, pd) = (pu / nu.max(1) as f64, pd / nd.max(1) as f64);
+                println!("     포탄 ω {w_s:+.1} rad/s, 중심 y {cy:.2} | 포탄 뒤 가스 평균 {:.0} 최고 {pmx:.0} bar | 뒷면 가스 위 {pu:.0} bar({nu}) 아래 {pd:.0} bar({nd}) → {} | 가스 {ng}개 내부 {:.0} J 운동 {:.0} J 운동량 ({gx:+.3},{gy:+.3}) N·s | 포탄 운동 {keb:.0} J | 강철 열 {hst:.0} J | 합 {:.0} J",
+                    nrt / (vv.max(1.0) * 1e-6) / 1e5, if (pu - pd).abs() < 1.0 { "같음" } else if pu > pd { "위가 셈(뒤에서 밀면 앞 들림 = 시계 −)" } else { "아래가 셈(앞 숙임 = 반시계 +)" }, ug, kg, ug + kg + keb + hst);
+            }
+        }
         let lg = e.pg_ledger();
         println!("   가스 힘 충격량 x (N·s): 고체 {:.2} 가스 {:.2} 고정 {:.2}", lg[0], lg[1], lg[2]);
         if std::env::var("CANNON_DBG").is_ok() {
