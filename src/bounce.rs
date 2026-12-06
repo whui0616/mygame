@@ -67,9 +67,17 @@ pub fn probe(e: &mut Engine, key: &str) {
     let png = std::env::var("BS_PNG").ok();
     let th = ms_to_cells(50.0);
     let (mut best_s, mut best_o) = (0.0f32, 0.0f32);
+    // 폭발물(성형 작약·폭약·반응 장갑·화약)이 터진 뒤 튄 입자는 '거꾸로 탄' 버그와 따로 센다: 선반의 성형작약탄이 떠돌던 뜨거운 조각에 터지면
+    // 5 km/s 구리 분류와 폭풍이 장면 전체를 휘저어 거꾸로 빠른 조각이 생겼다 (실제 폭발)
+    let exm: Vec<usize> = ["HEATC", "TNT", "ERA", "GUNPOW"].iter().map(|n| e.db.id(n) as usize).filter(|&m| m != 0).collect();
+    let exc = |e: &crate::engine::Engine| (0..e.rb.n).filter(|&i| exm.contains(&(e.rb.data[i * 8 + 1][0] as usize))).count();
+    let ex0 = exc(e); let mut ex_at: Option<usize> = None; let (mut pre_s, mut pre_o) = (0.0f32, 0.0f32);
     let mut best_s_at = String::new(); let mut best_o_at = String::new();
     let mut subs = 0u64; let mut f = 0usize; let mut first_rev = None;
     let wall = e.db.id("WALL");
+    // BS_JUMP=1: 한 프레임 사이 느리던(20 m/s 아래) 고체가 갑자기 빨라진(100 m/s 넘게) 입자를 찾아, 앞 프레임 이웃(2.5칸 안)과 지금 이웃을 찍는다
+    let jump = std::env::var("BS_JUMP").is_ok();
+    let mut prev: Vec<[f32; 8]> = Vec::new();
     while (subs as u64) < sub_cap && f < fr_cap {
         let (n, dt) = tc.steps(base, true);
         if n == 0 { continue; }
@@ -92,6 +100,29 @@ pub fn probe(e: &mut Engine, key: &str) {
                 if shot[i] { ns += 1; if -a > ms_ { ms_ = -a; ats = d; } } else { no += 1; if -a > mo { mo = -a; ato = d; } }
             }
         }
+        if jump {
+            let cur: Vec<[f32; 8]> = (0..e.rb.n).map(|i| { let p = e.rb.data[i * 8]; let q = e.rb.data[i * 8 + 1]; let r = e.rb.data[i * 8 + 2]; [p[0], p[1], p[2], p[3], q[0], q[1], r[0], r[1]] }).collect();
+            if prev.len() == cur.len() {
+                let sp = |a: &[f32; 8]| cells_to_ms((a[2] * a[2] + a[3] * a[3]).sqrt());
+                let mut ev: Vec<(f32, usize)> = (0..cur.len()).filter(|&i| cur[i][4] > 0.5 && e.db.mats[cur[i][4] as usize].kind == K_SOLID && sp(&prev[i]) < 20.0 && sp(&cur[i]) > 100.0).map(|i| (sp(&cur[i]), i)).collect();
+                ev.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                if !ev.is_empty() { println!("    튐 f{f}: {}개", ev.len()); }
+                let fmt = |a: &[f32; 8], i: usize| format!("#{i} {} ({:.1},{:.1}) v({:.0},{:.0}) T{:.0} g{:.0} fl{}", e.db.mats[a[4] as usize].name, a[0], a[1], cells_to_ms(a[2]), cells_to_ms(a[3]), a[5], a[6], a[7] as i32);
+                for &(_, i) in ev.iter().take(3) {
+                    println!("      {} ← 앞 {}", fmt(&cur[i], i), fmt(&prev[i], i));
+                    for (lab, arr, c) in [("앞 이웃", &prev, prev[i]), ("지금 이웃", &cur, cur[i])] {
+                        let mut nb: Vec<(f32, usize)> = (0..arr.len()).filter(|&j| j != i && arr[j][4] > 0.5).map(|j| (((arr[j][0] - c[0]).powi(2) + (arr[j][1] - c[1]).powi(2)).sqrt(), j)).filter(|x| x.0 < 2.5).collect();
+                        nb.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                        let t: Vec<String> = nb.iter().take(8).map(|&(d, j)| format!("{} d{:.1}", fmt(&arr[j], j), d)).collect();
+                        println!("        {lab}: {}", t.join(" · "));
+                    }
+                    // 이 입자 덩어리와 이웃 덩어리의 평균 속도 앞/지금
+                    let mut gs: Vec<f32> = vec![prev[i][6], cur[i][6]]; gs.retain(|&g| g > 0.5); gs.dedup();
+                    for g in gs { let avg = |arr: &Vec<[f32; 8]>| { let (mut n, mut vx, mut vy) = (0, 0.0f32, 0.0f32); for a in arr.iter() { if (a[6] - g).abs() < 0.5 && a[4] > 0.5 { n += 1; vx += a[2]; vy += a[3]; } } (n, cells_to_ms(vx / n.max(1) as f32), cells_to_ms(vy / n.max(1) as f32)) }; let (a, b) = (avg(&prev), avg(&cur)); println!("        덩어리 {g}: 앞 {}개 v({:.0},{:.0}) → 지금 {}개 v({:.0},{:.0})", a.0, a.1, a.2, b.0, b.1, b.2); }
+                }
+            }
+            prev = cur;
+        }
         if std::env::var("BS_TAIL").is_ok() {
             // 탄 꼬리(발사 방향으로 가장 뒤) 세 입자: 속도·덩어리·깃발
             let mut v: Vec<usize> = (0..e.rb.n).filter(|&i| shot[i]).collect();
@@ -105,6 +136,8 @@ pub fn probe(e: &mut Engine, key: &str) {
             let k = n.max(1) as f32; println!("    덩어리 {gq} f{f}: {n}개 평균 v({:.0},{:.0}) vx {:.0}~{:.0} |{lst}", cells_to_ms(vx / k), cells_to_ms(vy / k), cells_to_ms(mn), cells_to_ms(mx)); } }
         let sva = if sm > 0.0 { cells_to_ms((sv / sm) as f32) } else { 0.0 };
         if ns + no > 0 && first_rev.is_none() { first_rev = Some(f); }
+        if ex_at.is_none() { let n = exc(e); if n < ex0 { ex_at = Some(f); println!("  폭발 f{f}: 폭발물 입자 {ex0}→{n} (이 프레임부터 튄 것은 '폭발 뒤'로 따로 셈)"); } }
+        if ex_at.is_none() { pre_s = pre_s.max(ms_); pre_o = pre_o.max(mo); }
         if ms_ > best_s { best_s = ms_; best_s_at = format!("f{f} {ats}"); }
         if mo > best_o { best_o = mo; best_o_at = format!("f{f} {ato}"); }
         if f <= 3 || f % 10 == 0 || ns > 0 || (no > 0 && f % 5 == 0) {
@@ -112,6 +145,7 @@ pub fn probe(e: &mut Engine, key: &str) {
         }
         if let Some(d) = &png { if f % 2 == 0 { let _ = std::fs::create_dir_all(d); crate::capture::save_png(e, &std::path::Path::new(d).join(format!("f{f:04}.png")), f as f32 / 60.0); } }
     }
+    println!("폭발 전: 탄 거꾸로 최고 {:.0} m/s · 나머지 최고 {:.0} m/s · 폭발 {}", cells_to_ms(pre_s), cells_to_ms(pre_o), ex_at.map(|f| format!("f{f}")).unwrap_or("없음".into()));
     println!("결과: 탄 거꾸로 최고 {:.0} m/s {} | 나머지 최고 {:.0} m/s {} | 처음 f{:?} · 프레임 {f} 세부 {subs}", cells_to_ms(best_s), best_s_at, cells_to_ms(best_o), best_o_at, first_rev);
 }
 
