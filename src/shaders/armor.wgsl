@@ -332,7 +332,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 모든 표적 vt 기준(LJ_DUCT_ABS=1이면 연성 금속 표적만 예전 방식: 대포 장면 포구 속도는 올랐지만 강철 표적 열 비율이 1.01~1.26으로 에너지가 생겨 기본은 끔)
           // 열 lj는 표적 속도 vt 기준(받는 쪽이 운동으로 받는 몫 dp·vt를 뺀 나머지)이라 장부상 에너지가 정확하다. 탄이 잃은 운동 에너지를 그대로 열로 주면(LJ_ABS=1)
           // 표적이 받아 간 운동 에너지를 한 번 더 세어 납탄→근육 열 비율이 1을 넘었다(데스크탑 1.02~1.04, 공동 찢기 열까지 넣으면 1.25)
-          { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let lj = select(KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄이 잃은 운동량은 밀린 판이 받는다
+          { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let lj = select(KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = select(bodyTo(tJ), tJ, LED_FWD); edA(69u, lj); edA(71u, -lj); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } else { edA(70u, lj); } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄이 잃은 운동량은 밀린 판이 받는다
           wr(o, vec4<f32>(pos, vel)); wr(o + 1, vec4<f32>(Q.x, T, Q.z, Q.w));
         }
         wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
@@ -419,7 +419,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         vel -= wd * dv;
       }
     }
-    { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let lj = KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci; let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
+    { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS && (LJ_REL_ALL || tDuct < 0.5 * tgtW)); let lj = KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci; let to = select(bodyTo(tJ), tJ, LED_FWD); edA(69u, lj); edA(71u, -lj); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } else { edA(70u, lj); } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
     wr(o, vec4<f32>(pos, vel)); wr(o + 1, vec4<f32>(Q.x, T, hpOut, Q.w)); wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
     return;
   }

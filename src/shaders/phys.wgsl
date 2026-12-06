@@ -255,7 +255,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl0 & F_DET) != 0) { aux = select(select(0.0, (20.0 + h1(fi) * 40.0) * u.sub, mat == M_SMOKE), (3.0 + h1(fi) * 5.0) * u.sub, mat == M_FIRE); }
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
-  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1; var xTag = 0.0;
+  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var edAB = vec2<f32>(0.0); var edAF = vec2<f32>(0.0); var edAL = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1; var xTag = 0.0;
   var accS = vec2<f32>(0.0); var accSC = vec2<f32>(0.0); var kSum = 0.0;   // 용수철 힘(결합·접촉)과 그 강성 합: 한 입자에 용수철이 많이 걸리면 단계가 클 때 터진다 (아래 이동)   // 접촉 법선 힘만 따로, 접촉 하나가 줄 수 있는 가장 큰 속도 변화
   if (kind == 4 && mat != M_PGAS) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
@@ -330,7 +330,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let red = min(1.3, 2.0 * n0.y / (mass + n0.y));
       let rv = Pj.zw - vel; let vn = dot(rv, n);
       let kb = u.kb * min(soft, MT(mj, 5).w);
-      acc += n * (kb * s + u.cb * vn) * red;
+      acc += n * (kb * s + u.cb * vn) * red; if (EDIAG) { edAB += n * (kb * s + u.cb * vn) * red; }
       accS += n * kb * s * red; kSum += kb * red;
       // 연성 금속 결합의 소성 흐름(점성): 충격으로 밀린 입자가 이웃을 한 단계에 같은 속도 쪽으로 끌고 간다.
       // 실제 강철의 음속(약 5 km/s)을 결합 스프링으로 풀면 단계가 수백 배 필요해서, 대신 서로의 상대 속도를 단계마다 DUCT_KV씩 지운다
@@ -343,7 +343,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let sY = DUCT_YGPA * 1e9 * min(m1.x, MT(mj, 1).x) / 0.27;                     // Pa (강철 약 1 GPa)
         let dvY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / (max(mass, 0.05) * 1e-3) / (CELL_M * 60.0 * u.sub); // 칸/세부단계
         var dv = rv * kv; let dl = length(dv); if (dl > dvY) { dv *= dvY / dl; }
-        acc += dv / dt;
+        acc += dv / dt; if (EDIAG) { edAB += dv / dt; }
         // 소성 열 = 항복한 결합의 흐름이 실제로 지운 상대 운동 에너지 ½·m·(dv·rv − |dv|²) (상대가 고정이면 내 몫 전부 m·(dv·rv − ½|dv|²)).
         // 결합 길이가 바뀐 양 × 항복 응력으로 세던 열은 단계 dt=1(실시간)에서 잃은 운동 에너지의 몇 배가 되었다 (박히면 열이 갑자기 오름).
         // 고정되었거나 강체에 묶인 입자는 이 속도 변화가 남지 않으므로(덮어씀) 세지 않는다. 끼인 채 떠는 잔떨림(DUCT_QV 아래)도 세지 않는다
@@ -355,7 +355,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           dTe += qd; dTpl += qd / dt;
         }
       }
-      acc += (rv - vn * n) * 0.06 * red;
+      acc += (rv - vn * n) * 0.06 * red; if (EDIAG) { edAB += (rv - vn * n) * 0.06 * red; }
       // BOND_DHEAT: 결합 감쇠(법선 u.cb, 접선 0.06)와 항복 안 한 결합의 DUCT_KV 점성이 지운 상대 운동 에너지를 열로 (양쪽이 각자 반씩).
       // 덩어리에 묶이거나 고정된 입자는 속도가 덮어써지니 빼다. 예전엔 열 없이 사라져 뭉개진 납이 결합으로 끌리며 잃는 운동 에너지(두개골+뇌에서 약 15 kJ)가 사라졌다
       if (BOND_DHEAT && !pinned && grp < 0.5 && (u32(u.pad2) & 16u) == 0u) {
@@ -377,7 +377,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 깨진 입자(F_BROKEN)는 덩어리 번호가 남아 있어도 강체 맞춤(shape)에서 빠진 낱개다: 덩어리 질량으로 셈하면 그 입자가 받은 충격량이
   // 어디에도 가지 않아, 공 속에 낀 깨진 조직이 공에 밀리기만 하고 되밀지 못해 운동량이 생겼다 (박힌 공·탄이 거꾸로 튕겨 나감)
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5 && (!broken || (u32(u.pad2) & 134217728u) != 0u)) { Mme = bodyM(grp, mass); }
-  let inBody = Mme > mass * 1.5; let edM = EDIAG && !inBody && metalLike2(mat, aux);
+  let inBody = Mme > mass * 1.5; let edM0 = EDIAG && !inBody && metalLike2(mat, aux); let edN = EDIAG && !inBody && !metalLike2(mat, aux) && kind <= 2 && !pinned && !fixedMat; let edM = edM0 || edN; let edB = select(48u, 40u, edM0);
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
@@ -424,7 +424,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let w = 1.0 - r / H_LIQ; if (kj == 3 || pinj0) { rhoNew += w * w; }
             if (kj == 3 || pinj0) {
               var Pj = Pi_l; if (kj == 3) { Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, -0.08); }
-              acc -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3);
+              acc -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3); if (EDIAG) { edAL -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3); }
             }
           }
           // 물속 가루·고체: 둘레 액체의 압력을 받는다(아르키메데스). 무게가 더 크면 가라앉는다
@@ -453,7 +453,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
             var delta = 1.0 - r; let mjm = pmass(mj, Qj.w); let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
-            let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5; var exPair = false; var exSoft = false;
+            let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5; var exPair = false; var exSoft = false; var edDB = false;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
             let ei = select(mass, effMf(grp, mass, pos, n, fl0), inBody); let ej = select(mjm, effMf(Rj.x, mjm, Pj.xy, n, flj), jBody);
             var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
@@ -481,7 +481,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let mu2 = mass * mjm / max(mass + mjm, 1e-4);
                 tearDv += n * vn * mu2 / max(mass, 1e-4);
                 // 완전 비탄성으로 잃은 법선 운동 에너지 ½μv²는 열로 (둘이 반씩: 상대 쪽도 같은 식으로 자기 몫을 받는다)
-                if (!CAV_NOHEAT) { dTe += 0.25 * mu2 * 1e-3 * vms * vms / max(Ci, 0.1); }
+                if (!CAV_NOHEAT) { dTe += 0.25 * mu2 * 1e-3 * vms * vms / max(Ci, 0.1); if (edN) { edAdd(60u, 0.25 * mu2 * 1e-3 * vms * vms); } }
                 if (tearI) { dmg += 1e6; cavDbg = vec4<f32>(vms, f32(j), length(Pj.zw - vel), -777.0); }
                 continue;
               }
@@ -496,7 +496,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               if (debI) {
                 let gi = -n * (-vn); gImp += gi; gImpN += 1.0;
                 if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } gImpB += gi;
-                let vm = vn * CELL_M * 60.0 * u.sub; dTe += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1);   // 따라잡으며 잃은 상대 운동 에너지 (무거운 덩어리 기준)
+                let vm = vn * CELL_M * 60.0 * u.sub; dTe += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); if (edN) { edAdd(61u, 0.5 * mass * 1e-3 * vm * vm); }   // 따라잡으며 잃은 상대 운동 에너지 (무거운 덩어리 기준)
                 continue;
               }
               if (debJ) { continue; }
@@ -554,7 +554,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
             let vt = rv - vn * n; let vtl = length(vt);
             let muf = sqrt(m1.w * n1.w);
-            if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); }
+            if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); if (EDIAG) { edAF += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); } }
             // DAMP_HEAT: 접촉 감쇠(법선)·마찰(접선)이 지운 상대 운동 에너지를 열로: 쌍마다 힘 × 상대 속도 × dt, 둘이 반씩 (양쪽이 각자 센다)
             if (DAMP_HEAT && kind <= 2 && kj <= 2 && !fixedMat) { let fdp = select(max(fn_ - kc * delta, 0.0), max(fn_, 0.0), DAMP_SPR && !inBody && jBody && !fastHit) * red; var w = fdp * max(-vn, 0.0); if (!inBody && vtl > 1e-6) { w += min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-4)) * vtl; }
               let cS = CELL_M * 60.0 * u.sub; let hq = 0.5 * mass * 1e-3 * cS * cS * w * dt * select(0.5, 1.0, pinj || pinned); dHd += hq; }
@@ -578,7 +578,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 그 턱 충격량은 건너뛰고 겹침 용수철이 받친다. 마찰은 그 용수철 힘(수직 항력)으로 준다 (아래). DUCT_DBG 1로 끔
             let graze = inBody && pinj && !sameBody && delta < GRAZE_D && -vn < GRAZE_K * vtl && kind <= 2 && kj <= 2 && (u32(u.pad2) & 1u) == 0u;
             // 마찰은 이 입자가 받는 용수철 수직 힘 × μ를 가속으로 (덩어리는 강체 맞춤이 입자들의 Σmv로 더한다: 덩어리 전체 마찰 = μ × 전체 수직 항력)
-            if (graze && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-3)); }
+            if (graze && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-3)); if (EDIAG) { edAF += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-3)); } }
             if (vn < -u.restV && !sameBody && !graze) {
               // 탄성 한계 속도를 넘는 충돌은 맞닿은 자리가 소성으로 눌리고 부서지며 그 넘는 몫의 에너지를 가져가 덜 튄다 (e × v_el/v). 무른 조직을 짓누르는 무거운 공이 반발 계수를 다 받아 거꾸로 튀었다
               var eP = 1.0; let vEw = min(velEl(mat), velEl(mj));
@@ -643,15 +643,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
                 // 살·젤처럼 무른 것을 지나는 탄은 여기서 데우지 않는다: 그 열은 armor.wgsl 테이트 식이 구멍 쪽에 준다
-                if (ductI || ductJ) {
+                if (ductI || ductJ) { edDB = true;
                   // 실제 단위: 이 충돌이 지우는 운동 에너지 ½·μ·v²·(1−e²) (μ = 충격량에 쓰는 환산 질량, 덩어리면 덩어리 몫)를 J로 바꿔 둘이 반씩 열로 받는다.
                   // 항복 상한에 걸린 충돌은 실제로 준 충격량 J만큼만: J·v − J²/2μ (아래 덩어리 경로에서 따로 더한다)
                   // 덩어리끼리 부딪쳐도 한 입자가 받는 열은 맞닿은 두 입자의 환산 질량으로만 센다 (덩어리 질량으로 세면 맞닿은 입자 수만큼 겹쳐 세어 가만히 놓인 강철이 달아올랐다).
                   // 덩어리 전체가 잃는 몫은 shape.wgsl이 강체 맞춤에서 센다
                   let vm = vn * CELL_M * 60.0 * u.sub; let muK = mass * mjm / max(mass + mjm, 1e-4) * 1e-3;
-                  let exP = COLL_EX && fastHit && ((jBody && (COLL_EX_ANY || dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw))) || (pinj && COLL_EX_PIN) || (!jBody && !pinj && COLL_EX_LL)) && kind <= 2 && kj <= 2 && ((m5.w >= 0.69 && MT(mj, 5).w >= 0.69) || (ductI && !ductJ && pinj)) && (u32(u.pad2) & 4u) == 0u;
+                  let exP = COLL_EX && fastHit && ((jBody && (COLL_EX_ANY || (COLL_EX_OWN && mj == mat) || dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw))) || (pinj && COLL_EX_PIN) || (!jBody && !pinj && COLL_EX_LL)) && kind <= 2 && kj <= 2 && ((m5.w >= 0.69 && MT(mj, 5).w >= 0.69) || (ductI && !ductJ && pinj)) && (u32(u.pad2) & 4u) == 0u;
                   // COLL_EX_SOFT: 풀린 금속 조각이 무른 조직(금속 아님, 단단하지 않음)을 칠 때도 실제 충격량으로 (조직 쪽은 이 쌍에 열을 안 센다). 뭉개진 납 조각이 뇌를 지날 때 잃는 운동 에너지가 열 없이 사라졌다
-                  let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x && (u32(u.pad2) & 4u) == 0u;
+                  let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && ((MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x) || (COLL_EX_HARD && !ductJ && (jBody || COLL_EX_HARDL))) && (u32(u.pad2) & 4u) == 0u;
                   if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }
                   else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); if (COLL_DTE) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, COLL_DTE)); }
                   // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
@@ -666,7 +666,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // 덩어리끼리(또는 덩어리와 벽) 맞닿은 쌍은 실제로 덩어리에 걸린 충격량으로 아래에서 센다(ebH): 입자 둘의 ½μv²를 세부단계·쌍마다 세면
                   // 덩어리가 천천히 서는 동안 계속 쌓여 열이 잃은 운동 에너지의 2~3배가 됐다
                   let bodyPair = inBody && (jBody || pinj) && !ductM(mat) && !ductM(mj) && (u32(u.pad2) & 8192u) == 0u;
-                  if ((crushJ < 0.0 || (u32(u.pad2) & 8192u) != 0u) && !bodyPair) { dTe += Eph * share / max(Ci, 0.1); }
+                  if ((crushJ < 0.0 || (u32(u.pad2) & 8192u) != 0u) && !bodyPair) { dTe += Eph * share / max(Ci, 0.1); edAdd(53u, Eph * share); }
                 } else if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); }   // 액체·기체는 부딪혀서 데워지지 않게
               }
               // 깨뜨리며 지나가도 깨진 입자를 제 속도까지는 밀어야 한다(완전 비탄성 이상, 깨진 질량이 사라지지 않으니 운동량을 나눠야 한다).
@@ -681,6 +681,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
                 // COLL_EX: 이 쌍이 지운 운동 에너지를 실제로 준 충격량으로 센다. 상대가 낱개면 상대도 같은 쌍을 제 쪽에서 세니 상대 속도 몫은 반씩,
                 // 덩어리(장부로 받음)·고정이면 내가 다 센다, 장부를 못 받는 빠른 덩어리면 상대 쪽 일은 없다 (아래에서 평균·상한 뒤 −½|Δv|² 빼고 열로)
+                if (EDIAG && !exPair && !inBody && metalLike2(mat, aux)) { let g = -n * dvn * mu / max(mass, 1e-4); let cS = CELL_M * 60.0 * u.sub; let bh = dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw); edAdd(select(select(79u, 78u, jBody), select(77u, 76u, !ductM(mj)), jBody && !bh || !edDB), -dot(g, P.zw) * mass * 1e-3 * cS * cS); }
                 if (exPair) { let g = -n * dvn * mu / max(mass, 1e-4); gD += g;
                   let ledg = jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u));
                   if (exSoft) { gW += dot(g, Pj.zw - P.zw); if (!jBody) { gM += dot(g, g) / max(mjm, 1e-4); } } else if (!jBody && !pinj) { gW += 0.5 * dot(g, Pj.zw - P.zw); } else if (ledg || pinj) { gW += dot(g, select(Pj.zw, vec2<f32>(0.0), pinj) - P.zw); } else { gW += dot(g, -P.zw); } }
@@ -1072,10 +1073,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var dvcK = 1.0;
     if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; dvc *= dvcK; } }
     if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; xTag = 0.0; }
-    if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK) - 0.5 * mass * sK * sK * gM); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); } }
-    if (edM) { let k = dot(vel, vel); edSt(40u, k - edKs, mass); edKs = k; }
+    if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK) - 0.5 * mass * sK * sK * gM); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); edAdd(72u, hJ); } }
+    if (edM) { let k = dot(vel, vel); edSt(edB, k - edKs, mass); edKs = k; }
+    let edK1 = dot(vel, vel);
+    if (edM0) { let cS = CELL_M * 60.0 * u.sub; let v1 = vel + dvc; let q = 0.5 * mass * 1e-3 * cS * cS;
+      let wB = dot(v1, edAB * dt) + 0.5 * dot(edAB * dt, edAB * dt); let wF = dot(v1, edAF * dt) + 0.5 * dot(edAF * dt, edAF * dt); let wL = dot(v1, edAL * dt) + 0.5 * dot(edAL * dt, edAL * dt);
+      edAdd(62u, -2.0 * q * wB); edAdd(63u, 2.0 * q * wB); edAdd(64u, -2.0 * q * wF); edAdd(65u, 2.0 * q * wF); edAdd(66u, -2.0 * q * wL); edAdd(67u, 2.0 * q * wL);
+      if (kind == 3) { edAdd(68u, q * (dot(vel, vel) - dot(v1 + (acc - accC) * dt, v1 + (acc - accC) * dt))); } }
     vel += dvc + (acc - accC) * dt;
-    if (edM) { let k = dot(vel, vel); let kg = dot(vel - (acc - accC) * dt, vel - (acc - accC) * dt); edSt(41u, kg - edKs, mass); edSt(42u, k - kg, mass); edKs = k; }
+    if (edM) { let k = dot(vel, vel); let kg = dot(vel - (acc - accC) * dt, vel - (acc - accC) * dt); edSt(edB + 1u, kg - edKs, mass); edSt(edB + 2u, k - kg, mass); edKs = k; if (edM0) { edSt(select(select(75u, 74u, gImpN > 0.0), 73u, dot(gD, gD) > 0.0), kg - edK1, mass); } }
     vel += tearDv;
     // 고정된 판·벽 쪽으로 남은 법선 속도는 지운다 (조각 무더기가 뒤에서 밀어도, 깨지지 않은 고정 장갑 속으로 스며들지 않는다)
     // 고체·낱알 조각만: 기체·액체는 원래대로 (고체 벽 기체 막기는 airwall이 따로 맡는다)
@@ -1110,7 +1116,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (condK * dt > 0.85 && (u32(u.pad2) & 256u) == 0u) { condT *= 0.85 / (condK * dt); }
   dT += condT;
   if (DAMP_HEAT && dHd > 0.0) { dTe += dHd / max(Ci, 0.1); edAdd(25u, dHd); }
-  T += dT * dt + dTe; edAdd(19u, (dT * dt + dTe) * Ci);
+  T += dT * dt + dTe; edAdd(19u, (dT * dt + dTe) * Ci); if (edN) { edAdd(56u, dTe * Ci); edAdd(57u, (dT - condT) * dt * Ci); edAdd(58u, condT * dt * Ci); }
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
   // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
   // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
@@ -1358,9 +1364,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cS = CELL_M * 60.0 * u.sub; let v2 = vel + ledP / max(mass, 1e-4);
     ledH = max(ledH - max(0.5 * mass * 1e-3 * cS * cS * (dot(v2, v2) - dot(vel, vel)), 0.0), 0.0);
   }
-  if (ledH > 0.0) { T += ledH / max(Ci, 0.05); edAdd(18u, ledH); }
+  if (ledH > 0.0) { T += ledH / max(Ci, 0.05); edAdd(18u, ledH); if (edN) { edAdd(59u, ledH); } }
   T += lateQ;
-  if (edM) { let k = dot(vel, vel); edSt(43u, k - edKs, mass); edKs = k; }
+  if (edM) { let k = dot(vel, vel); edSt(edB + 3u, k - edKs, mass); edKs = k; }
   if (dot(ledP, ledP) > 0.0 && !pinned) {
     if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 그 입자가 받는다
     else if (R.x > 0.5 && inBody) { if (exOn) { dpE += ledP; } else { dpo += ledP * nCo; } if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; let w = dot(ledP, vel) * 1e-3 * cS * cS; edAdd(select(20u, 21u, w > 0.0), abs(w)); } }
@@ -1415,7 +1421,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 1000000u) + max(1u, u32(round(select(u.dt, 1.0, u.dt <= 0.0) * QTICK))), still && qn != SLP_DIED);   // 조용했던 게임 시간(QTICK 단위)
   if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
-  if (edM && !die) { let k = dot(vel, vel); edSt(44u, k - edKs, mass); }
-  if (EDIAG && !die) { let cS = CELL_M * 60.0 * u.sub; let dE = 0.5 * mass * 1e-3 * cS * cS * (dot(vel, vel) - edK0) + (T - edT0) * Ci; edAdd(select(0u, 1u, dE > 0.0), abs(dE)); edAdd(select(36u, 38u, !metalLike2(mat, aux)) + select(0u, 1u, dE > 0.0), abs(dE)); }
+  if (edM && !die) { let k = dot(vel, vel); edSt(edB + 4u, k - edKs, mass); }
+  if (EDIAG && !die) { let cS = CELL_M * 60.0 * u.sub; let dE = 0.5 * mass * 1e-3 * cS * cS * (dot(vel, vel) - edK0) + (T - edT0) * Ci; edAdd(select(0u, 1u, dE > 0.0), abs(dE)); edAdd(select(36u, 38u, !metalLike2(mat, aux)) + select(0u, 1u, dE > 0.0), abs(dE)); if (edN) { edAdd(54u, (T - edT0) * Ci); edAdd(55u, 0.5 * mass * 1e-3 * cS * cS * (dot(vel, vel) - edK0)); } }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
