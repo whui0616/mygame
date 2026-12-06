@@ -16,6 +16,8 @@ const F_HARDC: i32 = 65536;
 // phys: 이 덩어리 입자가 xfer[3NP+i]에 (실제로 주고받은 충격량 xy, 벽·고정 입자와의 접촉 dp 평균 zw)를 썼다. gsum이 읽어
 // 실제 충격량은 나누지 않고 더하고, 벽 접촉 몫은 벽 접촉 입자 수로 따로 나눈다 (덩어리끼리 맞닿은 몫(S.zw)과 섞어 평균하면 서로 묽어져 운동량이 샜다)
 const F_DPX: i32 = 131072;
+// 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
+const F_SOLO: i32 = 262144;
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
