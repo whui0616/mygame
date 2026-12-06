@@ -26,7 +26,7 @@ impl Heavy {
         Some(Self { p, pm, gm, g, ub, hv, k, hg })
     }
     pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32) {
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, ..Default::default() }));
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, ..Default::default() }));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         cp.set_pipeline(&self.pm); cp.set_bind_group(0, &self.gm, &[]); cp.dispatch_workgroups(wg.max(1), 1, 1);

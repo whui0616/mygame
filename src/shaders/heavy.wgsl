@@ -42,7 +42,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let h = hv[g];
   if (h.w < 0.5) { hv[g] = vec4<f32>(V, w, 1.0); jd[g] = jb; return; }
   let pinned = s1.z > 0.5;
-  let Vp = h.xy + select(vec2<f32>(0.0, u.gdt), vec2<f32>(0.0), pinned);
+  // 숨은 무게는 깊이 쪽(2D 한 장 앞뒤)에서 이어진 구조가 받친다고 본다(HEAVY_FALL=1이면 핀 없는 덩어리의 숨은 무게도 떨어짐): 구멍이 앞·뒤 벽을 다 끊어
+  // 2D에선 위 차체가 떨어져 나가도 실제 전차는 옆벽으로 이어져 있다. 예전엔 위 차체가 1000배 무게로 떨어져 바퀴를 짓눌렀다
+  let fall = !pinned && u.p1 > 0.5;
+  let Vp = h.xy + select(vec2<f32>(0.0), vec2<f32>(0.0, u.gdt), fall);
   let Vn = Vp + (V - Vp) / u.k; let wn = h.z + (w - h.z) / u.k;
   hv[g] = vec4<f32>(Vn, wn, 1.0);
   jd[g] = jb + vec4<f32>(Vn - V, wn - w, 0.0);
