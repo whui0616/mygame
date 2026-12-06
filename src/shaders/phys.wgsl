@@ -366,7 +366,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let inBody = Mme > mass * 1.5;
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   // 덩어리 쌍 열(ebH)에 쓰는 내 덩어리 접촉 수: 쌍마다 텍스처를 다시 읽지 않게 고리 밖에서 한 번 (LATE_HEAT를 켜자 쌍마다 읽기가 살아나 데스크탑 phys가 2.5 ms 느려졌다)
-  let ebNC = select(1.0, nCg(R.x), LATE_HEAT);
+  let ebNC = select(1.0, nCg(R.x), LATE_HEAT && LH_EB && !LH_EBV); var ebV = 0.0;
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
@@ -703,7 +703,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let loneJ = NEW_EXJ && !bonded && -vn * CELL_M * 60.0 * u.sub < SLOW_EXJ;   // 나와 결합 안 된 조각과 천천히 맞닿은 쌍 (화면 끝 벽과 탄 사이에 낀 판 마개 조각)
                 let exJ = !jBody && !pinj && ((flj & F_BROKEN) != 0 || kj != 1 || loneJ) && (!(ductM(mat) && ductM(mj)) || loneJ) && (u32(u.pad2) & 4096u) == 0u;   // 덩어리에서 풀린 연성 금속(소성 영역)은 결합으로 이어져 있어 예전대로
                 // 덩어리 쌍이 지운 운동 에너지: 실제로 걸린 충격량 J(덩어리 추정 ÷ 접촉 수)로 J·v − J²/2μ (완전 비탄성이면 ½μv²(1−e²)). 둘 다 덩어리면 반씩
-                if (LATE_HEAT && !crushed && !freeFast && !exJ && kind <= 2 && kj <= 2 && !ductM(mat) && !ductM(mj) && (u32(u.pad2) & 8192u) == 0u && vn < -ithr) {
+                if (LATE_HEAT && LH_EB && !LH_EBV && !crushed && !freeFast && !exJ && kind <= 2 && kj <= 2 && !ductM(mat) && !ductM(mj) && (u32(u.pad2) & 8192u) == 0u && vn < -ithr) {
                   let cS = CELL_M * 60.0 * u.sub; let Jn = dvn * mu / ebNC * 1e-3 * cS;
                   let vv = -vn * cS; let muS = mu * 1e-3;
                   ebH += max(Jn * vv - Jn * Jn / (2.0 * max(muS, 1e-9)), 0.0) * select(0.5, 1.0, pinj);
@@ -714,7 +714,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (!freeFast && (flj & F_LSM) != 0 && (fl0 & F_LSM) == 0 && PLATE_MPM && (u32(u.pad2) & 33554432u) == 0u) { dpL += dp; }
                 else if ((fl0 & F_LSM) != 0 && PLATE_MPM) { if (!freeFast) { dpSum += dp; dpN += 1.0; } }
                 else if (exJ) { } else if (crushed && !freeFast) { dpCr += dp; } else if (!freeFast) {
-                  if (pinj && (u32(u.pad2) & 4096u) == 0u) { dpSumW += dp; dpNW += 1.0; } else { dpSum += dp; dpN += 1.0; } }
+                  if (pinj && (u32(u.pad2) & 4096u) == 0u) { dpSumW += dp; dpNW += 1.0; } else { dpSum += dp; dpN += 1.0; if (LATE_HEAT && LH_EBV) { ebV = max(ebV, -vn); } } }
               }
             }
           }
@@ -1304,6 +1304,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 덩어리 쌍 열(ebH)·짓누르는 일은 위에서 T에 dTe를 더한 뒤라 따로 모아 끝에서 더한다 (짧게 사는 변수 하나: dTe를 끝까지 살려 두면 phys가 데스크탑에서 2.5 ms 느려졌다)
   var lateQ = 0.0;
   if (ebH > 0.0) { let q = ebH / max(dpN, 1.0) / max(Ci, 0.1); if (LATE_HEAT) { lateQ += q; } }
+  // LH_EBV: 쌍마다 셈하지 않고 끝에서 어림 (평균 쌍 충격량 × 가장 빠른 다가옴 − J²/2m, 덩어리 쌍이라 반씩)
+  if (LATE_HEAT && LH_EBV && ebV > 0.0 && dpN > 0.0 && inBody && !ductM(mat) && kind <= 2) {
+    let cS = CELL_M * 60.0 * u.sub; let Jn = length(dpSum) / dpN / nCg(R.x) * 1e-3 * cS; let vv = ebV * cS;
+    lateQ += 0.5 * max(Jn * vv - Jn * Jn / (2.0 * max(mass * 1e-3, 1e-9)), 0.0) / max(Ci, 0.1);
+  }
   let nCo = nCg(R.x);
   let exOn = (u32(u.pad2) & 4096u) == 0u;
   if (dot(dpCr, dpCr) > 0.0) {
@@ -1312,7 +1317,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (exOn) { dpE += dl; } else { dpo += dl; }
     // 짓누르는 일 = 이 입자가 덩어리에 실제로 넘긴 충격량 × 맞닿는 속도. 둘 다 덩어리면 서로 반씩
     let cS = CELL_M * 60.0 * u.sub;
-    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { if (LATE_HEAT) { lateQ += length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth) / max(Ci, 0.1); } }
+    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { if (LATE_HEAT && LH_CR) { lateQ += length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth) / max(Ci, 0.1); } }
   }
   // 장부로 받은 운동량: 덩어리면 몸 전체로, 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   // 판 입자(F_LSM)는 장부 운동량을 그 입자 하나가 받아 운동 에너지 Δp²/2m이 크다: armor는 탄이 잃은 운동 에너지를 다 열(ledH)로 적으니
