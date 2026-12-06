@@ -117,6 +117,16 @@ fn solidAt(p: vec2<f32>, g: f32) -> bool {
   return false;
 }
 
+// 칸 (x, y)에 깨지지 않은 같은 재질 입자가 있나 (뒷면 깨짐 고리: 떨어져 나간 파편은 빈칸으로 본다)
+fn intactAt(p: vec2<f32>, m: i32) -> bool {
+  let c = vec2<i32>(floor(p)); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { return false; }
+  let cell = (c.y * W + c.x) * GSTR; let cnt = min(grid[cell], GCAP);
+  for (var L = 0u; L < cnt; L++) {
+    let j = i32(grid[gE(cell, L)]) - 1; if (j < 0) { continue; }
+    if (ri(nb(j, 1).x) == m && (ri(nb(j, 2).y) & F_BROKEN) == 0) { return true; }
+  }
+  return false;
+}
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
@@ -148,6 +158,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
   var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1; var pushG = 0.0; var aheadG = -1.0;
   var sideDuct = false; var tDuct = 0.0;
+  var brkJ = -1; var brkS = 0.0; var brkD = vec2<f32>(0.0);   // 뒷면 깨짐 고리: 나를 끌고 나가는 가장 빠른 후면 파편
   var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~(F_PEN | F_XFER);
   let ledOn = (u32(u.p1) & 1024u) == 0u && (u32(u.p1) & 131072u) == 0u;
@@ -192,6 +203,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (cs > 0.0) { sideT = true; if ((u32(u.p1) & 512u) == 0u) { dvDeb += n0.y / rho * cs * 0.05; } else { let ah = vel / sp; dvDeb += n0.y / rho * max(0.95 * sp - dot(Pj.zw, ah), 0.0); } }
         }
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
+        // 뒷면 깨짐 고리 후보: 막 떨어져 나간 후면 파편(F_SPALL)이 나한테서 멀어진다 (같은 재질 판 조각만)
+        if (BRK_RING && !broken && r < 1.2 && (flj & F_BROKEN) != 0 && (flj & F_JET) == 0 && mj == mat) { let wv = Pj.zw - vel; let s = length(wv); if (s > 2.0 * u.vmin && dot(wv, dn) > 0.0 && s > brkS) { brkS = s; brkJ = j; brkD = d; } }
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn); }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
@@ -223,6 +236,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 조각을 밀고 나가는 탄: 진행 방향으로만 감속 (비틀림 없음)
   // 장부가 켜져 있으면 조각이 실제로 받은 운동량을 장부로 낸다 (어림값 dvDeb는 안 씀)
   if (!ledOn && (u32(u.p1) & 256u) == 0u && dvDeb > 0.0 && sp > 1e-4) { vel -= (vel / sp) * min(dvDeb, 0.25 * sp); }
+  // ── 뒷면 깨짐 고리 (BRK_RING): 출구 둘레 뒷면은 탄 머리에 직접 맞지 않아도 먼저 떨어져 나간 후면 파편에 당겨져 원뿔처럼 깨져 나간다.
+  // 조건: 내 뒤(파편이 가는 쪽)가 비었고, 당기는 파편의 동압 ½ρv²가 내 쪼개짐 강도(항복 Y의 BRK_K배, 강철 약 2배 = 스폴 강도)를 넘는다. 받는 속도는 파편 상대 속도의 0.35~0.65배(세대마다 줄어 고리가 몇 칸에서 멈춘다),
+  // 파편 축에서 바깥으로 비켜난다. 운동량은 당긴 파편이 장부로 내고, 파편이 잃는 운동 에너지 중 내가 운동으로 못 받은 몫은 내 열이 된다 (BRK_RING_OFF=1이면 끔)
+  if (BRK_RING && hitV <= 0.0 && brkJ >= 0 && ledOn) {
+    let Pj = nb(brkJ, 0); let mj = ri(nb(brkJ, 1).x); let wv = Pj.zw - vel; let s = length(wv); let ax = wv / s;
+    let vk = s * k2v;
+    if (0.5 * MT(mj, 0).y * vk * vk > BRK_K * st.x && !intactAt(pos + ax * 1.2, mat) && !intactAt(pos + ax * 2.2, mat)) {
+      var lat = -(brkD - ax * dot(brkD, ax)); if (length(lat) > 1e-3) { lat = normalize(lat); }
+      let dir = normalize(ax + lat * (0.2 + 0.4 * hq(i, 21)));
+      var nv = vel + dir * s * (0.35 + 0.3 * hq(i, 22));
+      nv = vel + (nv - vel) * eScale(nv - vel, Pj.zw, vel);
+      if (ledger(i, brkJ, rho * (nv - vel), 0.0)) {
+        let dvv = nv - vel; T += max(KJ * rho * dot(dvv, 2.0 * Pj.zw - vel - nv), 0.0) / Ci;
+        fl |= F_BROKEN | F_SPALL | F_XFER; fl &= ~F_PIN; R.x = 0.0;
+        wr(o, vec4<f32>(pos, nv)); wr(o + 1, vec4<f32>(Q.x, T, 0.0, Q.w)); wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
+        return;
+      }
+    }
+  }
   // ── 표적 역할: 구멍이 U칸/단계로 파고든다
   if (hitV > 0.0) {
     // 내 겉면 방향 (같은 몸 이웃의 반대쪽) 으로 입사각을 잰다
