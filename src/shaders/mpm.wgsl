@@ -342,6 +342,12 @@ fn dissip(k: u32) {
   st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(ri(Q.x))), Q.zw);
 }
 
+fn ancSum(k: u32) {
+  if (anch(k) && ms[k * 7u + 3u].w > 0.5 && ms[k * 7u + 3u].w < 1.5) {
+    let dd = st[lst[k].x * 8u].xy - ms[k * 7u + 5u].xy; atomicAdd(&ancS[0], i32(round(dd.x * 1024.0))); atomicAdd(&ancS[1], i32(round(dd.y * 1024.0))); atomicAdd(&ancS[2], 1);
+    let va = ms[k * 7u + 2u].zw; atomicAdd(&ancS[3], i32(round(va.x * 1024.0))); atomicAdd(&ancS[4], i32(round(va.y * 1024.0)));
+    if ((lst[k].y & JB) != 0u) { atomicStore(&jbF, 1u); }
+    let vr = st[lst[k].x * 8u].zw * u.vs; atomicAdd(&ancS[5], i32(round(vr.x * 1024.0))); atomicAdd(&ancS[6], i32(round(vr.y * 1024.0))); } }
 @compute @workgroup_size(256)
 fn step(@builtin(local_invocation_index) t: u32) {
   if (t == 0u) { awake = 0u; strongW = 0u; atomicStore(&mvd, 0u); }
@@ -352,13 +358,11 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (t < 7u) { atomicStore(&ancS[t], 0); }
   if (t == 0u) { atomicStore(&jbF, 0u); atomicStore(&ancO, 0u); }
   workgroupBarrier();
-  for (var k = t; k < u.n; k += NT) { begin(k); }
+  // begin과 닻 합을 한 고리로 (같은 k만 읽고 써서 그 사이 장벽이 필요 없다): 한 묶음으로 도는 판 계산의 세부 단계마다 고정 비용 줄이기. MPM_DBGB 비트 67108864면 예전
+  let fuse = (u32(u.q2) & 67108864u) == 0u;
+  for (var k = t; k < u.n; k += NT) { begin(k); if (fuse) { ancSum(k); } }
   storageBarrier(); workgroupBarrier();
-  for (var k = t; k < u.n; k += NT) { if (anch(k) && ms[k * 7u + 3u].w > 0.5 && ms[k * 7u + 3u].w < 1.5) {
-    let dd = st[lst[k].x * 8u].xy - ms[k * 7u + 5u].xy; atomicAdd(&ancS[0], i32(round(dd.x * 1024.0))); atomicAdd(&ancS[1], i32(round(dd.y * 1024.0))); atomicAdd(&ancS[2], 1);
-    let va = ms[k * 7u + 2u].zw; atomicAdd(&ancS[3], i32(round(va.x * 1024.0))); atomicAdd(&ancS[4], i32(round(va.y * 1024.0)));
-    if ((lst[k].y & JB) != 0u) { atomicStore(&jbF, 1u); }
-    let vr = st[lst[k].x * 8u].zw * u.vs; atomicAdd(&ancS[5], i32(round(vr.x * 1024.0))); atomicAdd(&ancS[6], i32(round(vr.y * 1024.0))); } }
+  if (!fuse) { for (var k = t; k < u.n; k += NT) { ancSum(k); } }
   workgroupBarrier();
   if (t == 0u) { let c = f32(max(atomicLoad(&ancS[2]), 1)); ancM = vec2<f32>(f32(atomicLoad(&ancS[0])), f32(atomicLoad(&ancS[1]))) / 1024.0 / c; ancV = vec2<f32>(f32(atomicLoad(&ancS[3])), f32(atomicLoad(&ancS[4]))) / 1024.0 / c; ancR = vec2<f32>(f32(atomicLoad(&ancS[5])), f32(atomicLoad(&ancS[6]))) / 1024.0 / c; }
   workgroupBarrier();
@@ -402,6 +406,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   // 세부 단계마다 '되돌림 속도'(어긋남 ÷ 세부 단계 시간)로 넘겨 판이 한 프레임에 33칸 튀어 벽에 부딪혔다
   // 막 잠드는 세부 단계에는 잠든 자리를 지금 자리로 (예전 자리로 끌어당기면 최대 DQ칸을 한 세부 단계에 옮기는 속도가 생겨 에너지가 생겼다)
   let snap = go == 0u && atomicLoad(&ctr[12]) != 0u;
+  if (t < 2u) { atomicStore(&bbx[t * 4u], 1 << 30); atomicStore(&bbx[t * 4u + 1u], 1 << 30); atomicStore(&bbx[t * 4u + 2u], -(1 << 30)); atomicStore(&bbx[t * 4u + 3u], -(1 << 30)); }
   storageBarrier(); workgroupBarrier();
   if (t == 0u) { atomicStore(&ctr[12], go); }
   let hitSeen = atomicLoad(&ctr[15]) != 0u || (freeOn != 0u && length(freeV) > u.q1);
@@ -409,12 +414,10 @@ fn step(@builtin(local_invocation_index) t: u32) {
     if ((lst[k].y & FB) != 0u && !anch(k) && hitSeen) { if (!pinned(k) && freeOn == 0u) { jadd(-MT(ri(st[lst[k].x * 8u + 1u].x), 0).y * x.zw / u.vs); } ms[k * 7u + 2u] = select(vec4<f32>(x.xy, 0.0, 0.0), vec4<f32>(x.xy + x.zw / u.vs * u.sdt, x.zw), freeOn != 0u && !pinned(k)); ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 3.0); continue; } if (snap) { ms[k * 7u + 6u] = vec4<f32>(x.xy - ancM, ms[k * 7u + 6u].zw); }
     if (freeOn != 0u && !pinned(k)) { ms[k * 7u + 2u] = vec4<f32>(x.xy + x.zw / u.vs * u.sdt, x.zw); continue; }
     ms[k * 7u + 2u] = vec4<f32>(select(x.xy, ms[k * 7u + 6u].xy + ancM, !pinned(k)), select(vec2<f32>(0.0), ancV, !pinned(k))); } } }
-  storageBarrier(); workgroupBarrier();
+  if (!fuse) { storageBarrier(); workgroupBarrier(); }   // 잠든 판 자리 고리와 창 크기 고리도 같은 k라 장벽 없이 (fuse)
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
   // 판 둘레 창: 판 입자 모두의 바운딩 박스 + 3칸. 공유 메모리에 안 들어가면(뜯겨 날아간 조각 등) 고정 입자 바운딩 박스를 들어가는 만큼 넓혀 쓰고,
   // 창 밖으로 나간 입자는 이번 세부 단계 동안 그냥 날아간다(속도 그대로). 다음 읽기에 엔진이 고정과 끊긴 조각을 강체로 돌린다
-  if (t < 2u) { atomicStore(&bbx[t * 4u], 1 << 30); atomicStore(&bbx[t * 4u + 1u], 1 << 30); atomicStore(&bbx[t * 4u + 2u], -(1 << 30)); atomicStore(&bbx[t * 4u + 3u], -(1 << 30)); }
-  workgroupBarrier();
   for (var k = t; k < u.n; k += NT) { if (alive(k)) {
     let x = vec2<i32>(floor(ms[k * 7u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
     if (pinned(k)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
