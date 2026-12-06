@@ -647,13 +647,15 @@ impl Engine {
         let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
         let air = self.air_due;
-        let mut left = total;
+        let mut left = total; let mut ci = 0usize;
         while left > 0 {
             let c = left.min(MAX_SUB);
+            let s0 = total - left;
             left -= c;
             self.air_due = air && left == 0;
             self.frame_chunk(true, false, c, pdt);
-            if self.trace_on && self.trace.is_some() { self.trace_read(c); }
+            if self.trace_on && self.trace.is_some() { self.trace_read(c, s0, ci, total); }
+            ci += 1;
         }
         self.air_due = air;
         if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
@@ -1094,7 +1096,9 @@ impl Engine {
         let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
         bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
     }
-    fn trace_read(&mut self, n: usize) {
+    /// n: 이 묶음 세부 단계 수, s0: 이 프레임에서 이 묶음 앞까지 지난 세부 단계 수, ci: 묶음 번호, total: 이 프레임 전체 세부 단계 수.
+    /// 줄 이름 '엔진프레임 F 묶음 ci 세부 g/total'에서 g = s0 + 묶음 안 번호라 프레임 안에서 순서대로 오른다 (예전엔 묶음마다 0부터 다시 세서 239 → 118처럼 보였다)
+    fn trace_read(&mut self, n: usize, s0: usize, ci: usize, total: usize) {
         let Some((tb, ti)) = &self.trace else { return }; let ti = *ti; let sz = (n * 5 * 128) as u64;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("trace_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -1106,11 +1110,13 @@ impl Engine {
         let v = bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec();
         let cs = CELL_M * 60.0 * self.db.sub as f32;
         let names = ["시작", "장갑뒤", "물리뒤", "맞춤뒤", "끝"];
-        for s in 0..n { let mut line = format!("  trace #{ti} 세부{s}:"); let mut last: Option<[f32; 4]> = None;
+        let fno = self.frame_no; let sdt = self.sub_dt;   // 물리 패스는 v·dt만큼 옮기는 게 정상이라 그만큼 빼고 본다
+        if ci == 0 { self.trace_out.push(format!("  trace #{ti} 엔진프레임 {fno}: 세부 단계 {total}개 ({}묶음)", total.div_ceil(MAX_SUB))); }
+        for s in 0..n { let mut line = format!("  trace #{ti} 엔진프레임 {fno} 묶음{ci} 세부{}/{total}:", s0 + s); let mut last: Option<[f32; 4]> = None; let mut lq = [0.0f32; 4];
             for k in 0..5 { let b = (s * 5 + k) * 8; if b + 2 >= v.len() { break; } let p = v[b]; let q = v[b + 1]; let r = v[b + 2];
-                let ch = last.map(|l| (p[0] - l[0]).abs() + (p[1] - l[1]).abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0).unwrap_or(true);
+                let ch = last.map(|l| { let ex = [p[0] - l[0] - if k == 2 { p[2] * sdt } else { 0.0 }, p[1] - l[1] - if k == 2 { p[3] * sdt } else { 0.0 }]; ex[0].abs() + ex[1].abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0 || (q[0] - lq[0]).abs() > 0.5 || (q[1] - lq[1]).abs() > 50.0 }).unwrap_or(k == 0);
                 if ch { line += &format!(" {} ({:.2},{:.2}) v({:.0},{:.0}) m{} T{:.0} g{:.0} fl{}", names[k], p[0], p[1], p[2] * cs, p[3] * cs, q[0] as i32, q[1], r[0], r[1] as i32); }
-                last = Some(p); }
+                last = Some(p); lq = q; }
             self.trace_out.push(line); }
     }
     pub fn read_xfer(&self) -> Vec<[f32; 4]> {
