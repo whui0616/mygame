@@ -705,7 +705,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 짓눌린 쌍은 맞닿은 입자마다 따로 버티므로 평균하지 않고 더한다(아래 dpCr): 평균하면 강철 입자 하나가 조직 셋을 누를 때
                 // 덩어리는 한 쌍 몫만 잃는데 짓누른 열은 셋 몫이 생겨 열이 잃은 운동 에너지의 몇 배가 됐다. 다 더해도 그 쌍들이 덩어리를 세우는 충격량은 넘지 않게
                 var crushed = false;
-                if (crushJ > 0.0) { let dl = length(dp); if (dl > crushJ) { dp *= crushJ / dl; crushed = true; dpCrMax = max(dpCrMax, dl); crV = max(crV, -vn); if (jBody) { crBoth = true; } } }
+                if (crushJ > 0.0) { let dl = length(dp); if (dl > crushJ) { dp *= crushJ / dl; crushed = true; dpCrMax = max(dpCrMax, dl); crV = max(crV, -vn); if (jBody) { crBoth = true; }
+                    // CRUSH_HEAT (late-heat 브랜치 방식): 짓누르는 일(버틴 충격량 × 다가오는 속도)을 쌍마다 바로 ledH에. 끝까지 따로 들고 가는 LATE_HEAT는 데스크탑 phys +2.5 ms라 기본 끔.
+                    // 두 쪽 다 덩어리면 각자 제 몫(항복 강도에 반비례, 무른 쪽이 더 받음). 상대가 고정·낱개면 상대 쪽은 이 쌍을 안 세니 내가 다 받는다(안 그러면 그 몫이 사라져 막대 열 −6%)
+                    if (CRUSH_HEAT && (u32(u.pad2) & (33554432u | 4096u | 1u)) == 0u) { let cS = CELL_M * 60.0 * u.sub; let yI = max(m1.x, 1e-3); let yJ = max(n1.x, 1e-3); ledH += crushJ * 1e-3 * cS * (-vn) * cS * select(select(1.0, 0.5, jBody), select(1.0, yJ / (yI + yJ), jBody || CRUSH_YSPLIT_ALL), CRUSH_YSPLIT); } } }
                 // 연성 금속: 맞닿은 한 칸이 한 단계에 버틸 수 있는 충격량은 항복 응력 × 단면 × 시간까지다.
                 // 그보다 세게 맞으면 그만큼만 덩어리에 전하고, 맞은 입자는 덩어리(강체)에서 빠져 소성 영역이 된다 (결합으로만 이웃과 이어져 밀리고 휘고 늘어남)
                 if (ductI && !pinned) {
@@ -1363,7 +1366,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; let w = dot(dl, vel) * 1e-3 * cS * cS; edAdd(select(22u, 23u, w > 0.0), abs(w)); }
     // 짓누르는 일 = 이 입자가 덩어리에 실제로 넘긴 충격량 × 맞닿는 속도. 둘 다 덩어리면 서로 반씩
     let cS = CELL_M * 60.0 * u.sub;
-    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { let hC = length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth); if (LATE_HEAT) { lateQ += hC / max(Ci, 0.1); } edAdd(16u, hC); }
+    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { let hC = length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth); if (LATE_HEAT && !CRUSH_HEAT) { lateQ += hC / max(Ci, 0.1); } edAdd(16u, hC); }
   }
   // 장부로 받은 운동량: 덩어리면 몸 전체로, 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   // 판 입자(F_LSM)는 장부 운동량을 그 입자 하나가 받아 운동 에너지 Δp²/2m이 크다: armor는 탄이 잃은 운동 에너지를 다 열(ledH)로 적으니
