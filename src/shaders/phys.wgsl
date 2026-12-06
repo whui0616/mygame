@@ -1040,8 +1040,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (shA && shB) { let Wp = 1.0 + wA + wB; pbS = max(pbS, 1.333 * pow(2.0 * t / Wp, 2.0)); any = true; }
         if (any && shC) {
           // 압력은 그 트인 칸 주인 가스 입자의 압력 (화소 힘에는 gaswall이 막아 세운 운동량도 섞여 있어 쓰지 않는다)
-          let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
-          var pG = 0.0; if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = ld(jg, 5).w * 1e5; } }
+          // 벽이 받는 압력은 둘레 가스의 부피 평균 (Σ p·V / ΣV = ΣnRT/ΣV): 가스는 음속(~1 km/s)으로 압력을 고르게 하므로, 화소 하나를 겨우 가진
+          // 가스 입자의 국소 압력(평균의 5~10배로 튐)으로 판정하면 평균 1800 bar에서도 3400 bar짜리 포신 벽 핀이 뽑혔다 (PG_BURST_LOCAL=1이면 예전)
+          var pG = 0.0;
+          if (PG_BURST_LOCAL) {
+            let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
+            if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = ld(jg, 5).w * 1e5; } }
+          } else {
+            var ps = 0.0; var pn = 0.0;
+            for (var a = -4; a <= 4; a++) { for (var b = 0; b < 4; b++) {
+              let c = vec2<i32>(floor(g + pd * f32(a) - nr * f32(b))); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { continue; }
+              let ow = pix[(c.y * W + c.x) * 4]; if (ow == 0xFFFFFFFFu) { continue; }
+              let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { ps += ld(jg, 5).w * 1e5; pn += 1.0; }
+            } }
+            pG = ps / max(pn, 1.0);
+          }
           let pb = burstS(mat) * 1e9 * pbS;
           if (pG > pb) {
             pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
