@@ -13,6 +13,8 @@ struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, vcap: f32,
 @group(0) @binding(10) var<storage, read> jd: array<vec4<f32>>;   // 소성 관절(joint.wgsl)이 이번 단계에 바꾼 덩어리 속도·각속도
 @group(0) @binding(11) var tGS5: texture_2d<f32>;   // 실제 충격량 합(xy)과 그 회전 몫(z): 접촉 수로 나누지 않는다
 @group(0) @binding(12) var tGS6: texture_2d<f32>;   // 벽·고정 입자와의 접촉 dp 합(xy), 회전 몫(z), 벽 접촉 입자 수(w): 벽 접촉끼리만 평균
+// 벽 열 앞쪽 무게: 움직이는 방향 앞쪽(덩어리 중심에서 본 자리 p·진행 방향)일수록 WALL_LB칸마다 e배. gsum이 덩어리별로 Σm·w를 모으고 shape가 같은 식으로 나눈다
+fn wallW(p: vec2<f32>, v: vec2<f32>) -> f32 { let sv = length(v); if (!WALL_FRONT || sv < 1e-5) { return 1.0; } return exp(clamp(dot(p, v / sv) / WALL_LB, -40.0, 40.0)); }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 연성 금속 입자가 덩어리에서 빠져 소성 영역이 되는 벗어남 (항복 거리의 배수)
 const DUCT_REL: f32 = 3.0;
@@ -76,7 +78,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 막 옮겨져 다시 붙을 입자(F_WELD)는 빼야 한다: 일시정지 중 그린 획이 핀 박기 등 도구 한 단계에 통째로 '깨짐'이 돼
   // 어둡게 남고(결합 없이 제자리), 그 강철은 탄이 겹쳐 지나가는 분출물로 취급됐다
   if (duct && (fl & (F_FRESH | F_WELD)) == 0) { let B0 = cur[o + 3]; let B1 = cur[o + 4]; lone = all(B0 < vec4<f32>(0.5)) && all(B1 < vec4<f32>(0.5)); }
-  if ((!duct && d > brk) || (duct && (lone || d > brk * 4.0))) { nxt[o + 2] = vec4<f32>(R.x, f32(fl | F_BROKEN), R.zw); return; }
+  // 벽 열은 깨져 떨어지는 입자도 받는다: 앞쪽에 몰아준 열이 가장 세게 맞아 깨지는 맨 앞 입자 몫이라, 여기서 빠뜨리면 그만큼 사라졌다
+  var Ew = 0.0; let cSw = CELL_M * 60.0 * max(u.sub, 1.0);
+  // 벽·고정 입자에 부딪혀 덩어리가 잃은 운동 에너지 −(V0·Dw + Dw²/2M): 벽은 움직이지 않으니 잃은 몫이 다 열이다.
+  // phys는 연성 금속과 비연성(벽) 쌍의 충돌 열을 세지 않아, 납탄이 끝 벽에 박히면 운동 에너지가 열 없이 사라졌다(실시간 열 비율이 낮던 주원인).
+  // 몸 전체에 질량 비율로 나눈다 (WALL_KE=0이면 예전)
+  if (duct && WALL_KE && !noHeat && s6.w > 0.5) { let Dw = s6b.xy / nW + select(vec2<f32>(0.0), s5.xy, WALL_S5); var dK = -(dot(V0, Dw) + dot(Dw, Dw) / (2.0 * M));
+    // 지운 에너지는 부딪힌 두 쪽이 소성 변형 일로 나눠 가진다: 무른 쪽이 더 받는다. 벽(화면 끝·고정 입자)은 강철로 보고(항복 WALL_YREF, 기본 강철 0.27)
+    // 내 몫 = Y벽/(Y나+Y벽): 납 0.86, 강철 0.5, 텅스텐 0.43. 벽 몫은 벽이 받는다(화면 끝은 세상 밖, 그린 벽은 아직 안 데움).
+    // 예전(PR 104)엔 다 탄이 받아 텅스텐 막대가 1100 m/s로 화면 끝에 부딪히면 통째로 3600°C 녹았다 (WALL_FULL=1이면 예전)
+    if (!WALL_FULL) { let yb = max(MT(mat, 1).x, 0.0); dK *= WALL_YREF / (yb + WALL_YREF); }
+    // 앞쪽(진행 방향, 벽에 박히는 쪽)에 몰아준다: 막대 뒤쪽은 전도로만 데워진다 (WALL_FRONT_OFF=1이면 몸 전체에 질량 비율로)
+    var wq = m0.y / M; if (WALL_FRONT && s4.w > 1e-6) { let pc = P.xy - (s1.xy + s0.yz) / M0; wq = m0.y * wallW(pc, P.zw) / s4.w; }
+    if (dK > 0.0) { Ew = dK * 1e-3 * cSw * cSw * wq; }
+    // 한 입자가 받는 벽 열은 끓는점까지만: 넘는 몫은 벽이 받는다(화면 끝은 세상 밖). 몰아준 열이 수만 도가 되어 9000°C 상한에서 말없이 버려지던 것을 드러내 정한다
+    if (WALL_FRONT && Ew > 0.0) { var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } }
+      let bp = MT(mat, 10).x; if (bp > 0.0) { Ew = min(Ew, max(bp - Q.y, 0.0) * C); } } }
+  if ((!duct && d > brk) || (duct && (lone || d > brk * 4.0))) { nxt[o + 2] = vec4<f32>(R.x, f32(fl | F_BROKEN), R.zw);
+    if (Ew > 0.0) { var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } } nxt[o + 1] = vec4<f32>(Q.x, Q.y + Ew / C, Q.z, Q.w); }
+    return; }
   // 소성 흐름: 항복한 입자는 탄성 몫(yl)만큼만 덩어리 자세로 당기고, 속도도 그 비율로만 덩어리 속도에 맞춘다.
   // 그래야 밀린 자리가 덩어리 전체에 붙잡혀 되돌아오지 않고 움푹 꺼지고 휘어진다
   // 항복해 덩어리에서 빠지는 건 phys.wgsl(금속끼리 탄도 충돌, 항복 충격량 초과)이 정한다. 여기서 따로 풀어 주면
@@ -116,17 +136,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dvm = length(P.zw + dJ - (vr - Dp / M)) * cS;
     var E = 0.0;
     if (dvm > 5.0 && !noHeat && (fl & F_HARDC) != 0) { E = 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm; }
-    // 벽·고정 입자에 부딪혀 덩어리가 잃은 운동 에너지 −(V0·Dw + Dw²/2M): 벽은 움직이지 않으니 잃은 몫이 다 열이다.
-    // phys는 연성 금속과 비연성(벽) 쌍의 충돌 열을 세지 않아, 납탄이 끝 벽에 박히면 운동 에너지가 열 없이 사라졌다(실시간 열 비율이 낮던 주원인).
-    // 몸 전체에 질량 비율로 나눈다 (WALL_KE=0이면 예전)
-    if (WALL_KE && !noHeat && s6.w > 0.5) { let Dw = s6b.xy / nW + select(vec2<f32>(0.0), s5.xy, WALL_S5); var dK = -(dot(V0, Dw) + dot(Dw, Dw) / (2.0 * M));
-      // 지운 에너지는 부딪힌 두 쪽이 소성 변형 일로 나눠 가진다: 무른 쪽이 더 받는다. 벽(화면 끝·고정 입자)은 강철로 보고(항복 WALL_YREF, 기본 강철 0.27)
-      // 내 몫 = Y벽/(Y나+Y벽): 납 0.86, 강철 0.5, 텅스텐 0.43. 벽 몫은 벽이 받는다(화면 끝은 세상 밖, 그린 벽은 아직 안 데움).
-      // 예전(PR 104)엔 다 탄이 받아 텅스텐 막대가 1100 m/s로 화면 끝에 부딪히면 통째로 3600°C 녹았다 (WALL_FULL=1이면 예전)
-      if (!WALL_FULL) { let yb = max(MT(mat, 1).x, 0.0); dK *= WALL_YREF / (yb + WALL_YREF); }
-      // 앞쪽(진행 방향, 벽에 박히는 쪽)에 몰아준다: 막대 뒤쪽은 전도로만 데워진다 (WALL_FRONT_OFF=1이면 몸 전체에 질량 비율로)
-      var wq = m0.y / M; if (WALL_FRONT && s4.w > 1e-6) { let pc = P.xy - (s1.xy + s0.yz) / M0; wq = m0.y * wallW(pc, P.zw) / s4.w; }
-      if (dK > 0.0) { E += dK * 1e-3 * cS * cS * wq; } }
+    E += Ew;
     if (E > 0.0) {
       var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } }
       nxt[o + 1] = vec4<f32>(Q.x, Q.y + E / C, Q.z, Q.w);

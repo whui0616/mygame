@@ -5,6 +5,8 @@
 @group(0) @binding(4) var tGS1: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> slp: array<u32>;
 @group(0) @binding(6) var<storage, read> xfer: array<vec4<f32>>;   // [3NP+i]: phys가 F_DPX와 함께 쓴 실제 충격량(나누지 않고 더한다)
+// 벽 열 앞쪽 무게: 움직이는 방향 앞쪽(덩어리 중심에서 본 자리 p·진행 방향)일수록 WALL_LB칸마다 e배. gsum이 덩어리별로 Σm·w를 모으고 shape가 같은 식으로 나눈다
+fn wallW(p: vec2<f32>, v: vec2<f32>) -> f32 { let sv = length(v); if (!WALL_FRONT || sv < 1e-5) { return 1.0; } return exp(clamp(dot(p, v / sv) / WALL_LB, -40.0, 40.0)); }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 
 struct VO { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) v0: vec4<f32>, @location(1) @interpolate(flat) v1: vec4<f32>, @location(2) @interpolate(flat) v2: vec4<f32>, @location(3) @interpolate(flat) v3: vec4<f32> };
