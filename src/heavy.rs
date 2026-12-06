@@ -1,0 +1,33 @@
+//! 무거운 덩어리 시험 (shaders/heavy.wgsl): HEAVY_G=덩어리 번호, HEAVY_K=배수. 그 덩어리 뒤에 질량 (K−1)배의 숨은 무게가 붙어
+//! 같이 움직인다고 보고 세부 단계마다 덩어리 속도 변화를 1/K로 줄인다 (gsum 다음, shape 앞). 없으면 아무것도 안 한다.
+use eframe::wgpu;
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, p0: f32, p1: f32, p2: f32 }
+
+pub struct Heavy { p: wgpu::ComputePipeline, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, pub k: f32, pub hg: f32 }
+impl Heavy {
+    pub fn new(d: &wgpu::Device, consts: &str, gs: [&wgpu::TextureView; 6], jd: &wgpu::Buffer, gsw: u32) -> Option<Self> {
+        let hg = std::env::var("HEAVY_G").ok().and_then(|v| v.parse::<f32>().ok())?;
+        let k = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).max(1.0);
+        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("heavy"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/heavy.wgsl")).into()) });
+        let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let hv = d.create_buffer(&wgpu::BufferDescriptor { label: Some("heavy_hv"), size: (gsw * gsw) as u64 * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("heavy_u"), size: std::mem::size_of::<HU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("heavy"), layout: &p.get_bind_group_layout(0), entries: &[
+            be(0, wgpu::BindingResource::TextureView(gs[0])), be(1, wgpu::BindingResource::TextureView(gs[1])), be(2, wgpu::BindingResource::TextureView(gs[2])),
+            be(3, wgpu::BindingResource::TextureView(gs[3])), be(4, wgpu::BindingResource::TextureView(gs[4])), be(5, wgpu::BindingResource::TextureView(gs[5])),
+            be(6, jd.as_entire_binding()), be(7, hv.as_entire_binding()), be(8, ub.as_entire_binding()) ] });
+        eprintln!("무거운 덩어리 시험: 덩어리 {hg} ×{k}");
+        Some(Self { p, g, ub, hv, k, hg })
+    }
+    pub fn prepare(&self, q: &wgpu::Queue, ngroups: u32, jon: bool, gdt: f32) {
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, ..Default::default() }));
+    }
+    pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wgg: u32) {
+        cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(wgg.max(1), 1, 1);
+    }
+    #[allow(dead_code)] pub fn hv(&self) -> &wgpu::Buffer { &self.hv }
+}
+
+fn be(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
