@@ -360,6 +360,9 @@ impl Engine {
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        // 시험(데스크탑 gsum +0.56 ms 가르기): SOLO_DUMMY=1이면 phys·sclr에 sol 대신 작은 빈 버퍼를 묶는다 (행진은 SOLO_MARCH=0과 같이 쓸 것)
+        let sol_dummy = buf("solo_dummy", 64, su);
+        let solb = if std::env::var("SOLO_DUMMY").is_ok() { &sol_dummy } else { &sol };
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
         let canvas_u = buf("canvas_u", 16, uu);
@@ -461,7 +464,7 @@ impl Engine {
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
             bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
-            bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()), bge(24, sol.as_entire_binding()),
+            bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()), bge(24, solb.as_entire_binding()),
         ])).collect() };
         let g_phys = mk_gphys(p_phys.get_bind_group_layout(0));
         let p_phys_lite = p_phys_lite.map(|p| { let g = mk_gphys(p.get_bind_group_layout(0)); (p, g) });
@@ -479,7 +482,7 @@ impl Engine {
             bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)), bge(10, joint_jd.as_entire_binding()), bge(11, tv(&gs[5])), bge(12, tv(&gs[6])),
         ])).collect();
         let sclr_u = buf("sclr_u", 16, uu);
-        let g_sclr = bg(p_sclr.get_bind_group_layout(0), &[bge(0, grid.as_entire_binding()), bge(1, lst.as_entire_binding()), bge(4, sclr_u.as_entire_binding()), bge(5, sol.as_entire_binding())]);
+        let g_sclr = bg(p_sclr.get_bind_group_layout(0), &[bge(0, grid.as_entire_binding()), bge(1, lst.as_entire_binding()), bge(4, sclr_u.as_entire_binding()), bge(5, solb.as_entire_binding())]);
         let g_scpy = bg(p_scpy.get_bind_group_layout(0), &[bge(2, st[1].as_entire_binding()), bge(3, st[0].as_entire_binding()), bge(4, sclr_u.as_entire_binding())]);
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
@@ -897,7 +900,7 @@ impl Engine {
             let split_pass = self.prof.is_some();
             mk!("pre");
             enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
-            enc.clear_buffer(&self._sol, 16, Some(4));
+            if std::env::var("SOLO_NORB").is_err() { enc.clear_buffer(&self._sol, 16, Some(4)); }
             // 공기 압력파는 세부 단계마다 그 시간 간격만큼 (airwave.rs). 원천은 그 단계의 폭발 가스까지 바로 들어간다
             let air_on = run && std::env::var("AIR_FRAME").is_err();
             // 세부 단계마다 하던 버퍼 지우기·B→A 복사를 계산 디스패치로 (OLD_CLR=1이면 예전처럼 패스 밖 명령)
@@ -937,7 +940,7 @@ impl Engine {
             let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 12, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             enc.copy_buffer_to_buffer(&self.lst, 0, &st, 0, 4);
             enc.copy_buffer_to_buffer(&self.lst, (1 + NP as u64) * 4, &st, 4, 4);
-            enc.copy_buffer_to_buffer(&self._sol, 16, &st, 8, 4);
+            if std::env::var("SOLO_NORB").is_err() { enc.copy_buffer_to_buffer(&self._sol, 16, &st, 8, 4); }
             self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
         }
         let cb = enc.finish();
