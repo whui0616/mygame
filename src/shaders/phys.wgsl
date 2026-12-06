@@ -659,8 +659,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
                 // FAST_FRIC: 빠른 충돌의 법선 충격량에는 쿨롱 마찰 충격량(≤ FAST_MU × 법선, 미끄럼을 멈추는 데까지)이 따른다. 예전엔 마찰이 겹침 용수철 힘에만 걸려
                 // 1367 m/s 녹은 텅스텐이 고정 장갑에 비스듬히 맞으면 접선 속도 244 m/s를 그대로 들고 미끄러지다 다음 면에 맞아 −100 m/s로 거꾸로 날았다. 지운 미끄럼 에너지는 열로
+                // 고정 입자(벽·고정 장갑)와의 쌍만: 상대 몫 장부가 필요 없고 비용이 작다 (FAST_FRIC_ALL=1이면 모든 빠른 충돌)
                 var fdv = vec2<f32>(0.0);
-                if (FAST_FRIC && vtl > 1e-6 && dvn > 0.0) { let dl = min(FAST_MU * dvn, vtl); fdv = vt / vtl * dl * mu / max(mass, 1e-4); gImp += fdv; fQ += select(0.5, 1.0, pinj || jBody) * mu * (vtl * dl - 0.5 * dl * dl); }
+                if (FAST_FRIC && (pinj || FAST_FRIC_ALL) && vtl > 1e-6 && dvn > 0.0) { let dl = min(FAST_MU * dvn, vtl); fdv = vt / vtl * dl * mu / max(mass, 1e-4); gImp += fdv; fQ += select(0.5, 1.0, pinj || jBody) * mu * (vtl * dl - 0.5 * dl * dl); }
                 // 연성 금속끼리도 장부로 낸다(DUCT_LED). 단 맞닿는 속도 DUCT_LED_V(500 m/s) 넘는 탄도 관통은 armor 테이트 저항이 맡으니 예전대로(같이 세면 1700 m/s 텅스텐 막대가 판 조각에 30% 더 느려졌다).
                 // 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
                 // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
@@ -1077,6 +1078,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 금속 증기·금속 플라스마(aux = 고체·액체 원래 재질)도: 화면 끝에 닿은 텅스텐 증기가 e 0.22로 291 m/s 되돌아왔다 (식으면 다시 금속 조각이 된다)
       let edgeOb = ri(aux); let edgeMetalGas = EDGE_LIQ && (mat == M_VAPOR || mat == M_PLASMA) && edgeOb > 0 && edgeOb < NM && ri(MT(edgeOb, 0).x) <= 3;
       var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2 || (kind == 3 && EDGE_LIQ) || edgeMetalGas)) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
+      // EDGE_BODY: 덩어리 입자도 화면 끝에서 되튀는 속도는 약 1 m/s까지만 (EDGE_BODY_OLD=1이면 예전 30%)
+      if (EDGE_BODY && inBody) { rb = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * 0.3, rb); }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
       if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
