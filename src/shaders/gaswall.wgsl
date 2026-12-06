@@ -76,7 +76,10 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (!hit) { return; }
   var v = P.zw;
   // 금속 증기(M_VAPOR)는 벽에 들러붙어 법선 속도만 잃는다 (예전 −0.2배 튕김은 1.3 km/s 텅스텐 증기를 −260 m/s로 뒤집었다). VAPOR_REFL=1이면 예전
-  let rb = select(-0.2, 0.0, VAPOR_STICK && mat == M_VAPOR);
+  // 6000°C 넘게 달궈진 금속 증기는 플라스마(M_PLASMA, aux = 원래 금속)가 된다: 이것도 식으면 다시 금속이 되니 똑같이 들러붙는다.
+  // 예전 고침은 M_VAPOR만 봐서, 1300 m/s 텅스텐 증기 시험(bounce:edge BS_MATS=VAPOR:TUNG:6000)에서 플라스마로 바뀐 입자가 −240 m/s로 뒤집혔다
+  let ob = ri(cur[o + 1].w); let metalPl = mat == M_PLASMA && ob > 0 && ob < NM && ri(MT(ob, 0).x) <= 3;
+  let rb = select(-0.2, 0.0, VAPOR_STICK && (mat == M_VAPOR || metalPl));
   if (hitX) { v.x = rb * v.x; }
   if (hitY) { v.y = rb * v.y; }
   // 막히기 직전 자리 (화소 경계에서 살짝 안쪽)
