@@ -673,9 +673,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // COLL_EX_SOFT: 풀린 금속 조각이 무른 조직(금속 아님, 단단하지 않음)을 칠 때도 실제 충격량으로 (조직 쪽은 이 쌍에 열을 안 센다). 뭉개진 납 조각이 뇌를 지날 때 잃는 운동 에너지가 열 없이 사라졌다
                   let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && ((MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x) || (COLL_EX_HARD && !ductJ && (jBody || COLL_EX_HARDL))) && (u32(u.pad2) & 4u) == 0u;
                   if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }
-                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); if (COLL_DTE) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, COLL_DTE)); }
+                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
+                    // COLL_FDTE: 빠른 충돌(fastHit)은 속도 충격량으로 한 세부 단계에 서므로 그 열은 한 번 생기는 열(dTe)이다. dT로 두면 T += dT·dt에서
+                  // 슬로(dt 0.1)일 때 열이 10분의 1로 줄었다(실시간은 dt=1이라 같음). 느리게 맞닿아 여러 단계 이어지는 용수철 접촉은 그대로 dT. 시험 스위치 COLL_FDTE=1(기본 끔): 쪼갠 세부 단계마다 fastHit이 이어져 겹쳐 세면 실시간 400 강철막대가 1.38로 에너지가 생겼다
                   // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
-                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { let hq = 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); if (COLL_DTE) { dTe += hq; } else { dT += hq; } edAdd(28u, hq * Ci * select(dt, 1.0, COLL_DTE)); }
+                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { let hq = 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(28u, hq * Ci * select(dt, 1.0, oneS)); }
                 } else if (kind <= 2 && kj <= 2 && (u32(u.pad2) & 67108864u) == 0u) {
                   // 실제 단위: 두 입자의 환산 질량으로 이 충돌이 지우는 운동 에너지 ½·μ·v²·(1−e²)를 J로 (깨며 지나가면 깬 몫 Eu/Ef만), 약한 쪽이 더 받게 share로 나눈다.
                   // 짓누르는 일은 아래 짓누르는 덩어리 쪽이 실제로 준 충격량으로 센다. 한 번에 생기는 열이라 dt를 곱하지 않는다(dTe).
@@ -1182,6 +1184,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
       if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -min(abs(vel.y) * 0.3, rb); vel.x *= 0.9; }
       if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(7u, 0.5 * mass * 1e-3 * cS * cS * (edV - dot(vel, vel))); }
+      // EDGE_HEAT: 화면 끝은 세계의 끝에 선 강철 벽으로 본다. 되튐 상한으로 지운 운동 에너지는 부딪힌 두 쪽의 소성 일·마찰 열이다:
+      // 입자는 벽과 항복 강도로 나눈 몫(덩어리 벽 열 WALL_YREF와 같은 규칙)을 dTe로 받고, 나머지는 벽으로 빠져나간 열 장부(LST_WQ)에 적는다.
+      // 예전엔 열 없이 사라져 슬로(DT 0.1) 납 350 → 3칸 양끝고정 판에서 풀린 납이 화면 끝에 닿으며 4 kJ가 없어졌다(열 비율 0.02). EDGE_HEAT_OFF=1이면 예전
+      if (EDGE_HEAT && !die && !inBody) {   // 덩어리 입자는 shape WALL_KE가 벽 몫 열을 셈한다
+        let cS = CELL_M * 60.0 * u.sub; let dKe = max(0.5 * mass * 1e-3 * cS * cS * (edV - dot(vel, vel)), 0.0);
+        let sh = select(WALL_YREF / (max(m1.x, 0.0) + WALL_YREF), 1.0, WALL_FULL);
+        dTe += dKe * sh / max(Ci, 0.1);
+        let q = u32(min(dKe * (1.0 - sh) * 100.0 + 0.5, 4.0e9)); if (q > 0u) { let old = atomicAdd(&lst[LST_WQ], q); if (old + q < old) { atomicAdd(&lst[LST_WQ + 1u], 1u); } }
+      }
     }
   } else if (pinned || fixedMat) { if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(24u, 0.5 * mass * 1e-3 * cS * cS * dot(vel, vel)); } vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응
