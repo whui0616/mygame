@@ -75,8 +75,10 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   if (!hit) { return; }
   var v = P.zw;
-  if (hitX) { v.x = -0.2 * v.x; }
-  if (hitY) { v.y = -0.2 * v.y; }
+  // 금속 증기(M_VAPOR)는 벽에 들러붙어 법선 속도만 잃는다 (예전 −0.2배 튕김은 1.3 km/s 텅스텐 증기를 −260 m/s로 뒤집었다). VAPOR_REFL=1이면 예전
+  let rb = select(-0.2, 0.0, VAPOR_STICK && mat == M_VAPOR);
+  if (hitX) { v.x = rb * v.x; }
+  if (hitY) { v.y = rb * v.y; }
   // 막히기 직전 자리 (화소 경계에서 살짝 안쪽)
   let cf = vec2<f32>(c);
   let pos = clamp(last, cf + 0.02, cf + 0.98);
