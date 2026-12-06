@@ -1513,9 +1513,15 @@ impl Engine {
             if let Some(f) = &midf { let d = &self.rb.data; self.mpm.regrade(&self.queue, g as u32, &|s| f([d[s as usize * 8][0], d[s as usize * 8][1]])); }
             if let Some(m) = plan.mid { self.mid_plug(g, [m[2], m[3]], dir, m[1]); } } return; }
         // 중간안 마개(PLATE_MID_PLUG): 큰 구조의 맞을 자리에선 마개를 판 입자로 바꾸지 않고 원래 강체 구조에 남긴다 (끔처럼 구멍 모델)
+        let mut plug: Vec<(u32, bool)> = Vec::new();
         if let Some(m) = plan.mid { if self.mid_plug_on() {
-            let r0 = Self::mid_r0(m[1]);
-            reg.retain(|&s| (-(d[s as usize * 8][0] - m[2]) * dir[1] + (d[s as usize * 8][1] - m[3]) * dir[0]).abs() > r0); } }
+            let r0 = Self::mid_r0(m[1]); let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+            let lat = |s: u32| (-(d[s as usize * 8][0] - m[2]) * dir[1] + (d[s as usize * 8][1] - m[3]) * dir[0]).abs();
+            // 마개는 원래 덩어리에서 떼어 새 강체 덩어리로 (통째 판의 mid_plug와 같게). 예전엔 원래 덩어리에 남겨, 둘레가 판 입자로 빠진 뒤에도
+            // 마개가 멀리 양끝 핀과 한 강체로 이어져 있었다: 포탄 800 30° → 양끝고정 8칸이 데스크탑에서 막히고 클라우드도 슬로 0.05에서 32%(끔 64%)
+            // 큰 구조의 마개엔 닻을 안 둔다(PLATE_MID_PIN_R, 기본 0): 둘레 닻 2.5칸이면 30° 8칸에서 0.01·0.02·0.05가 18·21·33%로 막힐 듯했고, 닻 없이 58·59%(끔 64%)
+            if std::env::var("PLATE_MID_STAY").is_err() { for &s in reg.iter() { let b = lat(s); if b <= r0 { plug.push((s, b > r0 - pw)); } } }
+            reg.retain(|&s| lat(s) > r0); } }
         reg.truncate(900);
         let anc: Vec<u32> = mem.iter().copied().filter(|&s| { let r = dist(s); r > rad && r <= rad + 3.0 }).map(|s| s as u32).collect();
         // 닻 고리 쪽 굳기 기울기: 맞을 자리 둘레 반지름 rad의 바깥 PLATE_RING_B(기본 rad의 0.5)칸에서 깊이 받침을 1 → 1+PLATE_RING_G배로 서서히 (smoothstep).
@@ -1528,6 +1534,9 @@ impl Engine {
         self.group_seq += 1.0; let ng = self.group_seq;
         let mut rel = vec![[0.0f32; 4]; lim];
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
+        if !plug.is_empty() { self.group_seq += 1.0; let pg = self.group_seq; self.joint_never.insert(pg as i64);
+            for &(s, pin) in &plug { rel[s as usize] = [g as f32, pg, if pin { F_PIN as f32 } else { 0.0 }, 0.0]; }
+            eprintln!("판 휨: 중간안 마개 {}입자(닻 {})를 강체 덩어리 {pg}로 (큰 구조)", plug.len(), plug.iter().filter(|p| p.1).count()); }
         let was = self.relab_on;
         self.relab_put(&rel);
         // 판 입자 자리 덩어리 번호만 바꾸는 relab은 회로·세계·기체·폭발 패스가 필요 없다: 이것 때문에 "발사만" 판정이 깨져 쪼갠 세부 단계마다 모든 패스가 돌았다
