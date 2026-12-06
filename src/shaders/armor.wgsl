@@ -276,6 +276,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (length(myBody) > 0.5) { sgn = select(1.0, -1.0, dot(myBody, side) > 0.0); }
         // 무른 재질은 옆으로 조금 밀리고 탄을 따라 끌려갈 뿐 멀리 튀지 않는다 (좁은 통로)
         vel = vel + (side * sgn * uc * (0.6 + 0.6 * hq(i, 8)) - hitDir * uc * (0.3 + 0.7 * hq(i, 9))) * st.z + hitDir * uc * 0.3 * (1.0 - st.z);
+        // 단단한 탄(강도 CAV_R 넘음)에 맞았을 때만: 조각이 조각을 치는 데까지 걸면 조각마다 다음 입자를 같은 식으로 쳐 내 뇌 전체가 줄줄이 부서졌다
+        // 무른 조직 공동(SOFT_CAV): 물 같은 매질은 탄 머리 앞에서 옆으로 흘러 비킨다. 탄 방향으로는 머리 속도의 CAV_AX배, 탄 축에서 바깥쪽으로 CAV_LAT배
+        // (운동 에너지 ½(AX²+LAT²)U²가 탄이 잃는 일 AX·U²를 넘지 않게: LAT² ≤ 2AX − AX²). 저항 계수가 약 2·AX가 된다
+        if (SOFT_CAV && rig && st.y <= CAV_R && hitY > CAV_R) {
+          let hp = nb(max(hitJ, 0), 0).xy; let off = pos - hp; var lat = off - hitDir * dot(off, hitDir);
+          var out = side * sgn; if (length(lat) > 0.15) { out = normalize(lat); }
+          vel = P.zw + hitDir * uc * CAV_AX + out * uc * CAV_LAT * (0.85 + 0.3 * hq(i, 8));
+        }
         { let vmax = max(length(P.zw), 0.95 * hitVc); let sv = length(vel); if (sv > vmax) { vel *= vmax / sv; } }
         // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
         if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
