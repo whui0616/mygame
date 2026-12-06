@@ -241,7 +241,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 새 입자(F_FRESH)·용접(F_WELD)은 첫 단계에 옆 입자와 결합을 맺는다. 일시정지 중(도구만 먹는 멈춘 단계)에는 결합을 찾지 않으니 표시를 지우지 않고
   // 재생할 때까지 둔다 (멈춘 채 그리고 도구를 쓰면 결합 없이 표시만 지워져, 핀을 뽑으면 낱알로 흩어졌다)
   let keepNew = select(0, F_FRESH | F_WELD, u.freeze > 0.5);
-  var fl = fl0 & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | F_XFER | F_XFER2 | F_DETGO | F_HARDC | F_DPX | select(0, F_FISS, u.fs == 1)) & ~keepNew);
+  var fl = fl0 & ~F_SOLO & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | F_XFER | F_XFER2 | F_DETGO | F_HARDC | F_DPX | select(0, F_FISS, u.fs == 1)) & ~keepNew);
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
   let fixedMat = m7.y > 0.5; let infinite = HD > 1e5;
   var pos = P.xy; var vel = P.zw;
@@ -257,7 +257,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
-  var rhoNew = 0.0; var nNb = 0.0;
+  var rhoNew = 0.0; var nNb = 0.0; var nFor = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0; var vImp = 0.0;
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
   let resI = kind == 5 || m5.y > -9000.0;
@@ -385,6 +385,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
           if (r < 1.3) { nNb += 1.0; }
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
+          // 같이 나는 조각(덩어리 아님, 상대 속도 작음)은 홀로 나기(SOLO_MARCH) 판정에서 이웃으로 안 센다: 빠른 파편은 둘셋씩 붙어 난다
+          if (r < 1.3 && (Rj.x > 0.5 || (ri(Rj.y) & F_PIN) != 0 || length(Pj.zw - vel) * dt > 0.05)) { nFor += 1.0; }
           let kj = ri(n0.x); let flj = ri(Rj.y);
           // 화약 가스는 풀린 물체(포탄)와 입자 접촉을 하지 않는다: 미는 힘은 propgas가 면 압력으로 준다. 접촉까지 하면 포탄 바로 뒤 가스 알갱이가
           // 포탄과 부딪혀 운동량을 서로 빼앗아 포탄이 프레임마다 느려졌다 (가스 충격량의 절반 넘게 사라짐). 고정된 벽과는 그대로 부딪혀 갇힌다
@@ -1051,7 +1053,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
     // 한 세부단계에 0.5칸 넘게 움직이지 않는다 (칸 건너뛰기 방지). 속도는 그대로 두고 엔진이 다음 프레임부터 단계를 쪼갠다
-    var mv = vel * dt; let ml = length(mv); if (ml > 0.5) { mv *= 0.5 / ml;
+    var mv = vel * dt; let ml = length(mv);
+    // 홀로 나는 빠른 낱개 조각(1.3칸 안에 이웃 없음, 덩어리 아님): 0.5칸씩 칸 격자를 보며 앞이 빌 때까지 나아간다(SOLO_MARCH).
+    // 이 조각 하나 때문에 화면 전체 세부 단계를 쪼개지 않아도 칸을 건너뛰지 않는다. 앞에 입자가 있으면 그 앞에서 멈추고 속도는 그대로 둔다(다음 단계에 맞닿아 부딪힘)
+    let solo = SOLO_MARCH && nFor < 0.5 && !inBody && grp < 0.5 && kind >= 1 && kind <= 3 && !pinned && !fixedMat && u.edge != 2;
+    if (solo) { fl = fl | F_SOLO; }
+    if (solo && ml > 0.5) {
+      let dir = mv / ml; var q = pos; var went = 0.0; let nst = min(u32(ceil(ml / 0.5)), SOLO_MAX);
+      for (var k = 0u; k < nst; k++) {
+        let st = min(0.5, ml - went); if (st <= 1e-4) { break; }
+        let qn = q + dir * st;
+        if (qn.x < 0.5 || qn.y < 0.5 || qn.x > f32(W) - 0.5 || qn.y > f32(H) - 0.5) { break; }
+        var hit = false; let cq = vec2<i32>(floor(qn));
+        for (var dy = -1; dy <= 1 && !hit; dy++) { for (var dx = -1; dx <= 1 && !hit; dx++) {
+          let cc = cq + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+          let cell = (cc.y * W + cc.x) * GSTR; let cn = min(grid[cell], GCAP);
+          for (var L = 0u; L < cn; L++) { let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; } let j = i32(gf) - 1; if (j == i) { continue; }
+            if (ri(ld(j, 1).x) == 0) { continue; } let Pq = ld(j, 0); let Rq = ld(j, 2); if (Rq.x < 0.5 && (ri(Rq.y) & F_PIN) == 0 && length(Pq.zw - vel) * dt <= 0.05) { continue; } if (length(Pq.xy - qn) < 1.3) { hit = true; break; } } } }
+        if (hit) { break; }
+        q = qn; went += st;
+      }
+      // 첫 걸음부터 막히면(곧 부딪힘) 보통 이동(0.5칸 상한)으로 다가가 맞닿고, 홀로 표시를 지워 다음 프레임 쪼갬이 이 조각 속도를 다시 본다
+      if (went <= 0.0) { mv *= 0.5 / ml; fl = fl & ~F_SOLO; } else { mv = q - pos; }
+    }
+    if (!solo && ml > 0.5) { mv *= 0.5 / ml;
       // 덩어리에서 풀려나 결합으로만 이어진 금속 입자는 한 단계 이동 상한을 넘는 속도를 갖지 않는다 (위치만 막고 속도를 남기면 결합·접촉 용수철이
       // 다음 단계에 그 차이를 다시 밀어 키운다: 박혀 끼인 탄·판이 큰 단계(dt=1)에서 수십 m/s로 튀며 운동 에너지가 생기고 그게 열이 되었다)
       if (solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u) { vel *= 0.5 / ml; } }
