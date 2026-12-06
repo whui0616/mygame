@@ -32,6 +32,10 @@ pub const DRAW_S: u32 = 3;
 /// 비교 시험용: DUCT_OFF=1 이면 연성 금속의 소성 흐름(shape.wgsl)을 끄고 예전처럼 자세에서 벗어나면 바로 부서진다
 fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| if std::env::var("DUCT_OFF").is_ok() { 1.0 } else { 0.0 }) }
 /// 시험용 비트: DUCT_DBG=2 강체 맞춤 열 끔, 4 충돌 열 끔
+/// armor 이웃 읽기 방식 (ARM_SNAP): 기본은 고친 값을 옆 버퍼에 썼다 옮기기(arm_out), =copy면 예전 통째 복사 사본, =0이면 제자리(실행마다 다름)
+fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v == "copy").unwrap_or(false)) }
+pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0" && v != "copy").unwrap_or(true)) }
+fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 /// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
 fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -163,7 +167,7 @@ pub struct Engine {
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
-    p_bin: wgpu::ComputePipeline, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
+    p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_sclr: wgpu::ComputePipeline, p_scpy: wgpu::ComputePipeline, g_sclr: wgpu::BindGroup, g_scpy: wgpu::BindGroup, sclr_u: wgpu::Buffer,
     p_gsum0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gsum1b: wgpu::RenderPipeline, g_gsum1b: wgpu::BindGroup, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: wgpu::RenderPipeline,
     p_air2: wgpu::RenderPipeline, p_nuc: wgpu::RenderPipeline, p_nsplat: wgpu::RenderPipeline,
@@ -269,6 +273,8 @@ pub struct Engine {
     pub shoot: crate::shoot::ShootGpu,
     /// 장갑 관통 (armor.rs): 세부 단계마다 격자 다음·물리 앞
     pub armor: crate::armor::ArmorGpu,
+    pub xfer_buf: wgpu::Buffer,
+    pub dbg_st: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer)>,
     /// 연성 금속 결합 길이 맞추기 (bondfix.rs): 세부 단계마다 형상 맞춤 다음
     pub bondfix: crate::bondfix::BondFix,
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
@@ -294,7 +300,9 @@ impl Engine {
         let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
-        let consts = consts + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0)) + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
+        let consts = consts + &format!("const CAV_NOHEAT: bool = {};\n", std::env::var("CAV_NOHEAT").is_ok()) + &format!("const SOFT_CAV: bool = {};\nconst CAV_R: f32 = {:.4};\nconst CAV_K: f32 = {:.3};\nconst CAV_V: f32 = {:.3};\nconst CAV_AX: f32 = {:.3};\nconst CAV_LAT: f32 = {:.3};\n", std::env::var("SOFT_CAV_OFF").is_err(), ev("CAV_R", 0.05), ev("CAV_K", 1.0), ev("CAV_V", 100.0), ev("CAV_AX", 0.5), ev("CAV_LAT", 0.3));
+        let consts = consts + &format!("const DUCT_LED: bool = {};\nconst DUCT_LED_V: f32 = {:.1};\nconst WALL_HEAT: bool = {};\n", std::env::var("DUCT_LED_OLD").is_err(), std::env::var("DUCT_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(500.0), std::env::var("WALL_HEAT_OLD").is_err());
+        let consts = consts + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const PLATE_MPM: bool = {plate_mpm};\n") + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -337,7 +345,7 @@ impl Engine {
         let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         // 관통 운동량 장부 (armor.wgsl → phys.wgsl): 입자마다 (받을 입자 번호+1, 이번 단계에 내가 얻은 운동량 xy, _)
-        let xfer = buf("xfer", 4 * NP as u64 * 16, su);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
+        let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
@@ -412,7 +420,19 @@ impl Engine {
         fn tv(t: &Tex) -> wgpu::BindingResource<'_> { wgpu::BindingResource::TextureView(&t.view) }
         let detspread = crate::detspread::DetSpread::new(d, &consts, &st[0], &grid, &mat_buf, &slp, &lst);
         let propgas = crate::propgas::PropGas::new(d, &consts, &mat_buf, &st[0], w, h, NP);
-        let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
+        let bdrop = buf("bdrop", NP as u64 * 4, su);
+        let bin_ovf = std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true);
+        let g_bin = bg(p_bin.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding()), bge(3, bdrop.as_entire_binding())]);
+        // 넘친 칸 다시 넣기 (BIN_OVF=0이면 끔): 칸에 남는 입자가 실행마다 같게
+        let p_bovf = if bin_ovf {
+            let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("bin_ovf"), layout: None, module: &m_bin, entry_point: Some("ovf"), compilation_options: Default::default(), cache: None });
+            let g = bg(p.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding()), bge(3, bdrop.as_entire_binding())]);
+            Some((p, g)) } else { None };
+        // 칸 안 입자 순서 정렬 (BIN_SORT=0이면 끔): 실행마다 같은 결과
+        let p_bsort = if std::env::var("BIN_SORT").map(|v| v != "0").unwrap_or(true) {
+            let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("bin_sort"), layout: None, module: &m_bin, entry_point: Some("sortc"), compilation_options: Default::default(), cache: None });
+            let g = bg(p.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, cnt_u.as_entire_binding())]);
+            Some((p, g)) } else { None };
         fn ub(b: &wgpu::Buffer, off: u64, size: u64) -> wgpu::BindingResource<'_> { wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: off, size: std::num::NonZeroU64::new(size) }) }
         let g_phys: Vec<_> = (0..MAX_SUB).map(|s| bg(p_phys.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, st[1].as_entire_binding()), bge(3, grid.as_entire_binding()),
@@ -475,7 +495,7 @@ impl Engine {
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
             gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_sclr, p_scpy, g_sclr, g_scpy, sclr_u,
-            p_bin, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
+            p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
             pu_stride, su_stride,
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
@@ -483,7 +503,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, t_enc: 0.0, t_submit: 0.0, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, bondfix, joint,
+            rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -640,13 +660,17 @@ impl Engine {
                 enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
             }
             mk!("grid_clear");
+            if let Some((a, _, _, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[0], 0, a, 0, c.nv as u64 * 128); }
             {
                 let mut cp = enc.begin_compute_pass(&Default::default());
                 // 칸 지우기·목록 수 지우기를 같은 계산 패스의 디스패치로 (sclr.wgsl, 패스 밖 명령을 줄임)
                 if !c.old_clr { cp.set_pipeline(&self.p_sclr); cp.set_bind_group(0, &self.g_sclr, &[]); let (x, y) = c.wg2(c.ncell.div_ceil(256)); cp.dispatch_workgroups(x, y, 1); }
                 cp.set_pipeline(&self.p_bin); cp.set_bind_group(0, &self.g_bin, &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                if let Some((p, g)) = &self.p_bovf { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups(c.wg, 1, 1); }
+                if let Some((p, g)) = &self.p_bsort { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups(c.wg, 1, 1); }
                 if c.split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
-                if !c.freeze { if c.do_gas { self.airwall.gas_save(&mut cp, c.wg); } if c.do_armor { self.armor.dispatch(&mut cp, s, c.wg); } }
+                if !c.freeze { if c.do_gas { self.airwall.gas_save(&mut cp, c.wg); } if c.do_armor { if arm_snap() { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, &self.armor.snap, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); } self.armor.dispatch(&mut cp, s, c.wg); } }
+                if let Some((_, b, _, _)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, b, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                 if c.split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
                 // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
                 cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
@@ -658,6 +682,7 @@ impl Engine {
                 cp.set_pipeline(&self.p_phys); cp.set_bind_group(0, &self.g_phys[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
             }
             mk!("phys");
+            if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
             // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
             // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
             if self.rigid {
@@ -689,6 +714,7 @@ impl Engine {
                 { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
                   if jon { self.joint.solve(&mut cp, c.wg, wgg); } else { self.joint.clear(&mut cp, wgg); } }
                 cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                 if jon { self.joint.finish(&mut cp, c.wg); }
                 if !c.freeze && self.rigid { if self.plate_mpm { self.mpm.dispatch(&mut cp); } else { self.lsm.dispatch(&mut cp, c.wg, s == 0); } }
                 if !c.freeze && self.rigid { self.bondfix.dispatch(&mut cp, c.wg); }
@@ -1031,6 +1057,44 @@ impl Engine {
         }
         true
     }
+    /// 시험용(LED_DBG): xfer 버퍼 전체를 읽는다 (vec4 × 6NP)
+    /// 시험용(LED_DBG): 마지막 세부 단계의 장갑 패스 앞(0)·뒤(1) 입자 버퍼
+    pub fn read_dbg(&self, k: usize) -> Vec<[f32; 4]> {
+        let Some(p) = &self.dbg_st else { return vec![] }; let src = match k { 0 => &p.0, 1 => &p.1, 2 => &p.2, _ => &p.3 }; let sz = src.size();
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("dbg_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(src, 0, &buf, 0, sz);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
+    }
+    pub fn read_xfer(&self) -> Vec<[f32; 4]> {
+        let sz = self.xfer_buf.size();
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("xfer_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.xfer_buf, 0, &buf, 0, sz);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
+    }
+    /// 시험용: 덩어리 합 텍스처 gs[k]에서 덩어리 g의 값 (마지막 세부 단계의 합)
+    pub fn read_gs(&self, k: usize, g: f32) -> [f32; 4] {
+        let gi = (g.round() as u32) % (GSW * GSW); let (x, y) = (gi % GSW, gi / GSW);
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("gs_rb"), size: 256, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: &self.gs[k].tex, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All }, wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None } }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        let f: &[f32] = bytemuck::cast_slice(&raw[..16]); [f[0], f[1], f[2], f[3]]
+    }
+    /// 시험용(LED_DBG): xfer 버퍼의 장부 기록 칸(4NP..6NP)을 지운다
+    pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 6; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
     /// 공기 격자(속도 xy, 압력 z)를 읽어 온다 (시험용, 기다림). 칸 (aw, ah) 순서.
     pub fn read_air(&self) -> (u32, u32, Vec<[f32; 4]>) {
         let (aw, ah) = (self.aw, self.ah);
@@ -1093,17 +1157,19 @@ impl Engine {
         if self.db.mats[mm].kind >= 4 { return 1.0; }
         (self.db.table_mass(mm) * 0.8).clamp(0.5, 3.8)
     }
-    pub fn totals(&self) -> Totals {
+    pub fn totals(&self) -> Totals { self.totals_of(&self.rb.data, self.rb.n) }
+    /// 입자 버퍼(8 vec4/입자) 하나의 합계 (시험용: LED_DBG 패스별 에너지)
+    pub fn totals_of(&self, data: &[[f32; 4]], n: usize) -> Totals {
         let mut t = Totals::default();
         let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
         let pl = self.db.ids.get("PLASMA").copied().unwrap_or(usize::MAX);
         let (water, ice, snow, steam) = (self.db.id("WATER"), self.db.id("ICE"), self.db.id("SNOW"), self.db.id("STEAM"));
-        for s in 0..self.rb.n {
-            let q = self.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+        for s in 0..n.min(data.len() / 8) {
+            let q = data[s * 8 + 1]; if q[0] < 0.5 { continue; }
             let mut m = q[0] as usize;
             if (m == mo || m == va || m == fr || m == pl) && q[3] > 0.5 && (q[3] as usize) < self.db.mats.len() { m = q[3] as usize; }
             let ms = self.db.table_mass(m);
-            let p = self.rb.data[s * 8];
+            let p = data[s * 8];
             // 물질 질량: 얼음·눈·김 입자는 물 입자 하나가 얼거나 끓은 것(입자 수가 그대로)이라 물 입자 질량으로 센다.
             // 표 질량(얼음 0.9, 눈 0.3, 김 0.05 g)은 같은 부피 칸의 밀도라 움직임(관성·부력)에만 쓴다. 그래야 상변화와 공기 습기 사이에 질량 장부가 맞는다
             let sub_m = if m == ice || m == snow || m == steam { self.db.table_mass(water) } else { ms };
