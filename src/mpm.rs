@@ -99,6 +99,13 @@ impl Mpm {
         self.items.extend(mem.iter().map(|&s| (s, g)));
         true
     }
+    /// 이미 판 입자인 덩어리 g의 깊이 받침(κ·w_y)을 지금 받침값(set_support) × f(입자 번호)로 다시 쓴다 (쉼 자리 xy는 그대로)
+    pub fn regrade(&self, q: &wgpu::Queue, g: u32, f: &dyn Fn(u32) -> f32) {
+        for (k, it) in self.items.iter().enumerate() {
+            if it.1 & 0x8000_0000 != 0 || it.1 & 0x0fff_ffff != g { continue; }
+            let m = f(it.0); q.write_buffer(&self.ms, k as u64 * 112 + 5 * 16 + 8, bytemuck::cast_slice(&[self.sup[0] * m, self.sup[1] * m]));
+        }
+    }
     /// 덩어리 g(None이면 모두)를 다시 강체로
     /// 큰 구조의 맞는 자리 둘레만 판으로 바꿀 때: 둘레 고리의 강체 입자를 닻으로 (판 덩어리 g에 딸림, 맨 위 비트로 표시)
     pub fn add_anchors(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add(q, mem, g | 0x8000_0000) }
