@@ -289,6 +289,8 @@ pub fn probe(e: &mut Engine) {
         // 권총탄 크기에 가까운 작은 납 탄 (3×2칸, 약 70 g: 입자 하나가 1 cm³라 실제 9 mm 탄보다 크다)
         "pistol" => cv.rect(e, 158, y0 - 1, 160, y0, "LEAD", true, None),
         "steelrod" => cv.rect(e, 134, y0 - 1, 167, y0 + 1, "STEEL", true, None),
+        // 대포 포탄 (scenes.rs 화약 대포와 같은 8×6칸 강철, 374 g)
+        "cball" => cv.rect(e, 160, y0 - 3, 167, y0 + 2, "STEEL", true, None),
         _ => cv.rect(e, 134, y0 - 1, 167, y0 + 1, "TUNG", true, None),
     };
     // PROBE_WALL=틈: 판 뒤에 고정된 강철 벽(두께 PROBE_WALLT)을 세워 파편이 벽을 넘어가는지 센다

@@ -199,7 +199,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
-        if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn); }
+        // EOV_SWEEP: 일 = 저항 × 이번 세부 단계에 쓸고 간 부피(지나간 거리 sp·dt ÷ 겹침 창 EOV_W칸). 예전엔 겹친 표적 하나에 세부 단계마다 한 입자 부피를 통째로 매겨
+        // 겹친 동안(2~3단계) 여러 번 셌다: 374 g 포탄이 6.5 cm 나무판에서 36 kJ(기대 약 13 kJ)를 잃고 720→520 m/s. EOV_OLD=1이면 예전
+        if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += (strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn)) * select(1.0, min(sp * max(u.dt, 1e-3) / EOV_W, 1.0), EOV_SWEEP); }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
           // 진행 선에서 비켜난 표적(0.8칸 넘게)은 따로 모아, 진행 선 위 표적이 하나라도 있을 때만 더한다 (아래 tGot 뒤).
