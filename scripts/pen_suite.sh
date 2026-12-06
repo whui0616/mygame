@@ -14,6 +14,7 @@ run() { # 이름 기대 환경변수...
   awk -v r="${ratio:-9}" 'BEGIN{exit !(r>1.0)}' && ok=FAIL
   [ $ok = FAIL ] && fail=1
   printf '%-4s %-38s 기대 %-4s 결과 %-4s 비율 %-5s | %s\n' "$ok" "$name" "$want" "$got" "${ratio:-?}" "$(echo "$rec" | sed 's/^기록: //' | cut -c1-90)"
+  [ -n "$PS_TEMP" ] && echo "     $(echo "$out" | grep '탄 온도:' | tail -1)"
 }
 # 실시간(PROBE_DT=1) 열 장부: 첫 프레임 안에 이미 맞으므로 발사 때 운동 에너지 대비 끝 열(절대 줄)로 잰다. 박힌 뒤 떨림·결합 끊김이 열을 만들면 1을 넘는다
 run_rt() { # 이름 환경변수...
@@ -23,6 +24,7 @@ run_rt() { # 이름 환경변수...
   local ok=OK; awk -v r="${r:-9}" 'BEGIN{exit !(r>1.15)}' && ok=FAIL; [ "$r" = "?" ] && ok=FAIL
   [ $ok = FAIL ] && fail=1
   printf '%-4s %-38s 실시간 열/처음 운동 에너지 %s\n' "$ok" "$name" "${r:-?}"
+  [ -n "$PS_TEMP" ] && echo "     $(echo "$out" | grep '탄 온도:' | tail -1)"
 }
 run "강철막대 400 m/s → 고정 강철 33cm" stop PROBE_PIN=full PROBE_CASE=steelrod PROBE_PLATE=STEEL PROBE_T=30 PROBE_MS=400 PROBE_NF=40 PROBE_DT=0.05
 run "텅스텐막대 400 m/s → 고정 강철 33cm" stop PROBE_PIN=full PROBE_CASE=rod PROBE_PLATE=STEEL PROBE_T=30 PROBE_MS=400 PROBE_NF=40 PROBE_DT=0.05
