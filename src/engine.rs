@@ -1234,7 +1234,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfs = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfs = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX); let spow = self.db.ids.get("SPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1255,7 +1255,7 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
-                if m == pgas || m == gpow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
+                if m == pgas || m == gpow || m == spow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }

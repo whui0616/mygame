@@ -167,7 +167,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
     }
     let ke = 0.5 * nb0 * m_b * 1e-3 * v_out * v_out;
     // 흑색 화약 약 3 MJ/kg (폭발열 2.7~3.1 MJ/kg)
-    let e_pow = nex0 * m_ex * 1e-3 * 3.0e6;
+    // 무연화약 약 3.9 MJ/kg (src/explosives.rs SP_HEAT)
+    let e_pow = nex0 * m_ex * 1e-3 * if ex == "SPOW" { crate::explosives::SP_HEAT as f32 } else { 3.0e6 };
     println!("결과: 포구 통과 {out_at:?} 프레임, 포구 속도 {v_out:.0} m/s, 최고 {vmax:.0} m/s, 포탄 운동 에너지 {ke:.0} J = 화약 에너지의 {:.1}% (실제 포 20~35%)", ke / e_pow * 100.0);
     let _ = FRAME_S;
 }

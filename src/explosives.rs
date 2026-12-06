@@ -63,6 +63,19 @@ const GP_GASFRAC: f32 = 0.44;
 const GP_CV: f32 = 1.0;
 /// 연소 속도 압력 지수 n (r = a·pⁿ, 흑색 화약 약 0.5)
 const GP_BURN_N: f32 = 0.5;
+/// 무연화약(SPOW): 니트로셀룰로스계 추진제. 단기(M6: 2570 K, 951 J/g)와 복기(M2: 3319 K, 1077 J/g) 사이 값.
+/// 정적 불꽃 온도 2900 K(2627 °C), 가스 몰질량 24 g/mol → 41.7 mol/kg(930 L/kg), 비열비 γ 1.23 → cv = nR/(γ−1) 1.51 J/(g·K).
+/// 폭발열 = cv·(2900−293) ≈ 3.9 MJ/kg, 화약력 nRT ≈ 1.0 MJ/kg (흑색 화약은 약 0.3 MJ/kg). 연기 찌꺼기 거의 없음(가스 비율 1).
+/// 연소 속도 r = a·p^0.8 (무연화약 0.7~0.9). 1기압에서 한 알갱이(1 cm³ 입자)가 다 타는 데 1.0 s → 1000 bar 4.0 ms, 3000 bar 1.7 ms. 알갱이 크기(=이 시간)는 실제 포처럼 최고 압력이 약 3000 bar가 되게 고름: 이상화 내탄도 계산으로 게임 포(장약비 0.23)에서 0.6 s면 7900 bar, 1.0 s면 3100 bar
+/// (흑색 화약: 0.06 s, 1000 bar 1.9 ms). 시험용 env: SPOW_T1(1기압 연소 시간 s), SPOW_N(지수)
+const SP_T_C: f32 = 2627.0;
+const SP_GAS: f32 = 930.0;
+const SP_CV: f32 = 1.51;
+const SP_M: f32 = 0.024;
+const SP_T1: f32 = 1.0;
+const SP_BURN_N: f32 = 0.8;
+/// 무연화약 폭발열 J/kg (대포 시험의 효율 계산용)
+pub const SP_HEAT: f64 = 3.9e6;
 const TNT_RHO: f32 = 1.60;
 const TNT_VOD: f32 = 6900.0;
 const TNT_GAS: f32 = 740.0;
@@ -161,6 +174,16 @@ pub fn apply(db: &mut MatDb) {
         let o = base + pg * 8;
         // EX0 = (불꽃 온도 °C, 다 탔을 때 가스 mol, 열용량 J/K, 1기압에서 다 타는 시간 s), EX1 = (가스 몰질량 kg/mol, 연소 압력 지수, 0, 0)
         db.table[o..o + 8].copy_from_slice(&[x.t_det, n, c, x.deflag, GP_GASFRAC * m_g * 1e-3 / n, GP_BURN_N, 0.0, 0.0]);
+    }
+    // 무연화약(SPOW): 불이 붙으면 같은 화약 가스(PGAS) 입자가 되고 F_SPG 표시로 이 칸의 값을 쓴다 (phys.wgsl). EX(SPOW) 배치는 EX(PGAS)와 같다:
+    // (불꽃 온도 °C, 다 탔을 때 가스 mol, 열용량 J/K, 1기압 연소 시간 s), (가스 몰질량 kg/mol, 연소 압력 지수, 0, 0).
+    // 0이 아닌 4번째 값(연소 시간)이 '폭연 폭약'(불이 옆으로 번짐) 표시도 겸한다
+    if let (Some(&_pg), Some(&sp)) = (db.ids.get("PGAS"), db.ids.get("SPOW")) {
+        let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let m_g = db.table_mass(sp);
+        let n = SP_GAS * 1e-3 * (m_g * 1e-3) / 0.022414;
+        let o = base + sp * 8;
+        db.table[o..o + 8].copy_from_slice(&[SP_T_C, n, m_g * SP_CV, envf("SPOW_T1", SP_T1), SP_M, envf("SPOW_N", SP_BURN_N), 0.0, 0.0]);
     }
 }
 
