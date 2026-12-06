@@ -831,11 +831,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var fn_ = u.kc * delta - select(0.0, cdm * vn, vn < 0.0);
       // 덩어리 입자는 겹침 스프링이 벽에서 떨어지는 속도를 약 1 m/s까지만 만든다 (입자끼리와 같음): 관통한 뒤 화면 끝 벽에 박힌 탄이
       // 항복해 바뀐 쉼 모양과 벽 겹침이 서로 밀어 세부 단계마다 같은 힘을 받아, 거꾸로 점점 빨라지며 50 m/s 넘게 날아갔다
-      if (inBody && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) { let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); fn_ = min(fn_, max(vsep - vn, 0.0) / max(1.3 * dt, 1e-4)); }
+      if (inBody && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) { let vsep = select(1.0, EDGE_VSEP, EDGE_BODY) / (CELL_M * 60.0 * max(u.sub, 1.0)); fn_ = min(fn_, max(vsep - vn, 0.0) / max(1.3 * dt, 1e-4)); }
+      // EDGE_STICK: 화면 끝에 닿은 덩어리 입자가 vsep보다 빨리 떨어지려 하면 붙잡는다(끌어당김은 닿은 반 칸 안에서만). 끝에 박힌 포탄이 자세 보정·용수철 되돌림으로 수 m/s씩 되돌아왔다
+      if (EDGE_STICK && inBody && vn > select(1.0, EDGE_VSEP, EDGE_BODY) / (CELL_M * 60.0 * max(u.sub, 1.0))) { fn_ = min(fn_, (select(1.0, EDGE_VSEP, EDGE_BODY) / (CELL_M * 60.0 * max(u.sub, 1.0)) - vn) / max(1.3 * dt, 1e-4)); }
       // 낱개 입자도 화면 끝에서 떨어지는 속도를 탄성 한계 속도(velEl, 몇 m/s)까지만: 예전엔 겹침 스프링·감쇠가 속도와 상관없이 30%를 되돌려
       // 1000 m/s 조각이 300 m/s로 거꾸로 날아갔다 (그린 고정 벽 입자에는 같은 조각이 10 m/s 안팎으로 멈춘다)
-      if (EDGE_CAP && !inBody && fn_ > 0.0) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(1.3 * dt, 1e-4)); }
+      if (EDGE_CAP && !inBody && fn_ > 0.0) { let vcap = select(max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)), EDGE_VSEP / (CELL_M * 60.0 * max(u.sub, 1.0)), EDGE_BODY); fn_ = min(fn_, max(vcap - vn, 0.0) / max(1.3 * dt, 1e-4)); }
       acc -= n * fn_ * 1.3;
+      // EDGE_SPONGE: 화면 끝은 실제 벽이 아니라 세계의 끝이다. 닿은 고체·가루는 떨어져 나가는 속도(끝에서 멀어지는 쪽)를 세부 단계마다 EDGE_SK 비율로 지우고 그 운동 에너지는 열로.
+      // 끝에 박힌 포탄이 끝에 눌린 파편 더미를 용수철처럼 밀어 수 m/s로 되돌아왔다
+      if (EDGE_SPONGE && kind <= 2 && vn > 0.0) { let dvS = vn * EDGE_SK; acc -= n * dvS / max(dt, 1e-4); let vmS = CELL_M * 60.0 * u.sub; dTe += 0.5 * mass * 1e-3 * vmS * vmS * (vn * vn - (vn - dvS) * (vn - dvS)) / max(Ci, 0.1); }
       let vt = -vel - vn * n; let vtl = length(vt); let muf = m1.w;
       if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * 1.3, vtl * 0.45); }
       if (inBody && vn >= -u.restV) {
@@ -1103,7 +1108,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (u.edge == 1) { die = true; }
       // 되튀는 속도 상한: 낱개 고체·가루는 탄성 한계 속도(velEl, 몇 m/s)까지만. 빠른 조각은 한 단계에 0.5칸씩 움직여 겹침 스프링보다 먼저 여기 걸리는데,
       // 예전엔 속도와 상관없이 30%를 되돌려 1000 m/s 조각이 300 m/s로 화면을 거꾸로 가로질렀다 (그린 고정 벽에서는 10 m/s 안팎으로 멈춤)
-      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2)) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
+      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2)) { rb = select(max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)), EDGE_VSEP / (CELL_M * 60.0 * max(u.sub, 1.0)), EDGE_BODY); }
+      // EDGE_BODY: 덩어리 입자도 화면 끝에서 되튀는 속도를 약 1 m/s까지만 (겹침 스프링 상한 vsep과 같음). 예전엔 30%를 되돌려 400 m/s 포탄이 끝에 박힌 뒤 덩어리 평균 수 % 속도로 되돌아왔다
+      if (EDGE_BODY && inBody) { rb = EDGE_VSEP / (CELL_M * 60.0 * max(u.sub, 1.0)); }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * 0.3, rb); }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
       if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
