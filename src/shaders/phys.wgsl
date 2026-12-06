@@ -1072,7 +1072,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 한 단계에 이웃 온도를 넘어서지 않게 (이웃이 많고 열용량 차가 클 때만 줄어든다)
   if (condK * dt > 0.85 && (u32(u.pad2) & 256u) == 0u) { condT *= 0.85 / (condK * dt); }
   dT += condT;
-  T += dT * dt + dTe; let dTe1 = dTe;   // 아래(덩어리 쌍 열 ebH·짓누르는 일)에서 dTe에 더 붙는 몫은 끝에서 따로 더한다
+  T += dT * dt + dTe;
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
   // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
   // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
@@ -1299,7 +1299,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl & F_LSM) != 0 && PLATE_MPM) { dpo = dpSum; }
   dpo += dpL;
   var dpE = vec2<f32>(0.0);
-  if (ebH > 0.0) { dTe += ebH / max(dpN, 1.0) / max(Ci, 0.1); }
+  // 덩어리 쌍 열(ebH)·짓누르는 일은 위에서 T에 dTe를 더한 뒤라 따로 모아 끝에서 더한다 (짧게 사는 변수 하나: dTe를 끝까지 살려 두면 phys가 데스크탑에서 2.5 ms 느려졌다)
+  var lateQ = 0.0;
+  if (ebH > 0.0) { let q = ebH / max(dpN, 1.0) / max(Ci, 0.1); if (LATE_HEAT) { lateQ += q; } }
   let nCo = nCg(R.x);
   let exOn = (u32(u.pad2) & 4096u) == 0u;
   if (dot(dpCr, dpCr) > 0.0) {
@@ -1308,7 +1310,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (exOn) { dpE += dl; } else { dpo += dl; }
     // 짓누르는 일 = 이 입자가 덩어리에 실제로 넘긴 충격량 × 맞닿는 속도. 둘 다 덩어리면 서로 반씩
     let cS = CELL_M * 60.0 * u.sub;
-    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { dTe += length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth) / max(Ci, 0.1); }
+    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { if (LATE_HEAT) { lateQ += length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth) / max(Ci, 0.1); } }
   }
   // 장부로 받은 운동량: 덩어리면 몸 전체로, 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   // 판 입자(F_LSM)는 장부 운동량을 그 입자 하나가 받아 운동 에너지 Δp²/2m이 크다: armor는 탄이 잃은 운동 에너지를 다 열(ledH)로 적으니
@@ -1317,7 +1319,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cS = CELL_M * 60.0 * u.sub; let v2 = vel + ledP / max(mass, 1e-4);
     ledH = max(ledH - max(0.5 * mass * 1e-3 * cS * cS * (dot(v2, v2) - dot(vel, vel)), 0.0), 0.0);
   }
-  if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
+  if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }
+  T += lateQ;   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
   if (dot(ledP, ledP) > 0.0 && !pinned) {
     if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 그 입자가 받는다
     else if (R.x > 0.5 && inBody) { if (exOn) { dpE += ledP; } else { dpo += ledP * nCo; } }
@@ -1372,7 +1375,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 1000000u) + max(1u, u32(round(select(u.dt, 1.0, u.dt <= 0.0) * QTICK))), still && qn != SLP_DIED);   // 조용했던 게임 시간(QTICK 단위)
   if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
-  // 덩어리끼리 맞닿은 쌍의 열(ebH)과 짓누르는 일은 위에서 T에 dTe를 더한 뒤에 셈해져서 예전엔 그대로 버려졌다(에너지가 열 없이 사라짐). LATE_HEAT_OFF=1이면 예전
-  if (LATE_HEAT && dTe > dTe1) { T += dTe - dTe1; }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
