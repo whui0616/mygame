@@ -676,7 +676,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (crushJ > 0.0) { let dl = length(dp); if (dl > crushJ) { dp *= crushJ / dl; crushed = true; dpCrMax = max(dpCrMax, dl); crV = max(crV, -vn); if (jBody) { crBoth = true; }
                     // 짓누르는 일(버틴 충격량 × 다가오는 속도)을 쌍마다 바로 ledH에 더한다: 아래 끝에서 셈하던 식은 T에 열을 더한 뒤라 버려졌고(에너지가 열 없이 사라짐),
                     // 끝까지 따로 들고 가면 데스크탑 phys가 0.6~2 ms 느려졌다. 이미 끝까지 사는 ledH에 얹는다 (CRUSH_HEAT_OFF=1이면 예전)
-                    if (CRUSH_HEAT && (u32(u.pad2) & (33554432u | 4096u | 1u)) == 0u) { let cS = CELL_M * 60.0 * u.sub; ledH += crushJ * 1e-3 * cS * (-vn) * cS * select(1.0, 0.5, jBody); } } }
+                    // 소성 일은 두 쪽이 항복 강도에 반비례해 나눠 갖는다(무른 쪽이 더 받음, 벽 열 WALL_YREF와 같은 규칙). 맞은 쪽도 자기 쪽에서 같은 쌍을 세어 제 몫을 받는다.
+                    // 예전 반씩/통째로는 1700 m/s 55° 텅스텐 막대가 늘어난 열의 9할을 받아 평균 2228°C가 됐다 (CRUSH_YSPLIT_OFF=1이면 예전 나눔)
+                    if (CRUSH_HEAT && (u32(u.pad2) & (33554432u | 4096u | 1u)) == 0u) { let cS = CELL_M * 60.0 * u.sub; let yI = max(m1.x, 1e-3); let yJ = max(n1.x, 1e-3); ledH += crushJ * 1e-3 * cS * (-vn) * cS * select(select(1.0, 0.5, jBody), yJ / (yI + yJ), CRUSH_YSPLIT); } } }
                 // 연성 금속: 맞닿은 한 칸이 한 단계에 버틸 수 있는 충격량은 항복 응력 × 단면 × 시간까지다.
                 // 그보다 세게 맞으면 그만큼만 덩어리에 전하고, 맞은 입자는 덩어리(강체)에서 빠져 소성 영역이 된다 (결합으로만 이웃과 이어져 밀리고 휘고 늘어남)
                 if (ductI && !pinned) {
