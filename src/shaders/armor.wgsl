@@ -19,6 +19,7 @@ struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, 
 // ARM_SNAP(ARM_SNAP=copy): 예전처럼 패스 앞에 입자 버퍼를 통째로 snap에 복사해 이웃을 거기서 읽는다
 @group(0) @binding(6) var<storage, read_write> snap: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read_write> aflag: array<u32>;
+@group(0) @binding(8) var<storage, read_write> lstA: array<atomic<u32>>;   // EDIAG: aapply가 armor 패스 운동·열 증감을 적는다 (phys lst와 같은 버퍼)
 fn nb(j: i32, k: i32) -> vec4<f32> { if (ARM_SNAP) { return snap[j * 8 + k]; } return cur[j * 8 + k]; }
 // 내 입자 칸 쓰기·읽기 (자기 입자만 쓰니 aflag는 원자 연산이 필요 없다)
 fn wr(idx: i32, v: vec4<f32>) { if (ARM_OUT) { snap[idx] = v; let i = idx / 8; aflag[i] = aflag[i] | (1u << u32(idx % 8)); } else { cur[idx] = v; } }
@@ -61,6 +62,7 @@ fn bodyTo(j: i32) -> i32 {
   return -1;
 }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+fn edA(k: u32, J: f32) { if (EDIAG && J > 0.0) { atomicAdd(&lstA[LST_ED + k], u32(min(J * 100.0 + 0.5, 4.0e9))); } }
 // 시험용(LED_DBG): 장부를 못 적은 까닭 1 표적 없음, 2 낱개(안 깨짐), 3 깨졌지만 멈춤, 4 무른 덩어리
 fn lostCat(j: i32) -> f32 { if (j < 0) { return 1.0; } let Rj = nb(j, 2); if ((ri(Rj.y) & F_BROKEN) != 0) { return 3.0; } if (Rj.x < 0.5) { return 2.0; } return 4.0; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
@@ -455,6 +457,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn aapply(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let i = i32(gid.x); let f = aflag[i]; if (f == 0u) { return; }
+  if (EDIAG) {
+    let P0 = cur[i * 8]; let Q0 = cur[i * 8 + 1]; var P1 = P0; var Q1 = Q0; if ((f & 1u) != 0u) { P1 = snap[i * 8]; } if ((f & 2u) != 0u) { Q1 = snap[i * 8 + 1]; }
+    let m = ri(Q1.x); if (m > 0) { let m0 = MT(m, 0); let k2v = u.vreal / u.vmax; let KJ = 0.5e-3 * k2v * k2v * 1e6; let dK = KJ * max(m0.y, 0.05) * (dot(P1.zw, P1.zw) - dot(P0.zw, P0.zw)); let dH = (Q1.y - Q0.y) * aHC(m, m0.y);
+      if (dK < 0.0) { edA(32u, -dK); } else { edA(33u, dK); } if (dH > 0.0) { edA(34u, dH); } else { edA(35u, -dH); } }
+  }
   for (var k = 0; k < 8; k++) { if (((f >> u32(k)) & 1u) != 0u) { cur[i * 8 + k] = snap[i * 8 + k]; } }
   aflag[i] = 0u;
 }

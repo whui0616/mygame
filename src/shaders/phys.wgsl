@@ -206,6 +206,7 @@ fn shockV(m: i32) -> f32 {
   if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
   return 1000.0;
 }
+fn metalLike2(m: i32, ax: f32) -> bool { if (m == M_MOLTEN) { let o = ri(ax); return o > 0 && o < NM && ductM(o); } return ductM(m); }
 fn metalLike(m: i32, ax: f32) -> bool { if (m == M_MOLTEN) { let o = ri(ax); return o > 0 && o < NM && ductM(o) && MT(o, 1).x < ERODE_Y; } return ductM(m) && MT(m, 1).x < ERODE_Y; }   // 무른 금속(납·구리)과 그 녹은 것
 fn sameGrp(a: f32, b: f32) -> bool { return a > 0.5 && abs(a - b) < 0.5; }
 // m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
@@ -371,7 +372,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -544,6 +545,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let vt = rv - vn * n; let vtl = length(vt);
             let muf = sqrt(m1.w * n1.w);
             if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); }
+            // DAMP_HEAT: 접촉 감쇠(법선)·마찰(접선)이 지운 상대 운동 에너지를 열로: 쌍마다 힘 × 상대 속도 × dt, 둘이 반씩 (양쪽이 각자 센다)
+            if (DAMP_HEAT && kind <= 2 && kj <= 2 && !fixedMat) { let fdp = max(fn_ - kc * delta, 0.0) * red; var w = fdp * max(-vn, 0.0); if (!inBody && vtl > 1e-6) { w += min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-4)) * vtl; }
+              let cS = CELL_M * 60.0 * u.sub; let hq = 0.5 * mass * 1e-3 * cS * cS * w * dt * select(0.5, 1.0, pinj || pinned); dHd += hq; }
             let ithr = select(0.03, 0.12, m3.y > 0.0);
             let sameBody = grp > 0.5 && abs(Rj.x - grp) < 0.5;
             let share = n0.z / (HD + n0.z);
@@ -1093,6 +1097,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 한 단계에 이웃 온도를 넘어서지 않게 (이웃이 많고 열용량 차가 클 때만 줄어든다)
   if (condK * dt > 0.85 && (u32(u.pad2) & 256u) == 0u) { condT *= 0.85 / (condK * dt); }
   dT += condT;
+  if (DAMP_HEAT && dHd > 0.0) { dTe += dHd / max(Ci, 0.1); edAdd(25u, dHd); }
   T += dT * dt + dTe; edAdd(19u, (dT * dt + dTe) * Ci);
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
   // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
@@ -1397,6 +1402,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 1000000u) + max(1u, u32(round(select(u.dt, 1.0, u.dt <= 0.0) * QTICK))), still && qn != SLP_DIED);   // 조용했던 게임 시간(QTICK 단위)
   if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
-  if (EDIAG && !die) { let cS = CELL_M * 60.0 * u.sub; let dE = 0.5 * mass * 1e-3 * cS * cS * (dot(vel, vel) - edK0) + (T - edT0) * Ci; edAdd(select(0u, 1u, dE > 0.0), abs(dE)); }
+  if (EDIAG && !die) { let cS = CELL_M * 60.0 * u.sub; let dE = 0.5 * mass * 1e-3 * cS * cS * (dot(vel, vel) - edK0) + (T - edT0) * Ci; edAdd(select(0u, 1u, dE > 0.0), abs(dE)); edAdd(select(36u, 38u, !metalLike2(mat, aux)) + select(0u, 1u, dE > 0.0), abs(dE)); }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }
