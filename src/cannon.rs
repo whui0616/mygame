@@ -57,7 +57,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
     let scene = std::env::var("CANNON_SCENE").is_ok();   // 기본 장면 '화약 대포'를 그대로 불러 점화 구멍에 불을 붙인다
     let (x0, yc) = if scene { (40, 180) } else { (40, e.h as i32 / 2) };
     let c = if scene {
-        let mut sk = crate::scenes::build(&e.db, "cannon").expect("장면");
+        let skey = std::env::var("CANNON_SCENE").ok().filter(|v| v == "cannon2").unwrap_or("cannon".into()); let mut sk = crate::scenes::build(&e.db, &skey).expect("장면");
         // 과녁(나무 330칸~, 콘크리트 420칸~)은 빼고 잰다: 실시간에는 포탄이 첫 프레임 안에 과녁까지 가서, 프레임 끝에 재는 포구 속도가 과녁을 맞은 뒤 속도였다. CANNON_TGT=1이면 과녁 그대로
         if std::env::var("CANNON_TGT").is_err() { sk.clear_right(300); }
         crate::scenes::commit(e, &sk);
