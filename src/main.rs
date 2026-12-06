@@ -227,10 +227,10 @@ impl App {
         ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
         let mut pb = self.eng.joint_auto;
         if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("쏠 때 탄 길에서 처음 맞는 연성 금속(강철·알루미늄·구리 등) 덩어리를 연속체(MPM)로 바꿔 휘고 늘어나고 찢어지게 해요.\n· 곧은 판(1024입자 이하, 절반 넘게 고정 안 됨)은 판 통째로\n· 전차 차체처럼 꺾이거나 큰 구조는 맞을 자리 둘레 16칸만, 바깥 3칸 고리가 나머지 구조에 붙잡아요\n· 탄 하나에 첫 금속 하나만. 그 뒤 판은 예전처럼 구멍이 나요\n· 돌·세라믹·살은 안 바뀌어요. 강체 덩어리가 켜져 있어야 해요\n발사 도구로 끄는 동안 바뀔 자리를 하늘색으로 보여 줘요").changed() { self.eng.set_plate_bend(pb); }
-        // 판 휨 실험 설정 (기본 모두 꺼짐/16칸): 사용자가 눈으로 비교해 고르도록
+        // 판 휨 설정: 두꺼운 판 마개(중간안)는 판 휨을 켜면 기본으로 같이 (끄는 쪽이 실험), 휘는 범위 16칸
         ui.add_enabled_ui(self.eng.joint_auto, |ui| {
             ui.indent("plate_exp", |ui| {
-                ui.checkbox(&mut self.eng.plate_mid, "두꺼운 판 중간안 (실험)").on_hover_text("판 두께가 탄 폭의 0.3배를 넘으면 판째로 U자로 말지 않고,\n탄 크기 마개가 한 덩어리로 밀려 나가며 구멍 둘레만 조금 부풀고 빛나요.\n얇은 판은 지금처럼 꽃잎으로 휘어요");
+                ui.checkbox(&mut self.eng.plate_mid, "두꺼운 판은 마개로 뚫기").on_hover_text("기본 켬. 판 두께가 탄 폭의 0.3배를 넘으면 판째로 U자로 말지 않고,\n탄 크기 마개가 한 덩어리로 밀려 나가며 구멍 둘레만 조금 부풀고 빛나요.\n얇은 판은 꽃잎으로 휘어요. 끄면 두꺼운 판도 판째로 휘어요(실험)");
                 ui.horizontal(|ui| { ui.label("휘는 범위");
                     ui.radio_value(&mut self.eng.plate_r, 16.0, "16칸").on_hover_text("큰 구조(전차 차체 등)에서 맞을 자리 둘레 몇 칸을 휘게 할지. 16칸은 넓게 휘어요");
                     ui.radio_value(&mut self.eng.plate_r, 8.0, "8칸").on_hover_text("8칸은 맞은 자리만 좁게 휘고 찢겨요"); });
