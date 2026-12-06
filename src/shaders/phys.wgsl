@@ -1011,7 +1011,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     {
       // 장부(시험용): 받은 충격량 N·s × 1e4 — [+2] 풀린 고체, [+3] 가스, [+4] 고정된 것(세계가 받음)
       let jx = i32(round(f.x * dt * pgS * 1e4));
-      if (pinned || fixedMat) { atomicAdd(&pg[PG_CTL + 4], jx); } else { atomicAdd(&pg[PG_CTL + 2], jx); acc += f / (max(mass, 0.01) * 1e-3) * pgConv; }
+      if (pinned || fixedMat) { atomicAdd(&pg[PG_CTL + 4], jx); } else { atomicAdd(&pg[PG_CTL + 2], jx); atomicAdd(&pg[PG_CTL + 5], i32(round(f.y * dt * pgS * 1e4))); acc += f / (max(mass, 0.01) * 1e-3) * pgConv; }   // [+5] 풀린 고체 y
     }
     // 터짐: 가스를 가둔 고정 벽(포신)은 원통 벽처럼 둘레 응력으로 버틴다. 두꺼운 벽 파열 압력 p_b = σ_인장 · ln(1 + 2t/D)
     // (t = 힘 방향 뒤로 이어진 벽 두께, D = 가스를 가로질러 마주 보는 벽까지 = 안지름). 넘으면 그 입자가 닻·덩어리에서 풀려 가스에 밀려 나간다.

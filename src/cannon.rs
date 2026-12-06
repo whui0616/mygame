@@ -159,7 +159,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
             for (k, v) in g.iter().filter(|v| v.1.0 > 3) { println!("     강철 덩어리 {k}: {}개 x {:.0}~{:.0} y {:.0}~{:.0} 고정 {}", v.0, v.1, v.2, v.3, v.4, v.5); }
         }
         let lg = e.pg_ledger();
-        println!("   가스 힘 충격량 x (N·s): 고체 {:.2} 가스 {:.2} 고정 {:.2}", lg[0], lg[1], lg[2]);
+        println!("   가스 힘 충격량 x (N·s): 고체 {:.2} 가스 {:.2} 고정 {:.2} | 고체 y {:.3}", lg[0], lg[1], lg[2], lg[3]);
         if std::env::var("CANNON_DBG").is_ok() {
             // 가스 분포: x 8칸 구간마다 (입자 수, 평균 압력 bar, 평균 부피, 평균 vx m/s)
             let mut bins = vec![(0, 0.0f32, 0.0f32, 0.0f32); 50]; let mut nmol = 0.0f64;
