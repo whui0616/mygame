@@ -151,7 +151,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1; var pushG = 0.0; var aheadG = -1.0;
   var sideDuct = false; var tDuct = 0.0;
   var tgtNO = vec2<f32>(0.0); var tgtWO = 0.0; var tRhoO = 0.0; var tRO = 0.0; var tZO = 0.0; var tVO = vec2<f32>(0.0); var tDuctO = 0.0;
-  var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
+  var nearAtk = false; var eOv = 0.0; var nOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~(F_PEN | F_XFER);
   let ledOn = (u32(u.p1) & 1024u) == 0u && (u32(u.p1) & 131072u) == 0u;
   let KJ = 0.5e-3 * k2v * k2v * 1e6;   // 운동 에너지 J = KJ × 질량(재질 표) × 속도²(칸/단계)
@@ -201,7 +201,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
         // EOV_SWEEP: 일 = 저항 × 이번 세부 단계에 쓸고 간 부피(지나간 거리 sp·dt ÷ 겹침 창 EOV_W칸). 예전엔 겹친 표적 하나에 세부 단계마다 한 입자 부피를 통째로 매겨
         // 겹친 동안(2~3단계) 여러 번 셌다: 374 g 포탄이 6.5 cm 나무판에서 36 kJ(기대 약 13 kJ)를 잃고 720→520 m/s. EOV_OLD=1이면 예전
-        if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += (strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn)) * select(1.0, min(sp * max(u.dt, 1e-3) / EOV_W, 1.0), EOV_SWEEP); }
+        if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += (strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn)) * select(1.0, min(sp * max(u.dt, 1e-3) / EOV_W, 1.0), EOV_SWEEP); nOv += 1.0; }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
           // 진행 선에서 비켜난 표적(0.8칸 넘게)은 따로 모아, 진행 선 위 표적이 하나라도 있을 때만 더한다 (아래 tGot 뒤).
@@ -315,6 +315,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // ── 탄 역할 (떨어져 나간 조각은 빼고, 분류는 넣는다)
   var hpOut = Q.z;
+  // EOV_ONE: 탄 입자 하나가 쓸고 가는 면은 하나다. 겹친 표적이 둘셋이어도(입자 격자 사이를 지날 때) 일은 평균 한 몫만 (예전엔 겹친 수만큼 더해
+  // 374 g 포탄 424 m/s가 나무 6.5 cm에서 운동량 25%를 잃음, 기대 약 12%). EOV_SUM=1이면 예전
+  if (EOV_ONE && nOv > 1.0) { eOv /= nOv; }
   if (tGot) { tgtN += tgtNO; tgtW += tgtWO; tRho += tRhoO; tR += tRO; tZ += tZO; tV += tVO; tDuct += tDuctO; }
   if (tGot && tgtW > 0.0 && (!broken || isJet)) {
     // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
