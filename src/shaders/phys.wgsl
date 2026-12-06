@@ -1066,7 +1066,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (ml > 0.5) { mv *= 0.5 / ml;
       // 덩어리에서 풀려나 결합으로만 이어진 금속 입자는 한 단계 이동 상한을 넘는 속도를 갖지 않는다 (위치만 막고 속도를 남기면 결합·접촉 용수철이
       // 다음 단계에 그 차이를 다시 밀어 키운다: 박혀 끼인 탄·판이 큰 단계(dt=1)에서 수십 m/s로 튀며 운동 에너지가 생기고 그게 열이 되었다)
-      if (dClamp && !cand) { vel *= 0.5 / ml; } }
+      if (dClamp) { vel *= 0.5 / ml; } }   // 후보여도 금속 낱개 상한은 예전대로 (26d2f7d는 후보면 빼서 강철 낱개가 −62 m/s로 되튀어 mbt 126 폭발)
     pos += mv;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {

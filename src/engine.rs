@@ -708,7 +708,7 @@ impl Engine {
                 let (pp, gp) = match &self.p_phys_lite { Some((l, g)) if !self.mpm.live() && !self.lsm.live => (l, &g[s]), _ => (&self.p_phys, &self.g_phys[s]) };
                 cp.set_pipeline(pp); cp.set_bind_group(0, gp, &[]); cp.dispatch_workgroups(c.wg, 1, 1);
                 // 홀로 나는 낱개 조각 행진 (solo.wgsl): phys가 모은 후보만 (간접 디스패치). 후보가 있던 묶음 뒤나 빠른 입자(쪼갬을 부를 속도)가 있을 때만 기록
-                if self.solo_go { cp.set_pipeline(&self.p_solo); cp.set_bind_group(0, &self.g_solo[s], &[]); cp.dispatch_workgroups_indirect(&self._sol, 4); }
+                if self.solo_go && self.solo_live { cp.set_pipeline(&self.p_solo); cp.set_bind_group(0, &self.g_solo[s], &[]); cp.dispatch_workgroups_indirect(&self._sol, 4); }
             }
             mk!("phys");
             if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
@@ -823,6 +823,7 @@ impl Engine {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;
             // 홀로 나기 패스를 이 묶음에 돌릴지: 후보가 있던 묶음 뒤나 쪼갬을 부를 빠른 입자가 있을 때. phys도 같은 값(pad3 8)을 봐서, 패스가 안 도는 묶음엔 후보를 안 모으고 금속 낱개 속도 상한도 예전대로 건다
+            // 패스 자체는 지난 읽기에 후보가 있었을 때만 (26d2f7d는 빠른 입자만 있어도 빈 간접 디스패치를 세부 단계마다 돌려 데스크탑 gsum +0.57 ms)
             let solo_go = self.solo_on && (self.solo_live || self.vfast > 0.45); self.solo_go = solo_go;
             let freeze = !run;
             // 고체·가루 막힘 화소 (airwall.rs: 공기 면, 불·연기 막기, 폭발 가스)
