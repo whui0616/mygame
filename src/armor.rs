@@ -678,6 +678,12 @@ pub fn probe(e: &mut Engine) {
         println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
     }
+    // 끝에 탄(발사 때 탄이던 입자) 온도: 최고·평균·녹는점 넘은 수. 벽·화면 끝에 부딪힌 탄이 통째로 녹는 것 같은 열 몰림을 잡는다 (84dd70c와 견줄 것)
+    {
+        let (mut tmax, mut tsum, mut n, mut hot) = (f32::MIN, 0.0f64, 0usize, 0usize);
+        for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let t = e.rb.data[s * 8 + 1][1]; tmax = tmax.max(t); tsum += t as f64; n += 1; if t > 1000.0 { hot += 1; } }
+        if n > 0 { println!("탄 온도: 최고 {:.0}°C · 평균 {:.0}°C · 1000°C 넘음 {}/{}", tmax, tsum / n as f64, hot, n); }
+    }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
 fn count(e: &Engine, g: f32) -> usize { (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5).count() }
