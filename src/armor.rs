@@ -215,12 +215,17 @@ pub fn probe(e: &mut Engine) {
     } else if hull.as_deref() == Some("tank") {
         // PROBE_HULL=tank: 손으로 그린 것 같은 얇은 선 전차 (차체·경사판·포탑·포신·바퀴 다섯, 두께 PROBE_T, 모두 한 덩어리). 바퀴 아래만 고정
         let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 15, py as i32 + 20);
-        let mut put = |x: i32, y: i32, pin: bool| cv.put(x, y, m, gh, pin);
+        // 시험(질량 비교): PROBE_TANKPIN=1이면 차체 전부 고정(무한 질량), PROBE_BALLAST=재질 이름이면 차체 안 아래쪽 PROBE_BALLAST_ROWS칸(기본 8)을 그 재질로 채워 같은 덩어리로 (엔진·탄약 같은 속 무게)
+        let tpin = std::env::var("PROBE_TANKPIN").is_ok();
+        let bal = std::env::var("PROBE_BALLAST").ok().map(|n| e.db.id(&n)); let brows = std::env::var("PROBE_BALLAST_ROWS").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(8);
+        let mut putm = |x: i32, y: i32, mm: usize, pin: bool| cv.put(x, y, mm, gh, pin || tpin);
         for y in y0h..=y1h { for x in x0..=x1 {
             let slope = y < py as i32 - 5; let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
             let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
-            if wall && x >= xs { put(x, y, false); }
+            if wall && x >= xs { putm(x, y, m, false); }
+            else if let Some(bm) = bal { if x >= xs + t + 2 && x <= x1 - t - 2 && y > y1h - t - brows && y <= y1h - t { putm(x, y, bm, false); } }
         } }
+        let mut put = |x: i32, y: i32, pin: bool| putm(x, y, m, pin);
         // 포탑: 차체 위 상자, 포신: 포탑 앞에서 쏘는 쪽으로 (탄 길보다 위)
         let (tx0, tx1, ty0, ty1) = (x0 + 35, x0 + 90, y0h - 18, y0h);
         for y in ty0..=ty1 { for x in tx0..=tx1 { if x < tx0 + t || x > tx1 - t || y < ty0 + t { put(x, y, false); } } }
