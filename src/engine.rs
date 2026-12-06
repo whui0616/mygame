@@ -784,7 +784,7 @@ impl Engine {
         // 회로 벽·장치, 세계 설정; 식물은 물이 있어야 자라는데 물은 잠들지 않으니 따로 안 봄)이 없으면 세부단계 계산을 건너뛴다. 잠든 입자는 어차피 그대로이니 같은 시간 흐름이다.
         // 공기·산소 마당은 그대로 돌고, 판정 패스만 한 번 돌려 바람 등으로 깨어날 입자가 생기면 다음 프레임부터 다시 계산한다.
         let w = &self.world.env;
-        let event = !self.spawn_recs.is_empty() || self.op.tool != 0 || !self.tool_q.is_empty() || self.launch.is_some() || self.rel.is_some()
+        let event = !self.spawn_recs.is_empty() || self.op.tool != 0 || !self.tool_q.is_empty() || self.launch.is_some() || self.rel.is_some() || !self.shoot.pin_ops.is_empty()
             || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on || self.circuit.any_walls() || self.devs_live || !self.fx.quiet()
             || w.newton || w.amb_on || w.grav != crate::world::GravMode::Down || !self.world.holes.is_empty() || !self.world.portals.is_empty();
         if event || !run { self.ev_frame = self.frame_no + 1; }
@@ -803,11 +803,13 @@ impl Engine {
         mk!("-");
         // 새 입자·용접(탄 돌리기·풀기)은 그 첫 세부단계에만 옆 입자와 결합을 맺으니, 그 단계는 모두 깨워 잠든 옆 입자도 결합을 맺게 한다
         // 일시정지 중에 생긴 새 입자·용접은 결합을 못 맺은 채 기다리니(F_FRESH 유지), 다시 재생하는 첫 단계에도 모두 깨운다
-        let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
+        let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty() || self.shoot.pin_ops.iter().any(|o| !o.1);
         let wake0 = wake_new || (run && self.fresh_wait);
         if run { self.fresh_wait = false; } else if wake_new { self.fresh_wait = true; }
         // 일시정지 중에 붙이기(용접 표시)를 칠했으면 재생하는 첫 단계에 모두 깨운다: 잠든 입자는 결합을 맺지 못하고 표시만 남는다
         if !run && (self.op.tool == T_WELD_CODE || self.tool_q.iter().any(|o| o.tool == T_WELD_CODE)) { self.fresh_wait = true; }
+        // 핀 도구 Ctrl+Shift+클릭으로 덩어리 고정을 풀면 잠자기 장부를 비운다: 오래 고정돼 잠든 덩어리는 표시만 바뀌어선(phys가 바뀐 것으로 안 봄) 깨지 않고 공중에 떠 있었다
+        if self.shoot.pin_ops.iter().any(|o| !o.1) { enc.clear_buffer(&self.slp, 0, None); }
         self.flush_spawns(&mut enc);
         mk!("spawns");
         let nv = self.high_water;
@@ -815,7 +817,7 @@ impl Engine {
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
         // 잡기 도구가 일시정지 중에 덩어리를 옮기는 것(orient)도 도구처럼 먹인다
         let mut pre_cb: Option<wgpu::CommandBuffer> = None; let mut mid_cbs: Vec<wgpu::CommandBuffer> = Vec::new();
-        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some();
+        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some() || !self.shoot.pin_ops.is_empty();
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;

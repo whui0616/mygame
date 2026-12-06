@@ -2,6 +2,7 @@
 // kind 1 = 덩어리 번호로 고른 물체, kind 2 = 상자 안 고체·가루를 새 덩어리로 묶고 용접 표시,
 // kind 3 = 맞닿은 여러 덩어리(gl0, gl1의 번호들)를 새 덩어리로 묶고 용접 표시 (복합 재료 탄).
 // kind 4 = 붓 획이 끝난 덩어리들(gl0, gl1)의 고정만 푼다 (그리는 동안 걸어 둔 고정. 돌리지 않음).
+// kind 5 / 6 = 핀 도구 Ctrl+Shift+클릭: 덩어리들(gl0, gl1)의 고체를 통째로 고정 / 고정 풀기 (재질 자체가 고정인 것은 풀지 않음).
 // 위치만 바꾸고 결합 길이는 그대로라 강체 맞춤이 새 자세를 그대로 받아들인다.
 struct OU { kind: i32, count: u32, group: f32, newg: f32, rect: vec4<f32>, c: vec2<f32>, cs: vec2<f32>, gl0: vec4<f32>, gl1: vec4<f32>, off: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
@@ -21,6 +22,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (u.kind == 4) {
     let g = R.x;
     if (g > 0.5 && (any(abs(u.gl0 - vec4<f32>(g)) < vec4<f32>(0.5)) || any(abs(u.gl1 - vec4<f32>(g)) < vec4<f32>(0.5)))) { cur[o + 2] = vec4<f32>(R.x, f32(ri(R.y) & ~F_PIN), R.zw); }
+    return;
+  }
+  if (u.kind == 5 || u.kind == 6) {
+    let g = R.x;
+    if (kind == 1 && g > 0.5 && (any(abs(u.gl0 - vec4<f32>(g)) < vec4<f32>(0.5)) || any(abs(u.gl1 - vec4<f32>(g)) < vec4<f32>(0.5)))) {
+      if (u.kind == 5) { cur[o + 2] = vec4<f32>(R.x, f32(ri(R.y) | F_PIN), R.zw); }
+      else if (!fixedMat) { cur[o + 2] = vec4<f32>(R.x, f32(ri(R.y) & ~F_PIN), R.zw); }
+    }
     return;
   }
   if (u.kind == 1) { sel = abs(R.x - u.group) < 0.5 && !fixedMat; }
