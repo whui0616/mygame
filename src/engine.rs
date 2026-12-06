@@ -1429,6 +1429,13 @@ impl Engine {
             if tk_los > td * wd { return Err(format!("센 탄에 마개 뚫림 두께(시선 {tk_los:.1}칸 > 탄 폭 {wd:.1}칸 × {td}), 구멍 모델로 둠")); }
             if let Some(mt) = mid_td { if tk_los > mt * wd { let bc = 0.5 * (lo + hi); mid = Some([tk_los, wd, org[0] - dir[1] * bc, org[1] + dir[0] * bc]); } }
         }
+        // 중간안은 센 탄(받을 일 2배 넘음)만이 아니라 판이 탄 폭에 비해 두꺼우면 늘 (PLATE_MID_ALL=0이면 센 탄만): 강철막대 300 → 전차 3칸판(두께/폭 1)은
+        // 센 탄이 아니라 중간안이 안 걸려 깊이 받침이 막대를 잡아 앞판에서 300 → 96 m/s (끔 237, 마개 뚫림 어림 Recht-Ipson 약 240)
+        if mid.is_none() && std::env::var("PLATE_MID_ALL").map(|v| v != "0").unwrap_or(true) { if let Some(mt) = mid_td {
+            let tk_los = { let mut k = 0.0f32; while k < 64.0 { let x = hp[0] + dir[0] * k; let y = hp[1] + dir[1] * k;
+                match cell.get(&(x.floor() as i32, y.floor() as i32)) { Some(&s) if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 => k += 0.5, _ => break } } k };
+            let wd = (hi - lo + 1.0).max(1.0);
+            if tk_los > mt * wd { let bc = 0.5 * (lo + hi); mid = Some([tk_los, wd, org[0] - dir[1] * bc, org[1] + dir[0] * bc]); } } }
         Ok(PlatePlan { g, whole, hit: hp, rad, reg, mem, width: hi - lo + 1.0, mid })
     }
     /// 쏘는 탄의 길을 따라가며 처음 만나는 연성 금속 덩어리를 찾는다 (지난 읽기 기준). 그 덩어리가 곧은 판이면 통째로,
