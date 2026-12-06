@@ -67,6 +67,11 @@ pub fn probe(e: &mut Engine, key: &str) {
     let png = std::env::var("BS_PNG").ok();
     let th = ms_to_cells(50.0);
     let (mut best_s, mut best_o) = (0.0f32, 0.0f32);
+    // 폭발물(성형 작약·폭약·반응 장갑·화약)이 터진 뒤 튄 입자는 '거꾸로 탄' 버그와 따로 센다: 선반의 성형작약탄이 떠돌던 뜨거운 조각에 터지면
+    // 5 km/s 구리 분류와 폭풍이 장면 전체를 휘저어 거꾸로 빠른 조각이 생겼다 (실제 폭발)
+    let exm: Vec<usize> = ["HEATC", "TNT", "ERA", "GUNPOW"].iter().map(|n| e.db.id(n) as usize).filter(|&m| m != 0).collect();
+    let exc = |e: &crate::engine::Engine| (0..e.rb.n).filter(|&i| exm.contains(&(e.rb.data[i * 8 + 1][0] as usize))).count();
+    let ex0 = exc(e); let mut ex_at: Option<usize> = None; let (mut pre_s, mut pre_o) = (0.0f32, 0.0f32);
     let mut best_s_at = String::new(); let mut best_o_at = String::new();
     let mut subs = 0u64; let mut f = 0usize; let mut first_rev = None;
     let wall = e.db.id("WALL");
@@ -131,6 +136,8 @@ pub fn probe(e: &mut Engine, key: &str) {
             let k = n.max(1) as f32; println!("    덩어리 {gq} f{f}: {n}개 평균 v({:.0},{:.0}) vx {:.0}~{:.0} |{lst}", cells_to_ms(vx / k), cells_to_ms(vy / k), cells_to_ms(mn), cells_to_ms(mx)); } }
         let sva = if sm > 0.0 { cells_to_ms((sv / sm) as f32) } else { 0.0 };
         if ns + no > 0 && first_rev.is_none() { first_rev = Some(f); }
+        if ex_at.is_none() { let n = exc(e); if n < ex0 { ex_at = Some(f); println!("  폭발 f{f}: 폭발물 입자 {ex0}→{n} (이 프레임부터 튄 것은 '폭발 뒤'로 따로 셈)"); } }
+        if ex_at.is_none() { pre_s = pre_s.max(ms_); pre_o = pre_o.max(mo); }
         if ms_ > best_s { best_s = ms_; best_s_at = format!("f{f} {ats}"); }
         if mo > best_o { best_o = mo; best_o_at = format!("f{f} {ato}"); }
         if f <= 3 || f % 10 == 0 || ns > 0 || (no > 0 && f % 5 == 0) {
@@ -138,6 +145,7 @@ pub fn probe(e: &mut Engine, key: &str) {
         }
         if let Some(d) = &png { if f % 2 == 0 { let _ = std::fs::create_dir_all(d); crate::capture::save_png(e, &std::path::Path::new(d).join(format!("f{f:04}.png")), f as f32 / 60.0); } }
     }
+    println!("폭발 전: 탄 거꾸로 최고 {:.0} m/s · 나머지 최고 {:.0} m/s · 폭발 {}", cells_to_ms(pre_s), cells_to_ms(pre_o), ex_at.map(|f| format!("f{f}")).unwrap_or("없음".into()));
     println!("결과: 탄 거꾸로 최고 {:.0} m/s {} | 나머지 최고 {:.0} m/s {} | 처음 f{:?} · 프레임 {f} 세부 {subs}", cells_to_ms(best_s), best_s_at, cells_to_ms(best_o), best_o_at, first_rev);
 }
 
