@@ -180,6 +180,7 @@ impl Canvas {
 // ───────────────────────── 자동 시험 (창 없이) ─────────────────────────
 // ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_MS=1800 (초속 m/s), PROBE_WALL=틈 PROBE_WALLMAT=STEEL|WALL, PROBE_DROP=높이 (발사 없이 떨어뜨리기), PROBE_PLATE=STEEL)
 thread_local! { static HP_T0: std::cell::RefCell<Vec<f32>> = std::cell::RefCell::new(Vec::new()); static HP_KE0: std::cell::RefCell<f32> = std::cell::RefCell::new(0.0); }
+thread_local! { static PGRP: std::cell::RefCell<Vec<usize>> = std::cell::RefCell::new(Vec::new()); }
 pub fn probe(e: &mut Engine) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let case = std::env::var("PROBE_CASE").unwrap_or("rod".into());
@@ -659,6 +660,11 @@ pub fn probe(e: &mut Engine) {
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         if std::env::var("MPM_DBG").is_ok() { e.mpm_dump(&[0, 30, 60, 100, 105, 150, 209]); }
+        // PROBE_GRP=덩어리: 그 덩어리였던 입자들(쏘기 직전 번호 기준)이 지금 어디·어떤 상태인지 (판 휨 켬에서 앞판이 사라지던 것 찾기)
+        if let Some(g0) = std::env::var("PROBE_GRP").ok().and_then(|v| v.parse::<f32>().ok()) { PGRP.with(|m| { let mut m = m.borrow_mut(); if m.is_empty() { *m = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g0).abs() < 0.5).collect(); }
+            let mut by: std::collections::BTreeMap<(i64, i32), (u32, f32, f32, f32, f32, f32)> = Default::default(); let mut dead = 0;
+            for &s in m.iter() { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { dead += 1; continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let c = by.entry((r[0] as i64, r[1] as i32 & !1)).or_insert((0, 1e9, -1e9, 0.0, 0.0, 0.0)); c.0 += 1; c.1 = c.1.min(p[0]); c.2 = c.2.max(p[0]); c.3 += p[1]; c.4 += p[2]; c.5 += q[1]; }
+            println!("    덩어리 {g0} 입자 {}개 (없어짐 {dead})", m.len()); { let mut ix: Vec<usize> = m.clone(); ix.sort(); if !ix.is_empty() { let mut runs = String::new(); let mut st = ix[0]; let mut pv = ix[0]; for &k in ix.iter().skip(1) { if k != pv + 1 { runs += &format!(" {st}-{pv}"); st = k; } pv = k; } runs += &format!(" {st}-{pv}"); println!("      번호 구간:{}", runs.chars().take(400).collect::<String>()); } } if std::env::var("PROBE_GRPALL").is_ok() { let mut gs: std::collections::BTreeMap<i64, (u32, f32, f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let p = e.rb.data[s * 8]; let c = gs.entry(r[0] as i64).or_insert((0, 1e9, -1e9, 0.0, 0.0)); c.0 += 1; c.1 = c.1.min(p[0]); c.2 = c.2.max(p[0]); c.3 += p[1]; c.4 += p[2]; } for (g, c) in &gs { println!("      덩어리 {g}: {}개 x {:.0}~{:.0} 평균 y {:.0} vx {:.2}", c.0, c.1, c.2, c.3 / c.0 as f32, c.4 / c.0 as f32); } } for ((g, f), c) in &by { let n = c.0 as f32; println!("      → 덩어리 {g} 깃발 {f:x}: {}개 x {:.0}~{:.0} 평균 y {:.0} vx {:.2} 온도 {:.0}", c.0, c.1, c.2, c.3 / n, c.4 / n, c.5 / n); } }); }
         if let Ok(tg) = std::env::var("PROBE_TOUCH") { let tg: f32 = tg.parse().unwrap_or(12.0); let mut cnt: std::collections::BTreeMap<(i64, i32, String), (u32, f32)> = Default::default();
             let rod: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - tg).abs() < 0.5).collect();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[0] - tg).abs() < 0.5 { continue; } let p = e.rb.data[s * 8];
