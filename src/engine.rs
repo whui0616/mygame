@@ -167,7 +167,7 @@ pub struct Engine {
     cnt_u: wgpu::Buffer, spawn_cnt_u: wgpu::Buffer,
     phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
-    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>,
+    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>, p_solo: wgpu::ComputePipeline, g_solo: Vec<wgpu::BindGroup>, _sol: wgpu::Buffer, solo_on: bool, solo_live: bool,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_phys_lite: Option<(wgpu::ComputePipeline, Vec<wgpu::BindGroup>)>, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_sclr: wgpu::ComputePipeline, p_scpy: wgpu::ComputePipeline, g_sclr: wgpu::BindGroup, g_scpy: wgpu::BindGroup, sclr_u: wgpu::Buffer,
@@ -316,6 +316,7 @@ impl Engine {
         let pu_at = phys_src.find("struct PU {").expect("PU");
         let pu_src = &phys_src[pu_at..pu_at + phys_src[pu_at..].find("};").expect("PU end") + 2];
         let m_wake = module("sleep", &format!("{pu_src}\n{}", include_str!("shaders/sleep.wgsl")));
+        let m_solo = module("solo", &format!("{pu_src}\n{}", include_str!("shaders/solo.wgsl")));
         let m_shape = module("shape", include_str!("shaders/shape.wgsl"));
         let m_gsum = module("gsum", include_str!("shaders/gsum.wgsl"));
         let m_splat = module("splat", include_str!("shaders/splat.wgsl"));
@@ -355,6 +356,8 @@ impl Engine {
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (6 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
         let canvas_u = buf("canvas_u", 16, uu);
 
@@ -409,6 +412,7 @@ impl Engine {
             Some(d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("phys_lite"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None }))
         } else { None };
         let p_wake = cp(&m_wake, "sleep");
+        let p_solo = cp(&m_solo, "solo");
         let p_shape = cp(&m_shape, "shape");
         let p_spawn = cp(&m_spawn, "spawn");
         let cpe = |m: &wgpu::ShaderModule, e: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: None, module: m, entry_point: Some(e), compilation_options: Default::default(), cache: None });
@@ -454,10 +458,13 @@ impl Engine {
             bge(12, at_bufs.2.as_entire_binding()), bge(13, at_bufs.3.as_entire_binding()),
             bge(14, slp.as_entire_binding()), bge(15, lst.as_entire_binding()),
             bge(16, av_bufs.0.as_entire_binding()), bge(17, av_bufs.1.as_entire_binding()), bge(18, tv(&gs[2])), bge(19, xfer.as_entire_binding()), bge(20, tv(&gs[6])), bge(21, tv(&gs[5])),
-            bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()),
+            bge(22, propgas.pix.as_entire_binding()), bge(23, propgas.pg.as_entire_binding()), bge(24, sol.as_entire_binding()),
         ])).collect() };
         let g_phys = mk_gphys(p_phys.get_bind_group_layout(0));
         let p_phys_lite = p_phys_lite.map(|p| { let g = mk_gphys(p.get_bind_group_layout(0)); (p, g) });
+        let g_solo: Vec<_> = (0..MAX_SUB).map(|s| bg(p_solo.get_bind_group_layout(0), &[
+            bge(0, st[1].as_entire_binding()), bge(1, grid.as_entire_binding()), bge(2, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(3, sol.as_entire_binding()),
+        ])).collect();
         let g_wake: Vec<_> = (0..MAX_SUB).map(|s| bg(p_wake.get_bind_group_layout(0), &[
             bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, tv(&nuc[0])), bge(3, tv(&air[0])), bge(4, tv(&blast)), bge(5, BR::Sampler(&lin)),
             bge(6, ub(&phys_u, s as u64 * pu_stride, std::mem::size_of::<PU>() as u64)), bge(7, slp.as_entire_binding()), bge(8, lst.as_entire_binding()), bge(9, at_bufs.3.as_entire_binding()), bge(10, st[1].as_entire_binding()),
@@ -469,7 +476,7 @@ impl Engine {
             bge(9, ub(&shape_u, s as u64 * su_stride, std::mem::size_of::<SU>() as u64)), bge(10, joint_jd.as_entire_binding()), bge(11, tv(&gs[5])), bge(12, tv(&gs[6])),
         ])).collect();
         let sclr_u = buf("sclr_u", 16, uu);
-        let g_sclr = bg(p_sclr.get_bind_group_layout(0), &[bge(0, grid.as_entire_binding()), bge(1, lst.as_entire_binding()), bge(4, sclr_u.as_entire_binding())]);
+        let g_sclr = bg(p_sclr.get_bind_group_layout(0), &[bge(0, grid.as_entire_binding()), bge(1, lst.as_entire_binding()), bge(4, sclr_u.as_entire_binding()), bge(5, sol.as_entire_binding())]);
         let g_scpy = bg(p_scpy.get_bind_group_layout(0), &[bge(2, st[1].as_entire_binding()), bge(3, st[0].as_entire_binding()), bge(4, sclr_u.as_entire_binding())]);
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
@@ -508,7 +515,7 @@ impl Engine {
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
-            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_solo, g_solo, _sol: sol, solo_on: std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), solo_live: false, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_sclr, p_scpy, g_sclr, g_scpy, sclr_u,
             p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_phys_lite, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
@@ -673,6 +680,7 @@ impl Engine {
                 enc.clear_buffer(&self.grid, 0, Some(self.w as u64 * self.h as u64 * 4));   // 칸 개수만 (shaders/common.wgsl GOFF)
                 enc.clear_buffer(&self.lst, 0, Some(4));
                 enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
+                enc.clear_buffer(&self._sol, 0, Some(8));
             }
             mk!("grid_clear");
             if let Some((a, _, _, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[0], 0, a, 0, c.nv as u64 * 128); }
@@ -696,6 +704,8 @@ impl Engine {
                 if c.split_pass { drop(cp); mk!("sleep"); cp = enc.begin_compute_pass(&Default::default()); }
                 let (pp, gp) = match &self.p_phys_lite { Some((l, g)) if !self.mpm.live() && !self.lsm.live => (l, &g[s]), _ => (&self.p_phys, &self.g_phys[s]) };
                 cp.set_pipeline(pp); cp.set_bind_group(0, gp, &[]); cp.dispatch_workgroups(c.wg, 1, 1);
+                // 홀로 나는 낱개 조각 행진 (solo.wgsl): phys가 모은 후보만 (간접 디스패치, 후보가 있던 묶음 뒤에만 기록)
+                if self.solo_on && self.solo_live { cp.set_pipeline(&self.p_solo); cp.set_bind_group(0, &self.g_solo[s], &[]); cp.dispatch_workgroups_indirect(&self._sol, 4); }
             }
             mk!("phys");
             if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
@@ -881,6 +891,7 @@ impl Engine {
             let split_pass = self.prof.is_some();
             mk!("pre");
             enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
+            enc.clear_buffer(&self._sol, 16, Some(4));
             // 공기 압력파는 세부 단계마다 그 시간 간격만큼 (airwave.rs). 원천은 그 단계의 폭발 가스까지 바로 들어간다
             let air_on = run && std::env::var("AIR_FRAME").is_err();
             // 세부 단계마다 하던 버퍼 지우기·B→A 복사를 계산 디스패치로 (OLD_CLR=1이면 예전처럼 패스 밖 명령)
@@ -917,9 +928,10 @@ impl Engine {
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
-            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 12, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             enc.copy_buffer_to_buffer(&self.lst, 0, &st, 0, 4);
             enc.copy_buffer_to_buffer(&self.lst, (1 + NP as u64) * 4, &st, 4, 4);
+            enc.copy_buffer_to_buffer(&self._sol, 16, &st, 8, 4);
             self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
         }
         let cb = enc.finish();
@@ -939,7 +951,9 @@ impl Engine {
         let Some(ok) = done else { return };
         let (st, fr, _) = self.awake_rb.take().unwrap();
         if ok {
-            let (v, vf) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]]))) };
+            let (v, vf, ns) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]])), u32::from_le_bytes([m[8], m[9], m[10], m[11]])) };
+            // 홀로 나기 후보가 있던 묶음 뒤에만 solo 패스를 기록한다 (낱개가 없는 평소 장면은 디스패치·장벽 하나도 안 늘게)
+            self.solo_live = ns > 0 || std::env::var("SOLO_ALWAYS").is_ok(); if ns > 0 && std::env::var("SOLO_DBG").is_ok() { eprintln!("홀로 후보 f{fr}: 세부 단계 {ns}개"); }
             st.unmap(); self.awake_seen = (fr, v);
             // 세부단계 분할용 최고 속도: 묶음마다 GPU에서 바로 잰 값으로 바꾼다 (전체 읽기는 드물어서, 한 번 잡힌 빠른 입자가 다음 읽기까지 남아 세부단계를 쓸데없이 늘렸다)
             if fr > self.vbump_frame { self.vbump = 0.0; }
