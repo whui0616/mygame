@@ -180,9 +180,12 @@ impl Canvas {
 // ───────────────────────── 자동 시험 (창 없이) ─────────────────────────
 // ARMOR_PROBE=1 ./shardlab  (PROBE_CASE=rod|shot|heat|lead, PROBE_ANG=0, PROBE_T=6, PROBE_MS=1800 (초속 m/s), PROBE_WALL=틈 PROBE_WALLMAT=STEEL|WALL, PROBE_DROP=높이 (발사 없이 떨어뜨리기), PROBE_PLATE=STEEL)
 thread_local! { static HP_T0: std::cell::RefCell<Vec<f32>> = std::cell::RefCell::new(Vec::new()); static HP_KE0: std::cell::RefCell<f32> = std::cell::RefCell::new(0.0); }
+thread_local! { static PGRP: std::cell::RefCell<Vec<usize>> = std::cell::RefCell::new(Vec::new()); }
 pub fn probe(e: &mut Engine) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let case = std::env::var("PROBE_CASE").unwrap_or("rod".into());
+    // 시험 PROBE_UI=mid,r8,heavy: 게임 안 실험 설정을 켠 것처럼 (환경 변수 PLATE_MID 등 없이 체크박스 길로)
+    if let Ok(ui) = std::env::var("PROBE_UI") { for k in ui.split(',') { match k { "mid" => e.plate_mid = true, "r8" => e.plate_r = 8.0, "heavy" => e.heavy_target = true, _ => {} } } }
     if std::env::var("PROBE_MATS").is_ok() { let w = e.db.mtw * 4; for m in &e.db.mats { let r = &e.db.table[m.id * w..]; if r[4] > 0.0 || ["MUSCLE","BONE","SKIN","LEAD","FAT","ORGAN"].iter().any(|k| e.db.ids.get(*k) == Some(&m.id)) { println!("{} kind={} rho={} hp={} strain={} yield={} soft={}", m.name, m.kind, r[1], r[2], r[3], r[4], r[23]); } } return; }
     let ang = env("PROBE_ANG", 0.0); let th = env("PROBE_T", 6.0); let vk = env("PROBE_V", 1.0);
     let plate_mat = std::env::var("PROBE_PLATE").unwrap_or("STEEL".into());
@@ -214,12 +217,17 @@ pub fn probe(e: &mut Engine) {
     } else if hull.as_deref() == Some("tank") {
         // PROBE_HULL=tank: 손으로 그린 것 같은 얇은 선 전차 (차체·경사판·포탑·포신·바퀴 다섯, 두께 PROBE_T, 모두 한 덩어리). 바퀴 아래만 고정
         let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 15, py as i32 + 20);
-        let mut put = |x: i32, y: i32, pin: bool| cv.put(x, y, m, gh, pin);
+        // 시험(질량 비교): PROBE_TANKPIN=1이면 차체 전부 고정(무한 질량), PROBE_BALLAST=재질 이름이면 차체 안 아래쪽 PROBE_BALLAST_ROWS칸(기본 8)을 그 재질로 채워 같은 덩어리로 (엔진·탄약 같은 속 무게)
+        let tpin = std::env::var("PROBE_TANKPIN").is_ok();
+        let bal = std::env::var("PROBE_BALLAST").ok().map(|n| e.db.id(&n)); let brows = std::env::var("PROBE_BALLAST_ROWS").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(8);
+        let mut putm = |x: i32, y: i32, mm: usize, pin: bool| cv.put(x, y, mm, gh, pin || tpin);
         for y in y0h..=y1h { for x in x0..=x1 {
             let slope = y < py as i32 - 5; let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
             let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
-            if wall && x >= xs { put(x, y, false); }
+            if wall && x >= xs { putm(x, y, m, false); }
+            else if let Some(bm) = bal { if x >= xs + t + 2 && x <= x1 - t - 2 && y > y1h - t - brows && y <= y1h - t { putm(x, y, bm, false); } }
         } }
+        let mut put = |x: i32, y: i32, pin: bool| putm(x, y, m, pin);
         // 포탑: 차체 위 상자, 포신: 포탑 앞에서 쏘는 쪽으로 (탄 길보다 위)
         let (tx0, tx1, ty0, ty1) = (x0 + 35, x0 + 90, y0h - 18, y0h);
         for y in ty0..=ty1 { for x in tx0..=tx1 { if x < tx0 + t || x > tx1 - t || y < ty0 + t { put(x, y, false); } } }
@@ -659,6 +667,11 @@ pub fn probe(e: &mut Engine) {
         }
         if depth > -1.0 && first_hit.is_none() { first_hit = Some(e.frame_no); }
         if std::env::var("MPM_DBG").is_ok() { e.mpm_dump(&[0, 30, 60, 100, 105, 150, 209]); }
+        // PROBE_GRP=덩어리: 그 덩어리였던 입자들(쏘기 직전 번호 기준)이 지금 어디·어떤 상태인지 (판 휨 켬에서 앞판이 사라지던 것 찾기)
+        if let Some(g0) = std::env::var("PROBE_GRP").ok().and_then(|v| v.parse::<f32>().ok()) { PGRP.with(|m| { let mut m = m.borrow_mut(); if m.is_empty() { *m = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g0).abs() < 0.5).collect(); }
+            let mut by: std::collections::BTreeMap<(i64, i32), (u32, f32, f32, f32, f32, f32)> = Default::default(); let mut dead = 0;
+            for &s in m.iter() { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { dead += 1; continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let c = by.entry((r[0] as i64, r[1] as i32 & !1)).or_insert((0, 1e9, -1e9, 0.0, 0.0, 0.0)); c.0 += 1; c.1 = c.1.min(p[0]); c.2 = c.2.max(p[0]); c.3 += p[1]; c.4 += p[2]; c.5 += q[1]; }
+            println!("    덩어리 {g0} 입자 {}개 (없어짐 {dead})", m.len()); { let mut ix: Vec<usize> = m.clone(); ix.sort(); if !ix.is_empty() { let mut runs = String::new(); let mut st = ix[0]; let mut pv = ix[0]; for &k in ix.iter().skip(1) { if k != pv + 1 { runs += &format!(" {st}-{pv}"); st = k; } pv = k; } runs += &format!(" {st}-{pv}"); println!("      번호 구간:{}", runs.chars().take(400).collect::<String>()); } } if std::env::var("PROBE_GRPALL").is_ok() { let mut gs: std::collections::BTreeMap<i64, (u32, f32, f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let p = e.rb.data[s * 8]; let c = gs.entry(r[0] as i64).or_insert((0, 1e9, -1e9, 0.0, 0.0)); c.0 += 1; c.1 = c.1.min(p[0]); c.2 = c.2.max(p[0]); c.3 += p[1]; c.4 += p[2]; } for (g, c) in &gs { println!("      덩어리 {g}: {}개 x {:.0}~{:.0} 평균 y {:.0} vx {:.2}", c.0, c.1, c.2, c.3 / c.0 as f32, c.4 / c.0 as f32); } } for ((g, f), c) in &by { let n = c.0 as f32; println!("      → 덩어리 {g} 깃발 {f:x}: {}개 x {:.0}~{:.0} 평균 y {:.0} vx {:.2} 온도 {:.0}", c.0, c.1, c.2, c.3 / n, c.4 / n, c.5 / n); } }); }
         if let Ok(tg) = std::env::var("PROBE_TOUCH") { let tg: f32 = tg.parse().unwrap_or(12.0); let mut cnt: std::collections::BTreeMap<(i64, i32, String), (u32, f32)> = Default::default();
             let rod: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - tg).abs() < 0.5).collect();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[0] - tg).abs() < 0.5 { continue; } let p = e.rb.data[s * 8];

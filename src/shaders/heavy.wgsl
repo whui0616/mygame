@@ -1,0 +1,52 @@
+// 무거운 덩어리(시험, HEAVY_G·HEAVY_K): 2D 한 장 뒤 깊이 쪽에 숨은 무게(엔진·궤도 등, 덩어리 질량의 K−1배)가 덩어리와 함께 움직인다고 보고,
+// 이번 세부 단계 덩어리 속도·각속도 변화를 1/K로 줄인다. 숨은 몫은 지난 속도를 그대로 들고 가며 중력만 받는다(고정 핀이 있으면 핀이 받쳐 안 받음).
+// 줄인 몫은 관절 속도 칸(jd)에 얹어 shape가 입자 속도 전체에 같은 몫으로 더한다. 운동량: 입자 몫 + 숨은 몫((K−1)·M·Vh)이 보존된다.
+struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, count: u32, p1: f32, p2: f32 };
+const F_HEAVY: i32 = 524288;   // 무거운 덩어리 입자 표시: 갈라져 새 덩어리가 돼도 따라간다
+@group(0) @binding(0) var tGS0: texture_2d<f32>;
+@group(0) @binding(1) var tGS1: texture_2d<f32>;
+@group(0) @binding(2) var tGS2: texture_2d<f32>;
+@group(0) @binding(3) var tGS4: texture_2d<f32>;
+@group(0) @binding(4) var tGS5: texture_2d<f32>;
+@group(0) @binding(5) var tGS6: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read_write> jd: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> hv: array<vec4<f32>>;   // 덩어리마다 숨은 몫 속도 xy, 각속도, 1=값 있음
+@group(0) @binding(8) var<uniform> u: HU;
+@group(0) @binding(9) var<storage, read_write> sA: array<vec4<f32>>;   // 지금 입자 (shape가 읽는 쪽)
+@group(0) @binding(10) var<storage, read_write> sB: array<vec4<f32>>;  // 복사본 (shape가 쓰는 쪽)
+@group(0) @binding(11) var<storage, read_write> hflag: array<atomic<u32>>;   // 덩어리마다 이번 단계 무거운 입자 있음
+
+// 입자마다: HEAVY_G 덩어리 입자에 표시를 달고(한 번), 표시 단 입자의 덩어리를 무겁다고 적는다
+@compute @workgroup_size(128)
+fn mark(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.count) { return; }
+  let b = gid.x * 8u + 2u; let R = sA[b]; if (R.x < 0.5) { return; }
+  var fl = ri(R.y); if ((fl & F_BROKEN) != 0) { return; }
+  if ((fl & F_HEAVY) == 0 && abs(R.x - u.hg) < 0.5) { fl |= F_HEAVY; sA[b] = vec4<f32>(R.x, f32(fl), R.zw); let Rb = sB[b]; sB[b] = vec4<f32>(Rb.x, f32(ri(Rb.y) | F_HEAVY), Rb.zw); }
+  if ((fl & F_HEAVY) != 0) { atomicStore(&hflag[gIdx(R.x)], 1u); }
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.ngroups) { return; }
+  let g = i32(gid.x);
+  if (atomicExchange(&hflag[g], 0u) == 0u) { if (hv[g].w > 0.5) { hv[g] = vec4<f32>(0.0); } return; }   // 무거운 입자 없는 덩어리: 숨은 몫을 지워 번호를 다시 쓸 때 옛 속도가 안 남게
+  let t = vec2<i32>(g % GSW, g / GSW);
+  let s0 = textureLoad(tGS0, t, 0); let M = s0.x; if (M <= 1e-3) { return; }   // 잠들었거나 없음: 숨은 몫 그대로
+  let s1 = textureLoad(tGS1, t, 0); let s2b = textureLoad(tGS2, t, 0); let s4 = textureLoad(tGS4, t, 0); let s5 = textureLoad(tGS5, t, 0); let s6 = textureLoad(tGS6, t, 0);
+  let nC = max(s2b.w, 1.0); let nW = max(s6.w, 1.0);
+  var jb = vec4<f32>(0.0); if (u.jon != 0u) { jb = jd[g]; }
+  let Dp = s2b.yz / nC + s5.xy + s6.xy / nW;
+  let V = (vec2<f32>(s1.w, s2b.x) + Dp) / M + jb.xy;
+  var w = jb.z; if (s4.y > 1e-4) { w += (s4.x + s4.z / nC + s5.z + s6.z / nW) / s4.y; }
+  let h = hv[g];
+  if (h.w < 0.5) { hv[g] = vec4<f32>(V, w, 1.0); jd[g] = jb; return; }
+  let pinned = s1.z > 0.5;
+  // 숨은 무게는 깊이 쪽(2D 한 장 앞뒤)에서 이어진 구조가 받친다고 본다(HEAVY_FALL=1이면 핀 없는 덩어리의 숨은 무게도 떨어짐): 구멍이 앞·뒤 벽을 다 끊어
+  // 2D에선 위 차체가 떨어져 나가도 실제 전차는 옆벽으로 이어져 있다. 예전엔 위 차체가 1000배 무게로 떨어져 바퀴를 짓눌렀다
+  let fall = !pinned && u.p1 > 0.5;
+  let Vp = h.xy + select(vec2<f32>(0.0), vec2<f32>(0.0, u.gdt), fall);
+  let Vn = Vp + (V - Vp) / u.k; let wn = h.z + (w - h.z) / u.k;
+  hv[g] = vec4<f32>(Vn, wn, 1.0);
+  jd[g] = jb + vec4<f32>(Vn - V, wn - w, 0.0);
+}
