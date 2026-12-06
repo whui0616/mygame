@@ -1066,7 +1066,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 되튀는 속도 상한: 낱개 고체·가루는 탄성 한계 속도(velEl, 몇 m/s)까지만. 빠른 조각은 한 단계에 0.5칸씩 움직여 겹침 스프링보다 먼저 여기 걸리는데,
       // 예전엔 속도와 상관없이 30%를 되돌려 1000 m/s 조각이 300 m/s로 화면을 거꾸로 가로질렀다 (그린 고정 벽에서는 10 m/s 안팎으로 멈춤)
       // 액체(녹은 금속 포함)도 화면 끝에 30%로 튀지 않는다: 폭발 뒤 260 m/s 녹은 강철이 화면 끝에서 −79 m/s로 되돌아왔다 (EDGE_LIQ_OLD=1이면 예전)
-      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2 || (kind == 3 && EDGE_LIQ))) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
+      // 금속 증기·금속 플라스마(aux = 고체·액체 원래 재질)도: 화면 끝에 닿은 텅스텐 증기가 e 0.22로 291 m/s 되돌아왔다 (식으면 다시 금속 조각이 된다)
+      let edgeOb = ri(aux); let edgeMetalGas = EDGE_LIQ && (mat == M_VAPOR || mat == M_PLASMA) && edgeOb > 0 && edgeOb < NM && ri(MT(edgeOb, 0).x) <= 3;
+      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2 || (kind == 3 && EDGE_LIQ) || edgeMetalGas)) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * 0.3, rb); }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
       if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
