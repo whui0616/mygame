@@ -45,6 +45,12 @@ pub fn probe(e: &mut Engine, key: &str) {
         let (cs, sn) = (ang.cos(), ang.sin());
         let mut used = std::collections::HashSet::new();
         let mut made = Vec::new();
+        // 새 탄 자리에 이미 있는 입자가 있으면(겹쳐 만들면 첫 세부 단계에 탄이 장갑 속에서 녹고 사방으로 튄다) 발사 반대쪽으로 2칸씩 물려 빈 자리를 찾는다 (BS_KEEP=1이면 그대로)
+        let mut at = at.clone();
+        { let mut occ: std::collections::HashMap<(i32, i32), usize> = Default::default(); for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] > 0.5 { let p = e.rb.data[i * 8]; occ.insert((p[0].floor() as i32, p[1].floor() as i32), q[0] as usize); } }
+          let count = |at: &Vec<f32>| { let mut hit = std::collections::BTreeMap::<String, usize>::new(); for c in &cells { let (fx, fy) = (c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32); for dy in -1..=1 { for dx in -1..=1 { if let Some(&m) = occ.get(&(X + dx, Y + dy)) { *hit.entry(e.db.mats[m].name.clone()).or_default() += 1; } } } } hit };
+          let h0 = count(&at); println!("새 탄 자리 ({:.0},{:.0}) 겹침(1칸 안, 칸 수): {:?}", at[0], at[1], h0);
+          if std::env::var("BS_KEEP").is_err() { let mut k = 0; while !count(&at).is_empty() && k < 200 { at[0] -= 2.0 * cs; at[1] -= 2.0 * sn; k += 1; } if k > 0 { println!("  빈 자리로 옮김: ({:.0},{:.0}) 겹침 {:?}", at[0], at[1], count(&at)); } } }
         for c in &cells { let (fx, fy) = (c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32);
             if !used.insert((X, Y)) { continue; }
             if let Some(k) = e.spawn(X as f32 + 0.5, Y as f32 + 0.5, c.2, SpawnOpt { group: g, vx: v[0], vy: v[1], ..Default::default() }) { made.push(k as usize); } }

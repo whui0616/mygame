@@ -369,7 +369,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -657,11 +657,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
+                // FAST_FRIC: 빠른 충돌의 법선 충격량에는 쿨롱 마찰 충격량(≤ FAST_MU × 법선, 미끄럼을 멈추는 데까지)이 따른다. 예전엔 마찰이 겹침 용수철 힘에만 걸려
+                // 1367 m/s 녹은 텅스텐이 고정 장갑에 비스듬히 맞으면 접선 속도 244 m/s를 그대로 들고 미끄러지다 다음 면에 맞아 −100 m/s로 거꾸로 날았다. 지운 미끄럼 에너지는 열로
+                var fdv = vec2<f32>(0.0);
+                if (FAST_FRIC && vtl > 1e-6 && dvn > 0.0) { let dl = min(FAST_MU * dvn, vtl); fdv = vt / vtl * dl * mu / max(mass, 1e-4); gImp += fdv; fQ += select(0.5, 1.0, pinj || jBody) * mu * (vtl * dl - 0.5 * dl * dl); }
                 // 연성 금속끼리도 장부로 낸다(DUCT_LED). 단 맞닿는 속도 DUCT_LED_V(500 m/s) 넘는 탄도 관통은 armor 테이트 저항이 맡으니 예전대로(같이 세면 1700 m/s 텅스텐 막대가 판 조각에 30% 더 느려졌다).
                 // 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
                 // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
                 // 덩어리 입자에 맞은 낱개 입자: 실제로 받은 만큼(아래 평균·상한 뒤) 장부로 그 덩어리에 달아 둔다 (덩어리 쪽은 이 쌍을 dp로 따로 세지 않는다)
-                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
+                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4) + fdv; gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -1047,6 +1051,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
     var dvcK = 1.0;
     if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; dvc *= dvcK; } }
+    if (FAST_FRIC && fQ > 0.0 && gImpN > 0.0) { let cS = CELL_M * 60.0 * u.sub; dTe += fQ * dvcK / gImpN * 1e-3 * cS * cS / max(Ci, 0.1); }
     if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; }
     vel += dvc + (acc - accC) * dt;
     vel += tearDv;
