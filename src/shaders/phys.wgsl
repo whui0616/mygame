@@ -252,7 +252,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl0 & F_DET) != 0) { aux = select(select(0.0, (20.0 + h1(fi) * 40.0) * u.sub, mat == M_SMOKE), (3.0 + h1(fi) * 5.0) * u.sub, mat == M_FIRE); }
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
-  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1;
+  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1; var xTag = 0.0;
   var accS = vec2<f32>(0.0); var accSC = vec2<f32>(0.0); var kSum = 0.0;   // 용수철 힘(결합·접촉)과 그 강성 합: 한 입자에 용수철이 많이 걸리면 단계가 클 때 터진다 (아래 이동)   // 접촉 법선 힘만 따로, 접촉 하나가 줄 수 있는 가장 큰 속도 변화
   if (kind == 4 && mat != M_PGAS) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
@@ -370,7 +370,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0;   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var gD = vec2<f32>(0.0); var gW = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -393,8 +393,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (pgScene && (mat == M_PGAS) != (mj == M_PGAS) && (flj & F_PIN) == 0 && !pinned) { continue; }
           // 장부: armor가 j 속도를 바꾸며 그 운동량을 나에게 달아 두었으면 내가 낸다 (작용·반작용)
           if ((flj & (F_XFER | F_XFER2)) != 0) {
-          if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; if (LED_DBG) { ledA -= x.yz; } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
-          if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
+          if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; if (LED_DBG) { ledA -= x.yz; } if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let w = dot(x.yz, vel) * 1e-3 * cS * cS; edAdd(select(select(select(28u, 27u, Rj.x < 0.5), 26u, (flj & F_PIN) != 0), 25u, sameGrp(grp, Rj.x)), w); edAdd(30u, x.w); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
+          if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let tg = fract(x.w); edAdd(select(select(29u, 31u, tg > 0.2), 26u, tg > 0.4), dot(x.yz, vel) * 1e-3 * cS * cS); } if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
           let jj = f32(j + 1);
           // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
           if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
@@ -439,7 +439,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
             var delta = 1.0 - r; let mjm = pmass(mj, Qj.w); let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
-            let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5;
+            let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5; var exPair = false;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
             let ei = select(mass, effMf(grp, mass, pos, n, fl0), inBody); let ej = select(mjm, effMf(Rj.x, mjm, Pj.xy, n, flj), jBody);
             var mu = ei * ej / (ei + ej); if (pinned || fixedMat) { mu = ej; } if (pinj) { mu = ei; }
@@ -632,9 +632,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // 덩어리끼리 부딪쳐도 한 입자가 받는 열은 맞닿은 두 입자의 환산 질량으로만 센다 (덩어리 질량으로 세면 맞닿은 입자 수만큼 겹쳐 세어 가만히 놓인 강철이 달아올랐다).
                   // 덩어리 전체가 잃는 몫은 shape.wgsl이 강체 맞춤에서 센다
                   let vm = vn * CELL_M * 60.0 * u.sub; let muK = mass * mjm / max(mass + mjm, 1e-4) * 1e-3;
-                  if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { dT += 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
+                  let exP = COLL_EX && fastHit && ((jBody && (COLL_EX_ANY || dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw))) || (pinj && COLL_EX_PIN) || (!jBody && !pinj && COLL_EX_LL)) && kind <= 2 && kj <= 2 && ((m5.w >= 0.69 && MT(mj, 5).w >= 0.69) || (ductI && !ductJ && pinj)) && (u32(u.pad2) & 4u) == 0u;
+                  if (exP) { exPair = true; }
+                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); if (COLL_DTE) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, COLL_DTE)); }
                   // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
-                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { dT += 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); }
+                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { let hq = 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); if (COLL_DTE) { dTe += hq; } else { dT += hq; } edAdd(28u, hq * Ci * select(dt, 1.0, COLL_DTE)); }
                 } else if (kind <= 2 && kj <= 2 && (u32(u.pad2) & 67108864u) == 0u) {
                   // 실제 단위: 두 입자의 환산 질량으로 이 충돌이 지우는 운동 에너지 ½·μ·v²·(1−e²)를 J로 (깨며 지나가면 깬 몫 Eu/Ef만), 약한 쪽이 더 받게 share로 나눈다.
                   // 짓누르는 일은 아래 짓누르는 덩어리 쪽이 실제로 준 충격량으로 센다. 한 번에 생기는 열이라 dt를 곱하지 않는다(dTe).
@@ -655,6 +657,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
+                // COLL_EX: 이 쌍이 지운 운동 에너지를 실제로 준 충격량으로 센다. 상대가 낱개면 상대도 같은 쌍을 제 쪽에서 세니 상대 속도 몫은 반씩,
+                // 덩어리(장부로 받음)·고정이면 내가 다 센다, 장부를 못 받는 빠른 덩어리면 상대 쪽 일은 없다 (아래에서 평균·상한 뒤 −½|Δv|² 빼고 열로)
+                if (exPair) { let g = -n * dvn * mu / max(mass, 1e-4); gD += g;
+                  let ledg = jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u));
+                  if (!jBody && !pinj) { gW += 0.5 * dot(g, Pj.zw - P.zw); } else if (ledg || pinj) { gW += dot(g, select(Pj.zw, vec2<f32>(0.0), pinj) - P.zw); } else { gW += dot(g, -P.zw); } }
                 // 연성 금속끼리도 장부로 낸다(DUCT_LED). 단 맞닿는 속도 DUCT_LED_V(500 m/s) 넘는 탄도 관통은 armor 테이트 저항이 맡으니 예전대로(같이 세면 1700 m/s 텅스텐 막대가 판 조각에 30% 더 느려졌다).
                 // 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
                 // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
@@ -1042,7 +1049,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
     var dvcK = 1.0;
     if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; dvc *= dvcK; } }
-    if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; }
+    if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; xTag = 0.0; }
+    if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK)); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); } }
     vel += dvc + (acc - accC) * dt;
     vel += tearDv;
     // 고정된 판·벽 쪽으로 남은 법선 속도는 지운다 (조각 무더기가 뒤에서 밀어도, 깨지지 않은 고정 장갑 속으로 스며들지 않는다)
@@ -1348,17 +1356,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let s2 = fwdS(fwdL, vel, rem); if (s2 <= 0.0 && s2 < best) { to = fwdL; best = s2; } }
         let s3 = fwdS(xferTo, vel, rem); if (s3 <= 0.0 && s3 < best) { to = xferTo; best = s3; }
         if (to >= 0 && to == xferTo) { xferOut -= rem; }
-        else if (to >= 0 && xferTo < 0 && ledPh) { xferTo = to; xferOut = -rem; }
+        else if (to >= 0 && xferTo < 0 && ledPh) { xferTo = to; xferOut = -rem; xTag = 0.25; }
         else { vel += rem / mass; }
       } }
   }
   // 이번 단계에 깨져 덩어리에서 빠진 입자: 강체 맞춤(gsum)은 깨진 입자의 dp를 세지 않으니, 이 입자가 덩어리에 넘길 충격량을
   // 아직 붙어 있는 같은 덩어리 이웃에 장부(F_XFER2)로 넘겨 다음 단계에 덩어리가 받게 한다. 이게 없으면 상대(공)는 다 잃고 이쪽 덩어리는 못 받는다
   if ((fl & F_BROKEN) != 0 && (fl0 & (F_BROKEN | F_PIN)) == 0 && inBody && xferTo < 0 && bodyNb >= 0 && ledPh && (dot(dpo, dpo) + dot(dpE, dpE) + dpNW) > 0.0 && (u32(u.pad2) & 32768u) == 0u) {
-    xferTo = bodyNb; xferOut = -(dpo / nCo + dpE + select(vec2<f32>(0.0), dpSumW / max(dpNW, 1.0) / max(textureLoad(tGS6, gTex(R.x), 0).w, 1.0), dpNW > 0.0)); dpSumW = vec2<f32>(0.0); dpNW = 0.0; dpo = vec2<f32>(0.0); dpE = vec2<f32>(0.0);
+    xTag = 0.5; xferTo = bodyNb; xferOut = -(dpo / nCo + dpE + select(vec2<f32>(0.0), dpSumW / max(dpNW, 1.0) / max(textureLoad(tGS6, gTex(R.x), 0).w, 1.0), dpNW > 0.0)); dpSumW = vec2<f32>(0.0); dpNW = 0.0; dpo = vec2<f32>(0.0); dpE = vec2<f32>(0.0);
   }
   if (LED_DBG) { xfer[5 * XNP() + i] = vec4<f32>(ledA.x, accDB.x * dt * mass, accDL.x * dt * mass, (vel.x - P.z) * mass); if (cavDbg.w < -700.0) { xfer[5 * XNP() + i] = cavDbg; } }
-  if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step)); fl |= F_XFER2; }
+  if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step) + select(0.0, xTag, EDIAG)); fl |= F_XFER2; }
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpW = vec2<f32>(0.0); if (dpNW > 0.0) { dpW = dpSumW / dpNW; }
