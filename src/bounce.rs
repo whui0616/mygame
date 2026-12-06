@@ -84,7 +84,7 @@ pub fn probe(e: &mut Engine, key: &str) {
         // BS_TRACE=번호 BS_TF=첫,끝 프레임: 그 프레임들 동안 입자 하나를 세부 단계·패스마다 찍는다 (engine trace)
         if let Some(tf) = envf("BS_TF") { e.trace_on = e.trace.is_some() && (f + 1) as f32 >= tf[0] && (f + 1) as f32 <= *tf.get(1).unwrap_or(&tf[0]); }
         tc.run(e, n, dt); subs += n as u64; f += 1;
-        if !e.trace_out.is_empty() { println!("  trace f{f} ({}줄):", e.trace_out.len()); let mut sk = 0; for l in e.trace_out.drain(..) { if ["장갑뒤", "물리뒤", "맞춤뒤", "끝"].iter().any(|k| l.contains(k)) { println!("{l}"); } else { sk += 1; } } println!("    (바뀐 것 없는 세부 단계 {sk}개 생략)"); }
+        if !e.trace_out.is_empty() { let nsub = e.trace_out.iter().filter(|l| l.contains(" 세부") && !l.contains("개 (")).count(); println!("  trace 시험 프레임 f{f} (세부 단계 {nsub}개, 이 시험 프레임에 엔진 프레임 {}개):", e.trace_out.iter().filter(|l| l.contains("개 (")).count()); let mut sk = 0; for l in e.trace_out.drain(..) { if l.contains("개 (") || ["장갑뒤", "물리뒤", "맞춤뒤", "끝"].iter().any(|k| l.contains(k)) { println!("{l}"); } else { sk += 1; } } println!("    (바뀐 것 없는 세부 단계 {sk}개 생략)"); }
         e.read_sync();
         // 탄 = 쏜 덩어리이거나, 탄 재질이면서 선반(x<60) 밖에 있는 입자 (덩어리에서 풀려도 탄으로 센다)
         shot = (0..e.rb.n).map(|i| { let q = e.rb.data[i * 8 + 1]; q[0] > 0.5 && ((e.rb.data[i * 8 + 2][0] - g).abs() < 0.5 || (smat.contains(&(q[0] as usize)) && e.rb.data[i * 8][0] > 60.0)) }).collect();
