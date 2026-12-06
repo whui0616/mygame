@@ -235,6 +235,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m7 = MT(mat, 7); let m8 = MT(mat, 8); let m9 = MT(nucMat(mat, Q.w), 9); let m10 = MT(mat, 10); let m11 = MT(mat, 11);
   let bio = isBio(mat); var oxNear = false; var wreact = false; var wetNear = false;
   let kind = ri(m0.x);
+  // 금속 증기·금속 플라스마(aux = 고체·액체 원래 재질)는 부딪힘에서 녹은 금속 방울처럼(종류 3) 본다: gaswall 막힘 지도 대신 입자 접촉으로 막혀야 맞은 쪽과 운동량을 주고받는다 (VAPOR_SKIP)
+  let ob0 = ri(Q.w); let metalGas = VAPOR_SKIP && (mat == M_VAPOR || mat == M_PLASMA) && ob0 > 0 && ob0 < NM && ri(MT(ob0, 0).x) <= 3;
+  let kindC = select(kind, 3, metalGas);
   let sleepable = sleepableMat(mat, kind, m9, MT(mat, 10).y);
   let mass = pmass(mat, Q.w); let HD = m0.z; let strain = m0.w;
   let fl0 = ri(R.y);
@@ -520,7 +523,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               }
             }
             // 빠르게 다가오는 낱알·조각(약 9 m/s 넘게)은 스프링 대신 충격량으로 바로 법선 속도를 지운다 (반발 e). 몸 입자는 아래 dpSum 경로
-            let fastHit = !inBody && ((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2)) && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
+            let fastHit = !inBody && ((kind <= 2 && kj <= 2) || (pinj && kindC <= 4 && kj <= 2)) && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }

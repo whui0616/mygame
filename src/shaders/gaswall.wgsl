@@ -47,6 +47,10 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   let mat = ri(cur[o + 1].x); if (mat <= 0 || mat >= NM || !gasLike(mat)) { return; }
   if ((ri(cur[o + 2].y) & F_PIN) != 0) { return; }
   pgMode = mat == M_PGAS;
+  // 금속 증기·금속 플라스마(무거운 금속 알갱이, 식으면 다시 금속)는 여기서 막지 않는다: 막힘 지도(amask)는 지난 공기 단계 것이라
+  // 장갑 조각이 빠르게 움직이는 곳에서는 이미 비어 있는 자리도 막혀 보이고, 여기서 바꾼 속도는 부딪힌 쪽에 안 넘어가 운동량이 사라진다.
+  // 대신 phys 입자 접촉(녹은 금속처럼 종류 3으로 보고 고정 벽에 fastHit)이 맞닿은 입자와 운동량을 주고받으며 막는다 (VAPOR_GW=1이면 예전처럼 여기서 막음)
+  if (VAPOR_SKIP) { let ob0 = ri(cur[o + 1].w); if ((mat == M_VAPOR || mat == M_PLASMA) && ob0 > 0 && ob0 < NM && ri(MT(ob0, 0).x) <= 3) { return; } }
   let P = cur[o]; let a = pv.xy; let d = P.xy - a; let len = length(d);
   if (len < 1e-5 || len > 4.0) { return; }   // 멀리 뛴 것(가장자리 이어짐, 순간 이동)은 건너뛴다
   var c = vec2<i32>(floor(a));
