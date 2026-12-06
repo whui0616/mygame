@@ -1373,6 +1373,16 @@ impl Engine {
             (12.0 * l2).sqrt() <= 2.0 * (k / len) + 2.0 && (((b[2] - b[0]) as f64 + 9.0) * ((b[3] - b[1]) as f64 + 9.0)) <= self.mpm.nodes() as f64 };
         if whole && ke_j > cap_all { return Err(format!("탄 에너지 {ke_j:.0} J > 판이 받을 일 {cap_all:.0} J, 구멍 모델로 둠")); }
         if !whole && ke_j > cap_reg { return Err(format!("탄 에너지 {ke_j:.0} J > 맞을 자리가 받을 일 {cap_reg:.0} J, 구멍 모델로 둠")); }
+        // 판이 받을 일의 2배(예전 문턱)를 넘는 센 탄은 탄 길로 본 판 두께가 탄 폭의 PLATE_TW배(기본 3) 이하일 때만 판 입자로: 얇은 판은 접시처럼 휘고 꽃잎으로
+        // 찢기지만, 두꺼운 판은 구멍 둘레만 깎여 나간다. 이게 없으면 1700 m/s 55° 막대가 10칸 고정판(시선 17칸)을 두 동강 내 반쪽씩 30° 넘게 꺾었다
+        let cap2 = (if whole { cap_all } else { cap_reg }) * 2.0 / eps;
+        if ke_j > cap2 {
+            let tk_los = { let mut k = 0.0f32; while k < 64.0 { let x = hp[0] + dir[0] * k; let y = hp[1] + dir[1] * k;
+                match cell.get(&(x.floor() as i32, y.floor() as i32)) { Some(&s) if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 => k += 0.5, _ => break } } k };
+            let tw = std::env::var("PLATE_TW").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0);
+            let wd = (hi - lo + 1.0).max(1.0);
+            if tk_los > tw * wd { return Err(format!("센 탄(받을 일의 {:.1}배)에 두꺼운 판(시선 {tk_los:.1}칸 > 탄 폭 {wd:.1}칸 × {tw}), 구멍 모델로 둠", ke_j / (cap2 / 2.0))); }
+        }
         Ok(PlatePlan { g, whole, hit: hp, rad, reg, mem, width: hi - lo + 1.0 })
     }
     /// 쏘는 탄의 길을 따라가며 처음 만나는 연성 금속 덩어리를 찾는다 (지난 읽기 기준). 그 덩어리가 곧은 판이면 통째로,
