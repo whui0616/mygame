@@ -238,6 +238,8 @@ pub struct Engine {
     /// 판 휨 연속체 계산 (mpm.rs). PLATE_MODE=lsm이면 예전 영역 맞추기, joint면 조각 강체+관절
     pub mpm: crate::mpm::Mpm, plate_mpm: bool,
     lsm_mode: bool,
+    /// 이번 relab이 판 휨 조준(plate_aim)의 덩어리 번호 바꾸기뿐이면 참: 발사 프레임의 "발사만" 판정을 깨지 않는다
+    relab_quiet: bool,
     /// 판 입자로 바꾼 덩어리 번호 → 그 입자 칸들 (되돌릴 때 이 번호로 다시 묶는다)
     lsm_done: std::collections::HashMap<i64, Vec<u32>>,
     /// 중력장과 환경 설정 (world.rs)
@@ -514,7 +516,7 @@ impl Engine {
             high_water: 0, free_list: Vec::new(), in_free: vec![false; n], spawned_at: vec![u64::MAX; n], spawn_recs: Vec::new(),
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
-            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_cpu: Vec::new(), merged: Default::default(),
+            grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
             rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
@@ -779,7 +781,7 @@ impl Engine {
         // 이미 있는 물체를 발사하는 것만으로는 장면에 필요한 기능(기체·폭발·전기·식물)이 바뀌지 않는다: 발사만 있었으면 단계별 패스를 모두 켜지 않는다.
         // (발사 뒤 8프레임 동안 회로·세계·기체·폭발 패스가 빠른 탄 때문에 20~50배로 쪼갠 세부 단계마다 모두 돌아, 100% 속도에서 발사하면 첫 프레임이 0.65~1초 걸렸다)
         // 맞아서 뜨거워지면 다음 읽기가 need.gas를 켠다. LAUNCH_ALL=1이면 예전처럼
-        let launch_only = self.launch.is_some() && self.spawn_recs.is_empty() && self.op.tool == 0 && self.tool_q.is_empty() && self.rel.is_none() && self.booms.is_empty() && !self.relab_on && std::env::var("LAUNCH_ALL").is_err();
+        let launch_only = self.launch.is_some() && self.spawn_recs.is_empty() && self.op.tool == 0 && self.tool_q.is_empty() && self.rel.is_none() && self.booms.is_empty() && (!self.relab_on || self.relab_quiet) && std::env::var("LAUNCH_ALL").is_err();
         if (event && !launch_only) || !run { self.ev_all = self.frame_no + 1; }
         if std::env::var("IDLE_DBG").is_ok() && self.frame_no % 10 == 0 { eprintln!("idle? spawns {} tool {} tq {} launch {} rel {} booms {} air {} relab {} walls {} devs {} fx {} world {}/{}/{}/{:?}/{}/{} seen {:?} ev {} need {:?} vfast {}",
             self.spawn_recs.len(), self.op.tool, self.tool_q.len(), self.launch.is_some(), self.rel.is_some(), self.booms.len(), self.air_tools.len(), self.relab_on, self.circuit.any_walls(), self.devs_live, !self.fx.quiet(),
@@ -911,7 +913,7 @@ impl Engine {
             }
             self.prof = prof;
             if clear_blast { self.blast_dirty = false; }
-            if self.relab_on { self.relab_on = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
+            if self.relab_on { self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
@@ -1204,7 +1206,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfs = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1232,8 +1234,9 @@ impl Engine {
             // 화약 가스 알갱이 자체의 속도로는 쪼개지 않는다 (PGAS_V=1이면 예전처럼): 압력이 칸마다 달라 알갱이가 수천 m/s로 떨어도 압력은 칸 지도로 정해지고,
             // 움직임은 세부 단계마다 0.5칸, 벽은 gaswall이 막는다. 압력 안정은 가상 속도(vsig)로 쪼갠다
             if self.rb.data[s * 8 + 1][0] as usize == pgas { vf = vf.max(crate::propgas::vsig(self.rb.data[s * 8 + 5][3], self.db.table_mass(pgas), self.db.sub)); if crate::propgas::count_vel() { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } }
-            else { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
+            else { let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if sp > vf { vf = sp; vfs = s; } }
         }
+        if std::env::var("SPLIT_DBG").is_ok() && vfs < self.rb.n { let r = self.rb.data[vfs * 8 + 2]; let p = self.rb.data[vfs * 8]; eprintln!("가장 빠른 입자 #{vfs} 재질 {} 깃발 {:x} 덩어리 {} 속도 {vf:.3} 자리 ({:.1},{:.1})", self.rb.data[vfs * 8 + 1][0], r[1] as i32, r[0], p[0], p[1]); }
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
         if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
         if self.rb.frame >= self.vfast_frame { self.vfast = vf.max(self.vbump); self.vfast_frame = self.rb.frame; }
@@ -1304,7 +1307,7 @@ impl Engine {
             let g = d[s * 8 + 2][0].round() as i64;
             match self.joint_done.get(&g) { Some(&o) if d[s * 8 + 1][0] > 0.5 && o != g && origin.is_none_or(|x| x == o) => [g as f32, o as f32, 0.0, 0.0], _ => [0.0; 4] }
         }).collect();
-        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true;
+        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true; self.relab_quiet = false;
         match origin { None => self.joint_done.clear(), Some(o) => { self.joint_done.retain(|_, v| *v != o); self.joint_never.insert(o); } }
     }
     /// 판 입자로 바꾼 판을 다시 덩어리로 (g가 None이면 모두). 찢어져 떨어진 부분은 다음 읽기에 find_splits가 나눈다
@@ -1427,7 +1430,11 @@ impl Engine {
         self.group_seq += 1.0; let ng = self.group_seq;
         let mut rel = vec![[0.0f32; 4]; lim];
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
+        let was = self.relab_on;
         self.relab_put(&rel);
+        // 판 입자 자리 덩어리 번호만 바꾸는 relab은 회로·세계·기체·폭발 패스가 필요 없다: 이것 때문에 "발사만" 판정이 깨져 쪼갠 세부 단계마다 모든 패스가 돌았다
+        // (켬일 때 맞은 첫 프레임 기록 시간 55→120 ms, 클라우드). PLATE_RELAB_ALL=1이면 예전
+        if !was && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
         self.sup_l = 0.0;
         if !self.mpm.add(&self.queue, &reg, ng as u32 | 0x4000_0000) { eprintln!("판 휨: 판 입자 자리가 없음"); return; }
         // 떼어 낸 덩어리가 어디에도 고정되지 않았으면(바닥에 놓인 상자·떠 있는 차체) 닻 하중을 켠다: 안 켜면 판이 받은 운동량이 고정 마디로 사라져
@@ -1692,7 +1699,7 @@ impl Engine {
     pub fn ungroup(&mut self, g: f32) {
         let d = &self.rb.data; let lim = self.rb.n;
         let rel: Vec<[f32; 4]> = (0..lim).map(|s| if d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g).abs() < 0.5 { [g, 0.0, 0.0, 0.0] } else { [0.0; 4] }).collect();
-        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true;
+        self.queue.write_buffer(&self.relab, 0, bytemuck::cast_slice(&rel)); self.relab_on = true; self.relab_quiet = false;
     }
     pub fn cluster_group(&mut self, g: f32, size: f32) -> usize {
         let d = &self.rb.data; let lim = self.rb.n;
@@ -1763,7 +1770,7 @@ impl Engine {
         self.high_water = hw;
         self.free_list.clear(); self.in_free.fill(false);
         self.spawned_at[..hw as usize].fill(0); self.spawned_at[hw as usize..].fill(u64::MAX);
-        self.relab_on = false; self.relab_cpu.clear(); self.merged.clear(); self.pending_rb = None; self.fiss_clear = true;
+        self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); self.merged.clear(); self.pending_rb = None; self.fiss_clear = true;
         self.launch = None; self.rel = None; self.booms.clear();
         self.group_seq = self.group_seq.max(group_seq);
         if hw == 0 { self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0; self.rb.moving = 0; }
