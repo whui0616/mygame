@@ -8,12 +8,14 @@ run() { # 이름 기대 환경변수...
   local out; out=$(env ARMOR_PROBE=1 "$@" "$B" 2>&1)
   local rec; rec=$(echo "$out" | grep "기록:" | tail -1)
   local ratio; ratio=$(echo "$out" | grep "에너지:" | tail -1 | sed -n 's/.*비율 \([0-9.]*\).*/\1/p')
+  local wsum; wsum=$(echo "$out" | grep "장부:" | tail -1 | sed -n 's/.*합 비율 \([0-9.]*\).*/\1/p')
   local got=pass; echo "$rec" | grep -q "관통 못 함" && got=stop
   local ok=OK
   [ "$got" != "$want" ] && ok=FAIL
   awk -v r="${ratio:-9}" 'BEGIN{exit !(r>1.0)}' && ok=FAIL
+  [ -n "$wsum" ] && awk -v r="$wsum" 'BEGIN{exit !(r>1.05)}' && ok=FAIL
   [ $ok = FAIL ] && fail=1
-  printf '%-4s %-38s 기대 %-4s 결과 %-4s 비율 %-5s | %s\n' "$ok" "$name" "$want" "$got" "${ratio:-?}" "$(echo "$rec" | sed 's/^기록: //' | cut -c1-90)"
+  printf '%-4s %-38s 기대 %-4s 결과 %-4s 비율 %-5s 벽포함 %-5s | %s\n' "$ok" "$name" "$want" "$got" "${ratio:-?}" "${wsum:-?}" "$(echo "$rec" | sed 's/^기록: //' | cut -c1-90)"
   [ -n "$PS_TEMP" ] && echo "     $(echo "$out" | grep '탄 온도:' | tail -1)"
 }
 # 실시간(PROBE_DT=1) 열 장부: 첫 프레임 안에 이미 맞으므로 발사 때 운동 에너지 대비 끝 열(절대 줄)로 잰다. 박힌 뒤 떨림·결합 끊김이 열을 만들면 1을 넘는다

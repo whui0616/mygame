@@ -352,7 +352,7 @@ pub fn probe(e: &mut Engine) {
     let a = ang.to_radians();
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
-    let mut tot0: Option<crate::engine::Totals> = None;
+    let mut tot0: Option<crate::engine::Totals> = None; let mut wq0 = 0.0f64;
     // 1.5 km/s 탄은 한 화면 프레임(1/60초)에 화면을 몇 번 건너간다. 기록을 보려면 슬로모션으로 본다 (실제 척도는 그대로, 프레임당 게임 시간만 줄인다)
     e.dt = env("PROBE_DT", (0.4 / v.max(1e-3)).min(1.0));
     println!("슬로모션 dt={:.4} (프레임당 {:.2} ms)", e.dt, e.dt * 1000.0 / 60.0);
@@ -383,7 +383,7 @@ pub fn probe(e: &mut Engine) {
         }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
-        if tot0.is_none() { tot0 = Some(e.totals()); }
+        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); }
         if std::env::var("PROBE_TDIFF").is_ok() {
             static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
             let mut pv = PREV.lock().unwrap();
@@ -677,6 +677,8 @@ pub fn probe(e: &mut Engine) {
         if std::env::var("LSM_E").is_ok() { let (mut hl, mut ho) = (0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { hl += h; } else { ho += h; } } println!("    열 나눔(강철 3.9 J/K 가정): 판 입자 {hl:.0} J · 나머지 {ho:.0} J");  let mut rows: std::collections::BTreeMap<i32, (f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; let r = rows.entry((p[1] / 5.0).floor() as i32).or_insert((0.0, 0.0, 0.0)); r.0 += p[0]; r.1 += 1.0; r.2 += e.rb.data[s * 8 + 7][0]; } println!("    판 모양(5칸 줄마다 평균 x / 쉼 x): {}", rows.iter().map(|(y, r)| format!("{}:{:.1}/{:.1}", y * 5, r.0 / r.1, r.2 / r.1)).collect::<Vec<_>>().join(" ")); }
         println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
+        // 벽·화면 끝 쪽으로 빠져나간 열(벽 입자는 고정이라 데우지 않고 장부에만 적음): 장부 합 = 늘어난 열 + 빠져나간 열
+        { let wo = e.wall_out_j() - wq0; println!("장부: 잃은 운동 에너지 {:.1} J = 늘어난 열 {:.1} J + 빠져나간 열(벽) {:.1} J + 안 맞은 몫 {:.1} J · 합 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, wo, (a.ke_j - b.ke_j) - (b.heat_j - a.heat_j) - wo, (b.heat_j - a.heat_j + wo) / (a.ke_j - b.ke_j).max(1e-9)); }
     }
     // 끝에 탄(발사 때 탄이던 입자) 온도: 최고·평균·녹는점 넘은 수. 벽·화면 끝에 부딪힌 탄이 통째로 녹는 것 같은 열 몰림을 잡는다 (84dd70c와 견줄 것)
     {

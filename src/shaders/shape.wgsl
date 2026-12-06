@@ -12,7 +12,8 @@ struct SU { velK: f32, sleep: f32, relabOn: i32, count: u32, dt: f32, vcap: f32,
 @group(0) @binding(9) var<uniform> u: SU;
 @group(0) @binding(10) var<storage, read> jd: array<vec4<f32>>;   // 소성 관절(joint.wgsl)이 이번 단계에 바꾼 덩어리 속도·각속도
 @group(0) @binding(11) var tGS5: texture_2d<f32>;   // 실제 충격량 합(xy)과 그 회전 몫(z): 접촉 수로 나누지 않는다
-@group(0) @binding(12) var tGS6: texture_2d<f32>;   // 벽·고정 입자와의 접촉 dp 합(xy), 회전 몫(z), 벽 접촉 입자 수(w): 벽 접촉끼리만 평균
+@group(0) @binding(12) var tGS6: texture_2d<f32>;
+@group(0) @binding(13) var<storage, read_write> lst: array<atomic<u32>>;   // [LST_WQ..+1]: 벽으로 빠져나간 열 누적 (0.01 J, 64비트)   // 벽·고정 입자와의 접촉 dp 합(xy), 회전 몫(z), 벽 접촉 입자 수(w): 벽 접촉끼리만 평균
 // 벽 열 앞쪽 무게: 움직이는 방향 앞쪽(덩어리 중심에서 본 자리 p·진행 방향)일수록 WALL_LB칸마다 e배. gsum이 덩어리별로 Σm·w를 모으고 shape가 같은 식으로 나눈다
 fn wallW(p: vec2<f32>, v: vec2<f32>) -> f32 { let sv = length(v); if (!WALL_FRONT || sv < 1e-5) { return 1.0; } return exp(clamp(dot(p, v / sv) / WALL_LB, -40.0, 40.0)); }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
@@ -83,7 +84,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 벽·고정 입자에 부딪혀 덩어리가 잃은 운동 에너지 −(V0·Dw + Dw²/2M): 벽은 움직이지 않으니 잃은 몫이 다 열이다.
   // phys는 연성 금속과 비연성(벽) 쌍의 충돌 열을 세지 않아, 납탄이 끝 벽에 박히면 운동 에너지가 열 없이 사라졌다(실시간 열 비율이 낮던 주원인).
   // 몸 전체에 질량 비율로 나눈다 (WALL_KE=0이면 예전)
-  if (duct && WALL_KE && !noHeat && s6.w > 0.5) { let Dw = s6b.xy / nW + select(vec2<f32>(0.0), s5.xy, WALL_S5); var dK = -(dot(V0, Dw) + dot(Dw, Dw) / (2.0 * M));
+  if (duct && WALL_KE && !noHeat && s6.w > 0.5) { let Dw = s6b.xy / nW + select(vec2<f32>(0.0), s5.xy, WALL_S5); var dK = -(dot(V0, Dw) + dot(Dw, Dw) / (2.0 * M)); let dK0 = dK;
     // 지운 에너지는 부딪힌 두 쪽이 소성 변형 일로 나눠 가진다: 무른 쪽이 더 받는다. 벽(화면 끝·고정 입자)은 강철로 보고(항복 WALL_YREF, 기본 강철 0.27)
     // 내 몫 = Y벽/(Y나+Y벽): 납 0.86, 강철 0.5, 텅스텐 0.43. 벽 몫은 벽이 받는다(화면 끝은 세상 밖, 그린 벽은 아직 안 데움).
     // 예전(PR 104)엔 다 탄이 받아 텅스텐 막대가 1100 m/s로 화면 끝에 부딪히면 통째로 3600°C 녹았다 (WALL_FULL=1이면 예전)
@@ -93,7 +94,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (dK > 0.0) { Ew = dK * 1e-3 * cSw * cSw * wq; }
     // 한 입자가 받는 벽 열은 끓는점까지만: 넘는 몫은 벽이 받는다(화면 끝은 세상 밖). 몰아준 열이 수만 도가 되어 9000°C 상한에서 말없이 버려지던 것을 드러내 정한다
     if (WALL_FRONT && Ew > 0.0) { var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } }
-      let bp = MT(mat, 10).x; if (bp > 0.0) { Ew = min(Ew, max(bp - Q.y, 0.0) * C); } } }
+      let bp = MT(mat, 10).x; if (bp > 0.0) { Ew = min(Ew, max(bp - Q.y, 0.0) * C); } }
+    // 장부: 벽 몫(탄과 나눈 나머지)과 끓는점 상한을 넘어 벽으로 간 몫을 '벽으로 빠져나간 열'로 센다 (0.01 J 단위 64비트, lst[NP+6..7])
+    if (dK0 > 0.0) { let lost = max(dK0 * 1e-3 * cSw * cSw * wq - Ew, 0.0); let q = u32(min(lost * 100.0 + 0.5, 4.0e9)); if (q > 0u) { let old = atomicAdd(&lst[LST_WQ], q); if (old + q < old) { atomicAdd(&lst[LST_WQ + 1u], 1u); } } } }
   if ((!duct && d > brk) || (duct && (lone || d > brk * 4.0))) { nxt[o + 2] = vec4<f32>(R.x, f32(fl | F_BROKEN), R.zw);
     if (Ew > 0.0) { var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } } nxt[o + 1] = vec4<f32>(Q.x, Q.y + Ew / C, Q.z, Q.w); }
     return; }
