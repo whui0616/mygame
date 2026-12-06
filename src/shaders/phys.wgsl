@@ -378,6 +378,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 어디에도 가지 않아, 공 속에 낀 깨진 조직이 공에 밀리기만 하고 되밀지 못해 운동량이 생겼다 (박힌 공·탄이 거꾸로 튕겨 나감)
   var Mme = mass; if (solid && !pinned && !fixedMat && grp > 0.5 && (!broken || (u32(u.pad2) & 134217728u) != 0u)) { Mme = bodyM(grp, mass); }
   let inBody = Mme > mass * 1.5; let edM0 = EDIAG && !inBody && metalLike2(mat, aux); let edN = EDIAG && !inBody && !metalLike2(mat, aux) && kind <= 2 && !pinned && !fixedMat; let edM = edM0 || edN; let edB = select(48u, 40u, edM0);
+  let psepI = PSEP && !inBody && !pinned && kind <= 3 && metalLike(mat, aux);   // 이웃 고리 밖에서 한 번만
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
@@ -413,7 +414,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
           // PSEP: 풀린 금속·녹은 금속끼리 깊이 겹치면(반 칸 안) 자리만 서로 밀어 부피를 지킨다 (속도는 안 바꿔 운동 에너지가 안 생긴다). 짓눌린 납이 판 앞에서 한 칸에 여럿 겹쳐 쌓이지 않고 옆으로 퍼진다
-          if (PSEP && !inBody && !pinned && r < PSEP_R && r > 1e-4 && kind <= 3 && kj <= 3 && (flj & F_PIN) == 0 && !(kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0) && metalLike(mat, aux) && metalLike(mj, Qj.w)) { sepD -= d / r * (PSEP_R - r) * 0.5; }
+          if (psepI && r < PSEP_R && r > 1e-4 && kj <= 3 && (flj & F_PIN) == 0 && !(kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0) && metalLike(mj, Qj.w)) { sepD -= d / r * (PSEP_R - r) * 0.5; }
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
           // 장부 나머지를 넘길 이웃 후보: 덩어리 둘(서로 다른 덩어리), 낱개 하나. 나에게 운동량을 준 쪽(탄)에 되돌려 주면 탄이 다시 빨라져 열만 쌓였다
           if (!FWD_SCAN && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && r < 1.5 && n0.z < 1e5) { if (fwdNb < 0) { fwdNb = j; fwdG = Rj.x; } else if (fwdNb2 < 0 && abs(Rj.x - fwdG) > 0.5) { fwdNb2 = j; } }
