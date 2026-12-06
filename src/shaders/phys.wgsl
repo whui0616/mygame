@@ -656,6 +656,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 var dvn = -(1.0 + eE) * vn;
                 if (brk || (brkI && !pinned)) { dvn = -(vn + sqrt(max(vn * vn - 2.0 * Eu / mu, 0.0))); if ((grp < 0.5 || Rj.x < 0.5 || broken || (flj & F_BROKEN) != 0) && kind == 1 && kj == 1 && (u32(u.pad2) & 262144u) == 0u) { dvn = max(dvn, -vn); } }
                 dvn = max(dvn, 0.0);
+                // ERODE: 덩어리(탄 뒤쪽)가 제 앞에서 짓눌려 풀린 금속을 칠 때 한 쌍이 한 단계에 주고받는 충격량은 무른 쪽 항복까지만:
+                // 뒤쪽은 항복 응력으로만 느려지고(테이트), 못 준 몫은 겹침이 되어 뒤쪽 입자가 다음에 항복해 풀린다
+                if (ERODE && jBody && mj == mat && m1.x < ERODE_Y && ductM(mat) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { let sY = DUCT_RGPA * 1e9 * min(m1.x, MT(mj, 1).x) / 0.27; let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub); dvn = min(dvn, dpY / max(mu, 1e-6)); }
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
                 // COLL_EX: 이 쌍이 지운 운동 에너지를 실제로 준 충격량으로 센다. 상대가 낱개면 상대도 같은 쌍을 제 쪽에서 세니 상대 속도 몫은 반씩,
                 // 덩어리(장부로 받음)·고정이면 내가 다 센다, 장부를 못 받는 빠른 덩어리면 상대 쪽 일은 없다 (아래에서 평균·상한 뒤 −½|Δv|² 빼고 열로)
@@ -696,7 +699,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
                   // 탄도 충돌(맞닿는 속도 약 50 m/s 넘게)에서, 상대도 금속처럼 단단할 때만: 떨어지거나 굴러 부딪치는 보통 충돌은 강체로 받고,
                   // 살·물 같은 무른 것을 지날 때는 탄이 무너지지 않는다 (그 저항은 armor.wgsl 테이트 식이 정한다)
-                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if ((Rj.x > 0.5 || pinj) && !(lsmP && MT(mj, 1).x < m1.x)) { yieldHit = true; } }
+                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if ((Rj.x > 0.5 || pinj || ((YIELD_CHAIN || (ERODE && m1.x < ERODE_Y)) && Rj.x < 0.5 && ductJ && mj == mat)) && !(lsmP && MT(mj, 1).x < m1.x)) { yieldHit = true; } }
                 }
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다
