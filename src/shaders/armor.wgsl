@@ -452,6 +452,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 조각이 구멍 벽에 비벼 잃는 운동량을 탄이 계속 대신 내서 무른 조직(뇌)에서 감속이 2배쯤 됐다. 탄 머리 앞의 조각만 끈다
   // 연성 금속 조각(강철판에서 떨어진 것)은 빼고 무른 조직 조각에만: 데스크탑 1700 m/s 55° 강철에서 잔여 속도가 22.96→17.87로 떨어졌다
   if (PUSH_NOSE && !ductile(mat) && pushS > 0.0 && abs(aheadG - pushG) < 0.5) { pushS = 0.0; }
+  // PUSH_SOFT: 탄 속도로 끌고 가는 조각 역할은 물처럼 흐르는 무른 조직(저항 R < PUSH_RMAX GPa)만. 나무·플라스틱·뼈처럼 단단한 조각은 탄 앞 물리 접촉이 이미 밀어내서
+  // 끌기까지 하면 관성 몫을 두 번 셌다 (374 g 포탄 424 m/s → 나무 6.5 cm 잔여 74%, 끌기 빼면 78%). PUSH_ALL=1이면 예전
+  if (PUSH_SOFT && pushS > 0.0 && st.y >= PUSH_RMAX) { pushS = 0.0; }
   if (pushS > 0.0 && (u32(u.p1) & 8u) == 0u) {
     let a = pushV / max(length(pushV), 1e-5); let along = dot(vel, a);
     let tgt = length(pushV) * PUSH_AX;
