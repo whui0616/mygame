@@ -167,7 +167,7 @@ pub struct Engine {
     cnt_u: wgpu::Buffer, spawn_cnt_u: wgpu::Buffer,
     phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
-    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>, p_solo: wgpu::ComputePipeline, g_solo: Vec<wgpu::BindGroup>, _sol: wgpu::Buffer, solo_on: bool, solo_live: bool,
+    pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>, p_solo: wgpu::ComputePipeline, g_solo: Vec<wgpu::BindGroup>, _sol: wgpu::Buffer, solo_on: bool, solo_live: bool, solo_go: bool,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_phys_lite: Option<(wgpu::ComputePipeline, Vec<wgpu::BindGroup>)>, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_sclr: wgpu::ComputePipeline, p_scpy: wgpu::ComputePipeline, g_sclr: wgpu::BindGroup, g_scpy: wgpu::BindGroup, sclr_u: wgpu::Buffer,
@@ -515,7 +515,7 @@ impl Engine {
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
-            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_solo, g_solo, _sol: sol, solo_on: std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), solo_live: false, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_solo, g_solo, _sol: sol, solo_on: std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), solo_live: false, solo_go: false, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_sclr, p_scpy, g_sclr, g_scpy, sclr_u,
             p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_phys_lite, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
@@ -704,8 +704,8 @@ impl Engine {
                 if c.split_pass { drop(cp); mk!("sleep"); cp = enc.begin_compute_pass(&Default::default()); }
                 let (pp, gp) = match &self.p_phys_lite { Some((l, g)) if !self.mpm.live() && !self.lsm.live => (l, &g[s]), _ => (&self.p_phys, &self.g_phys[s]) };
                 cp.set_pipeline(pp); cp.set_bind_group(0, gp, &[]); cp.dispatch_workgroups(c.wg, 1, 1);
-                // 홀로 나는 낱개 조각 행진 (solo.wgsl): phys가 모은 후보만 (간접 디스패치, 후보가 있던 묶음 뒤에만 기록)
-                if self.solo_on && self.solo_live { cp.set_pipeline(&self.p_solo); cp.set_bind_group(0, &self.g_solo[s], &[]); cp.dispatch_workgroups_indirect(&self._sol, 4); }
+                // 홀로 나는 낱개 조각 행진 (solo.wgsl): phys가 모은 후보만 (간접 디스패치). 후보가 있던 묶음 뒤나 빠른 입자(쪼갬을 부를 속도)가 있을 때만 기록
+                if self.solo_go { cp.set_pipeline(&self.p_solo); cp.set_bind_group(0, &self.g_solo[s], &[]); cp.dispatch_workgroups_indirect(&self._sol, 4); }
             }
             mk!("phys");
             if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
@@ -819,6 +819,8 @@ impl Engine {
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;
+            // 홀로 나기 패스를 이 묶음에 돌릴지: 후보가 있던 묶음 뒤나 쪼갬을 부를 빠른 입자가 있을 때. phys도 같은 값(pad3 8)을 봐서, 패스가 안 도는 묶음엔 후보를 안 모으고 금속 낱개 속도 상한도 예전대로 건다
+            let solo_go = self.solo_on && (self.solo_live || self.vfast > 0.45); self.solo_go = solo_go;
             let freeze = !run;
             // 고체·가루 막힘 화소 (airwall.rs: 공기 면, 불·연기 막기, 폭발 가스)
             self.airwall.mark(&self.queue, &mut enc, &self.air_bufs, nv, self.circuit.any_walls());
@@ -844,7 +846,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + if do_pg { 0.0 } else { 4.0 }, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + if solo_go { 8.0 } else { 0.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -1220,7 +1222,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfa = 0.0f32; let mut vfs = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfa = 0.0f32; let mut vfs = usize::MAX; let mut vfn = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1248,9 +1250,9 @@ impl Engine {
             // 화약 가스 알갱이 자체의 속도로는 쪼개지 않는다 (PGAS_V=1이면 예전처럼): 압력이 칸마다 달라 알갱이가 수천 m/s로 떨어도 압력은 칸 지도로 정해지고,
             // 움직임은 세부 단계마다 0.5칸, 벽은 gaswall이 막는다. 압력 안정은 가상 속도(vsig)로 쪼갠다
             if self.rb.data[s * 8 + 1][0] as usize == pgas { vf = vf.max(crate::propgas::vsig(self.rb.data[s * 8 + 5][3], self.db.table_mass(pgas), self.db.sub)); if crate::propgas::count_vel() { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } }
-            else { let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if sp > vfa { vfa = sp; vfs = s; } if (self.rb.data[s * 8 + 2][1] as i32) & 262144 == 0 { vf = vf.max(sp); } }   // 홀로 나는 조각(F_SOLO)은 쪼갬에서 뺀다 (sleep.wgsl과 같게)
+            else { let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if sp > vfa { vfa = sp; vfs = s; } if (self.rb.data[s * 8 + 2][1] as i32) & 262144 == 0 { if sp > vf { vf = sp; vfn = s; } } }   // 홀로 나는 조각(F_SOLO)은 쪼갬에서 뺀다 (sleep.wgsl과 같게)
         }
-        if std::env::var("SPLIT_DBG").is_ok() && vfs < self.rb.n { let r = self.rb.data[vfs * 8 + 2]; let p = self.rb.data[vfs * 8]; let ns = (0..self.rb.n).filter(|&k| (self.rb.data[k * 8 + 2][1] as i32) & 262144 != 0).count(); eprintln!("홀로 {ns} 가장 빠른 입자 #{vfs} 재질 {} 깃발 {:x} 덩어리 {} 속도 {vfa:.3} (홀로 뺀 최고 {vf:.3}) 자리 ({:.1},{:.1})", self.rb.data[vfs * 8 + 1][0], r[1] as i32, r[0], p[0], p[1]); }
+        if std::env::var("SPLIT_DBG").is_ok() && vfs < self.rb.n { let r = self.rb.data[vfs * 8 + 2]; let p = self.rb.data[vfs * 8]; let ns = (0..self.rb.n).filter(|&k| (self.rb.data[k * 8 + 2][1] as i32) & 262144 != 0).count(); eprintln!("홀로 {ns} 가장 빠른 입자 #{vfs} 재질 {} 깃발 {:x} 덩어리 {} 속도 {vfa:.3} (홀로 뺀 최고 {vf:.3}) 자리 ({:.1},{:.1})", self.rb.data[vfs * 8 + 1][0], r[1] as i32, r[0], p[0], p[1]);  if vfn < self.rb.n { let r = self.rb.data[vfn * 8 + 2]; let p = self.rb.data[vfn * 8]; let q = self.rb.data[vfn * 8 + 1]; let nb = (0..self.rb.n).filter(|&k| k != vfn && self.rb.data[k * 8 + 1][0] > 0.5 && { let o = self.rb.data[k * 8]; (o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) < 1.69 }).count(); eprintln!("  홀로 아닌 가장 빠른 #{vfn} 재질 {} 깃발 {:x} 덩어리 {} v({:.2},{:.2}) 자리 ({:.1},{:.1}) 1.3칸 이웃 {nb}", q[0], r[1] as i32, r[0], p[2], p[3], p[0], p[1]); }}
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
         if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
         if self.rb.frame >= self.vfast_frame { self.vfast = vf.max(self.vbump); self.vfast_frame = self.rb.frame; }

@@ -1060,7 +1060,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var mv = vel * dt; let ml = length(mv);
     // 홀로 날 수 있는 빠른 낱개 조각 후보(덩어리 아님, 고정 아님, 기본 세부 단계에 0.45칸 넘게): 번호만 solo 목록에 넣는다.
     // 이웃 보기와 칸 격자 행진은 solo.wgsl이 phys 뒤에 후보만 따로 한다 (여기 이웃 고리에 넣으면 낱개가 없는 평소 장면도 phys가 느려졌다)
-    let cand = SOLO_MARCH && length(vel) > 0.45 && !inBody && grp < 0.5 && kind >= 1 && kind <= 3 && !pinned && !fixedMat && u.edge != 2;
+    let cand = SOLO_MARCH && (u32(u.pad3) & 8u) != 0u && length(vel) > 0.45 && !inBody && grp < 0.5 && kind >= 1 && kind <= 3 && !pinned && !fixedMat && u.edge != 2;
     let dClamp = solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u;
     if (cand) { let k = atomicAdd(&sol[0], 1u); if (k == 0u) { atomicAdd(&sol[4], 1u); } if (k + 5u < arrayLength(&sol)) { if (k % 64u == 0u) { atomicAdd(&sol[1], 1u); } atomicStore(&sol[k + 5u], u32(i) | select(0u, 0x80000000u, dClamp)); } }
     if (ml > 0.5) { mv *= 0.5 / ml;
