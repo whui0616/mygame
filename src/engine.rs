@@ -1456,7 +1456,8 @@ impl Engine {
                     let t = self.plate_thick(&mem); self.mpm.set_support(t, 4.0 * t);
                     let f = Self::mid_grade([v[3], v[4]], dir, v[1], v[2]);
                     let d = &self.rb.data; self.mpm.regrade(&self.queue, g as u32, &|s| f([d[s as usize * 8][0], d[s as usize * 8][1]]));
-                    eprintln!("판 휨: 두꺼운 판(시선 {:.1}칸 / 탄 폭 {:.1}칸) 중간안, 덩어리 {g} 구멍 둘레 받침 키움", v[1], v[2]); } } return; }
+                    eprintln!("판 휨: 두꺼운 판(시선 {:.1}칸 / 탄 폭 {:.1}칸) 중간안, 덩어리 {g} 구멍 둘레 받침 키움", v[1], v[2]);
+                    self.mid_plug(g, [v[3], v[4]], dir, v[2]); } } return; }
             if let Some(gs) = why.strip_prefix("마개:") { if let Ok(g) = gs.parse::<i64>() { self.mpm.remove(&self.queue, Some(g as u32)); self.lsm_done.remove(&g); self.joint_never.insert(g);
                 eprintln!("판 휨: 마개 뚫림 두께라 판 입자 덩어리 {g}를 강체로 되돌려 구멍 모델로"); } return; }
             if std::env::var("PLATE_DBG").is_ok() || why.starts_with("탄 에너지") { eprintln!("판 휨 조준: {why}"); } return; } };
@@ -1476,7 +1477,12 @@ impl Engine {
         let tk = self.plate_thick(&reg);
         self.mpm.set_support(tk, (0.5 * dw + tk).max(2.0 * tk)); self.sup_l = 1.0;
         if whole { if self.lsm_convert(g, lim) { eprintln!("판 휨: 쏘는 길의 판 덩어리 {g}({}입자)를 통째로 판 입자로", mem.len());
-            if let Some(f) = &midf { let d = &self.rb.data; self.mpm.regrade(&self.queue, g as u32, &|s| f([d[s as usize * 8][0], d[s as usize * 8][1]])); } } return; }
+            if let Some(f) = &midf { let d = &self.rb.data; self.mpm.regrade(&self.queue, g as u32, &|s| f([d[s as usize * 8][0], d[s as usize * 8][1]])); }
+            if let Some(m) = plan.mid { self.mid_plug(g, [m[2], m[3]], dir, m[1]); } } return; }
+        // 중간안 마개(PLATE_MID_PLUG): 큰 구조의 맞을 자리에선 마개를 판 입자로 바꾸지 않고 원래 강체 구조에 남긴다 (끔처럼 구멍 모델)
+        if let Some(m) = plan.mid { if std::env::var("PLATE_MID_PLUG").map(|v| v != "0").unwrap_or(false) {
+            let r0 = 0.5 * m[1] * std::env::var("PLATE_MID_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+            reg.retain(|&s| (-(d[s as usize * 8][0] - m[2]) * dir[1] + (d[s as usize * 8][1] - m[3]) * dir[0]).abs() > r0); } }
         reg.truncate(900);
         let anc: Vec<u32> = mem.iter().copied().filter(|&s| { let r = dist(s); r > rad && r <= rad + 3.0 }).map(|s| s as u32).collect();
         // 닻 고리 쪽 굳기 기울기: 맞을 자리 둘레 반지름 rad의 바깥 PLATE_RING_B(기본 rad의 0.5)칸에서 깊이 받침을 1 → 1+PLATE_RING_G배로 서서히 (smoothstep).
@@ -1503,17 +1509,37 @@ impl Engine {
         eprintln!("판 휨: 덩어리 {g}의 맞을 자리 둘레 {}입자(닻 {})를 판 입자로", reg.len(), anc.len());
     }
     /// 시험 PLATE_MID(두께/탄 폭 문턱): 두꺼운 판의 중간안. 실제 두꺼운 판은 판 전체가 U자로 말리지 않고 탄 크기 마개가 밀려 나가며
-    /// 구멍 둘레만 조금 부풀고 찢긴다 (깊이 쪽 재료가 둘레를 붙듦). 탄 길에서 옆 거리 b가 마개 반지름 r0 = 탄 폭의 반 × PLATE_MID_R(기본 1.2)
+    /// 구멍 둘레만 조금 부풀고 찢긴다 (깊이 쪽 재료가 둘레를 붙듦). 탄 길에서 옆 거리 b가 마개 반지름 r0 = 탄 폭의 반 × PLATE_MID_R(기본 1.0)
     /// 안이면 받침 그대로, 그 바깥 PLATE_MID_B(기본 시선 두께의 반)칸에 걸쳐 1 → F배로 (smoothstep). F = 1 + PLATE_MID_G(기본 10) × (두께/탄 폭) / 문턱
     fn mid_grade(hp: [f32; 2], dir: [f32; 2], tk: f32, wd: f32) -> impl Fn([f32; 2]) -> f32 {
         let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
         let td = env("PLATE_MID").unwrap_or(0.3).max(1e-3);
-        let r0 = 0.5 * wd * env("PLATE_MID_R").unwrap_or(1.2);
+        let r0 = 0.5 * wd * env("PLATE_MID_R").unwrap_or(1.0);
         let bw = env("PLATE_MID_B").unwrap_or(0.5 * tk).max(1.0);
         let fin = env("PLATE_MID_IN").unwrap_or(1.0).max(0.0);   // 마개 안쪽 받침 배수 (0이면 마개가 깊이 받침 없이 밀려 나감)
         let ff = 1.0 + env("PLATE_MID_G").unwrap_or(10.0) * (tk / wd) / td;
         move |p: [f32; 2]| { let b = (-(p[0] - hp[0]) * dir[1] + (p[1] - hp[1]) * dir[0]).abs();
             let t = ((b - r0) / bw).clamp(0.0, 1.0); let t = t * t * (3.0 - 2.0 * t); fin + (ff - fin) * t }
+    }
+    /// 시험 PLATE_MID_PLUG=1 (PLATE_MID와 같이): 중간안에서 탄 길의 마개(탄 폭 가운데 줄에서 옆 거리 r0 안, 마개 반지름은 mid_grade와 같음)를
+    /// 판 입자에서 빼 새 강체 덩어리로 두고, 둘레 PLATE_MID_PIN(기본 2.5)칸 입자를 힘 한계 있는 닻(F_PIN)으로 묶는다.
+    /// 판 입자 마개는 강체 탄에 밀려도 탄 운동량을 거의 못 받아(접촉 몫이 작음) 잔여 속도가 켬과 같았다(포탄 800 → 6칸 79%, 끔 49%).
+    /// 강체 마개는 끔처럼 구멍 모델로 깎이고, 닻이 전단 강도를 넘으면 한 덩어리로 밀려 나가 탄 운동량을 가져간다
+    fn mid_plug(&mut self, g: i64, c: [f32; 2], dir: [f32; 2], wd: f32) {
+        if std::env::var("PLATE_MID_PLUG").map(|v| v == "0").unwrap_or(true) { return; }
+        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+        let r0 = 0.5 * wd * env("PLATE_MID_R").unwrap_or(1.0); let pw = env("PLATE_MID_PIN").unwrap_or(2.5);
+        let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8);
+        let lat = |s: usize| (-(d[s * 8][0] - c[0]) * dir[1] + (d[s * 8][1] - c[1]) * dir[0]).abs();
+        let ks: Vec<usize> = self.mpm.items.iter().enumerate().filter(|(_, it)| it.1 & 0x8000_0000 == 0 && (it.1 & 0x0fff_ffff) as i64 == g && (it.0 as usize) < lim && lat(it.0 as usize) <= r0).map(|(k, _)| k).collect();
+        if ks.is_empty() { return; }
+        self.group_seq += 1.0; let ng = self.group_seq;
+        let mut rel = vec![[0.0f32; 4]; lim]; let mut npin = 0;
+        for &k in &ks { let s = self.mpm.items[k].0 as usize; let pin = lat(s) > r0 - pw; if pin { npin += 1; } rel[s] = [g as f32, ng, if pin { F_PIN as f32 } else { 0.0 }, 0.0]; }
+        self.mpm.detach(&self.queue, &ks);
+        let was = self.relab_on; self.relab_put(&rel); if !was && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
+        self.joint_never.insert(ng as i64);
+        eprintln!("판 휨: 중간안 마개 {}입자(닻 {npin})를 강체 덩어리 {ng}로", ks.len());
     }
     /// 입자 묶음의 판 두께 어림 (칸): 주축 분석의 짧은 쪽 폭과 입자 수 ÷ 긴 쪽 길이 중 작은 것
     fn plate_thick(&self, mem: &[u32]) -> f32 {
