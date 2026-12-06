@@ -41,7 +41,8 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
   let s0 = textureLoad(tGS0, pp.gt, 0); let s1 = textureLoad(tGS1, pp.gt, 0);
   let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let q = r - rb; let p = q + (uu - ub);
   o.v0 = vec4<f32>(m * p.x * q.x, m * p.x * q.y, m * p.y * q.x, m * p.y * q.y);
-  o.v1 = vec4<f32>(m * (p.x * v.y - p.y * v.x), m * dot(p, p), p.x * dp.y - p.y * dp.x, 0.0);
+  // w: 벽 열을 앞쪽에 몰아줄 무게 합 Σm·wf (shape.wgsl wallW와 같은 식이라 나눠 주는 열의 합이 정확히 맞다)
+  o.v1 = vec4<f32>(m * (p.x * v.y - p.y * v.x), m * dot(p, p), p.x * dp.y - p.y * dp.x, m * wallW(p, v));
   return o;
 }
 // 실제 충격량(gs5)·벽 접촉(gs6) 합: F_DPX 입자(맞닿은 몇 개)만 점을 찍는다. 다른 입자는 화면 밖이라 섞기 일이 없다

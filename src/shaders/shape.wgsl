@@ -124,7 +124,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 내 몫 = Y벽/(Y나+Y벽): 납 0.86, 강철 0.5, 텅스텐 0.43. 벽 몫은 벽이 받는다(화면 끝은 세상 밖, 그린 벽은 아직 안 데움).
       // 예전(PR 104)엔 다 탄이 받아 텅스텐 막대가 1100 m/s로 화면 끝에 부딪히면 통째로 3600°C 녹았다 (WALL_FULL=1이면 예전)
       if (!WALL_FULL) { let yb = max(MT(mat, 1).x, 0.0); dK *= WALL_YREF / (yb + WALL_YREF); }
-      if (dK > 0.0) { E += dK * 1e-3 * cS * cS * m0.y / M; } }
+      // 앞쪽(진행 방향, 벽에 박히는 쪽)에 몰아준다: 막대 뒤쪽은 전도로만 데워진다 (WALL_FRONT_OFF=1이면 몸 전체에 질량 비율로)
+      var wq = m0.y / M; if (WALL_FRONT && s4.w > 1e-6) { let pc = P.xy - (s1.xy + s0.yz) / M0; wq = m0.y * wallW(pc, P.zw) / s4.w; }
+      if (dK > 0.0) { E += dK * 1e-3 * cS * cS * wq; } }
     if (E > 0.0) {
       var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } }
       nxt[o + 1] = vec4<f32>(Q.x, Q.y + E / C, Q.z, Q.w);
