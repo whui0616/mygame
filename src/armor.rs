@@ -684,8 +684,11 @@ pub fn probe(e: &mut Engine) {
     // 끝에 탄(발사 때 탄이던 입자) 온도: 최고·평균·녹는점 넘은 수. 벽·화면 끝에 부딪힌 탄이 통째로 녹는 것 같은 열 몰림을 잡는다 (84dd70c와 견줄 것)
     {
         let (mut tmax, mut tsum, mut n, mut hot) = (f32::MIN, 0.0f64, 0usize, 0usize);
-        for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let t = e.rb.data[s * 8 + 1][1]; tmax = tmax.max(t); tsum += t as f64; n += 1; if t > 1000.0 { hot += 1; } }
-        if n > 0 { println!("탄 온도: 최고 {:.0}°C · 평균 {:.0}°C · 1000°C 넘음 {}/{}", tmax, tsum / n as f64, hot, n); }
+        let mut smax = 0usize; let mut phase: std::collections::BTreeMap<String, usize> = Default::default();
+        for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let q = e.rb.data[s * 8 + 1]; let t = q[1]; if t > tmax { tmax = t; smax = s; } tsum += t as f64; n += 1; if t > 1000.0 { hot += 1; } *phase.entry(e.db.mats[(q[0] as usize).min(e.db.mats.len() - 1)].name.clone()).or_insert(0) += 1; }
+        if n > 0 { let q = e.rb.data[smax * 8 + 1]; let r = e.rb.data[smax * 8 + 2]; let p = e.rb.data[smax * 8]; let mn = |m: usize| e.db.mats[m.min(e.db.mats.len() - 1)].name.clone(); let base = q[3] as usize;
+            println!("탄 온도: 최고 {:.0}°C · 평균 {:.0}°C · 1000°C 넘음 {}/{}", tmax, tsum / n as f64, hot, n);
+            println!("  가장 뜨거운 탄 입자 #{smax}: {}{} ({:.1},{:.1}) {:.0} m/s 덩어리 {:.0} 깃발 {} · 탄 입자 재질별 {:?}", mn(q[0] as usize), if (1..e.db.mats.len()).contains(&base) && (mn(q[0] as usize) == "MOLTEN" || mn(q[0] as usize) == "VAPOR") { format!("({})", mn(base)) } else { String::new() }, p[0], p[1], (p[2] * p[2] + p[3] * p[3]).sqrt() * crate::engine::CELL_M * 60.0 * e.db.sub as f32, r[0], r[1] as i32, phase); }
     }
 }
 fn inn0(ang: f32) -> f32 { ang.to_radians().cos() }
