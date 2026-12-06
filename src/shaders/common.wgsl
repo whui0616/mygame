@@ -18,6 +18,8 @@ const F_HARDC: i32 = 65536;
 const F_DPX: i32 = 131072;
 // phys: 화약 가스(M_PGAS)가 다 타고 퍼져 된 연기. 흑색화약 찌꺼기(탄산·황산칼륨 알갱이)라 희고 짙으며 오래 떠 있다 (fxdraw가 희고 퍼지는 구름으로 그린다)
 const F_PSMOKE: i32 = 262144;
+// 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
+const F_SOLO: i32 = 1048576;   // 262144는 화약 연기(F_PSMOKE), 524288은 무거운 표적(F_HEAVY)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
