@@ -673,7 +673,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 짓눌린 쌍은 맞닿은 입자마다 따로 버티므로 평균하지 않고 더한다(아래 dpCr): 평균하면 강철 입자 하나가 조직 셋을 누를 때
                 // 덩어리는 한 쌍 몫만 잃는데 짓누른 열은 셋 몫이 생겨 열이 잃은 운동 에너지의 몇 배가 됐다. 다 더해도 그 쌍들이 덩어리를 세우는 충격량은 넘지 않게
                 var crushed = false;
-                if (crushJ > 0.0) { let dl = length(dp); if (dl > crushJ) { dp *= crushJ / dl; crushed = true; dpCrMax = max(dpCrMax, dl); crV = max(crV, -vn); if (jBody) { crBoth = true; } } }
+                if (crushJ > 0.0) { let dl = length(dp); if (dl > crushJ) { dp *= crushJ / dl; crushed = true; dpCrMax = max(dpCrMax, dl); crV = max(crV, -vn); if (jBody) { crBoth = true; }
+                    // 짓누르는 일(버틴 충격량 × 다가오는 속도)을 쌍마다 바로 ledH에 더한다: 아래 끝에서 셈하던 식은 T에 열을 더한 뒤라 버려졌고(에너지가 열 없이 사라짐),
+                    // 끝까지 따로 들고 가면 데스크탑 phys가 0.6~2 ms 느려졌다. 이미 끝까지 사는 ledH에 얹는다 (CRUSH_HEAT_OFF=1이면 예전)
+                    if (CRUSH_HEAT && (u32(u.pad2) & (33554432u | 4096u | 1u)) == 0u) { let cS = CELL_M * 60.0 * u.sub; ledH += crushJ * 1e-3 * cS * (-vn) * cS * select(1.0, 0.5, jBody); } } }
                 // 연성 금속: 맞닿은 한 칸이 한 단계에 버틸 수 있는 충격량은 항복 응력 × 단면 × 시간까지다.
                 // 그보다 세게 맞으면 그만큼만 덩어리에 전하고, 맞은 입자는 덩어리(강체)에서 빠져 소성 영역이 된다 (결합으로만 이웃과 이어져 밀리고 휘고 늘어남)
                 if (ductI && !pinned) {
