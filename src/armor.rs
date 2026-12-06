@@ -184,6 +184,8 @@ thread_local! { static PGRP: std::cell::RefCell<Vec<usize>> = std::cell::RefCell
 pub fn probe(e: &mut Engine) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let case = std::env::var("PROBE_CASE").unwrap_or("rod".into());
+    // 시험 PROBE_UI=mid,r8,heavy: 게임 안 실험 설정을 켠 것처럼 (환경 변수 PLATE_MID 등 없이 체크박스 길로)
+    if let Ok(ui) = std::env::var("PROBE_UI") { for k in ui.split(',') { match k { "mid" => e.plate_mid = true, "r8" => e.plate_r = 8.0, "heavy" => e.heavy_target = true, _ => {} } } }
     if std::env::var("PROBE_MATS").is_ok() { let w = e.db.mtw * 4; for m in &e.db.mats { let r = &e.db.table[m.id * w..]; if r[4] > 0.0 || ["MUSCLE","BONE","SKIN","LEAD","FAT","ORGAN"].iter().any(|k| e.db.ids.get(*k) == Some(&m.id)) { println!("{} kind={} rho={} hp={} strain={} yield={} soft={}", m.name, m.kind, r[1], r[2], r[3], r[4], r[23]); } } return; }
     let ang = env("PROBE_ANG", 0.0); let th = env("PROBE_T", 6.0); let vk = env("PROBE_V", 1.0);
     let plate_mat = std::env::var("PROBE_PLATE").unwrap_or("STEEL".into());

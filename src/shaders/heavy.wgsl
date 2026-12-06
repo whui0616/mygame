@@ -30,7 +30,7 @@ fn mark(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.ngroups) { return; }
   let g = i32(gid.x);
-  if (atomicExchange(&hflag[g], 0u) == 0u) { return; }
+  if (atomicExchange(&hflag[g], 0u) == 0u) { if (hv[g].w > 0.5) { hv[g] = vec4<f32>(0.0); } return; }   // 무거운 입자 없는 덩어리: 숨은 몫을 지워 번호를 다시 쓸 때 옛 속도가 안 남게
   let t = vec2<i32>(g % GSW, g / GSW);
   let s0 = textureLoad(tGS0, t, 0); let M = s0.x; if (M <= 1e-3) { return; }   // 잠들었거나 없음: 숨은 몫 그대로
   let s1 = textureLoad(tGS1, t, 0); let s2b = textureLoad(tGS2, t, 0); let s4 = textureLoad(tGS4, t, 0); let s5 = textureLoad(tGS5, t, 0); let s6 = textureLoad(tGS6, t, 0);

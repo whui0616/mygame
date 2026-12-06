@@ -5,10 +5,12 @@ use eframe::wgpu;
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, count: u32, p1: f32, p2: f32 }
 
-pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, pub k: f32, pub hg: f32 }
+pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, pub k: f32, pub hg: f32, pub active: bool }
 impl Heavy {
     pub fn new(d: &wgpu::Device, consts: &str, gs: [&wgpu::TextureView; 6], jd: &wgpu::Buffer, st: [&wgpu::Buffer; 2], gsw: u32) -> Option<Self> {
-        let hg = std::env::var("HEAVY_G").ok().and_then(|v| v.parse::<f32>().ok())?;
+        // HEAVY_G가 없으면 꺼진 채(active false, 돌지 않음)로 만들어 두고, 게임 안 "무거운 표적"이 덩어리를 고르면 켠다
+        let env_g = std::env::var("HEAVY_G").ok().and_then(|v| v.parse::<f32>().ok());
+        let hg = env_g.unwrap_or(0.0);
         let k = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).max(1.0);
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("heavy"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/heavy.wgsl")).into()) });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
@@ -22,8 +24,8 @@ impl Heavy {
             be(6, jd.as_entire_binding()), be(7, hv.as_entire_binding()), be(8, ub.as_entire_binding()), be(11, hflag.as_entire_binding()) ] });
         let gm = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("heavy_mark"), layout: &pm.get_bind_group_layout(0), entries: &[
             be(8, ub.as_entire_binding()), be(9, st[1].as_entire_binding()), be(10, st[0].as_entire_binding()), be(11, hflag.as_entire_binding()) ] });
-        eprintln!("무거운 덩어리 시험: 덩어리 {hg} ×{k}");
-        Some(Self { p, pm, gm, g, ub, hv, k, hg })
+        if env_g.is_some() { eprintln!("무거운 덩어리 시험: 덩어리 {hg} ×{k}"); }
+        Some(Self { p, pm, gm, g, ub, hv, k, hg, active: env_g.is_some() })
     }
     pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32) {
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, ..Default::default() }));
