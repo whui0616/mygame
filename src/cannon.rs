@@ -52,10 +52,14 @@ pub fn probe(e: &mut crate::engine::Engine) {
     let pow = env("CANNON_POW", 12.0) as i32; let shot = env("CANNON_SHOT", 8.0) as i32; let gap = env("CANNON_GAP", 0.0) as i32;
     let ex = std::env::var("CANNON_EX").unwrap_or("GUNPOW".into()); let ball = std::env::var("CANNON_BALL").unwrap_or("STEEL".into());
     let pin = env("CANNON_PIN", 1.0) > 0.5;
+    if std::env::var("ARMOR_OFF").is_ok() { e.armor.k.on = false; }
+    e.armor.k.vmin_kms = env("CANNON_VMIN", e.armor.k.vmin_kms);   // 관통 모델이 켜지는 속도 km/s (시험용)
     let scene = std::env::var("CANNON_SCENE").is_ok();   // 기본 장면 '화약 대포'를 그대로 불러 점화 구멍에 불을 붙인다
     let (x0, yc) = if scene { (40, 180) } else { (40, e.h as i32 / 2) };
     let c = if scene {
-        let sk = crate::scenes::build(&e.db, "cannon").expect("장면");
+        let mut sk = crate::scenes::build(&e.db, "cannon").expect("장면");
+        // 과녁(나무 330칸~, 콘크리트 420칸~)은 빼고 잰다: 실시간에는 포탄이 첫 프레임 안에 과녁까지 가서, 프레임 끝에 재는 포구 속도가 과녁을 맞은 뒤 속도였다. CANNON_TGT=1이면 과녁 그대로
+        if std::env::var("CANNON_TGT").is_err() { sk.clear_right(300); }
         crate::scenes::commit(e, &sk);
         e.frame(false, false); e.read_sync();
         let gat = |e: &crate::engine::Engine, x: f32, y: f32| { (0..e.rb.n).find(|&s| { let p = e.rb.data[s * 8]; (p[0] - x).abs() < 0.3 && (p[1] - y).abs() < 0.3 && e.rb.data[s * 8 + 1][0] as usize == e.db.id("STEEL") }).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(-1.0) };
@@ -87,9 +91,12 @@ pub fn probe(e: &mut crate::engine::Engine) {
     for f in 0..nf {
         e.frame(true, false);
         e.read_sync();
+        // PROBE_PNG=폴더: 프레임마다 실제 그린 화면 (포구 불꽃·연기·반동 눈으로 보기)
+        if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); }
         let (mut n_ex, mut n_b, mut bx, mut bvx, mut bvy, mut bfront, mut bback) = (0, 0, 0.0f32, 0.0f32, 0.0f32, -1e9f32, 1e9f32);
         let (mut n_brk, mut n_moved, mut n_bar, mut leak, mut gas_in, mut b_brk, mut b_grp) = (0, 0, 0, 0, 0, 0, 0);
-        let mut tmax_bar = -300.0f32; let mut gas_v = 0.0f32; let pgm = e.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let (mut npg, mut pmax, mut tg_sum, mut unb, mut vsum) = (0, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut bar_vx = 0.0f32; let mut bar_px = 0.0f64;   // 포신 덩어리 평균 속도·운동량 (고정 안 한 포신의 반동)
+        let mut tmax_bar = -300.0f32; let (mut tb_max, mut tb_sum) = (-300.0f32, 0.0f32); let mut tbar_sum = 0.0f32; let mut gas_v = 0.0f32; let pgm = e.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let (mut npg, mut pmax, mut tg_sum, mut unb, mut vsum) = (0, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
         let mut px_gas = 0.0f64; let mut px_b = 0.0f64;
         for s in 0..e.rb.n {
             let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2];
@@ -102,10 +109,11 @@ pub fn probe(e: &mut crate::engine::Engine) {
             if (r[0] - c.ball).abs() < 0.5 || (m == bm && m != st) || rides {
                 n_b += 1; bx += p[0]; bvx += p[2]; bvy += p[3]; bfront = bfront.max(p[0]); bback = bback.min(p[0]);
                 if fl & F_BROKEN != 0 { b_brk += 1; }
+                tb_max = tb_max.max(q[1]); tb_sum += q[1];
                 px_b += (e.db.table_mass(m) * p[2]) as f64;
                 continue;
             }
-            if (r[0] - c.barrel).abs() < 0.5 { n_bar += 1; if fl & F_BROKEN != 0 { n_brk += 1; } if fl & F_PIN == 0 && pin { n_moved += 1; } tmax_bar = tmax_bar.max(q[1]); continue; }
+            if (r[0] - c.barrel).abs() < 0.5 { n_bar += 1; bar_vx += p[2]; bar_px += (e.db.table_mass(m) * p[2]) as f64; if fl & F_BROKEN != 0 { n_brk += 1; } if fl & F_PIN == 0 && pin { n_moved += 1; } tmax_bar = tmax_bar.max(q[1]); tbar_sum += q[1]; continue; }
             if m == st && fl & F_BROKEN != 0 { n_brk += 1; continue; }
             if m == st && fl & F_PIN == 0 && pin { n_moved += 1; continue; }   // 덩어리에서 떨어진 강철 (뜯긴 포신 벽, 처진 포탄 조각)
             let kind = e.db.mats[m].kind;
@@ -123,6 +131,14 @@ pub fn probe(e: &mut crate::engine::Engine) {
             for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; let m = q[0] as usize;
                 if m == 0 || e.db.mats[m].kind != 1 || (r[0] - c.ball).abs() < 0.5 || (r[0] - c.barrel).abs() < 0.5 { continue; }
                 println!("     떨어짐 {} ({:.1},{:.1}) v ({:.0},{:.0}) m/s grp {:.0} fl {}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], r[1] as i32); }
+        }
+        if std::env::var("CANNON_SMOKE").is_ok() {
+            // 화약 연기(F_PSMOKE 262144): 수, 최고 온도, 최고 '빛 노출' 값(Q.z)
+            let sm = e.db.ids.get("SMOKE").copied().unwrap_or(usize::MAX); let (mut n, mut tm, mut zm, mut tg) = (0, -300.0f32, -300.0f32, -300.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2];
+                if q[0] as usize == pgm { tg = tg.max(q[1]); }
+                if q[0] as usize == sm && (r[1] as i32) & 262144 != 0 { n += 1; tm = tm.max(q[1]); zm = zm.max(q[2]); } }
+            println!("     화약 연기 {n}개 최고 {tm:.0}°C 노출 {zm:.0} | 가스 최고 {tg:.0}°C");
         }
         if std::env::var("CANNON_GRP").is_ok() {
             // 강철 덩어리별 (입자 수, x·y 범위, 고정 수) — 포신 수가 줄면 금 간 건지 덩어리 번호만 나뉜 건지 본다
@@ -144,10 +160,10 @@ pub fn probe(e: &mut crate::engine::Engine) {
         let bxm = bx / nb; last_vx = bvx / nb; last_x = bxm;
         if out_at.is_none() && bback > muzzle { out_at = Some(f); v_out = vx; }
         let tg = e.sim_t;
-        println!("f{f:02} t {:6.2} ms | 포탄 {n_b}/{nb0:.0} x {:.1} (앞 {:.0}, 포구 {muzzle:.0}) vx {vx:7.1} vy {vy:6.1} m/s 깨짐 {b_brk} | 화약 {n_ex}/{nex0:.0} 가스 {npg} 안탄 {unb:.1} 부피 {vsum:.0} 최고 {pmax:.0} bar {:.0}°C 쪼갬 {} vfast {:.1} | 안 {gas_in} 앞으로 샘 {leak} 가스 최고 vx {:.0} | 포신 {n_bar} 깨짐 {n_brk} 풀림 {n_moved} 최고 {tmax_bar:.0}°C | 운동량 포탄 {:.1} 가스 {:.1} g·m/s (속도 한계 {:.0}%) ({:.0}s)",
-            tg * 1000.0, bxm, bfront, tg_sum / npg.max(1) as f32, e.split, e.vfast, cells_to_ms(gas_v, sub), cells_to_ms(px_b as f32, sub), cells_to_ms(px_gas as f32, sub), e.time_scale * 100.0, t0.elapsed().as_secs_f32());
+        println!("f{f:02} t {:6.2} ms | 포탄 {n_b}/{nb0:.0} x {:.1} (앞 {:.0}, 포구 {muzzle:.0}) vx {vx:7.1} vy {vy:6.1} m/s 깨짐 {b_brk} | 화약 {n_ex}/{nex0:.0} 가스 {npg} 안탄 {unb:.1} 부피 {vsum:.0} 최고 {pmax:.0} bar {:.0}°C 쪼갬 {} vfast {:.1} | 안 {gas_in} 앞으로 샘 {leak} 가스 최고 vx {:.0} | 포신 {n_bar} 깨짐 {n_brk} 풀림 {n_moved} 최고 {tmax_bar:.0}°C 평균 {:.1}°C 포탄 최고 {tb_max:.0} 평균 {:.1}°C | 포신 vx {:.2} m/s | 운동량 포탄 {:.1} 가스 {:.1} 포신 {:.1} g·m/s (속도 한계 {:.0}%) ({:.0}s)",
+            tg * 1000.0, bxm, bfront, tg_sum / npg.max(1) as f32, e.split, e.vfast, cells_to_ms(gas_v, sub), tbar_sum / n_bar.max(1) as f32, tb_sum / n_b.max(1) as f32, cells_to_ms(bar_vx / n_bar.max(1) as f32, sub), cells_to_ms(px_b as f32, sub), cells_to_ms(px_gas as f32, sub), cells_to_ms(bar_px as f32, sub), e.time_scale * 100.0, t0.elapsed().as_secs_f32());
         let _ = b_grp;
-        if out_at.is_some() && f > out_at.unwrap() + 4 { break; }
+        if out_at.is_some() && f > out_at.unwrap() + std::env::var("CANNON_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(4) { break; }
     }
     let ke = 0.5 * nb0 * m_b * 1e-3 * v_out * v_out;
     // 흑색 화약 약 3 MJ/kg (폭발열 2.7~3.1 MJ/kg)
@@ -164,9 +180,12 @@ pub fn slide(e: &mut crate::engine::Engine) {
     let (h, w) = (e.h as i32, e.w as i32);
     let gf = e.new_group();
     for x in 0..w { for y in h - 8..h - 5 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fl, SpawnOpt { group: gf, flags: F_PIN, ..Default::default() }); } }
+    // SLIDE_STACK=1: 고정 안 한 큰 판(덩어리) 위에서 미끄러지기 (덩어리끼리 마찰)
+    let stack = env("SLIDE_STACK", 0.0) > 0.5; let sy = if stack { 3 } else { 0 };
+    if stack { let gs = e.new_group(); for x in 10..200 { for y in h - 11..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, fl, SpawnOpt { group: gs, ..Default::default() }); } } }
     let gb = e.new_group();
     let v0 = crate::engine::ms_to_cells(env("SLIDE_V", 3.0), e.db.sub);
-    for x in 40..52 { for y in h - 14..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, bx, SpawnOpt { group: gb, vx: v0, ..Default::default() }); } }
+    for x in 40..52 { for y in h - 14 - sy..h - 8 - sy { e.spawn(x as f32 + 0.5, y as f32 + 0.5, bx, SpawnOpt { group: gb, vx: v0, ..Default::default() }); } }
     e.frame(false, false); e.read_sync();
     let ids: Vec<usize> = (0..e.rb.n).filter(|&s| (e.rb.data[s * 8 + 2][0] - gb).abs() < 0.5).collect();
     let mut x0 = None;
