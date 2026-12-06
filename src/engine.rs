@@ -320,7 +320,10 @@ impl Engine {
         let pu_src = &phys_src[pu_at..pu_at + phys_src[pu_at..].find("};").expect("PU end") + 2];
         let m_wake = module("sleep", &format!("{pu_src}\n{}", include_str!("shaders/sleep.wgsl")));
         let m_shape = module("shape", include_str!("shaders/shape.wgsl"));
-        let m_gsum = module("gsum", include_str!("shaders/gsum.wgsl"));
+        // 시험(무거운 덩어리): HEAVY_G=덩어리 번호, HEAVY_K=배수. 그 덩어리의 질량·관성만 K배로 모은다(2D 한 장 뒤에 숨은 깊이 쪽 무게: 엔진·궤도 등).
+        // 입자끼리 맞닿는 국소 충돌은 그대로, 덩어리 전체가 받는 충격량에 대한 속도 변화만 1/K
+        let heavy = format!("const HEAVY_G: f32 = {:.1};\nconst HEAVY_K: f32 = {:.3};\n", std::env::var("HEAVY_G").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(-1.0), std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0));
+        let m_gsum = module("gsum", &format!("{heavy}{}", include_str!("shaders/gsum.wgsl")));
         let m_splat = module("splat", include_str!("shaders/splat.wgsl"));
         let m_field = module("field", include_str!("shaders/field.wgsl"));
         let m_nsplat = module("nsplat", include_str!("shaders/nsplat.wgsl"));
@@ -1446,6 +1449,11 @@ impl Engine {
         if whole { if self.lsm_convert(g, lim) { eprintln!("판 휨: 쏘는 길의 판 덩어리 {g}({}입자)를 통째로 판 입자로", mem.len()); } return; }
         reg.truncate(900);
         let anc: Vec<u32> = mem.iter().copied().filter(|&s| { let r = dist(s); r > rad && r <= rad + 3.0 }).map(|s| s as u32).collect();
+        // 닻 고리 쪽 굳기 기울기: 맞을 자리 둘레 반지름 rad의 바깥 PLATE_RING_B(기본 rad의 0.5)칸에서 깊이 받침을 1 → 1+PLATE_RING_G배로 서서히 (smoothstep).
+        // 고리(딱딱한 닻)와 무른 판 사이가 갑자기 바뀌어 휜 자리 끝이 고리에서 꺾여 보였다. PLATE_RING_G=0이면 예전
+        let rg = std::env::var("PLATE_RING_G").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        let rbw = std::env::var("PLATE_RING_B").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5 * rad).max(1.0);
+        let grade: Vec<f32> = if rg > 0.0 { reg.iter().map(|&s| { let t = ((dist(s as usize) - (rad - rbw)) / rbw).clamp(0.0, 1.0); 1.0 + rg * t * t * (3.0 - 2.0 * t) }).collect() } else { Vec::new() };
         let free = mem.iter().all(|&s| (d[s * 8 + 2][1] as i32) & F_PIN == 0);
         self.group_seq += 1.0; let ng = self.group_seq;
         let mut rel = vec![[0.0f32; 4]; lim];
@@ -1456,7 +1464,7 @@ impl Engine {
         // (켬일 때 맞은 첫 프레임 기록 시간 55→120 ms, 클라우드). PLATE_RELAB_ALL=1이면 예전
         if !was && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
         self.sup_l = 0.0;
-        if !self.mpm.add(&self.queue, &reg, ng as u32 | 0x4000_0000) { eprintln!("판 휨: 판 입자 자리가 없음"); return; }
+        if !self.mpm.add_graded(&self.queue, &reg, ng as u32 | 0x4000_0000, &grade) { eprintln!("판 휨: 판 입자 자리가 없음"); return; }
         // 떼어 낸 덩어리가 어디에도 고정되지 않았으면(바닥에 놓인 상자·떠 있는 차체) 닻 하중을 켠다: 안 켜면 판이 받은 운동량이 고정 마디로 사라져
         // 핀 없는 강철 상자에 납 350을 쏘면 운동량 96%가 없어졌다. 고정된 덩어리는 핀이 받으니 끈다(켜면 45° 양끝 고정 판에서 열 폭주)
         self.mpm.add_anchors(&self.queue, &anc, ng as u32 | if free { 0x1000_0000 } else { 0 });

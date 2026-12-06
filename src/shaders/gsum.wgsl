@@ -19,7 +19,7 @@ fn pre(vi: u32) -> Pre {
   let R = cur[b + 2]; let fl = ri(R.y); if (R.x < 0.5 || (fl & F_BROKEN) != 0) { return p; }
   let m0 = MT(mat, 0); if (ri(m0.x) != 1) { return p; }
   p.pin = (fl & F_PIN) != 0 || MT(mat, 7).y > 0.5; p.dpx = (fl & F_DPX) != 0; p.i = i32(vi);
-  p.m = select(m0.y, 400.0, p.pin);
+  p.m = select(m0.y * select(1.0, HEAVY_K, abs(R.x - HEAVY_G) < 0.5), 400.0, p.pin);
   let Pp = cur[b]; p.x = Pp.xy; p.v = select(Pp.zw, vec2<f32>(0.0), p.pin); let S = cur[b + 7]; p.r = S.xy; p.dp = select(S.zw, vec2<f32>(0.0), p.pin);   // 고정 입자의 S.zw는 닻 하중 누적(phys.wgsl)
   let g = gIdx(R.x); p.gt = vec2<i32>(g % GSW, g / GSW);
   if (slp[SLP_G0 + g] != slp[SLP_STEP]) { return p; } // 모두 잠든 덩어리는 이번 단계에 합을 내지 않는다 (shape도 그 덩어리는 건드리지 않음)
