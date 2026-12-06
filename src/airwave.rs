@@ -52,6 +52,8 @@ impl AirWave {
         AirWave { p_src, p, g, aw, ah, it_per_sub, acc: 0.0 }
     }
     pub fn reset(&mut self) { self.acc = 0.0; }
+    pub fn acc(&self) -> f32 { self.acc }
+    pub fn set_acc(&mut self, a: f32) { self.acc = a; }
     /// 세부 단계 하나(시간 간격 dt)만큼: 두 번씩 묶어(air[0] → air[1] → air[0]) 필요한 만큼 돈다. 돌았으면 true (원천을 비워야 함)
     pub fn substep(&mut self, enc: &mut wgpu::CommandEncoder, dt: f32) -> bool { let n = self.take_n(dt); self.encode_n(enc, n) }
     /// 이 세부 단계(dt)에 돌 횟수를 정한다 (기록과 나눠, 여러 스레드가 기록할 수 있게)

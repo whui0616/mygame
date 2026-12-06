@@ -152,7 +152,10 @@ fn mk_tex_u(d: &wgpu::Device, w: u32, h: u32, f: wgpu::TextureFormat, label: &st
 }
 
 /// 되돌리기 한 칸: GPU 안에 복사해 둔 입자 상태
-pub struct GpuSnap { buf: Option<wgpu::Buffer>, pub hw: u32, pub group_seq: f32, pub bytes: u64 }
+/// 공기 쪽(기압·바람·폭풍·방사선 마당, 공기 온도·수증기·산소)도 같이 복사해 둔다. UNDO_AIR=0이면 예전처럼 입자만
+pub struct GpuSnap { buf: Option<wgpu::Buffer>, pub hw: u32, pub group_seq: f32, pub bytes: u64, air: Option<AirSnap> }
+/// 되돌리기 한 칸의 공기 상태 (GPU 안 복사본)
+struct AirSnap { tex: Vec<wgpu::Texture>, bufs: Vec<wgpu::Buffer>, o2_cur: usize, wave_acc: f32 }
 
 pub struct Engine {
     pub device: wgpu::Device,
@@ -1128,6 +1131,23 @@ impl Engine {
     /// 시험용(LED_DBG): xfer 버퍼의 장부 기록 칸(4NP..6NP)을 지운다
     pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 6; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
     /// 공기 격자(속도 xy, 압력 z)를 읽어 온다 (시험용, 기다림). 칸 (aw, ah) 순서.
+    /// 시험용: 공기 온도 열 E 합(J), 수증기 pool 합(µg), 산소 평균 (되돌리기 시험 PROBE_SCENE=undoair)
+    pub fn air_sums(&self) -> (f64, i64, f64) {
+        let rd = |b: &wgpu::Buffer| -> Vec<u8> {
+            let t = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("air_sum"), size: b.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(b, 0, &t, 0, b.size());
+            self.queue.submit([enc.finish()]);
+            t.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+            t.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default()
+        };
+        let n = (self.aw * self.ah) as usize;
+        let e: Vec<f32> = bytemuck::pod_collect_to_vec(&rd(&self.airtemp.e)); let heat = e[..n].iter().map(|&v| v as f64).sum();
+        let p: Vec<i32> = bytemuck::pod_collect_to_vec(&rd(&self.airvap.pool)); let vap = p[..n].iter().map(|&v| v as i64).sum();
+        let o: Vec<f32> = bytemuck::pod_collect_to_vec(&rd(self.fx.o2_bufs()[self.fx.o2_cur()])); let o2 = o[..n].iter().map(|&v| v as f64).sum::<f64>() / n as f64;
+        (heat, vap, o2)
+    }
     pub fn read_air(&self) -> (u32, u32, Vec<[f32; 4]>) {
         let (aw, ah) = (self.aw, self.ah);
         let bpr = (aw * 8).div_ceil(256) * 256;
@@ -1755,15 +1775,51 @@ impl Engine {
             self.queue.submit([enc.finish()]);
             b
         });
-        GpuSnap { buf, hw, group_seq: self.group_seq, bytes: size }
+        let air = (std::env::var("UNDO_AIR").as_deref() != Ok("0")).then(|| self.snap_air());
+        GpuSnap { buf, hw, group_seq: self.group_seq, bytes: size, air }
     }
-    /// 복사해 둔 상태로 되돌린다 (공기·방사선 마당은 그대로 둔다)
+    /// 공기 쪽 텍스처·버퍼 목록 (snap_air·restore_air가 같은 순서로 쓴다)
+    fn air_parts(&self) -> (Vec<&wgpu::Texture>, Vec<&wgpu::Buffer>) {
+        let tex = [&self.air[0], &self.air[1], &self.air_src, &self.blast, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs].map(|t| &t.tex).to_vec();
+        let [o0, o1] = self.fx.o2_bufs();
+        let bufs = vec![&self.airtemp.e, &self.airtemp.acc, &self.airtemp.tc, &self.airvap.pool, &self.airvap.hum, o0, o1];
+        (tex, bufs)
+    }
+    fn snap_air(&mut self) -> AirSnap {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let (tl, bl) = self.air_parts();
+        let tex: Vec<wgpu::Texture> = tl.iter().map(|t| {
+            let c = self.device.create_texture(&wgpu::TextureDescriptor { label: Some("undo_air"), size: t.size(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: t.format(), usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+            enc.copy_texture_to_texture(t.as_image_copy(), c.as_image_copy(), t.size());
+            c
+        }).collect();
+        let bufs: Vec<wgpu::Buffer> = bl.iter().map(|b| {
+            let c = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("undo_air"), size: b.size(), usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            enc.copy_buffer_to_buffer(b, 0, &c, 0, b.size());
+            c
+        }).collect();
+        self.queue.submit([enc.finish()]);
+        AirSnap { tex, bufs, o2_cur: self.fx.o2_cur(), wave_acc: self.airwave.acc() }
+    }
+    fn restore_air(&mut self, a: &AirSnap) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let (tl, bl) = self.air_parts();
+        for (t, c) in tl.iter().zip(&a.tex) { enc.copy_texture_to_texture(c.as_image_copy(), t.as_image_copy(), t.size()); }
+        for (b, c) in bl.iter().zip(&a.bufs) { enc.copy_buffer_to_buffer(c, 0, b, 0, b.size()); }
+        self.queue.submit([enc.finish()]);
+        self.fx.set_o2_cur(a.o2_cur); self.airwave.set_acc(a.wave_acc);
+        // 읽어 둔 공기 값은 옛 상태라 버린다 (다음 읽기에 새로 채워진다)
+        self.pending_air = None; self.rb.air.clear(); self.rb.air_heat_j = 0.0; self.rb.hum.clear(); self.rb.air_vapor_g = 0.0;
+        self.blast_dirty = true;   // 폭풍 마당은 입자에서 다시 그려지니, 그릴 게 없으면 다음 프레임에 비우게
+    }
+    /// 복사해 둔 상태로 되돌린다 (공기·방사선 마당도 복사해 뒀으면 같이)
     pub fn restore_gpu(&mut self, s: &GpuSnap) {
         self.spawn_recs.clear();
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None);
         if let Some(b) = &s.buf { enc.copy_buffer_to_buffer(b, 0, &self.st[0], 0, s.bytes); }
         self.queue.submit([enc.finish()]);
+        if let Some(a) = &s.air { self.restore_air(a); }
         self.after_restore(s.hw, s.group_seq);
     }
     /// 파일에서 읽은 입자 상태(입자당 vec4 8개)를 통째로 넣는다. 공기 등은 비운다

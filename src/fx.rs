@@ -157,7 +157,7 @@ impl Fx {
         let o2_u = buf("o2_u", 16, uu);
         let post_u = buf("post_u", std::mem::size_of::<PostU>() as u64, uu);
         let na = (s.aw * s.ah) as u64;
-        let o2 = [buf("o2a", na * 4, su), buf("o2b", na * 4, su)];
+        let o2 = [buf("o2a", na * 4, su | wgpu::BufferUsages::COPY_SRC), buf("o2b", na * 4, su | wgpu::BufferUsages::COPY_SRC)];
         let cons = buf("cons", na * 4, su);
         let occ = buf("occ", na * 4, su);
         let energy = buf("energy", (s.w * s.h) as u64 * 4, su);
@@ -236,6 +236,11 @@ impl Fx {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
         (self.rng >> 40) as f32 / (1u64 << 24) as f32
     }
+
+    /// 되돌리기용: 공기 칸 산소 버퍼 두 장과 지금 쓰는 쪽
+    pub fn o2_bufs(&self) -> [&wgpu::Buffer; 2] { [&self.o2[0], &self.o2[1]] }
+    pub fn o2_cur(&self) -> usize { self.o2_cur }
+    pub fn set_o2_cur(&mut self, c: usize) { self.o2_cur = c & 1; }
 
     pub fn reset(&mut self) {
         let ones = vec![1.0f32; (self.aw * self.ah) as usize];
