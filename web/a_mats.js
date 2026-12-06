@@ -353,6 +353,10 @@ BURN_X[TONGUE] = 2; BURN_X[HAIR] = 1;
 const PGAS = 181;
 def(PGAS, { name: '화약 가스', kind: K_GAS, dens: 1.2, c: [236, 176, 96], v: 10, drag: 0, grav: 1, cond: .05, t0: 2100, hide: 1, d: '타고 있는 흑색 화약과 그 연소 가스. 갇혀 있으면 압력이 수천 기압까지 올라 포탄을 밀어내고, 열린 곳으로는 빠르게 새어 나가 연기가 돼요.' });
 MECH_X[PGAS] = { drag: 0 };
+// ── 182: 뇌관 (2026-12-05). 뇌홍(뇌산수은) 같은 기폭약 알갱이: 세게 맞거나(공이로 때리기) 달궈지거나 전기가 닿으면 작게 터져 옆 화약에 불을 붙인다
+const PRIMER = 182;
+def(PRIMER, { name: '뇌관', kind: K_SOLID, dens: 4.4, hp: 2, c: [214, 186, 120], v: 8, blast: { r: 2, P: 10 }, flam: .5, ign: 170, cond: .05, d: '세게 맞거나(약 8 m/s 넘게), 170°C 넘게 달궈지거나, 전기가 닿으면 작게 터져요. 화약 옆에 한두 칸 두고 공이(쇠막대)로 치거나 전선을 대면 대포를 쏠 수 있어요.' });
+MECH_X[PRIMER] = { st: .1 };
 const NM = MATS.length;
 const KIND = new Uint8Array(NM); for (let t = 0; t < NM; t++) KIND[t] = MATS[t].kind;
 const ALWAYS_PIN = t => t === WALL || t === CLONE || t === VOID || t === CELL || !!MATS[t].fixed;

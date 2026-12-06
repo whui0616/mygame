@@ -175,6 +175,7 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
 // 니트로글리세린은 아주 예민하고, TNT·성형 작약·수류탄 충전물은 소총탄에도 잘 안 터진다. 불·열·전기·뇌관(F_DET 이웃)은 따로 그대로 터뜨린다
 fn shockV(m: i32) -> f32 {
   if (m == M_NITRO) { return 3.0; } if (m == M_GUNPOW) { return 60.0; } if (m == M_HEX) { return 700.0; }
+  if (m == M_PRIMER) { return 8.0; }   // 뇌관(뇌홍): 공이로 때리는 정도에 터진다
   if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
   return 1000.0;
 }
