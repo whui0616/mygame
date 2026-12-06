@@ -14,6 +14,15 @@ struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, 
 @group(0) @binding(4) var<uniform> u: AU;
 // 운동량 장부: 이 패스가 바꾼 내 속도만큼의 운동량(질량 × Δv)을 누가 내는지 적는다. phys.wgsl이 받을 입자 쪽에서 빼 준다
 @group(0) @binding(5) var<storage, read_write> xfer: array<vec4<f32>>;
+// 이웃은 이 패스 시작 때 값으로 읽어야 한다(제자리에서 고치면 이웃이 이미 고쳐진 값인지가 실행마다 달랐다).
+// ARM_OUT(기본): 고친 값은 cur 대신 aout(snap 버퍼)에 쓰고 aflag에 칸 표시, 패스 뒤 aapply가 표시된 칸만 cur로 옮긴다 (입자 버퍼 통째 복사 없음).
+// ARM_SNAP(ARM_SNAP=copy): 예전처럼 패스 앞에 입자 버퍼를 통째로 snap에 복사해 이웃을 거기서 읽는다
+@group(0) @binding(6) var<storage, read_write> snap: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> aflag: array<u32>;
+fn nb(j: i32, k: i32) -> vec4<f32> { if (ARM_SNAP) { return snap[j * 8 + k]; } return cur[j * 8 + k]; }
+// 내 입자 칸 쓰기·읽기 (자기 입자만 쓰니 aflag는 원자 연산이 필요 없다)
+fn wr(idx: i32, v: vec4<f32>) { if (ARM_OUT) { snap[idx] = v; let i = idx / 8; aflag[i] = aflag[i] | (1u << u32(idx % 8)); } else { cur[idx] = v; } }
+fn rd(idx: i32) -> vec4<f32> { if (ARM_OUT) { if ((aflag[idx / 8] & (1u << u32(idx % 8))) != 0u) { return snap[idx]; } } return cur[idx]; }
 // 장부: 내가 얻은 운동량 dp를 입자 to가 낸다 (to < 0이면 적지 않음). 적었으면 true (호출한 쪽이 F_XFER를 세운다)
 // heat: 받는 입자가 열로 받을 에너지 (J). 탄이 잃은 운동 에너지 중 표적 몸이 운동으로 못 받은 몫(구멍을 판 일)
 fn ledger(i: i32, to: i32, dp: vec2<f32>, heat: f32) -> bool {
@@ -46,14 +55,14 @@ fn aHC(m: i32, mass: f32) -> f32 {
 // 깨짐 표시가 있지만 고정됐거나 멈춰 있는 고체 (ARM_DBG 8388608이면 예전처럼 분출물로 본다)
 fn restBrk(f: i32, v: vec2<f32>) -> bool { return (f & F_BROKEN) != 0 && (f & F_JET) == 0 && ((f & F_PIN) != 0 || length(v) < u.vmin) && (u32(u.p1) & 8388608u) == 0u; }
 fn bodyTo(j: i32) -> i32 {
-  if (j < 0) { return -1; } let Rj = cur[j * 8 + 2];
+  if (j < 0) { return -1; } let Rj = nb(j, 2);
   if ((ri(Rj.y) & F_PIN) != 0) { return j; }
-  if (Rj.x > 0.5 && (strT[ri(cur[j * 8 + 1].x)].y >= 0.1 || (u32(u.p1) & 2097152u) != 0u)) { return j; }
+  if (Rj.x > 0.5 && (strT[ri(nb(j, 1).x)].y >= 0.1 || (u32(u.p1) & 2097152u) != 0u)) { return j; }
   return -1;
 }
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 시험용(LED_DBG): 장부를 못 적은 까닭 1 표적 없음, 2 낱개(안 깨짐), 3 깨졌지만 멈춤, 4 무른 덩어리
-fn lostCat(j: i32) -> f32 { if (j < 0) { return 1.0; } let Rj = cur[j * 8 + 2]; if ((ri(Rj.y) & F_BROKEN) != 0) { return 3.0; } if (Rj.x < 0.5) { return 2.0; } return 4.0; }
+fn lostCat(j: i32) -> f32 { if (j < 0) { return 1.0; } let Rj = nb(j, 2); if ((ri(Rj.y) & F_BROKEN) != 0) { return 3.0; } if (Rj.x < 0.5) { return 2.0; } return 4.0; }
 // 초고속 충돌로 깎인 입자: 지우지 않고 충격열로 녹은 물질(넘치면 증기)로 바꾼다. 덩어리·결합은 끊고 속도는 그대로.
 // 녹는점이 없는 재질(승화·분해)은 끓는점이 있으면 증기, 없으면 부서진 뜨거운 조각으로 남는다.
 // 충격 가열: 소성 일·충격이 열로 가는 비율, 1 MJ/kg 가 몇 도인지 (비열 약 0.5 kJ/kg·K)
@@ -68,9 +77,9 @@ fn shockMelt(o: i32, pos: vec2<f32>, vel: vec2<f32>, T: f32, Q: vec4<f32>, R: ve
     if (bp > 0.0 && t > bp) { nm = M_VAPOR; f |= F_VAPOR; }
   }
   var aux = Q.w; if (nm != m) { aux = f32(m); }
-  cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(f32(nm), t, Q.z, aux); cur[o + 2] = vec4<f32>(0.0, f32(f), R.z, R.w);
-  for (var k = 3; k < 7; k++) { cur[o + k] = vec4<f32>(0.0); }
-  cur[o + 7] = vec4<f32>(pos, 0.0, 0.0);
+  wr(o, vec4<f32>(pos, vel)); wr(o + 1, vec4<f32>(f32(nm), t, Q.z, aux)); wr(o + 2, vec4<f32>(0.0, f32(f), R.z, R.w));
+  for (var k = 3; k < 7; k++) { wr(o + k, vec4<f32>(0.0)); }
+  wr(o + 7, vec4<f32>(pos, 0.0, 0.0));
 }
 fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 7u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
 
@@ -100,8 +109,8 @@ fn solidAt(p: vec2<f32>, g: f32) -> bool {
   let cell = (c.y * W + c.x) * GSTR; let cnt = min(grid[cell], GCAP);
   for (var L = 0u; L < cnt; L++) {
     let j = i32(grid[gE(cell, L)]) - 1; if (j < 0) { continue; }
-    let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
-    let Rj = cur[j * 8 + 2];
+    let Qj = nb(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
+    let Rj = nb(j, 2);
     // 떨어져 나간 조각도 질량이 그 자리에 있다 (무른 조직 속에서 탄 앞의 으깨진 조각을 빈칸으로 보면 맨 앞 입자가 뒷면 파편처럼 탄보다 빠르게 튀어 조직을 뚫고 나갔다)
     if (ri(MT(mj, 0).x) == 1 && !sameBody(Rj.x, g)) { return true; }
   }
@@ -150,17 +159,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
       for (var L = 0u; L < cnt; L++) {
         let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
-        let Qj = cur[j * 8 + 1]; let mj = ri(Qj.x); if (mj == 0) { continue; }
+        let Qj = nb(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
         let n0 = MT(mj, 0);
         if (ri(n0.x) != 1) {
           // 녹은 물질·증기(구멍 속 분출물): 표적은 아니지만 빠른 탄 몸이 이것에 붙잡히지 않게 파고듦 표시를 준다
-          if (ri(n0.x) >= 3 && !pinned && length(vel - cur[j * 8].zw) > 3.0 * u.vmin && length(cur[j * 8].xy - pos) < 1.2) { sideT = true; }
+          if (ri(n0.x) >= 3 && !pinned && length(vel - nb(j, 0).zw) > 3.0 * u.vmin && length(nb(j, 0).xy - pos) < 1.2) { sideT = true; }
           continue;
         }
-        let Pj = cur[j * 8]; let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
+        let Pj = nb(j, 0); let d = Pj.xy - pos; let r = length(d); if (r > 1.45 || r < 1e-4) { continue; }
         // 깨짐 표시가 있어도 가만히 있는(고정됐거나 쌓여 멈춘) 고체는 흘러가는 분출물이 아니라 표적이다:
         // 예전엔 깨짐 표시만 보고 빠른 탄이 그대로 겹쳐 지나가서, 깨진 채 고정된 강철 속으로 탄이 흔적 없이 쑥 들어가 박혔다
-        let Rj = cur[j * 8 + 2]; let flj = select(ri(Rj.y), ri(Rj.y) & ~F_BROKEN, restBrk(ri(Rj.y), Pj.zw));
+        let Rj = nb(j, 2); let flj = select(ri(Rj.y), ri(Rj.y) & ~F_BROKEN, restBrk(ri(Rj.y), Pj.zw));
         if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2 && (grp > 0.5 || (u32(u.p1) & 32u) == 0u)) { ahead = true; } continue; }
         let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
         let dn = d / r;
@@ -269,14 +278,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 지우지 않는다: 일부는 충격열로 녹거나 기화해 운동량을 가진 채 흘러나간다 (질량 보존, 구멍이 막히지 않음)
         if (hq(i, 10) < u.vanish) { fl |= F_BROKEN; R.x = 0.0; shockMelt(o, pos, vel, T, Q, R); return; }
       }
-      if (ledOn) { let vA0 = cur[max(hitJ, 0) * 8].zw; vel = P.zw + (vel - P.zw) * eScale(vel - P.zw, vA0, P.zw); }
+      if (ledOn) { let vA0 = nb(max(hitJ, 0), 0).zw; vel = P.zw + (vel - P.zw) * eScale(vel - P.zw, vA0, P.zw); }
       if ((u32(u.p1) & 16384u) == 0u && ledger(i, hitJ, rho * (vel - P.zw), 0.0)) { fl |= F_XFER;   // 나를 쳐 낸 탄 입자가 낸다
         // 탄이 잃은 운동 에너지(탄 속도 · 준 운동량) 중 내가 운동으로 못 받은 몫은 맞은 자리 열이 된다
-        let vA = cur[max(hitJ, 0) * 8].zw; let dvv = vel - P.zw; T += select(max(KJ * rho * dot(dvv, 2.0 * vA - P.zw - vel), 0.0) / Ci, 0.0, (u32(u.p1) & 4096u) != 0u); }
-      cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, 0.0, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
+        let vA = nb(max(hitJ, 0), 0).zw; let dvv = vel - P.zw; T += select(max(KJ * rho * dot(dvv, 2.0 * vA - P.zw - vel), 0.0) / Ci, 0.0, (u32(u.p1) & 4096u) != 0u); }
+      wr(o, vec4<f32>(pos, vel)); wr(o + 1, vec4<f32>(Q.x, T, 0.0, Q.w)); wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
       return;
     }
-    if (hpN != Q.z) { cur[o + 1] = vec4<f32>(Q.x, Q.y + eHole * clamp((Q.z - max(hpN, 0.0)) / hp0h, 0.0, 1.0), hpN, Q.w); }
+    if (hpN != Q.z) { wr(o + 1, vec4<f32>(Q.x, Q.y + eHole * clamp((Q.z - max(hpN, 0.0)) / hp0h, 0.0, 1.0), hpN, Q.w)); }
   }
 
   // ── 탄 역할 (떨어져 나간 조각은 빼고, 분류는 넣는다)
@@ -311,9 +320,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 열 lj는 표적 속도 vt 기준(받는 쪽이 운동으로 받는 몫 dp·vt를 뺀 나머지)이라 장부상 에너지가 정확하다. 탄이 잃은 운동 에너지를 그대로 열로 주면(LJ_ABS=1)
           // 표적이 받아 간 운동 에너지를 한 번 더 세어 납탄→근육 열 비율이 1을 넘었다(데스크탑 1.02~1.04, 공동 찢기 열까지 넣으면 1.25)
           { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS); let lj = select(KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci, 0.0, (u32(u.p1) & 524288u) != 0u); let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄이 잃은 운동량은 밀린 판이 받는다
-          cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, Q.z, Q.w);
+          wr(o, vec4<f32>(pos, vel)); wr(o + 1, vec4<f32>(Q.x, T, Q.z, Q.w));
         }
-        cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
+        wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
         return;
       }
       var U = tate(rho, rt, st.x, Rt, V);
@@ -398,7 +407,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
     { let v0r = P.zw - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS); let v1r = vel - select(vec2<f32>(0.0), vt, LED_FWD && !LJ_ABS); let lj = KJ * rho * (dot(v0r, v0r) - dot(v1r, v1r)) - (T - Q.y) * Ci; let to = select(bodyTo(tJ), tJ, LED_FWD); if (ledger(i, to, rho * (vel - P.zw), lj)) { fl |= F_XFER; } else { if (ledger(i, tJ, vec2<f32>(0.0), lj)) { fl |= F_XFER; } if (LED_DBG && any(vel != P.zw)) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(-1.0, rho * (vel - P.zw), lostCat(tJ)); } } }   // 탄(머리)이 잃은 운동량은 파고든 표적이 받는다
-    cur[o] = vec4<f32>(pos, vel); cur[o + 1] = vec4<f32>(Q.x, T, hpOut, Q.w); cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);
+    wr(o, vec4<f32>(pos, vel)); wr(o + 1, vec4<f32>(Q.x, T, hpOut, Q.w)); wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
     return;
   }
   // 옆면만 구멍 벽에 닿은 탄 입자: 구멍 벽이 몸 전체를 붙잡지 않게 (실제 구멍은 탄보다 넓다)
@@ -421,7 +430,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if ((u32(u.p1) & 32768u) == 0u && ledger(i, pushJ, rho * (vel - P.zw), 0.0)) { fl |= F_XFER;   // 끌고 가는 탄 입자가 낸다
       let dvv = vel - P.zw; T += select(max(KJ * rho * dot(dvv, 2.0 * pushV - P.zw - vel), 0.0) / Ci, 0.0, (u32(u.p1) & 8192u) != 0u); Tchg = true; }
   }
-  if (velOut) { cur[o] = vec4<f32>(pos, vel); }
-  if (Tchg) { cur[o + 1] = vec4<f32>(Q.x, T, cur[o + 1].z, Q.w); }
-  if (fl != fl0 || R.x != cur[o + 2].x) { cur[o + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w); }
+  if (velOut) { wr(o, vec4<f32>(pos, vel)); }
+  if (Tchg) { wr(o + 1, vec4<f32>(Q.x, T, rd(o + 1).z, Q.w)); }
+  if (fl != fl0 || R.x != rd(o + 2).x) { wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w)); }
+}
+
+// ARM_OUT: armor가 aout에 쓴 칸을 cur로 옮기고 표시를 지운다
+@compute @workgroup_size(128)
+fn aapply(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.count) { return; }
+  let i = i32(gid.x); let f = aflag[i]; if (f == 0u) { return; }
+  for (var k = 0; k < 8; k++) { if (((f >> u32(k)) & 1u) != 0u) { cur[i * 8 + k] = snap[i * 8 + k]; } }
+  aflag[i] = 0u;
 }
