@@ -15,6 +15,8 @@ pub struct PropGas {
     p_args: wgpu::ComputePipeline, p_unmask: wgpu::ComputePipeline, ps: [wgpu::ComputePipeline; 7], g: wgpu::BindGroup, ga: wgpu::BindGroup,
     u: wgpu::Buffer, args: wgpu::Buffer, _pown: wgpu::Buffer,
     pub pix: wgpu::Buffer, pub pg: wgpu::Buffer,
+    /// gaswall이 막아 세운 화약 가스 운동량을 막은 화소에 쌓는다 (화소마다 x, y: g·칸/세부단계 × PGW_S). 다음 단계 face가 그 화소의 고체 힘으로 넘긴다
+    pub wall: wgpu::Buffer,
     pub off: bool,
     np: u32,
 }
@@ -26,7 +28,7 @@ impl PropGas {
         let sb = |i: u32, ro: bool| E { binding: i, visibility: SS::COMPUTE, ty: BT::Buffer { ty: BB::Storage { read_only: ro }, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("propgas"), entries: &[
             sb(0, true), sb(1, true), E { binding: 2, visibility: SS::COMPUTE, ty: BT::Buffer { ty: BB::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-            sb(3, false), sb(4, false), sb(5, false), sb(7, false)] });
+            sb(3, false), sb(4, false), sb(5, false), sb(7, false), sb(8, false)] });
         // 인자 버퍼는 간접 디스패치에 쓰이니 다른 패스의 바인드 그룹에 넣지 않는다 (한 디스패치 안에서 저장소·간접 동시 사용 금지)
         let bgla = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("propgas_a"), entries: &[
             E { binding: 2, visibility: SS::COMPUTE, ty: BT::Buffer { ty: BB::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }, sb(4, false), sb(6, false)] });
@@ -42,12 +44,13 @@ impl PropGas {
         let pg = buf("pg", (np as u64 * 4 + 8) * 4, st | wgpu::BufferUsages::COPY_SRC);
         let pgp = buf("pg_p", np as u64 * 4, st);
         let pown = buf("pg_own", w as u64 * h as u64 * 4, st);
+        let wall = buf("pg_wall", w as u64 * h as u64 * 8, st);
         let u = buf("pg_u", 16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let args = buf("pg_args", 21 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         fn en(i: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: i, resource: b.as_entire_binding() } }
-        let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("propgas"), layout: &bgl, entries: &[en(0, mats), en(1, cur), en(2, &u), en(3, &pix), en(4, &pg), en(5, &pgp), en(7, &pown)] });
+        let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("propgas"), layout: &bgl, entries: &[en(0, mats), en(1, cur), en(2, &u), en(3, &pix), en(4, &pg), en(5, &pgp), en(7, &pown), en(8, &wall)] });
         let ga = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("propgas_a"), layout: &bgla, entries: &[en(2, &u), en(4, &pg), en(6, &args)] });
-        PropGas { p_args, p_unmask, ps, g, ga, u, args, _pown: pown, pix, pg, np, off: std::env::var("PG_OFF").is_ok() }
+        PropGas { p_args, p_unmask, ps, g, ga, u, args, _pown: pown, pix, pg, wall, np, off: std::env::var("PG_OFF").is_ok() }
     }
     /// 시험용 장부: 지난 읽기 뒤로 [풀린 고체, 가스, 고정된 것]이 받은 x 충격량 N·s (읽으면 0으로)
     pub fn ledger(&self, d: &wgpu::Device, q: &wgpu::Queue) -> [f64; 3] {
@@ -92,3 +95,8 @@ pub fn vsig(p_bar: f32, mass_g: f32, sub: u32) -> f32 {
 
 /// PGAS_V=1: 화약 가스 알갱이 속도도 세부 단계 쪼개기에 넣는다 (예전 동작, 비교용)
 pub fn count_vel() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PGAS_V").is_ok()) }
+
+/// PG_BURST_OFF=1: 가스 압력으로 고정 벽(포신)이 터지는 판정을 끈다 (비교용, phys pad3 8)
+pub fn burst_off() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PG_BURST_OFF").is_ok()) }
+/// PSMOKE_OFF=1: 다 탄 화약 가스가 예전처럼 짧게 사는 검은 연기가 된다 (흰 화약 연기 구름 끔)
+pub fn psmoke_off() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PSMOKE_OFF").is_ok()) }

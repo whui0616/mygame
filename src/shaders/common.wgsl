@@ -16,6 +16,8 @@ const F_HARDC: i32 = 65536;
 // phys: 이 덩어리 입자가 xfer[3NP+i]에 (실제로 주고받은 충격량 xy, 벽·고정 입자와의 접촉 dp 평균 zw)를 썼다. gsum이 읽어
 // 실제 충격량은 나누지 않고 더하고, 벽 접촉 몫은 벽 접촉 입자 수로 따로 나눈다 (덩어리끼리 맞닿은 몫(S.zw)과 섞어 평균하면 서로 묽어져 운동량이 샜다)
 const F_DPX: i32 = 131072;
+// phys: 화약 가스(M_PGAS)가 다 타고 퍼져 된 연기. 흑색화약 찌꺼기(탄산·황산칼륨 알갱이)라 희고 짙으며 오래 떠 있다 (fxdraw가 희고 퍼지는 구름으로 그린다)
+const F_PSMOKE: i32 = 262144;
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
@@ -69,4 +71,5 @@ const PG_HW: f32 = 0.45;   // propgas: 입자가 막는 화소 범위 (중심 ±
  const PG_A: f32 = 1e-4; const PG_FS: f32 = 16.0;
 // 가스 n mol, 온도 °C, 부피 cm³ → 게이지 압력 Pa (이상 기체 pV = nRT, 대기압 1 atm을 뺀다)
 fn pgPress(n: f32, Tc: f32, Vcm3: f32) -> f32 { return max(n * 8.314 * (Tc + 273.15) / (max(Vcm3, 0.5) * 1e-6) - 101325.0, 0.0); }
+const PGW_S: f32 = 1000.0;   // gaswall → propgas 운동량 고정 소수 배율 (g·칸/세부단계)
 const PG_CTL: i32 = 4 * 262144;   // pg[PG_CTL] = 이번 단계 가스 압력 계산 켜짐, [PG_CTL + 1] = phys가 센 가스 입자 수 (다음 단계용)

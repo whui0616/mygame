@@ -29,7 +29,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // B→A 전체 복사는 엔진이 바로 앞에서 버퍼 복사로 한다(입자마다 반복문으로 옮기는 것보다 훨씬 빠름). 여기서는 바뀌는 칸만 쓴다
   let P = cur[o]; let Q = cur[o + 1]; let R = cur[o + 2]; let S = cur[o + 7];
   let mat = ri(Q.x); if (mat == 0) { return; }
-  if (u.relabOn == 1) { let rl = relab[i]; if (rl.x > 0.5 && abs(R.x - rl.x) < 0.5) { nxt[o + 2] = vec4<f32>(rl.y, R.yzw);
+  if (u.relabOn == 1) { let rl = relab[i]; if (rl.x > 0.5 && abs(R.x - rl.x) < 0.5) { nxt[o + 2] = vec4<f32>(rl.y, f32(ri(R.y) | ri(rl.z)), R.zw);   // rl.z: 함께 켤 표시(예: 마개 닻 F_PIN), 보통 0
     // 판 입자의 쉼 자세(S.xy)는 lsm 격자 좌표라 그대로 둔다 (지우면 lsm이 엉뚱한 칸을 이웃으로 읽어 판이 터지고 열이 폭주했다)
     if ((ri(R.y) & F_LSM) == 0) { nxt[o + 7] = vec4<f32>(P.xy, 0.0, 0.0); } return; } }
   let fl = ri(R.y); if (R.x < 0.5 || (fl & F_BROKEN) != 0) { return; }

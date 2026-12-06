@@ -563,3 +563,43 @@ pub fn probe(e: &mut Engine) {
         println!("속도 {sp}%: 게임 {gf}프레임 ({frames} 화면 프레임, {:.1}s) 뒤 돌 y={:.3} vy={:.5}", t0.elapsed().as_secs_f32(), y / c as f32, vy / c as f32);
     }
 }
+
+/// 헤드리스 시험 (PROBE=1 PROBE_SCENE=undoair): 기록 → 폭약 터뜨리기 → 되돌리기 전후 공기 상태.
+/// 되돌린 직후·몇 프레임 뒤 Σ|p|·Σ|바람|·공기 열이 기록 때 값으로 돌아가야 한다. UNDO_AIR=0이면 예전(입자만 되돌림)
+pub fn probe_air(e: &mut Engine) {
+    use crate::engine::SpawnOpt;
+    e.reset();
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = e.db.id("WALL"); let tnt = e.db.id("TNT");
+    for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt { flags: crate::engine::F_PIN, ..Default::default() }); } }
+    for _ in 0..5 { e.frame(true, false); }
+    let show = |e: &mut Engine, tag: &str| {
+        e.sync_spawns(); e.read_sync();
+        let (_, _, air) = e.read_air();
+        let sp: f32 = air.iter().map(|v| v[2].abs()).sum();
+        let sv: f32 = air.iter().map(|v| (v[0] * v[0] + v[1] * v[1]).sqrt()).sum();
+        let pm = air.iter().map(|v| v[2].abs()).fold(0.0f32, f32::max);
+        let (heat, vap, o2) = e.air_sums();
+        println!("{tag:<16} 입자 {:6} | Σ|p| {sp:10.2}  최대|p| {pm:8.3} | Σ|바람| {sv:10.2} | 공기 열 {heat:12.1} J | 수증기 {vap:10} µg | 산소 평균 {o2:.4}", e.rb.alive);
+        (sp, sv, heat)
+    };
+    let a0 = show(e, "기록 때");
+    let mut hst = History::default();
+    hst.push(e);
+    let (cx, cy) = (w / 3, h - 12);
+    for x in cx - 4..cx + 4 { for y in cy - 4..cy + 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tnt, SpawnOpt::default()); } }
+    e.frame(false, false);
+    e.spawn(cx as f32 + 0.5, cy as f32 + 0.5, tnt, SpawnOpt { temp: Some(3000.0), ..Default::default() });
+    let nf: usize = std::env::var("PROBE_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    for _ in 0..nf { e.frame(true, false); }
+    let a1 = show(e, &format!("폭발 {nf}프레임 뒤"));
+    hst.undo(e);
+    let a2 = show(e, "되돌린 직후");
+    for _ in 0..10 { e.frame(true, false); }
+    let a3 = show(e, "되돌리고 10프레임");
+    hst.redo(e);
+    show(e, "다시 하기");
+    let near = |x: f32, y: f32| (x - y).abs() <= 0.02 * y.abs().max(1.0);
+    let ok = near(a2.0, a0.0) && near(a2.1, a0.1) && (a2.2 - a0.2).abs() <= 0.02 * a0.2.abs().max(1.0) && a3.0 <= a0.0 * 1.5 + 1.0 && a1.0 > a0.0 * 2.0 + 1.0;
+    println!("undoair: {} (폭발로 Σ|p| {:.1}→{:.1}, 되돌린 직후 {:.1}, 10프레임 뒤 {:.1})", if ok { "통과" } else { "실패" }, a0.0, a1.0, a2.0, a3.0);
+}
