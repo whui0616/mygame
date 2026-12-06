@@ -132,6 +132,14 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 if m == 0 || e.db.mats[m].kind != 1 || (r[0] - c.ball).abs() < 0.5 || (r[0] - c.barrel).abs() < 0.5 { continue; }
                 println!("     떨어짐 {} ({:.1},{:.1}) v ({:.0},{:.0}) m/s grp {:.0} fl {}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], r[1] as i32); }
         }
+        if std::env::var("CANNON_SMOKE").is_ok() {
+            // 화약 연기(F_PSMOKE 262144): 수, 최고 온도, 최고 '빛 노출' 값(Q.z)
+            let sm = e.db.ids.get("SMOKE").copied().unwrap_or(usize::MAX); let (mut n, mut tm, mut zm, mut tg) = (0, -300.0f32, -300.0f32, -300.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2];
+                if q[0] as usize == pgm { tg = tg.max(q[1]); }
+                if q[0] as usize == sm && (r[1] as i32) & 262144 != 0 { n += 1; tm = tm.max(q[1]); zm = zm.max(q[2]); } }
+            println!("     화약 연기 {n}개 최고 {tm:.0}°C 노출 {zm:.0} | 가스 최고 {tg:.0}°C");
+        }
         if std::env::var("CANNON_SIDE").is_ok() {
             // 포탄 옆(포탄 x 범위 안) 가스 입자: 위·아래 수와 평균 압력 — 포탄을 위아래로 미는 틈새 가스
             let (mut nu, mut nd, mut pu, mut pd) = (0, 0, 0.0f32, 0.0f32);
