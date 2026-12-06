@@ -536,7 +536,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             // PIN_CAP: 낱개 입자가 고정 입자(그린 벽·고정 장갑)에 겹쳐 밀려날 때도 떨어지는 속도는 탄성 한계 속도(velEl, 고체 몇 m/s)·1 m/s까지만 (화면 끝 EDGE_CAP과 같은 뜻).
             // 예전엔 겹침 스프링이 속도와 상관없이 되돌려, 1275 m/s로 날던 녹은 텅스텐이 전차 고정 장갑에 맞아 −124 m/s로 거꾸로 날았다
-            if (PIN_CAP && !inBody && pinj && fn_ > 0.0) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), select(0.0, velEl(mat), kind <= 2)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(red * dt, 1e-4)); }
+            // 낱개끼리(LL_CAP)도: 화면 윗줄·구석에 몰려 겹친 텅스텐 조각이 겹침 용수철로 −74·−115 m/s씩 차여 나갔다. 탄성 한계보다 빠르게 떨어지는 건 물리적으로도 안 튄다
+            if (!inBody && fn_ > 0.0 && ((PIN_CAP && pinj) || (LL_CAP && !jBody && kind <= 2 && kj <= 2))) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), select(0.0, velEl(mat), kind <= 2)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(red * select(dt, 2.0 * dt, !pinj), 1e-4)); }
             acc -= n * fn_ * red; accC -= n * fn_ * red;
             if (LED_DBG) { if (jBody) { accDB -= n * fn_ * red; } else if (pinj) { accDW -= n * fn_ * red; } else { accDL -= n * fn_ * red; } }
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
@@ -666,7 +667,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
                 // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
                 // 덩어리 입자에 맞은 낱개 입자: 실제로 받은 만큼(아래 평균·상한 뒤) 장부로 그 덩어리에 달아 둔다 (덩어리 쪽은 이 쌍을 dp로 따로 세지 않는다)
-                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4) + fdv; gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
+                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4) + select(vec2<f32>(0.0), fdv, FAST_FRIC_ALL); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
