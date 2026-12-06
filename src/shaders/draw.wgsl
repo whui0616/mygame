@@ -162,6 +162,10 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     g = glowCol(Q.y + 120.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.22;
     if (Q.y > 1300.0) { g += vec3<f32>(0.03, 0.06, 0.25) * clamp((Q.y - 1300.0) / 1500.0, 0.0, 1.0); }
     rad = 2.2; // 불꽃 입자 하나는 작은 빛 덩어리. 여럿이 겹쳐야 불길이 된다 (예전 4.2는 입자 하나가 너무 크게 보였다)
+  } else if (mat == M_SMOKE && (fl & F_PSMOKE) != 0 && Q.y > 500.0) {
+    // 포구 화염의 남은 빛: 갓 연기가 된 뜨거운 화약 가스 구름 (fx.wgsl이 약 20 ms로 식힘)
+    let hk = clamp((Q.y - 500.0) / 800.0, 0.0, 1.5);
+    g = max(glowCol(Q.y + 150.0 * fl_, 0.5) * 0.35, vec3<f32>(1.0, 0.55, 0.2) * 0.7 * hk) * (0.85 + 0.3 * fl_); rad = 8.0;
   } else if (mat == M_PGAS) {
     // 포구 화염: 포신을 빠져나와 몇 bar로 풀린 뜨거운 화약 가스(그을음·칼륨염 알갱이)의 빛. 포신 속 고압 가스는 벽에 가려 안 보이니 압력이 높으면 빛을 줄인다
     let pb = cur[b + 5].w; let op = 1.0 - smoothstep(4.0, 40.0, pb);

@@ -132,6 +132,14 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 if m == 0 || e.db.mats[m].kind != 1 || (r[0] - c.ball).abs() < 0.5 || (r[0] - c.barrel).abs() < 0.5 { continue; }
                 println!("     떨어짐 {} ({:.1},{:.1}) v ({:.0},{:.0}) m/s grp {:.0} fl {}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], r[1] as i32); }
         }
+        if std::env::var("CANNON_SMOKE").is_ok() {
+            // 화약 연기(F_PSMOKE 262144): 수, 최고 온도, 최고 '빛 노출' 값(Q.z)
+            let sm = e.db.ids.get("SMOKE").copied().unwrap_or(usize::MAX); let (mut n, mut tm, mut zm, mut tg) = (0, -300.0f32, -300.0f32, -300.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2];
+                if q[0] as usize == pgm { tg = tg.max(q[1]); }
+                if q[0] as usize == sm && (r[1] as i32) & 262144 != 0 { n += 1; tm = tm.max(q[1]); zm = zm.max(q[2]); } }
+            println!("     화약 연기 {n}개 최고 {tm:.0}°C 노출 {zm:.0} | 가스 최고 {tg:.0}°C");
+        }
         if std::env::var("CANNON_GRP").is_ok() {
             // 강철 덩어리별 (입자 수, x·y 범위, 고정 수) — 포신 수가 줄면 금 간 건지 덩어리 번호만 나뉜 건지 본다
             let mut g: std::collections::BTreeMap<i64, (u32, f32, f32, f32, f32, u32)> = Default::default();
