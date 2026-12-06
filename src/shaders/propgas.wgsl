@@ -18,7 +18,8 @@ struct PGU { count: u32, enabled: u32, dt: f32, sub: f32 };
 // 입자마다 [힘 x, 힘 y, 부피(칸 수), 0] (가스 입자만), 끝에 [켜짐, 이번 단계 가스 수, 장부 3칸, 0, 새 지도, 0]
 @group(0) @binding(4) var<storage, read_write> pg: array<atomic<i32>>;
 @group(0) @binding(5) var<storage, read_write> pgp: array<f32>;   // 입자마다 이번 단계 가스 게이지 압력 Pa (상한 적용)
-@group(0) @binding(7) var<storage, read_write> pown: array<u32>;   // 지난 단계 주인 지도 (넓히기용 복사본)
+@group(0) @binding(7) var<storage, read_write> pown: array<u32>;
+@group(0) @binding(8) var<storage, read_write> pgw: array<atomic<i32>>;   // gaswall이 막은 가스 운동량 (화소마다 x, y: g·칸/세부단계 × PGW_S)   // 지난 단계 주인 지도 (넓히기용 복사본)
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn EXp(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 
@@ -111,6 +112,10 @@ fn addPix(c: vec2<i32>, f: vec2<f32>) { atomicAdd(&pix[pidx(c) + 2], bitcast<u32
 fn face(@builtin(global_invocation_id) gid: vec3<u32>) {
   let k = i32(gid.x); if (k >= W * H) { return; }
   let c = vec2<i32>(k % W, k / W);
+  // 지난 단계 끝에 gaswall이 벽에 막아 세운 가스 운동량: 그 화소를 막은 고체가 반작용으로 받는다 (고정 안 한 포신이 가스를 가두며 받는 힘).
+  // 이게 없으면 가스가 벽에 막혀 잃은 운동량이 아무 데도 안 가서 고정 안 한 포신이 반동을 몇 배로 받았다
+  let wx = atomicExchange(&pgw[k * 2], 0); let wy = atomicExchange(&pgw[k * 2 + 1], 0);
+  if (wx != 0 || wy != 0) { let s = 1.0 / (60.0 * u.sub); addPix(c, vec2<f32>(f32(wx), f32(wy)) / PGW_S * 1e-3 / (max(u.dt, 1e-4) * s * s / CELL_M)); }
   let i = owner(c); if (i < 0) { return; }
   let pi = pgp[i];
   for (var d = 0; d < 4; d++) {

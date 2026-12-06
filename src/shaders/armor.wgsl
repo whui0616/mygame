@@ -148,6 +148,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var myBody = vec2<f32>(0.0); var wall = false; var sideT = false; var ahead = false; var overlap = false; var allN = vec2<f32>(0.0);
   var dvDeb = 0.0; var pushV = vec2<f32>(0.0); var pushS = 0.0; var pushD = vec2<f32>(0.0); var pushJ = -1; var pushG = 0.0; var aheadG = -1.0;
   var sideDuct = false; var tDuct = 0.0;
+  var tgtNO = vec2<f32>(0.0); var tgtWO = 0.0; var tRhoO = 0.0; var tRO = 0.0; var tZO = 0.0; var tVO = vec2<f32>(0.0); var tDuctO = 0.0;
   var nearAtk = false; var eOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0;
   fl &= ~(F_PEN | F_XFER);
   let ledOn = (u32(u.p1) & 1024u) == 0u && (u32(u.p1) & 131072u) == 0u;
@@ -173,6 +174,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (sameBody(grp, Rj.x) || (mj == mat && broken == ((flj & F_BROKEN) != 0) && grp < 0.5 && Rj.x < 0.5)) { myBody += d; if (sp > 1e-4 && dot(d, vel) > 0.5 * r * sp && r < 1.2 && (grp > 0.5 || (u32(u.p1) & 32u) == 0u)) { ahead = true; } continue; }
         let w = vel - Pj.zw;                               // 내가 j 쪽으로 다가가는 상대 속도
         let dn = d / r;
+        // 스쳐 지나가는 쌍: 진행 선이 상대 입자 중심에서 0.8칸 넘게 비켜 가면(벽에 나란히 미끄러지는 포탄 가장자리) 파고들지 않는다.
+        // 이게 없으면 포신 벽 입자 줄 옆을 300 m/s 넘게 지나가는 포탄을 벽을 뚫는 탄으로 보고 테이트 감속을 걸어, 포탄이 300 m/s에서 더 빨라지지 않았다 (ARM_DBG 4194304로 끔)
+        let grzOn = (u32(u.p1) & 4194304u) == 0u;
         // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
         let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 3).y > 0.0;
         if (hard && r < 1.2) { wall = true; }
@@ -196,9 +200,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn); }
         if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
-          if (ductile(mj)) { tDuct += wt; }
-          tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
-          if (r < tRr) { tRr = r; tJ = j; }
+          // 진행 선에서 비켜난 표적(0.8칸 넘게)은 따로 모아, 진행 선 위 표적이 하나라도 있을 때만 더한다 (아래 tGot 뒤).
+          // 옆으로만 표적이 있으면 벽을 따라 스치는 것이라 파고들지 않는다 (포신 벽을 스치는 포탄). 비스듬히 판을 칠 때는 진행 선 위 표적이 있어 그대로
+          if (grzOn && abs(vel.x * dn.y - vel.y * dn.x) / sp * r > 0.6) {
+            if (ductile(mj)) { tDuctO += wt; }
+            tgtNO += dn * wt; tgtWO += wt; tRhoO += n0.y * wt; tRO += strT[mj].y * wt; tZO += strT[mj].z * wt; tVO += Pj.zw * wt;
+          } else {
+            if (ductile(mj)) { tDuct += wt; }
+            tgtN += dn * wt; tgtW += wt; tRho += n0.y * wt; tR += strT[mj].y * wt; tZ += strT[mj].z * wt; tV += Pj.zw * wt; tGot = true;
+            if (r < tRr) { tRr = r; tJ = j; }
+          }
         }
         // 표적 역할: j가 빠르게 나에게 온다
         let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
@@ -209,7 +220,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.0 && dot(wj, -dn) > 0.0 && spj > pushS) { pushS = spj; pushV = vj; pushD = -dn; pushJ = j; pushG = Rj.x; }
         // 나보다 앞에 있는 빠른 덩어리 입자(탄 몸 옆에 낀 조각인지 보기)
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.45 && dot(d, vj) > 0.3 * r * length(vj)) { aheadG = Rj.x; }
-        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35) || (r < 0.75 && (flj & F_PEN) != 0))) {
+        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35 && !(grzOn && abs(wj.x * dn.y - wj.y * dn.x) / spj * r > 0.8)) || (r < 0.75 && (flj & F_PEN) != 0))) {
           if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
           let jj = (flj & F_JET) != 0 || (mj == M_COPPER && (flj & (F_DET | F_BROKEN)) == (F_DET | F_BROKEN));
           let Vj = spj * k2v * select(1.0, u.jet, jj);
@@ -300,6 +311,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // ── 탄 역할 (떨어져 나간 조각은 빼고, 분류는 넣는다)
   var hpOut = Q.z;
+  if (tGot) { tgtN += tgtNO; tgtW += tgtWO; tRho += tRhoO; tR += tRO; tZ += tZO; tV += tVO; tDuct += tDuctO; }
   if (tGot && tgtW > 0.0 && (!broken || isJet)) {
     // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
     var n = normalize(tgtN); if (length(allN) > 0.3) { n = normalize(allN); }
