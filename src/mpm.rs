@@ -86,16 +86,25 @@ impl Mpm {
     /// 장면을 지울 때
     pub fn reset(&mut self) { self.items.clear(); }
     /// 판 하나(입자 번호들, 덩어리 번호)를 판 입자로. 자리가 없으면 false
-    pub fn add(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool {
+    pub fn add(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add_graded(q, mem, g, &[]) }
+    /// add와 같되 자리마다 깊이 받침(굳기 κ·탄성 한계 w_y)에 배수 gr[j]를 곱한다 (비면 1): 닻 고리 쪽으로 갈수록 서서히 굳게 해 고리에서 꺾이지 않게
+    pub fn add_graded(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32]) -> bool {
         if self.items.len() + mem.len() > MAXP as usize { return false; }
         let k0 = self.items.len();
         let l: Vec<[u32; 2]> = mem.iter().map(|&s| [s, g]).collect();
         q.write_buffer(&self.lst, k0 as u64 * 8, bytemuck::cast_slice(&l));
         // 자리마다 7칸: F, C, x·v, 적은 속도·εp·상태, 세부 단계 시작 자리, 깊이 방향 받침(쉼 자리 xy, κ, 탄성 한계 w_y), 잠든 자리
-        let mut z = vec![[0.0f32; 4]; mem.len() * 7]; for j in 0..mem.len() { z[j * 7 + 4] = [0.0, 0.0, self.sup_t, 0.0]; z[j * 7 + 5] = [0.0, 0.0, self.sup[0], self.sup[1]]; }
+        let mut z = vec![[0.0f32; 4]; mem.len() * 7]; for j in 0..mem.len() { z[j * 7 + 4] = [0.0, 0.0, self.sup_t, 0.0]; let f = gr.get(j).copied().unwrap_or(1.0); z[j * 7 + 5] = [0.0, 0.0, self.sup[0] * f, self.sup[1] * f]; }
         q.write_buffer(&self.ms, k0 as u64 * 112, bytemuck::cast_slice(&z));
         self.items.extend(mem.iter().map(|&s| (s, g)));
         true
+    }
+    /// 이미 판 입자인 덩어리 g의 깊이 받침(κ·w_y)을 지금 받침값(set_support) × f(입자 번호)로 다시 쓴다 (쉼 자리 xy는 그대로)
+    pub fn regrade(&self, q: &wgpu::Queue, g: u32, f: &dyn Fn(u32) -> f32) {
+        for (k, it) in self.items.iter().enumerate() {
+            if it.1 & 0x8000_0000 != 0 || it.1 & 0x0fff_ffff != g { continue; }
+            let m = f(it.0); q.write_buffer(&self.ms, k as u64 * 112 + 5 * 16 + 8, bytemuck::cast_slice(&[self.sup[0] * m, self.sup[1] * m]));
+        }
     }
     /// 덩어리 g(None이면 모두)를 다시 강체로
     /// 큰 구조의 맞는 자리 둘레만 판으로 바꿀 때: 둘레 고리의 강체 입자를 닻으로 (판 덩어리 g에 딸림, 맨 위 비트로 표시)
