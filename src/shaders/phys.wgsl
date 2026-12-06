@@ -193,6 +193,7 @@ const H_GAS: f32 = 3.0; const RHO_GAS: f32 = 0.3; const K_GAS: f32 = 0.0012;
 fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 
+fn edAdd(k: u32, J: f32) { if (EDIAG && J > 0.0) { atomicAdd(&lst[LST_ED + k], u32(min(J * 100.0 + 0.5, 4.0e9))); } }
 fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1: vec4<f32>, L0: vec4<f32>, L1: vec4<f32>, S: vec4<f32>) {
   let o = i * 8; nxt[o] = P; nxt[o + 1] = Q; nxt[o + 2] = R; nxt[o + 3] = B0; nxt[o + 4] = B1; nxt[o + 5] = L0; nxt[o + 6] = L1; nxt[o + 7] = S;
 }
@@ -262,6 +263,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
   let resI = kind == 5 || m5.y > -9000.0;
   let Ci = heatC(mat, kind, mass, Q.w);
+  let edK0 = dot(P.zw, P.zw); let edT0 = Q.y;   // EDIAG: 이 패스 앞 운동·열
   var condT = 0.0; var condK = 0.0;
   var pgNb = 0.0; var pgInit = false;   // 맞닿은 화약 가스의 압력 (bar): 뜨거운 가스가 화약 알갱이 사이로 밀려 들어가 불이 더 빨리 번진다
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
@@ -1049,15 +1051,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!inBody && kind <= 2 && length(wallN) > 0.3) { let wn = normalize(wallN); let vw = dot(vel, wn); if (vw > 0.0) { vel -= wn * vw; if (WALL_HEAT) { let vm = vw * CELL_M * 60.0 * u.sub; dTe += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); } } }
     // 안전장치: 값이 깨지면(NaN·무한대) 멈춘다
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
-    let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
+    let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(6u, 0.5 * mass * 1e-3 * cS * cS * (sp * sp - vc * vc)); } vel *= vc / sp; }
     // 한 세부단계에 0.5칸 넘게 움직이지 않는다 (칸 건너뛰기 방지). 속도는 그대로 두고 엔진이 다음 프레임부터 단계를 쪼갠다
     var mv = vel * dt; let ml = length(mv); if (ml > 0.5) { mv *= 0.5 / ml;
       // 덩어리에서 풀려나 결합으로만 이어진 금속 입자는 한 단계 이동 상한을 넘는 속도를 갖지 않는다 (위치만 막고 속도를 남기면 결합·접촉 용수철이
       // 다음 단계에 그 차이를 다시 밀어 키운다: 박혀 끼인 탄·판이 큰 단계(dt=1)에서 수십 m/s로 튀며 운동 에너지가 생기고 그게 열이 되었다)
-      if (solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u) { vel *= 0.5 / ml; } }
+      if (solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u) { if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(6u, 0.5 * mass * 1e-3 * cS * cS * dot(vel, vel) * (1.0 - 0.25 / (ml * ml))); } vel *= 0.5 / ml; } }
     pos += mv;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
+      let edV = dot(vel, vel);
       if (u.edge == 1) { die = true; }
       // 되튀는 속도 상한: 낱개 고체·가루는 탄성 한계 속도(velEl, 몇 m/s)까지만. 빠른 조각은 한 단계에 0.5칸씩 움직여 겹침 스프링보다 먼저 여기 걸리는데,
       // 예전엔 속도와 상관없이 30%를 되돌려 1000 m/s 조각이 300 m/s로 화면을 거꾸로 가로질렀다 (그린 고정 벽에서는 10 m/s 안팎으로 멈춤)
@@ -1066,13 +1069,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
       if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
       if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -min(abs(vel.y) * 0.3, rb); vel.x *= 0.9; }
+      if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(7u, 0.5 * mass * 1e-3 * cS * cS * (edV - dot(vel, vel))); }
     }
-  } else if (pinned || fixedMat) { vel = vec2<f32>(0.0); }
+  } else if (pinned || fixedMat) { if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(24u, 0.5 * mass * 1e-3 * cS * cS * dot(vel, vel)); } vel = vec2<f32>(0.0); }
   // ---- 열, 상태, 반응
   // 한 단계에 이웃 온도를 넘어서지 않게 (이웃이 많고 열용량 차가 클 때만 줄어든다)
   if (condK * dt > 0.85 && (u32(u.pad2) & 256u) == 0u) { condT *= 0.85 / (condK * dt); }
   dT += condT;
-  T += dT * dt + dTe;
+  T += dT * dt + dTe; edAdd(19u, (dT * dt + dTe) * Ci);
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
   // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
   // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
@@ -1299,18 +1303,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl & F_LSM) != 0 && PLATE_MPM) { dpo = dpSum; }
   dpo += dpL;
   var dpE = vec2<f32>(0.0);
-  // 덩어리 쌍 열(ebH)·짓누르는 일은 위에서 T에 dTe를 더한 뒤라 따로 모아 끝에서 더한다 (짧게 사는 변수 하나: dTe를 끝까지 살려 두면 phys가 데스크탑에서 2.5 ms 느려졌다)
+  // 덩어리 쌍 열(ebH)·짓누르는 일은 위에서 T에 dTe를 더한 뒤라 따로 모아 끝에서 더한다
   var lateQ = 0.0;
-  if (ebH > 0.0) { let q = ebH / max(dpN, 1.0) / max(Ci, 0.1); if (LATE_HEAT) { lateQ += q; } }
+  if (ebH > 0.0) { let q = ebH / max(dpN, 1.0) / max(Ci, 0.1); if (LATE_HEAT) { lateQ += q; } edAdd(17u, ebH / max(dpN, 1.0)); }
   let nCo = nCg(R.x);
   let exOn = (u32(u.pad2) & 4096u) == 0u;
   if (dot(dpCr, dpCr) > 0.0) {
     // 짓눌린 쌍마다 버틴 충격량을 더하되, 다 더해도 그 쌍들이 덩어리를 세우는 충격량(덩어리 추정 dpCrMax의 한 몫)은 넘지 않게
     let l = length(dpCr); let dl = dpCr * select(min(1.0, dpCrMax / l), 1.0, exOn);
     if (exOn) { dpE += dl; } else { dpo += dl; }
+    if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; let w = dot(dl, vel) * 1e-3 * cS * cS; edAdd(select(22u, 23u, w > 0.0), abs(w)); }
     // 짓누르는 일 = 이 입자가 덩어리에 실제로 넘긴 충격량 × 맞닿는 속도. 둘 다 덩어리면 서로 반씩
     let cS = CELL_M * 60.0 * u.sub;
-    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { if (LATE_HEAT) { lateQ += length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth) / max(Ci, 0.1); } }
+    if ((u32(u.pad2) & (33554432u | 1u)) == 0u) { let hC = length(dl) / select(nCo, 1.0, exOn) * 1e-3 * cS * crV * cS * select(1.0, 0.5, crBoth); if (LATE_HEAT) { lateQ += hC / max(Ci, 0.1); } edAdd(16u, hC); }
   }
   // 장부로 받은 운동량: 덩어리면 몸 전체로, 낱개면 내 속도로 (거꾸로 뒤집히지는 않게)
   // 판 입자(F_LSM)는 장부 운동량을 그 입자 하나가 받아 운동 에너지 Δp²/2m이 크다: armor는 탄이 잃은 운동 에너지를 다 열(ledH)로 적으니
@@ -1319,11 +1324,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cS = CELL_M * 60.0 * u.sub; let v2 = vel + ledP / max(mass, 1e-4);
     ledH = max(ledH - max(0.5 * mass * 1e-3 * cS * cS * (dot(v2, v2) - dot(vel, vel)), 0.0), 0.0);
   }
-  if (ledH > 0.0) { T += ledH / max(Ci, 0.05); }
-  T += lateQ;   // 탄이 구멍을 파며 잃은 운동 에너지가 맞은 자리 열이 된다
+  if (ledH > 0.0) { T += ledH / max(Ci, 0.05); edAdd(18u, ledH); }
+  T += lateQ;
   if (dot(ledP, ledP) > 0.0 && !pinned) {
     if (grp > 0.5 && inBody && (fl & F_LSM) != 0) { dpo += ledP; }   // 판 입자는 그 입자가 받는다
-    else if (R.x > 0.5 && inBody) { if (exOn) { dpE += ledP; } else { dpo += ledP * nCo; } }
+    else if (R.x > 0.5 && inBody) { if (exOn) { dpE += ledP; } else { dpo += ledP * nCo; } if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; let w = dot(ledP, vel) * 1e-3 * cS * cS; edAdd(select(20u, 21u, w > 0.0), abs(w)); } }
     // 낱개(덩어리 번호는 있어도 혼자 남은 조각 포함)는 조금만: 탄 몸 전체의 감속 운동량을 입자 하나가 받으면 탄보다 빠른 뼛조각이 되어 뇌에 가시 줄을 그었다
     else { var dv = ledP / mass; let sv = length(vel); var l = length(dv); if (l > sv && dot(dv, vel) < 0.0) { dv *= sv / l; l = sv; } if (l > LED_DVMAX) { dv *= LED_DVMAX / l; } vel += dv;
       // 못 받은 나머지는 버리지 않고 이웃(덩어리 둘, 낱개 하나 중)에게 장부(F_XFER2)로 넘긴다. 받을 이웃이 없으면 내가 다 받는다.
@@ -1375,5 +1380,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let qi = SLP_Q0 + i; let qn = slp[qi];
   slp[qi] = select(0u, min(qn, 1000000u) + max(1u, u32(round(select(u.dt, 1.0, u.dt <= 0.0) * QTICK))), still && qn != SLP_DIED);   // 조용했던 게임 시간(QTICK 단위)
   if ((fl & (F_DET | F_VAPOR)) != 0 && atomicLoad(&lst[LST_A + 1u]) == 0u) { atomicStore(&lst[LST_A + 1u], u.count); }
+  if (EDIAG && !die) { let cS = CELL_M * 60.0 * u.sub; let dE = 0.5 * mass * 1e-3 * cS * cS * (dot(vel, vel) - edK0) + (T - edT0) * Ci; edAdd(select(0u, 1u, dE > 0.0), abs(dE)); }
   writeAll(i, vec4<f32>(pos, vel), vec4<f32>(f32(mat), T, hp, aux), vec4<f32>(grp, f32(fl), elec, deco), nB0, nB1, nL0, nL1, vec4<f32>(sxy, dpo));
 }

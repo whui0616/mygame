@@ -352,7 +352,7 @@ pub fn probe(e: &mut Engine) {
     let a = ang.to_radians();
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
-    let mut tot0: Option<crate::engine::Totals> = None; let mut wq0 = 0.0f64;
+    let mut tot0: Option<crate::engine::Totals> = None; let mut wq0 = 0.0f64; let mut ed0 = [0.0f64; 32];
     // 1.5 km/s 탄은 한 화면 프레임(1/60초)에 화면을 몇 번 건너간다. 기록을 보려면 슬로모션으로 본다 (실제 척도는 그대로, 프레임당 게임 시간만 줄인다)
     e.dt = env("PROBE_DT", (0.4 / v.max(1e-3)).min(1.0));
     println!("슬로모션 dt={:.4} (프레임당 {:.2} ms)", e.dt, e.dt * 1000.0 / 60.0);
@@ -383,7 +383,7 @@ pub fn probe(e: &mut Engine) {
         }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
-        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); }
+        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); if std::env::var("EDIAG").is_ok() { ed0 = e.ediag(); } }
         if std::env::var("PROBE_TDIFF").is_ok() {
             static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
             let mut pv = PREV.lock().unwrap();
@@ -678,6 +678,7 @@ pub fn probe(e: &mut Engine) {
         println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
         // 벽·화면 끝 쪽으로 빠져나간 열(벽 입자는 고정이라 데우지 않고 장부에만 적음): 장부 합 = 늘어난 열 + 빠져나간 열
+        if std::env::var("EDIAG").is_ok() { let d = e.ediag(); let x: Vec<f64> = (0..32).map(|k| d[k] - ed0[k]).collect(); println!("진단(J): 물리 잃음 {:.0} 얻음 {:.0} (알짜 {:+.0}) · 맞춤 잃음 {:.0} 얻음 {:.0} (알짜 {:+.0}) · 맞춤이 지운 KE {:.0} 중 열 {:.0} · 물리 속도 상한 {:.0} · 화면 끝 {:.0}", x[0], x[1], x[1] - x[0], x[2], x[3], x[3] - x[2], x[4], x[5], x[6], x[7]); println!("  맞춤 나눔(알짜 J): 벽·고정 충격량 {:+.0} · 짓눌림·장부 충격량(s5) {:+.0} · 덩어리 속도로 섞기 {:+.0} · 자세 보정 속도 {:+.0} · (덩어리끼리 쌍 = 맞춤 알짜 − 나머지)", x[9] - x[8], x[11] - x[10], x[13] - x[12], x[15] - x[14]); println!("  물리 열(J): 짓누르는 일 {:.0} · 덩어리 쌍 ebH {:.0} · 장부 ledH {:.0} · 기타 dT·dTe {:.0}", x[16], x[17], x[18], x[19]); println!("  덩어리 입자가 받은 충격량·속도(J, −는 감속): 장부 {:+.0} · 짓눌림 {:+.0} · 고정 입자가 지운 KE {:.0}", x[21] - x[20], x[23] - x[22], x[24]); }
         { let wo = e.wall_out_j() - wq0; println!("장부: 잃은 운동 에너지 {:.1} J = 늘어난 열 {:.1} J + 빠져나간 열(벽) {:.1} J + 안 맞은 몫 {:.1} J · 합 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, wo, (a.ke_j - b.ke_j) - (b.heat_j - a.heat_j) - wo, (b.heat_j - a.heat_j + wo) / (a.ke_j - b.ke_j).max(1e-9)); }
     }
     // 끝에 탄(발사 때 탄이던 입자) 온도: 최고·평균·녹는점 넘은 수. 벽·화면 끝에 부딪힌 탄이 통째로 녹는 것 같은 열 몰림을 잡는다 (84dd70c와 견줄 것)

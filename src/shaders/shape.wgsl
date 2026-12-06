@@ -20,6 +20,8 @@ fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 연성 금속 입자가 덩어리에서 빠져 소성 영역이 되는 벗어남 (항복 거리의 배수)
 const DUCT_REL: f32 = 3.0;
 
+fn edAdd(k: u32, J: f32) { if (EDIAG && J > 0.0) { atomicAdd(&lst[LST_ED + k], u32(min(J * 100.0 + 0.5, 4.0e9))); } }
+
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
@@ -131,6 +133,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 줄인 dev로 넘기면 맞닿아 항복한 앞면만 덜 당겨지고 나머지는 다 당겨져, 박힌 강철 공·탄이 몸 전체 속도를 얻어 뒤로 계속 밀려 나갔다
   let dvk = select(dev0, dev, ((u32(u.p1) / 4u) & 64u) != 0u);
   nxt[o] = vec4<f32>(P.xy + dev * a * plast, nv + dvk * a * vk * plast);
+  if (EDIAG) { let cS = CELL_M * 60.0 * max(u.sub, 1.0); let v1 = nv + dvk * a * vk * plast; let kk = 0.5 * m0.y * 1e-3 * cS * cS; let va = P.zw + dVc; let vb = va + dJ; let vcm = mix(vb, vr, av * plast); let w1 = P.zw + s6b.xy / nW / M; let w2 = w1 + s5.xy / M; let e1 = kk * (dot(w1, w1) - dot(P.zw, P.zw)); let e2 = kk * (dot(w2, w2) - dot(w1, w1)); let e0 = kk * (dot(va, va) - dot(w2, w2)); edAdd(select(0u, 1u, e0 > 0.0), 0.0 * abs(e0)); let e3 = kk * (dot(nv, nv) - dot(vb, vb)); let e4 = kk * (dot(v1, v1) - dot(nv, nv)); edAdd(select(8u, 9u, e1 > 0.0), abs(e1)); edAdd(select(10u, 11u, e2 > 0.0), abs(e2)); edAdd(select(12u, 13u, e3 > 0.0), abs(e3)); edAdd(select(14u, 15u, e4 > 0.0), abs(e4)); let dvm = length(P.zw + dJ - (vr - Dp / M)) * cS; let al = av * plast; edAdd(4u, 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm); let dK = 0.5 * m0.y * 1e-3 * cS * cS * (dot(v1, v1) - dot(P.zw, P.zw)); edAdd(select(2u, 3u, dK > 0.0), abs(dK)); }
   // 강체 맞춤이 입자 속도를 덩어리 속도로 끌어당기며 지우는 운동 에너지 ½·m·α(2−α)·|v − V|² 는 충돌·변형의 소성 일이다 (덩어리 전체를 더하면 정확히 사라진 운동 에너지).
   // 연성 금속은 그만큼 데워진다: 세게 맞은 자리일수록 덩어리 속도와 많이 달라서 가장 뜨거워진다. 잔떨림(5 m/s 아래)은 세지 않는다
   if (duct) {
@@ -140,6 +143,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var E = 0.0;
     if (dvm > 5.0 && !noHeat && (fl & F_HARDC) != 0) { E = 0.5 * m0.y * 1e-3 * al * (2.0 - al) * dvm * dvm; }
     E += Ew;
+    if (EDIAG) { edAdd(5u, E - Ew); edAdd(3u, E); }
     if (E > 0.0) {
       var C = clamp(m0.y * 0.8, 0.5, 3.8); if (mat == M_STEEL || mat == M_METAL) { C = 3.9; } if (mat == M_COPPER) { C = 3.45; } if (mat == M_LEAD) { C = 1.45; } if (mat == M_ALUM) { C = 2.4; } { let hb = bioHC(mat, m0.y); if (hb > 0.0) { C = hb; } }
       nxt[o + 1] = vec4<f32>(Q.x, Q.y + E / C, Q.z, Q.w);

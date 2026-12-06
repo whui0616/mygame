@@ -38,7 +38,8 @@ const CELL_M: f32 = 0.0109;
 // [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
 const LST_V: u32 = 1u + 262144u;
-const LST_WQ: u32 = 6u + 262144u;   // lst[LST_WQ..+1]: 덩어리가 벽에 서며 벽 쪽으로 빠져나간 열 누적 (shape.wgsl, 0.01 J 단위 64비트)
+const LST_WQ: u32 = 6u + 262144u;
+const LST_ED: u32 = 8u + 262144u;   // lst[LST_ED..+16]: EDIAG=1일 때 패스별 에너지 진단 (0.01 J, phys 잃음/얻음, shape 잃음/얻음, 맞춤이 지운 KE/그중 열, phys 속도 상한, 화면 끝 되튐)   // lst[LST_WQ..+1]: 덩어리가 벽에 서며 벽 쪽으로 빠져나간 열 누적 (shape.wgsl, 0.01 J 단위 64비트)
 const LST_A: u32 = 2u + 262144u;   // lst[LST_A..+4]: 폭풍·공기 뿌리기 간접 그리기 인자 [6, 인스턴스 수, 0, 0]. phys가 폭발(F_DET)·기화(F_VAPOR) 입자를 쓰면 인스턴스 수를 전체로, 없으면 0이라 그리지 않는다   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
 const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
 const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
