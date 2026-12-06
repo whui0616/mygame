@@ -33,12 +33,14 @@ pub const KL: f32 = 0.06;
 pub const KF: f32 = 0.0004;
 
 pub struct ShootGpu {
-    p_orient: wgpu::ComputePipeline, g_orient: wgpu::BindGroup, ou: wgpu::Buffer, g_unpin: wgpu::BindGroup, ou2: wgpu::Buffer,
+    p_orient: wgpu::ComputePipeline, g_orient: wgpu::BindGroup, ou: wgpu::Buffer, g_unpin: wgpu::BindGroup, ou2: wgpu::Buffer, g_pin: wgpu::BindGroup, ou3: wgpu::Buffer,
     p_aero: wgpu::ComputePipeline, g_aero: wgpu::BindGroup, au: wgpu::Buffer,
     pub orient: Option<Orient>,
     /// 붓 획이 끝나 고정을 풀어야 할 덩어리들 (그리는 동안 걸어 둔 고정). 일시정지 중에도 쌓아 두고, 다음 단계 시작에 한꺼번에 푼다.
     /// 발사 도구는 이 덩어리들을 고정된 것으로 보지 않는다.
     pub released: Vec<f32>,
+    /// 핀 도구 Ctrl+Shift+클릭: 덩어리 통째로 고정(true)·고정 풀기(false). 일시정지 중에도 도구처럼 바로 먹는다
+    pub pin_ops: Vec<(f32, bool)>,
     /// 공기 힘 배율 (0이면 끔)
     pub aero: f32,
 }
@@ -54,6 +56,7 @@ impl ShootGpu {
         let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
         let ou = d.create_buffer(&wgpu::BufferDescriptor { label: Some("orient_u"), size: std::mem::size_of::<OU>() as u64, usage: uu, mapped_at_creation: false });
         let ou2 = d.create_buffer(&wgpu::BufferDescriptor { label: Some("unpin_u"), size: std::mem::size_of::<OU>() as u64, usage: uu, mapped_at_creation: false });
+        let ou3 = d.create_buffer(&wgpu::BufferDescriptor { label: Some("pin_u"), size: std::mem::size_of::<OU>() as u64, usage: uu, mapped_at_creation: false });
         let au = d.create_buffer(&wgpu::BufferDescriptor { label: Some("aero_u"), size: std::mem::size_of::<AU>() as u64, usage: uu, mapped_at_creation: false });
         let g_orient = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("orient"), layout: &p_orient.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, ou.as_entire_binding()),
@@ -61,11 +64,14 @@ impl ShootGpu {
         let g_unpin = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("unpin"), layout: &p_orient.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, ou2.as_entire_binding()),
         ] });
+        let g_pin = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("pin_group"), layout: &p_orient.get_bind_group_layout(0), entries: &[
+            e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, ou3.as_entire_binding()),
+        ] });
         let g_aero = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("aero"), layout: &p_aero.get_bind_group_layout(0), entries: &[
             e(0, mat.as_entire_binding()), e(1, st.as_entire_binding()), e(2, grid.as_entire_binding()),
             e(3, wgpu::BindingResource::TextureView(air)), e(4, wgpu::BindingResource::Sampler(lin)), e(5, au.as_entire_binding()),
         ] });
-        Self { p_orient, g_orient, ou, g_unpin, ou2, p_aero, g_aero, au, orient: None, released: Vec::new(), aero: 1.0 }
+        Self { p_orient, g_orient, ou, g_unpin, ou2, g_pin, ou3, p_aero, g_aero, au, orient: None, released: Vec::new(), pin_ops: Vec::new(), aero: 1.0 }
     }
 
     /// 프레임 시작(세부 단계 전)에 A 버퍼에 직접 쓴다. run이 아니면 공기 힘은 건너뛴다.
@@ -80,6 +86,16 @@ impl ShootGpu {
             q.write_buffer(&self.ou2, 0, bytemuck::bytes_of(&u));
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.p_orient); cp.set_bind_group(0, &self.g_unpin, &[]); cp.dispatch_workgroups(wg, 1, 1);
+        }
+        if !self.pin_ops.is_empty() {
+            // 같은 종류(고정/풀기)끼리 한 프레임에 8개씩 (남으면 다음 프레임)
+            let pin = self.pin_ops[0].1;
+            let n = self.pin_ops.iter().take(8).take_while(|o| o.1 == pin).count();
+            let mut gl = [0.0f32; 8]; for (k, (g, _)) in self.pin_ops.drain(..n).enumerate() { gl[k] = g; }
+            let u = OU { kind: if pin { 5 } else { 6 }, count: nv, gl, ..Default::default() };
+            q.write_buffer(&self.ou3, 0, bytemuck::bytes_of(&u));
+            let mut cp = enc.begin_compute_pass(&Default::default());
+            cp.set_pipeline(&self.p_orient); cp.set_bind_group(0, &self.g_pin, &[]); cp.dispatch_workgroups(wg, 1, 1);
         }
         if let Some(o) = self.orient.take() {
             let u = OU { kind: o.kind, count: nv, group: o.group, newg: o.new_group, rect: o.rect, c: o.c, cs: [o.ang.cos(), o.ang.sin()], gl: o.groups, off: o.off, pad: [0.0; 2] };

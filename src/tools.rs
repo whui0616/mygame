@@ -366,6 +366,33 @@ impl Tools {
         self.stroke = None;
     }
 
+    /// 핀 박기·뽑기 + Ctrl+Shift+클릭: 누른 자리의 고체 덩어리(이어 붙은 한 물체)를 통째로 고정하거나 고정을 푼다
+    fn pin_group(&mut self, eng: &mut Engine, at: [f32; 2], pin: bool) {
+        eng.read_sync();
+        let (x, y) = (at[0].floor() + 0.5, at[1].floor() + 0.5);
+        let d = &eng.rb.data;
+        // 누른 칸의 고체 (없으면 가장 가까운 입자)
+        let s = (0..eng.rb.n).filter(|&s| {
+            let q = d[s * 8 + 1]; let p = d[s * 8];
+            q[0] > 0.5 && (p[0] - x).abs() < 1.0 && (p[1] - y).abs() < 1.0 && eng.db.mats.get(q[0] as usize).is_some_and(|m| m.kind == mats::K_SOLID)
+        }).min_by(|&a, &b| { let da = (d[a * 8][0] - x).powi(2) + (d[a * 8][1] - y).powi(2); let db = (d[b * 8][0] - x).powi(2) + (d[b * 8][1] - y).powi(2); da.total_cmp(&db) });
+        let Some(s) = s else { self.flash("누른 자리에 고체가 없어요."); return; };
+        let g = d[s * 8 + 2][0];
+        let name = eng.db.mats[d[s * 8 + 1][0] as usize].name.clone();
+        if g < 0.5 { self.flash(format!("{}은(는) 덩어리에서 떨어진 조각이라 통째로 고를 수 없어요. 붓으로 칠해 주세요.", name)); return; }
+        let (mut n, mut np) = (0usize, 0usize);
+        for k in 0..eng.rb.n {
+            let q = d[k * 8 + 1]; let r = d[k * 8 + 2];
+            if q[0] < 0.5 || (r[0] - g).abs() >= 0.5 { continue; }
+            if !eng.db.mats.get(q[0] as usize).is_some_and(|m| m.kind == mats::K_SOLID) { continue; }
+            n += 1; if (r[1] as i32) & engine::F_PIN != 0 { np += 1; }
+        }
+        eng.shoot.released.retain(|r| (r - g).abs() >= 0.5);
+        eng.shoot.pin_ops.push((g, pin));
+        if pin { self.flash(format!("{} 덩어리 전체(입자 {}개)를 고정했어요.", name, n)); }
+        else { self.flash(format!("{} 덩어리 전체(입자 {}개, 고정돼 있던 것 {}개)의 고정을 풀었어요.", name, n, np)); }
+    }
+
     /// 획을 마치면 긋는 동안 고정해 둔 덩어리를 놓아 준다
     fn end_stroke(&mut self, eng: &mut Engine) {
         self.stroke = None;
@@ -695,7 +722,8 @@ impl Tools {
                             return self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered);
                         }
                     }
-                    if mode == Mode::Fill { self.flood_fill(eng, c, &sel); self.apply_prop(eng, &sel); }
+                    if mode == Mode::Fill && matches!(&sel, Sel::Tool(n) if n == "pin" || n == "unpin") { self.pin_group(eng, c, matches!(&sel, Sel::Tool(n) if n == "pin")); }
+                    else if mode == Mode::Fill { self.flood_fill(eng, c, &sel); self.apply_prop(eng, &sel); }
                     else {
                         self.press = Some(Press { right, mode, s: c, last: c });
                         if mode == Mode::Free { self.stroke = Some((eng.new_group(), right)); self.paint_at(eng, c, &sel, true, running); }
@@ -840,6 +868,18 @@ impl Tools {
                         let rr = match sel { Sel::Tool(n) if n == "boom" => self.boom, Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()) => self.area_r(), _ => self.r() as f32 + 0.5 };
                         if self.r() > 0 || matches!(sel, Sel::Tool(_)) { fg.circle_stroke(g.to_scr([cx + 0.5, cy + 0.5]), rr * k, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(140))); }
                     }
+                }
+            }
+            // Ctrl+끌기 사각형·Shift+끌기 선·복사 영역 미리보기도 돋보기 안에 (평소 화면과 같게)
+            if let (Some(c), Some(p)) = (cur, self.press) {
+                let fgc = fg.with_clip_rect(r);
+                let pm = self.stamp_mode;
+                if p.mode == Mode::Rect || pm.is_some_and(|m| m != StampMode::Place) {
+                    let (ax, ay, bx, by) = self.rect_cells(p.s, c);
+                    let col = if pm.is_some() { egui::Color32::from_rgb(111, 179, 224) } else { white };
+                    fgc.rect_stroke(egui::Rect::from_min_max(g.to_scr([ax as f32, ay as f32]), g.to_scr([bx as f32 + 1.0, by as f32 + 1.0])), 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
+                } else if p.mode == Mode::Line && pm.is_none() {
+                    fgc.line_segment([g.to_scr(p.s), g.to_scr(c)], egui::Stroke::new(((self.brush * 2.0 - 1.0).max(1.0) * k).min(r.width()), egui::Color32::from_white_alpha(70)));
                 }
             }
             fg.rect_stroke(r.expand(2.0), 0.0, egui::Stroke::new(2.0, orange), egui::StrokeKind::Outside);
