@@ -132,6 +132,25 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 if m == 0 || e.db.mats[m].kind != 1 || (r[0] - c.ball).abs() < 0.5 || (r[0] - c.barrel).abs() < 0.5 { continue; }
                 println!("     떨어짐 {} ({:.1},{:.1}) v ({:.0},{:.0}) m/s grp {:.0} fl {}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], r[1] as i32); }
         }
+        if std::env::var("CANNON_SIDE").is_ok() {
+            // 포탄 옆(포탄 x 범위 안) 가스 입자: 위·아래 수와 평균 압력 — 포탄을 위아래로 미는 틈새 가스
+            let (mut nu, mut nd, mut pu, mut pd) = (0, 0, 0.0f32, 0.0f32);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pgm { continue; } let p = e.rb.data[s * 8]; let l0 = e.rb.data[s * 8 + 5];
+                if p[0] > bback - 0.5 && p[0] < bfront + 0.5 { if p[1] < yc as f32 { nu += 1; pu += l0[3]; } else { nd += 1; pd += l0[3]; } } }
+            println!("     포탄 옆 가스: 위 {nu}개 {:.0} bar, 아래 {nd}개 {:.0} bar (포탄 x {bback:.1}~{bfront:.1})", pu / nu.max(1) as f32, pd / nd.max(1) as f32);
+        }
+        if std::env::var("CANNON_UNPIN").is_ok() && pin {
+            // 포신 덩어리인데 고정이 풀린 입자: 자리·속도·온도 (뽑힌 핀이 어디인지)
+            let mut v = vec![];
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let q1 = e.rb.data[s * 8 + 1][0] as usize; if q1 == st && (r[0] - c.ball).abs() >= 0.5 && (r[1] as i32) & F_PIN == 0 { v.push(format!("({:.1},{:.1} g{:.0} v{:.0},{:.0})", p[0], p[1], r[0], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub))); } }
+            if !v.is_empty() { println!("     풀린 포신 {}: {}", v.len(), v.join(" ")); }
+            if let Ok(xr) = std::env::var("CANNON_ROWX") { let xs: Vec<f32> = xr.split(',').filter_map(|t| t.parse().ok()).collect(); if xs.len() == 2 {
+                // 그 x 범위의 포신 안쪽 면 줄(위·아래) 입자 y: 벽 입자가 포신 안으로 들어왔는지
+                let mut w = vec![];
+                for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q1 = e.rb.data[s * 8 + 1][0] as usize; let r = e.rb.data[s * 8 + 2];
+                    if q1 == st && (r[0] - c.ball).abs() >= 0.5 && p[0] >= xs[0] && p[0] <= xs[1] && ((p[1] - (yc - bore / 2) as f32).abs() < 1.5 || (p[1] - (yc + bore / 2) as f32).abs() < 1.5) { w.push(format!("({:.1},{:.2}{})", p[0], p[1], if (r[1] as i32) & F_PIN != 0 { "" } else { "*" })); } }
+                println!("     벽 줄: {}", w.join(" ")); } }
+        }
         if std::env::var("CANNON_GRP").is_ok() {
             // 강철 덩어리별 (입자 수, x·y 범위, 고정 수) — 포신 수가 줄면 금 간 건지 덩어리 번호만 나뉜 건지 본다
             let mut g: std::collections::BTreeMap<i64, (u32, f32, f32, f32, f32, u32)> = Default::default();
