@@ -498,7 +498,7 @@ impl Engine {
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
         let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
-        let heavy = crate::heavy::Heavy::new(d, &consts, [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view, &gs[5].view, &gs[6].view], &joint_jd, GSW);
+        let heavy = crate::heavy::Heavy::new(d, &consts, [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view, &gs[5].view, &gs[6].view], &joint_jd, [&st[0], &st[1]], GSW);
         let lsm = crate::lsm::Lsm::new(d, &consts, &mat_buf, &st[0], NP);
         let mpm = crate::mpm::Mpm::new(d, &consts, &mat_buf, &st[0], &xfer, w, h);
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
@@ -734,7 +734,7 @@ impl Engine {
                 let jon = !c.freeze && self.rigid && self.joint_live();
                 { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
                   if jon { self.joint.solve(&mut cp, c.wg, wgg); } else { self.joint.clear(&mut cp, wgg); }
-                  if !c.freeze && self.rigid { if let Some(h) = &self.heavy { h.dispatch(&mut cp, (rows * GSW).div_ceil(64)); } } }
+                  if !c.freeze && self.rigid { if let Some(h) = &self.heavy { h.dispatch(&mut cp, c.wg, (rows * GSW).div_ceil(64)); } } }
                 cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
                 if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                 if jon { self.joint.finish(&mut cp, c.wg); }
@@ -869,7 +869,7 @@ impl Engine {
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off());
                 let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
-                if let Some(h) = &self.heavy { h.prepare(&self.queue, rows * GSW, self.rigid && self.joint_live(), self.phys.g0 * self.grav_dir * pdt); }
+                if let Some(h) = &self.heavy { h.prepare(&self.queue, nv, rows * GSW, self.rigid && self.joint_live(), self.phys.g0 * self.grav_dir * pdt); }
                 self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); self.mpm.prepare(&self.queue, pdt, self.db.sub as f32); }
             self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
             self.propgas.prepare(&self.queue, nv, pdt, self.db.sub);

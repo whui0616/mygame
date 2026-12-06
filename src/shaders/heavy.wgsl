@@ -1,7 +1,8 @@
 // 무거운 덩어리(시험, HEAVY_G·HEAVY_K): 2D 한 장 뒤 깊이 쪽에 숨은 무게(엔진·궤도 등, 덩어리 질량의 K−1배)가 덩어리와 함께 움직인다고 보고,
 // 이번 세부 단계 덩어리 속도·각속도 변화를 1/K로 줄인다. 숨은 몫은 지난 속도를 그대로 들고 가며 중력만 받는다(고정 핀이 있으면 핀이 받쳐 안 받음).
 // 줄인 몫은 관절 속도 칸(jd)에 얹어 shape가 입자 속도 전체에 같은 몫으로 더한다. 운동량: 입자 몫 + 숨은 몫((K−1)·M·Vh)이 보존된다.
-struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, p0: f32, p1: f32, p2: f32 };
+struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, count: u32, p1: f32, p2: f32 };
+const F_HEAVY: i32 = 524288;   // 무거운 덩어리 입자 표시: 갈라져 새 덩어리가 돼도 따라간다
 @group(0) @binding(0) var tGS0: texture_2d<f32>;
 @group(0) @binding(1) var tGS1: texture_2d<f32>;
 @group(0) @binding(2) var tGS2: texture_2d<f32>;
@@ -11,12 +12,25 @@ struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, p0: f32, p1: f32,
 @group(0) @binding(6) var<storage, read_write> jd: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read_write> hv: array<vec4<f32>>;   // 덩어리마다 숨은 몫 속도 xy, 각속도, 1=값 있음
 @group(0) @binding(8) var<uniform> u: HU;
+@group(0) @binding(9) var<storage, read_write> sA: array<vec4<f32>>;   // 지금 입자 (shape가 읽는 쪽)
+@group(0) @binding(10) var<storage, read_write> sB: array<vec4<f32>>;  // 복사본 (shape가 쓰는 쪽)
+@group(0) @binding(11) var<storage, read_write> hflag: array<atomic<u32>>;   // 덩어리마다 이번 단계 무거운 입자 있음
+
+// 입자마다: HEAVY_G 덩어리 입자에 표시를 달고(한 번), 표시 단 입자의 덩어리를 무겁다고 적는다
+@compute @workgroup_size(128)
+fn mark(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= u.count) { return; }
+  let b = gid.x * 8u + 2u; let R = sA[b]; if (R.x < 0.5) { return; }
+  var fl = ri(R.y); if ((fl & F_BROKEN) != 0) { return; }
+  if ((fl & F_HEAVY) == 0 && abs(R.x - u.hg) < 0.5) { fl |= F_HEAVY; sA[b] = vec4<f32>(R.x, f32(fl), R.zw); let Rb = sB[b]; sB[b] = vec4<f32>(Rb.x, f32(ri(Rb.y) | F_HEAVY), Rb.zw); }
+  if ((fl & F_HEAVY) != 0) { atomicStore(&hflag[gIdx(R.x)], 1u); }
+}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.ngroups) { return; }
   let g = i32(gid.x);
-  if (abs(f32(g) - u.hg) > 0.5) { return; }
+  if (atomicExchange(&hflag[g], 0u) == 0u) { return; }
   let t = vec2<i32>(g % GSW, g / GSW);
   let s0 = textureLoad(tGS0, t, 0); let M = s0.x; if (M <= 1e-3) { return; }   // 잠들었거나 없음: 숨은 몫 그대로
   let s1 = textureLoad(tGS1, t, 0); let s2b = textureLoad(tGS2, t, 0); let s4 = textureLoad(tGS4, t, 0); let s5 = textureLoad(tGS5, t, 0); let s6 = textureLoad(tGS6, t, 0);
