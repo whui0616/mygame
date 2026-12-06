@@ -206,6 +206,7 @@ fn shockV(m: i32) -> f32 {
   if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
   return 1000.0;
 }
+fn metalLike(m: i32, ax: f32) -> bool { if (m == M_MOLTEN) { let o = ri(ax); return o > 0 && o < NM && ductM(o) && MT(o, 1).x < ERODE_Y; } return ductM(m) && MT(m, 1).x < ERODE_Y; }   // 무른 금속(납·구리)과 그 녹은 것
 fn sameGrp(a: f32, b: f32) -> bool { return a > 0.5 && abs(a - b) < 0.5; }
 // m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
 fn ms2c(ms: f32) -> f32 { return ms / (CELL_M * 60.0 * u.sub); }
@@ -370,7 +371,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var gD = vec2<f32>(0.0); var gW = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -400,6 +401,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
+          // PSEP: 풀린 금속·녹은 금속끼리 깊이 겹치면(반 칸 안) 자리만 서로 밀어 부피를 지킨다 (속도는 안 바꿔 운동 에너지가 안 생긴다). 짓눌린 납이 판 앞에서 한 칸에 여럿 겹쳐 쌓이지 않고 옆으로 퍼진다
+          if (PSEP && !inBody && !pinned && r < PSEP_R && r > 1e-4 && kind <= 3 && kj <= 3 && (flj & F_PIN) == 0 && !(kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0) && metalLike(mat, aux) && metalLike(mj, Qj.w)) { sepD -= d / r * (PSEP_R - r) * 0.5; }
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
           // 장부 나머지를 넘길 이웃 후보: 덩어리 둘(서로 다른 덩어리), 낱개 하나. 나에게 운동량을 준 쪽(탄)에 되돌려 주면 탄이 다시 빨라져 열만 쌓였다
           if (!FWD_SCAN && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && r < 1.5 && n0.z < 1e5) { if (fwdNb < 0) { fwdNb = j; fwdG = Rj.x; } else if (fwdNb2 < 0 && abs(Rj.x - fwdG) > 0.5) { fwdNb2 = j; } }
@@ -1069,6 +1072,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 다음 단계에 그 차이를 다시 밀어 키운다: 박혀 끼인 탄·판이 큰 단계(dt=1)에서 수십 m/s로 튀며 운동 에너지가 생기고 그게 열이 되었다)
       if (solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u) { if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(6u, 0.5 * mass * 1e-3 * cS * cS * dot(vel, vel) * (1.0 - 0.25 / (ml * ml))); } vel *= 0.5 / ml; } }
     pos += mv;
+    if (PSEP) { let sl = length(sepD); if (sl > 1e-6) { pos += sepD * min(PSEP_K, PSEP_MAX / sl); } }
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       let edV = dot(vel, vel);

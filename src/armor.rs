@@ -466,6 +466,10 @@ pub fn probe(e: &mut Engine) {
             println!("  seep f{f}: 판 3칸 안 다른 입자 {n} · 판에 둘러싸임 {emb} (열 {th:.0} J) · 판 입자와 0.6칸 안 겹침 {ovl}");
         }
         if std::env::var("PROBE_LDUMP").is_ok() { let a = ang.to_radians(); let inn = [a.cos(), a.sin()]; let pm = e.db.id(&plate_mat); let wm = e.db.id("WALL"); let mut k = [0; 3]; let mut dh = [0; 14]; let mut unp = 0; let mut g0 = 0; let mut mk: std::collections::BTreeMap<String, i32> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m == 0 || m == wm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let d = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let along = -(p[0] - px) * inn[1] + (p[1] - py) * inn[0]; if along.abs() > 34.0 { continue; } if m == pm { if (r[1] as i32) & 1 == 0 { unp += 1; } if r[0] < 0.5 { g0 += 1; } continue; } let z = if d < 0.0 { 0 } else if d < th { 1 } else { 2 }; k[z] += 1; if z == 1 { dh[(d as usize).min(13)] += 1; *mk.entry(format!("{}/fl{}/g{}", e.db.mats[m].name, r[1] as i32, (r[0] > 0.5) as i32)).or_insert(0) += 1; } } println!("  f{f} 앞 {} 판속 {} 뒤 {} 깊이별 {:?} | 판 고정풀림 {unp} 덩어리빠짐 {g0} | 판속 종류 {:?}", k[0], k[1], k[2], &dh[..(th as usize).min(14)], mk); }
+        if std::env::var("PROBE_SHOTPOS").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; if !ins(s, r[0]) { continue; }
+                println!("  탄자리 #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) T={:.0}", e.db.mats[q[0] as usize].name, r[0], p[0], p[1], p[2], p[3], q[1]); }
+        }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
