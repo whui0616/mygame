@@ -1353,11 +1353,11 @@ impl Engine {
         let dist = |s: usize| { let p = d[s * 8]; ((p[0] - hp[0]).powi(2) + (p[1] - hp[1]).powi(2)).sqrt() };
         let reg: Vec<u32> = mem.iter().copied().filter(|&s| dist(s) <= rad && duct(d[s * 8 + 1][0] as usize)).map(|s| s as u32).collect();
         if reg.len() < 12 { return Err(format!("덩어리 {g} 둘레 입자 {}개 (12 미만)", reg.len())); }
-        // 판이 받아 낼 수 있는 일 = 항복 응력 × 부피 × 변형률 PLATE_EPS (기본 2: 끄면(∞) 포탄 800·텅스텐 1500처럼 판이 받을 일의 8~17배인 탄이 판 자리를 닻 고리째 뜯어 날리고
+        // 판이 받아 낼 수 있는 일 = 항복 응력 × 부피 × 변형률 PLATE_EPS (기본 10, 예전 2. 재질 찢어짐(MPM_FAIL)을 넣은 뒤로는 텅스텐 1500·1700 55°(받을 일의 4.6~4.9배)가 판이 안으로 휘며 꽃잎처럼 찢긴다. 전차 3칸판 포탄 800(6.1배)은 판 자리가 차체를 밀어 전차가 뒤집혀 아직 구멍 모델. 끄면(∞) 포탄 800·텅스텐 1500처럼 판이 받을 일의 8~17배인 탄이 판 자리를 닻 고리째 뜯어 날리고
         // 맞은 뒤 프레임이 +42% 느렸다(데스크탑). 납 350·강철막대 300·권총은 판 입자로)를 바꿀 입자 모두 더한 것. 탄 에너지가 이보다 크면 판이 뚫린다:
         // 그때 판 입자로 바꾸면 3칸 두께 판이 탄 앞에 천처럼 감겨 바꾼 영역 둘레(닻 고리)에서 통째로 뜯겨 탄과 같이 날아가 구멍이 탄보다 몇 배 크고
         // 그 원판이 뒤판까지 부쉈다 (납 350 m/s, 포탄 800 m/s). 뚫리는 탄은 판 휨을 끈 것처럼 구멍 모델로 둔다
-        let eps = std::env::var("PLATE_EPS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(2.0);
+        let eps = std::env::var("PLATE_EPS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(10.0);
         let ycap = |ss: &mut dyn Iterator<Item = usize>| -> f64 { ss.map(|s| self.db.table_mass(d[s * 8 + 1][0] as usize) as f64 * 1e3 * (self.mpm.c as f64).powi(2) * self.mpm.ystr as f64 * 1e-6 * eps).sum() };
         let cap_reg = ycap(&mut reg.iter().map(|&s| s as usize));
         let cap_all = ycap(&mut mem.iter().copied());
