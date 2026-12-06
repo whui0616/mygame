@@ -3,6 +3,7 @@
 //! PROBE_SCENE=bounce:mbt BS_SRC=x,y(선반 탄을 고를 자리) BS_AT=x,y(그 탄 모양을 새로 만들 자리, 없으면 선반 탄을 그대로 발사)
 //! BS_V=m/s BS_ANG=도(0=오른쪽, +는 아래) BS_TIME=재생 속도 %(100, 10, 1, 0.1, 0.01) BS_BLOCK=none|wall:x|block:x|steel:x
 //! BS_SUB=전체 세부 단계 상한 BS_PNG=폴더(프레임 그림)
+//! BS_REV=1: 프레임 사이 발사 방향 속도가 +100 m/s 넘다가 −50 m/s 아래로 뒤집힌 고체 입자를 이웃(앞/지금)과 함께 찍는다 (BS_JUMP와 같은 줄 모양)
 use crate::armor::{cells_to_ms, ms_to_cells};
 use crate::engine::{Engine, SpawnOpt};
 use crate::mats::K_SOLID;
@@ -76,7 +77,8 @@ pub fn probe(e: &mut Engine, key: &str) {
     let mut subs = 0u64; let mut f = 0usize; let mut first_rev = None;
     let wall = e.db.id("WALL");
     // BS_JUMP=1: 한 프레임 사이 느리던(20 m/s 아래) 고체가 갑자기 빨라진(100 m/s 넘게) 입자를 찾아, 앞 프레임 이웃(2.5칸 안)과 지금 이웃을 찍는다
-    let jump = std::env::var("BS_JUMP").is_ok();
+    let rev = std::env::var("BS_REV").is_ok();
+    let jump = std::env::var("BS_JUMP").is_ok() || rev;
     let mut prev: Vec<[f32; 8]> = Vec::new();
     while (subs as u64) < sub_cap && f < fr_cap {
         let (n, dt) = tc.steps(base, true);
@@ -107,7 +109,7 @@ pub fn probe(e: &mut Engine, key: &str) {
             let cur: Vec<[f32; 8]> = (0..e.rb.n).map(|i| { let p = e.rb.data[i * 8]; let q = e.rb.data[i * 8 + 1]; let r = e.rb.data[i * 8 + 2]; [p[0], p[1], p[2], p[3], q[0], q[1], r[0], r[1]] }).collect();
             if prev.len() == cur.len() {
                 let sp = |a: &[f32; 8]| cells_to_ms((a[2] * a[2] + a[3] * a[3]).sqrt());
-                let mut ev: Vec<(f32, usize)> = (0..cur.len()).filter(|&i| cur[i][4] > 0.5 && e.db.mats[cur[i][4] as usize].kind == K_SOLID && sp(&prev[i]) < 20.0 && sp(&cur[i]) > 100.0).map(|i| (sp(&cur[i]), i)).collect();
+                let mut ev: Vec<(f32, usize)> = (0..cur.len()).filter(|&i| cur[i][4] > 0.5 && e.db.mats[cur[i][4] as usize].kind == K_SOLID && if rev { let a0 = cells_to_ms(prev[i][2] * dir[0] + prev[i][3] * dir[1]); let a1 = cells_to_ms(cur[i][2] * dir[0] + cur[i][3] * dir[1]); a0 > 100.0 && a1 < -50.0 } else { sp(&prev[i]) < 20.0 && sp(&cur[i]) > 100.0 }).map(|i| (sp(&cur[i]), i)).collect();
                 ev.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
                 if !ev.is_empty() { println!("    튐 f{f}: {}개", ev.len()); }
                 let fmt = |a: &[f32; 8], i: usize| format!("#{i} {} ({:.1},{:.1}) v({:.0},{:.0}) T{:.0} g{:.0} fl{}", e.db.mats[a[4] as usize].name, a[0], a[1], cells_to_ms(a[2]), cells_to_ms(a[3]), a[5], a[6], a[7] as i32);

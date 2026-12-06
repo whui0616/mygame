@@ -534,6 +534,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0));
               fn_ = min(fn_, max(vsep - vn, 0.0) / max(red * select(dt, 2.0 * dt, !pinj), 1e-4));
             }
+            // PIN_CAP: 낱개 입자가 고정 입자(그린 벽·고정 장갑)에 겹쳐 밀려날 때도 떨어지는 속도는 탄성 한계 속도(velEl, 고체 몇 m/s)·1 m/s까지만 (화면 끝 EDGE_CAP과 같은 뜻).
+            // 예전엔 겹침 스프링이 속도와 상관없이 되돌려, 1275 m/s로 날던 녹은 텅스텐이 전차 고정 장갑에 맞아 −124 m/s로 거꾸로 날았다
+            if (PIN_CAP && !inBody && pinj && fn_ > 0.0) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), select(0.0, velEl(mat), kind <= 2)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(red * dt, 1e-4)); }
             acc -= n * fn_ * red; accC -= n * fn_ * red;
             if (LED_DBG) { if (jBody) { accDB -= n * fn_ * red; } else if (pinj) { accDW -= n * fn_ * red; } else { accDL -= n * fn_ * red; } }
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
