@@ -415,7 +415,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (ledOn) { es = select(HEAT_ETA * hz * (0.5 * U * U + Rt / max(rt, 0.05)), Rt / max(rt, 0.05), rig); }
             let E = rt * es * min(wc * U / max(V, 1e-4) * u.dt * 1.5, 1.0);
             let dvk = E / (max(rho, 0.05) * max(V, 1e-3));
-            if ((u32(u.p1) & 64u) == 0u) { vel -= wd * min(dvk / k2v, wc * 0.5); }
+            // RIG_ONE: 통째로 파고들 때(rig)는 겹친 표적 경로(eOv, 아래)가 저항 Rt 일을 이미 낸다. 여기서도 구멍 바닥 부피 × Rt(1.5배)를 또 매기면 Rt를 두 번 셌다
+            // (374 g 포탄 424 m/s → 나무 6.5 cm 운동량 25% 잃음, 기대 약 12%). RIG_TWICE=1이면 예전
+            if ((u32(u.p1) & 64u) == 0u && !(RIG_ONE && rig && eOv > 0.0)) { vel -= wd * min(dvk / k2v, wc * 0.5); }
           }
         }
       }
