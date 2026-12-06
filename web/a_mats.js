@@ -357,6 +357,12 @@ MECH_X[PGAS] = { drag: 0 };
 const PRIMER = 182;
 def(PRIMER, { name: '뇌관', kind: K_SOLID, dens: 4.4, hp: 2, c: [214, 186, 120], v: 8, blast: { r: 2, P: 10 }, flam: .5, ign: 170, cond: .05, d: '세게 맞거나(약 8 m/s 넘게), 170°C 넘게 달궈지거나, 전기가 닿으면 작게 터져요. 화약 옆에 한두 칸 두고 공이(쇠막대)로 치거나 전선을 대면 대포를 쏠 수 있어요.' });
 MECH_X[PRIMER] = { st: .1 };
+// ── 183: 무연화약 (2026-12-06, 설치형 전용). 니트로셀룰로스(+약간의 니트로글리세린) 알갱이. 흑색 화약보다 에너지가 조금 크고(약 4 MJ/kg)
+// 거의 전부 가스가 되어(약 930 L/kg, 흑색 화약은 280) 같은 무게로 훨씬 세게 민다. 불이 붙으면 화약 가스(PGAS)가 되고, 압력이 높을수록 빨리 탄다 (src/explosives.rs SPOW)
+// 밀도는 흑색 화약과 같게 둔다: 가스 입자 질량이 화약 입자 그대로라야 운동량이 맞는다 (실제 무연화약 쌓인 밀도 0.9~1.0, 알갱이 1.6)
+const SPOW = 183;
+def(SPOW, { name: '무연화약', kind: K_POWDER, dens: 1.2, c: [96, 104, 84], v: 10, drag: .03, slip: .75, flam: .9, ign: 170, cond: .05, blast: { r: 4, P: 30 }, d: '현대 대포·총에 쓰는 화약. 흑색 화약보다 같은 무게로 3배 넘는 가스를 내고 연기가 거의 없어요. 열린 곳에서는 천천히 타고, 갇혀서 압력이 오를수록 빨리 타요.' });
+MECH_X[SPOW] = { fr: .7 };
 const NM = MATS.length;
 const KIND = new Uint8Array(NM); for (let t = 0; t < NM; t++) KIND[t] = MATS[t].kind;
 const ALWAYS_PIN = t => t === WALL || t === CLONE || t === VOID || t === CELL || !!MATS[t].fixed;

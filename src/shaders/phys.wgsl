@@ -209,6 +209,7 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
 // 니트로글리세린은 아주 예민하고, TNT·성형 작약·수류탄 충전물은 소총탄에도 잘 안 터진다. 불·열·전기·뇌관(F_DET 이웃)은 따로 그대로 터뜨린다
 fn shockV(m: i32) -> f32 {
   if (m == M_NITRO) { return 3.0; } if (m == M_GUNPOW) { return 60.0; } if (m == M_HEX) { return 700.0; }
+  if (m == M_SPOW) { return 150.0; }   // 무연화약(니트로셀룰로스)은 흑색 화약보다 충격에 둔하다
   if (m == M_PRIMER) { return 8.0; }   // 뇌관(뇌홍): 공이로 때리는 정도에 터진다
   if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
   return 1000.0;
@@ -1039,8 +1040,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (shA && shB) { let Wp = 1.0 + wA + wB; pbS = max(pbS, 1.333 * pow(2.0 * t / Wp, 2.0)); any = true; }
         if (any && shC) {
           // 압력은 그 트인 칸 주인 가스 입자의 압력 (화소 힘에는 gaswall이 막아 세운 운동량도 섞여 있어 쓰지 않는다)
-          let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
-          var pG = 0.0; if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = ld(jg, 5).w * 1e5; } }
+          // 벽이 받는 압력은 둘레 가스의 부피 평균 (Σ p·V / ΣV = ΣnRT/ΣV): 가스는 음속(~1 km/s)으로 압력을 고르게 하므로, 화소 하나를 겨우 가진
+          // 가스 입자의 국소 압력(평균의 5~10배로 튐)으로 판정하면 평균 1800 bar에서도 3400 bar짜리 포신 벽 핀이 뽑혔다 (PG_BURST_LOCAL=1이면 예전)
+          var pG = 0.0;
+          if (PG_BURST_LOCAL) {
+            let gc = vec2<i32>(floor(g)); let ow = pix[(gc.y * W + gc.x) * 4];
+            if (ow != 0xFFFFFFFFu) { let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { pG = ld(jg, 5).w * 1e5; } }
+          } else {
+            var ps = 0.0; var pn = 0.0;
+            for (var a = -4; a <= 4; a++) { for (var b = 0; b < 4; b++) {
+              let c = vec2<i32>(floor(g + pd * f32(a) - nr * f32(b))); if (c.x < 0 || c.y < 0 || c.x >= W || c.y >= H) { continue; }
+              let ow = pix[(c.y * W + c.x) * 4]; if (ow == 0xFFFFFFFFu) { continue; }
+              let jg = i32(ow & 0xFFFFFu); if (u32(jg) < u.count && ri(ld(jg, 1).x) == M_PGAS) { ps += ld(jg, 5).w * 1e5; pn += 1.0; }
+            } }
+            pG = ps / max(pn, 1.0);
+          }
           let pb = burstS(mat) * 1e9 * pbS;
           if (pG > pb) {
             pinned = false; fl &= ~F_PIN; ancA = vec2<f32>(0.0);
@@ -1053,7 +1067,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var pgL0 = vec4<f32>(0.0, 0.0, 1.0, 0.0);
   if (mat == M_PGAS) {
     // EX(M_PGAS): (불꽃 온도 °C, 다 탔을 때 가스 mol, 열용량 J/K, 1기압 연소 시간 s), (가스 몰질량 kg/mol, 연소 압력 지수, 0, 0)
-    let e0 = EX(M_PGAS, 0); let e1 = EX(M_PGAS, 1);
+    let spg = (fl & F_SPG) != 0;   // 무연화약 가스: 연소 값은 EX(M_SPOW)
+    let e0 = select(EX(M_PGAS, 0), EX(M_SPOW, 0), spg); let e1 = select(EX(M_PGAS, 1), EX(M_SPOW, 1), spg);
     var n = L0.x; let Vp = L0.y; var ub = L0.z;
     var V = max(Vp, 1.0);
     if (pgOn) {
@@ -1087,7 +1102,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!frozen && pb < 3.0 && (u32(u.pad3) & 16u) == 0u) { vel *= exp(-dt / (60.0 * u.sub * 0.004)); }
     // 다 타고 대기압 가까이(1.2 bar 아래)까지 퍼졌으면 연기(찌꺼기)로: 그 뒤 식고 흩어지는 건 연기·공기가 맡는다.
     // (예전 0.3 bar는 열린 곳에서 1기압 부피 상한 때문에 닿지 않아, 가스가 벽 입자와 부딪혀 식지 않으면 2000°C로 계속 남아 돌을 밀었다)
-    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; if ((u32(u.pad3) & 16u) == 0u) { aux = 8.0 + h1(fi) * 4.0; fl |= F_PSMOKE; } }
+    if (!frozen && ub <= 0.0 && (n < 0.02 * e0.y || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; if ((u32(u.pad3) & 16u) == 0u && !spg) { aux = 8.0 + h1(fi) * 4.0; fl |= F_PSMOKE; } fl &= ~F_SPG; }   // 무연화약은 찌꺼기가 거의 없어 흰 연기 대신 금방 흩어지는 옅은 연기
   }
   if (mat == M_PGAS || newMat == M_PGAS) { atomicAdd(&pg[PG_CTL + 1], 1); }
   // ---- 이동
@@ -1319,7 +1334,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // ---- 흑색 화약은 불이 붙으면 바로 '화약 가스'(타는 알갱이 + 연소 가스)가 되어 압력에 따라 타고 갇힌 가스 압력으로 민다 (propgas.wgsl).
   // 예전에는 잠깐 뒤 한꺼번에 질량 없는 불꽃이 되어, 포신 속에 갇혀도 포탄을 밀지 못했다 (PG_OFF=1이면 예전 동작)
-  if (detonate && mat == M_GUNPOW && !die && (u32(u.pad3) & 1u) == 0u) { detonate = false; newMat = M_PGAS; pgInit = true; T = max(T, EX(M_PGAS, 0).x); fl &= ~(F_BURN | F_PIN); }
+  if (detonate && (mat == M_GUNPOW || mat == M_SPOW) && !die && (u32(u.pad3) & 1u) == 0u) { detonate = false; newMat = M_PGAS; pgInit = true; T = max(T, EX(mat, 0).x); fl &= ~(F_BURN | F_PIN); if (mat == M_SPOW) { fl |= F_SPG; } }
   // ---- 폭발: 입자 자신이 뜨거운 기체, 파편, 금속 제트가 된다
   if (detonate && defl && !deflGo && !die) {
     detonate = false;

@@ -32,7 +32,7 @@ const CATS = [
   ['가루', [SAND, GRAVEL, SAWDUST, METAL, SHARD, SALT, SNOW].map(m)],
   ['액체', [WATER, BRINE, OIL, ACID, MOLTEN, CRYO].map(m)],
   ['기체·불', [FIRE, SMOKE, STEAM, FGAS].map(m)],
-  ['폭발물', [TNT, HEX, HEATC, FRAG, ERA, THERMITE, CRYOB, EMPB, GUNPOW, PRIMER, NITRO, FGAS].map(m)],
+  ['폭발물', [TNT, HEX, HEATC, FRAG, ERA, THERMITE, CRYOB, EMPB, GUNPOW, SPOW, PRIMER, NITRO, FGAS].map(m)],
   ['포스', ['heat', 'cool', 'settemp', 'push', 'vac', 'wind', 'attract', 'repel', 'vortex', 'mix', 'fire', 'zap', 'boom'].map(tl)],
   ['장치', [HEATER, COOLER, PUMP, SUCK, FAN, CELL, CLONE, VOID].map(m)],
   ['전기', [CELL, COPPER, ALUM, STEEL, TITAN, LEAD, BRINE].map(m).concat([tl('zap')])],
