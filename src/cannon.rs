@@ -132,6 +132,15 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 if m == 0 || e.db.mats[m].kind != 1 || (r[0] - c.ball).abs() < 0.5 || (r[0] - c.barrel).abs() < 0.5 { continue; }
                 println!("     떨어짐 {} ({:.1},{:.1}) v ({:.0},{:.0}) m/s grp {:.0} fl {}", e.db.mats[m].name, p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], r[1] as i32); }
         }
+        if std::env::var("CANNON_OMEGA").is_ok() {
+            // 포탄 덩어리 회전: ω = Σ m (r×v) / Σ m r² (rad/s), 기울기는 아랫줄·윗줄 y 평균 차
+            let (mut cx, mut cy, mut n) = (0.0f64, 0.0f64, 0.0f64);
+            for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[0] - c.ball).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; cx += p[0] as f64; cy += p[1] as f64; n += 1.0; }
+            if n > 0.0 { cx /= n; cy /= n; let (mut l, mut i2, mut ymin, mut ymax) = (0.0f64, 0.0f64, 1e9f64, -1e9f64);
+                for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[0] - c.ball).abs() > 0.5 { continue; } let p = e.rb.data[s * 8]; let dx = p[0] as f64 - cx; let dy = p[1] as f64 - cy;
+                    l += dx * cells_to_ms(p[3], sub) as f64 - dy * cells_to_ms(p[2], sub) as f64; i2 += (dx * dx + dy * dy) * CELL_M as f64; ymin = ymin.min(p[1] as f64); ymax = ymax.max(p[1] as f64); }
+                println!("     포탄 회전 ω {:.1} rad/s 중심 y {:.3} 위 {:.2} 아래 {:.2}", l / i2.max(1e-9), cy, ymin, ymax); }
+        }
         if std::env::var("CANNON_SMOKE").is_ok() {
             // 화약 연기(F_PSMOKE 262144): 수, 최고 온도, 최고 '빛 노출' 값(Q.z)
             let sm = e.db.ids.get("SMOKE").copied().unwrap_or(usize::MAX); let (mut n, mut tm, mut zm, mut tg) = (0, -300.0f32, -300.0f32, -300.0f32);
