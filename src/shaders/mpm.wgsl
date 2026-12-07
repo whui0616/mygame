@@ -342,6 +342,12 @@ fn dissip(k: u32) {
   st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(ri(Q.x))), Q.zw);
 }
 
+fn sleepK(k: u32, snap: bool, hitSeen: bool) {
+  let x = ms[k * 7u + 2u];
+  if ((lst[k].y & FB) != 0u && !anch(k) && hitSeen) { if (!pinned(k) && freeOn == 0u) { jadd(-MT(ri(st[lst[k].x * 8u + 1u].x), 0).y * x.zw / u.vs); } ms[k * 7u + 2u] = select(vec4<f32>(x.xy, 0.0, 0.0), vec4<f32>(x.xy + x.zw / u.vs * u.sdt, x.zw), freeOn != 0u && !pinned(k)); ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 3.0); return; } if (snap) { ms[k * 7u + 6u] = vec4<f32>(x.xy - ancM, ms[k * 7u + 6u].zw); }
+  if (freeOn != 0u && !pinned(k)) { ms[k * 7u + 2u] = vec4<f32>(x.xy + x.zw / u.vs * u.sdt, x.zw); return; }
+  ms[k * 7u + 2u] = vec4<f32>(select(x.xy, ms[k * 7u + 6u].xy + ancM, !pinned(k)), select(vec2<f32>(0.0), ancV, !pinned(k)));
+}
 fn ancSum(k: u32) {
   if (anch(k) && ms[k * 7u + 3u].w > 0.5 && ms[k * 7u + 3u].w < 1.5) {
     let dd = st[lst[k].x * 8u].xy - ms[k * 7u + 5u].xy; atomicAdd(&ancS[0], i32(round(dd.x * 1024.0))); atomicAdd(&ancS[1], i32(round(dd.y * 1024.0))); atomicAdd(&ancS[2], 1);
@@ -410,20 +416,21 @@ fn step(@builtin(local_invocation_index) t: u32) {
   storageBarrier(); workgroupBarrier();
   if (t == 0u) { atomicStore(&ctr[12], go); }
   let hitSeen = atomicLoad(&ctr[15]) != 0u || (freeOn != 0u && length(freeV) > u.q1);
-  if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { let x = ms[k * 7u + 2u];
-    if ((lst[k].y & FB) != 0u && !anch(k) && hitSeen) { if (!pinned(k) && freeOn == 0u) { jadd(-MT(ri(st[lst[k].x * 8u + 1u].x), 0).y * x.zw / u.vs); } ms[k * 7u + 2u] = select(vec4<f32>(x.xy, 0.0, 0.0), vec4<f32>(x.xy + x.zw / u.vs * u.sdt, x.zw), freeOn != 0u && !pinned(k)); ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 3.0); continue; } if (snap) { ms[k * 7u + 6u] = vec4<f32>(x.xy - ancM, ms[k * 7u + 6u].zw); }
-    if (freeOn != 0u && !pinned(k)) { ms[k * 7u + 2u] = vec4<f32>(x.xy + x.zw / u.vs * u.sdt, x.zw); continue; }
-    ms[k * 7u + 2u] = vec4<f32>(select(x.xy, ms[k * 7u + 6u].xy + ancM, !pinned(k)), select(vec2<f32>(0.0), ancV, !pinned(k))); } } }
+  // 잠든 세부 단계: 잠든 자리 고리 바로 뒤에 같은 k의 끝내기(finish)를 붙인다 (fuse, 고리 하나 덜기)
+  if (go == 0u) { for (var k = t; k < u.n; k += NT) { if (alive(k)) { sleepK(k, snap, hitSeen); } if (fuse) { finish(k, 0u); } } }
   if (!fuse) { storageBarrier(); workgroupBarrier(); }   // 잠든 판 자리 고리와 창 크기 고리도 같은 k라 장벽 없이 (fuse)
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
   // 판 둘레 창: 판 입자 모두의 바운딩 박스 + 3칸. 공유 메모리에 안 들어가면(뜯겨 날아간 조각 등) 고정 입자 바운딩 박스를 들어가는 만큼 넓혀 쓰고,
   // 창 밖으로 나간 입자는 이번 세부 단계 동안 그냥 날아간다(속도 그대로). 다음 읽기에 엔진이 고정과 끊긴 조각을 강체로 돌린다
-  for (var k = t; k < u.n; k += NT) { if (alive(k)) {
+  // 잠든 세부 단계(iters 0)는 창을 안 쓰니 창 크기 고리를 건너뛴다 (fuse일 때만, 판 계산 고정 비용)
+  let needWin = iters > 0u || !fuse;
+  if (needWin) { for (var k = t; k < u.n; k += NT) { if (alive(k)) {
     let x = vec2<i32>(floor(ms[k * 7u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
     if (pinned(k)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
-  } }
+  } } }
   workgroupBarrier();
-  if (t == 0u) {
+  if (t == 0u && !needWin) { fit = 0u; }
+  if (t == 0u && needWin) {
     var a = vec4<i32>(atomicLoad(&bbx[0]) - 3, atomicLoad(&bbx[1]) - 3, atomicLoad(&bbx[2]) + 4, atomicLoad(&bbx[3]) + 4);
     var ok = u.n <= NT * PPT && u.q3 < 0.5 && a.z > a.x && a.w > a.y;
     if (ok && u32((a.z - a.x) * (a.w - a.y)) > NW) {
@@ -521,8 +528,8 @@ fn step(@builtin(local_invocation_index) t: u32) {
     storageBarrier(); workgroupBarrier();
     for (var k = t; k < u.n; k += NT) { finish(k, go); }
     storageBarrier(); workgroupBarrier();
-    for (var k = t; k < u.n; k += NT) { dissip(k); }
-    quiet(t, go);
+    for (var k = t; k < u.n; k += NT) { dissip(k); if (fuse) { ancCnt(k); } }
+    quiet(t, go, fuse);
     return;
   }
   // 마디 표시: 세부 단계마다 이어지는 수 (ctr[1])에서 작은 단계마다 하나씩
@@ -548,16 +555,17 @@ fn step(@builtin(local_invocation_index) t: u32) {
     if (t == 0u) { atomicStore(&ctr[0], 0u); }
     storageBarrier(); workgroupBarrier();
   }
-  for (var k = t; k < u.n; k += NT) { finish(k, go); }
+  if (go != 0u || !fuse) { for (var k = t; k < u.n; k += NT) { finish(k, go); } }
   storageBarrier(); workgroupBarrier();
-  for (var k = t; k < u.n; k += NT) { dissip(k); }
-  quiet(t, go);
+  for (var k = t; k < u.n; k += NT) { dissip(k); if (fuse) { ancCnt(k); } }
+  quiet(t, go, fuse);
 }
-fn quiet(t: u32, go: u32) {
+fn ancCnt(k: u32) { if (anch(k) && alive(k) && !pinned_i(lst[k].x) && ancJon(k)) { atomicAdd(&ancJ[2], 1); } }
+fn quiet(t: u32, go: u32, fuse: bool) {
   storageBarrier(); workgroupBarrier();
   // 닻 하중: 판이 잃은(또는 얻은) 운동량을 고정 안 된 닻 입자(남은 강체)에 같은 몫씩 속도로 준다. 다음 phys·gsum이 덩어리 운동량으로 더해
   // 판이 받친 무게·맞은 충격이 강체(차체)로 간다 (없으면 판 계산의 고정 마디가 운동량을 세상 밖으로 지웠다)
-  for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x) && ancJon(k)) { atomicAdd(&ancJ[2], 1); } }
+  if (!fuse) { for (var k = t; k < u.n; k += NT) { ancCnt(k); } }
   workgroupBarrier();
   let nA = atomicLoad(&ancJ[2]);
   if (nA > 0 && (u32(u.q2) & 192u) == 0u) {   // 닻 하중: 고정 안 된 덩어리(JB)만 기본, 8192는 모두. 고정 판에 켜면 닻을 멈춘 점으로 보는 동안 덩어리가 움직여 판이 늘어나 45° 판에서 열 폭주
