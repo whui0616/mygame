@@ -3,6 +3,7 @@
 //! PROBE_SCENE=bounce:mbt BS_SRC=x,y(선반 탄을 고를 자리) BS_AT=x,y(그 탄 모양을 새로 만들 자리, 없으면 선반 탄을 그대로 발사)
 //! BS_V=m/s BS_ANG=도(0=오른쪽, +는 아래) BS_TIME=재생 속도 %(100, 10, 1, 0.1, 0.01) BS_BLOCK=none|wall:x|block:x|steel:x
 //! BS_SUB=전체 세부 단계 상한 BS_PNG=폴더(프레임 그림)
+//! BS_REV=1: 프레임 사이 발사 방향 속도가 +100 m/s 넘다가 −50 m/s 아래로 뒤집힌 고체 입자를 이웃(앞/지금)과 함께 찍는다 (BS_JUMP와 같은 줄 모양)
 use crate::armor::{cells_to_ms, ms_to_cells};
 use crate::engine::{Engine, SpawnOpt};
 use crate::mats::K_SOLID;
@@ -44,6 +45,12 @@ pub fn probe(e: &mut Engine, key: &str) {
         let (cs, sn) = (ang.cos(), ang.sin());
         let mut used = std::collections::HashSet::new();
         let mut made = Vec::new();
+        // 새 탄 자리에 이미 있는 입자가 있으면(겹쳐 만들면 첫 세부 단계에 탄이 장갑 속에서 녹고 사방으로 튄다) 발사 반대쪽으로 2칸씩 물려 빈 자리를 찾는다 (BS_KEEP=1이면 그대로)
+        let mut at = at.clone();
+        { let mut occ: std::collections::HashMap<(i32, i32), usize> = Default::default(); for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] > 0.5 { let p = e.rb.data[i * 8]; occ.insert((p[0].floor() as i32, p[1].floor() as i32), q[0] as usize); } }
+          let count = |at: &Vec<f32>| { let mut hit = std::collections::BTreeMap::<String, usize>::new(); for c in &cells { let (fx, fy) = (c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32); for dy in -1..=1 { for dx in -1..=1 { if let Some(&m) = occ.get(&(X + dx, Y + dy)) { *hit.entry(e.db.mats[m].name.clone()).or_default() += 1; } } } } hit };
+          let h0 = count(&at); println!("새 탄 자리 ({:.0},{:.0}) 겹침(1칸 안, 칸 수): {:?}", at[0], at[1], h0);
+          if std::env::var("BS_KEEP").is_err() { let mut k = 0; while !count(&at).is_empty() && k < 200 { at[0] -= 2.0 * cs; at[1] -= 2.0 * sn; k += 1; } if k > 0 { println!("  빈 자리로 옮김: ({:.0},{:.0}) 겹침 {:?}", at[0], at[1], count(&at)); } } }
         for c in &cells { let (fx, fy) = (c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32);
             if !used.insert((X, Y)) { continue; }
             if let Some(k) = e.spawn(X as f32 + 0.5, Y as f32 + 0.5, c.2, SpawnOpt { group: g, vx: v[0], vy: v[1], ..Default::default() }) { made.push(k as usize); } }
@@ -76,12 +83,16 @@ pub fn probe(e: &mut Engine, key: &str) {
     let mut subs = 0u64; let mut f = 0usize; let mut first_rev = None;
     let wall = e.db.id("WALL");
     // BS_JUMP=1: 한 프레임 사이 느리던(20 m/s 아래) 고체가 갑자기 빨라진(100 m/s 넘게) 입자를 찾아, 앞 프레임 이웃(2.5칸 안)과 지금 이웃을 찍는다
-    let jump = std::env::var("BS_JUMP").is_ok();
+    let rev = std::env::var("BS_REV").is_ok();
+    let jump = std::env::var("BS_JUMP").is_ok() || rev;
     let mut prev: Vec<[f32; 8]> = Vec::new();
     while (subs as u64) < sub_cap && f < fr_cap {
         let (n, dt) = tc.steps(base, true);
         if n == 0 { continue; }
+        // BS_TRACE=번호 BS_TF=첫,끝 프레임: 그 프레임들 동안 입자 하나를 세부 단계·패스마다 찍는다 (engine trace)
+        if let Some(tf) = envf("BS_TF") { e.trace_on = e.trace.is_some() && (f + 1) as f32 >= tf[0] && (f + 1) as f32 <= *tf.get(1).unwrap_or(&tf[0]); }
         tc.run(e, n, dt); subs += n as u64; f += 1;
+        if !e.trace_out.is_empty() { let nsub = e.trace_out.iter().filter(|l| l.contains(" 세부") && !l.contains("개 (")).count(); println!("  trace 시험 프레임 f{f} (세부 단계 {nsub}개, 이 시험 프레임에 엔진 프레임 {}개):", e.trace_out.iter().filter(|l| l.contains("개 (")).count()); let mut sk = 0; for l in e.trace_out.drain(..) { if l.contains("개 (") || ["장갑뒤", "물리뒤", "맞춤뒤", "끝"].iter().any(|k| l.contains(k)) { println!("{l}"); } else { sk += 1; } } println!("    (바뀐 것 없는 세부 단계 {sk}개 생략)"); }
         e.read_sync();
         // 탄 = 쏜 덩어리이거나, 탄 재질이면서 선반(x<60) 밖에 있는 입자 (덩어리에서 풀려도 탄으로 센다)
         shot = (0..e.rb.n).map(|i| { let q = e.rb.data[i * 8 + 1]; q[0] > 0.5 && ((e.rb.data[i * 8 + 2][0] - g).abs() < 0.5 || (smat.contains(&(q[0] as usize)) && e.rb.data[i * 8][0] > 60.0)) }).collect();
@@ -104,7 +115,7 @@ pub fn probe(e: &mut Engine, key: &str) {
             let cur: Vec<[f32; 8]> = (0..e.rb.n).map(|i| { let p = e.rb.data[i * 8]; let q = e.rb.data[i * 8 + 1]; let r = e.rb.data[i * 8 + 2]; [p[0], p[1], p[2], p[3], q[0], q[1], r[0], r[1]] }).collect();
             if prev.len() == cur.len() {
                 let sp = |a: &[f32; 8]| cells_to_ms((a[2] * a[2] + a[3] * a[3]).sqrt());
-                let mut ev: Vec<(f32, usize)> = (0..cur.len()).filter(|&i| cur[i][4] > 0.5 && e.db.mats[cur[i][4] as usize].kind == K_SOLID && sp(&prev[i]) < 20.0 && sp(&cur[i]) > 100.0).map(|i| (sp(&cur[i]), i)).collect();
+                let mut ev: Vec<(f32, usize)> = (0..cur.len()).filter(|&i| cur[i][4] > 0.5 && e.db.mats[cur[i][4] as usize].kind == K_SOLID && if rev { let a0 = cells_to_ms(prev[i][2] * dir[0] + prev[i][3] * dir[1]); let a1 = cells_to_ms(cur[i][2] * dir[0] + cur[i][3] * dir[1]); a0 > 100.0 && a1 < -50.0 } else { sp(&prev[i]) < 20.0 && sp(&cur[i]) > 100.0 }).map(|i| (sp(&cur[i]), i)).collect();
                 ev.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
                 if !ev.is_empty() { println!("    튐 f{f}: {}개", ev.len()); }
                 let fmt = |a: &[f32; 8], i: usize| format!("#{i} {} ({:.1},{:.1}) v({:.0},{:.0}) T{:.0} g{:.0} fl{}", e.db.mats[a[4] as usize].name, a[0], a[1], cells_to_ms(a[2]), cells_to_ms(a[3]), a[5], a[6], a[7] as i32);
@@ -161,13 +172,21 @@ fn edge(e: &mut Engine) {
     let xr = ew.map(|x| x as f32).unwrap_or(e.w as f32);
     let mut rows = Vec::new();
     for (k, m) in mats.iter().enumerate() { for (j, v) in vs.iter().enumerate() {
-        let y = 10.0 + (k * vs.len() + j) as f32 * 8.0; let t = e.db.id(m);
-        e.spawn(xr - 30.5, y + 0.5, t, SpawnOpt { vx: ms_to_cells(*v), ..Default::default() }); rows.push((m.clone(), *v, y));
+        // 'VAPOR:TUNG:6000' = 텅스텐 금속 증기를 6000°C로 (증기·용융은 aux에 원래 재질)
+        let y = 10.0 + (k * vs.len() + j) as f32 * 8.0; let parts: Vec<&str> = m.split(':').collect(); let t = e.db.id(parts[0]);
+        let aux = parts.get(1).map(|b| e.db.id(b) as f32); let temp = parts.get(2).and_then(|x| x.parse::<f32>().ok());
+        e.spawn(xr - 30.5, y + 0.5, t, SpawnOpt { vx: ms_to_cells(*v), aux, temp, ..Default::default() }); rows.push((m.clone(), *v, y));
     } }
     e.frame(false, false); e.read_sync();
-    let mut worst: Vec<f32> = vec![0.0; rows.len()];
-    for _ in 0..60 { let (n, dt) = tc.steps(base, true); if n == 0 { continue; } tc.run(e, n, dt); e.read_sync();
-        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 || q[0] as usize == wall { continue; } let p = e.rb.data[i * 8];
-            for (r, row) in rows.iter().enumerate() { if (p[1] - row.2).abs() < 3.5 { worst[r] = worst[r].max(-cells_to_ms(p[2])); } } } }
-    for (r, row) in rows.iter().enumerate() { println!("  {} {} m/s → 되튐 최고 {:.0} m/s (e={:.2})", row.0, row.1, worst[r], worst[r] / row.1); }
+    // 쏜 입자 번호 (첫 프레임 뒤 자리로 찾음): 줄 띠로 고르면 중력에 떨어진 다른 줄 입자가 섞였다
+    let ids: Vec<usize> = rows.iter().map(|row| { let mut b = (usize::MAX, f32::MAX); for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 || q[0] as usize == wall { continue; } let p = e.rb.data[i * 8]; let d = (p[1] - row.2 - 0.5).abs() + (p[0] - (xr - 30.0)).abs() * 0.01; if d < b.1 { b = (i, d); } } b.0 }).collect();
+    println!("  쏜 입자 번호 {:?} (재질 수 {}, 186={:?})", ids, e.db.mats.len(), e.db.mats.get(186).map(|m| (m.name.clone(), m.kind)));
+    let mut worst: Vec<f32> = vec![0.0; rows.len()]; let mut fin: Vec<String> = vec![String::new(); rows.len()];
+    for fr in 0..60 { let (n, dt) = tc.steps(base, true); if n == 0 { continue; }
+        if let Some(tf) = envf("BS_TF") { e.trace_on = e.trace.is_some() && (fr + 1) as f32 >= tf[0] && (fr + 1) as f32 <= *tf.get(1).unwrap_or(&tf[0]); }
+        tc.run(e, n, dt); e.read_sync();
+        if !e.trace_out.is_empty() { println!("  trace 시험 프레임 f{}:", fr + 1); for l in e.trace_out.drain(..) { if l.contains("개 (") || ["장갑뒤", "물리뒤", "맞춤뒤", "끝"].iter().any(|k| l.contains(k)) { println!("{l}"); } } }
+        for (r, &i) in ids.iter().enumerate() { if i >= e.rb.n { continue; } let q = e.rb.data[i * 8 + 1]; let p = e.rb.data[i * 8];
+            { { worst[r] = worst[r].max(-cells_to_ms(p[2])); fin[r] = format!("{} T{:.0} x{:.1} vx{:.0}", e.db.mats[(q[0] as usize).min(e.db.mats.len() - 1)].name, q[1], p[0], cells_to_ms(p[2])); } } } }
+    for (r, row) in rows.iter().enumerate() { println!("  {} {} m/s → 되튐 최고 {:.0} m/s (e={:.2}) · 끝 {}", row.0, row.1, worst[r], worst[r] / row.1, fin[r]); }
 }

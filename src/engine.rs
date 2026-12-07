@@ -284,6 +284,8 @@ pub struct Engine {
     pub armor: crate::armor::ArmorGpu,
     pub xfer_buf: wgpu::Buffer,
     pub dbg_st: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer)>,
+    /// 시험용(BS_TRACE): 입자 하나를 세부 단계마다 다섯 시점(시작·장갑 뒤·물리 뒤·형상 맞춤 뒤·끝)으로 베껴 둔다. 어느 패스가 옮겼는지 찾기
+    pub trace: Option<(wgpu::Buffer, u32)>, pub trace_out: Vec<String>, pub trace_on: bool,
     /// 연성 금속 결합 길이 맞추기 (bondfix.rs): 세부 단계마다 형상 맞춤 다음
     pub bondfix: crate::bondfix::BondFix,
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
@@ -315,7 +317,7 @@ impl Engine {
         let consts = consts + &format!("const CAV_NOHEAT: bool = {};\n", std::env::var("CAV_NOHEAT").is_ok()) + &format!("const SOFT_CAV: bool = {};\nconst CAV_R: f32 = {:.4};\nconst CAV_K: f32 = {:.3};\nconst CAV_V: f32 = {:.3};\nconst CAV_AX: f32 = {:.3};\nconst CAV_LAT: f32 = {:.3};\n", std::env::var("SOFT_CAV_OFF").is_err(), ev("CAV_R", 0.05), ev("CAV_K", 1.0), ev("CAV_V", 100.0), ev("CAV_AX", 0.5), ev("CAV_LAT", 0.3));
         let consts = consts + &format!("const PG_BURST_LOCAL: bool = {};\n", std::env::var("PG_BURST_LOCAL").is_ok());
         let consts = consts + &format!("const DUCT_LED: bool = {};\nconst DUCT_LED_V: f32 = {:.1};\nconst WALL_HEAT: bool = {};\n", std::env::var("DUCT_LED_OLD").is_err(), std::env::var("DUCT_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(500.0), std::env::var("WALL_HEAT_OLD").is_err());
-        let consts = consts + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const SOLO_MARCH: bool = {};\nconst SOLO_MAX: u32 = {}u;\n", std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), std::env::var("SOLO_MAX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(64)) + &format!("const EDGE_CAP: bool = {};\n", std::env::var("EDGE_OLD").is_err()) + &format!("const WALL_FRONT: bool = {};\nconst WALL_LB: f32 = {:.3};\n", std::env::var("WALL_FRONT_OFF").is_err(), std::env::var("WALL_LB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const WALL_FULL: bool = {};\nconst WALL_YREF: f32 = {:.4};\n", std::env::var("WALL_FULL").is_ok(), std::env::var("WALL_YREF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.27)) + &format!("const WALL_S5: bool = {};\nconst WALL_KE: bool = {};\n", std::env::var("WALL_S5").is_ok(), std::env::var("WALL_KE").map(|v| v != "0").unwrap_or(true)) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
+        let consts = consts + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const SOLO_MARCH: bool = {};\nconst SOLO_MAX: u32 = {}u;\n", std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), std::env::var("SOLO_MAX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(64)) + &format!("const EDGE_CAP: bool = {};\n", std::env::var("EDGE_OLD").is_err()) + &format!("const PIN_CAP: bool = {};\n", std::env::var("PIN_CAP_OFF").is_err()) + &format!("const LL_CAP: bool = {};\n", std::env::var("LL_CAP").is_ok()) + &format!("const FAST_FRIC: bool = {};\nconst FAST_MU: f32 = {:.3};\n", std::env::var("FAST_FRIC_OFF").is_err(), std::env::var("FAST_MU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3)) + &format!("const FAST_FRIC_ALL: bool = {};\nconst EDGE_BODY: bool = {};\n", std::env::var("FAST_FRIC_ALL").is_ok(), std::env::var("EDGE_BODY_OLD").is_err()) + &format!("const VAPOR_STICK: bool = {};\nconst EDGE_LIQ: bool = {};\n", std::env::var("VAPOR_REFL").is_err(), std::env::var("EDGE_LIQ_OLD").is_err()) + &format!("const WALL_FRONT: bool = {};\nconst WALL_LB: f32 = {:.3};\n", std::env::var("WALL_FRONT_OFF").is_err(), std::env::var("WALL_LB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const WALL_FULL: bool = {};\nconst WALL_YREF: f32 = {:.4};\n", std::env::var("WALL_FULL").is_ok(), std::env::var("WALL_YREF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.27)) + &format!("const WALL_S5: bool = {};\nconst WALL_KE: bool = {};\n", std::env::var("WALL_S5").is_ok(), std::env::var("WALL_KE").map(|v| v != "0").unwrap_or(true)) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -533,7 +535,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -662,12 +664,15 @@ impl Engine {
         let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
         let air = self.air_due;
-        let mut left = total;
+        let mut left = total; let mut ci = 0usize;
         while left > 0 {
             let c = left.min(MAX_SUB);
+            let s0 = total - left;
             left -= c;
             self.air_due = air && left == 0;
             self.frame_chunk(true, false, c, pdt);
+            if self.trace_on && self.trace.is_some() { self.trace_read(c, s0, ci, total); }
+            ci += 1;
         }
         self.air_due = air;
         if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
@@ -694,6 +699,7 @@ impl Engine {
             }
             mk!("grid_clear");
             if let Some((a, _, _, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[0], 0, a, 0, c.nv as u64 * 128); }
+            if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[0], *ti as u64 * 128, tb, ((s * 5 + 0) * 128) as u64, 128); } }
             {
                 let mut cp = enc.begin_compute_pass(&Default::default());
                 // 칸 지우기·목록 수 지우기를 같은 계산 패스의 디스패치로 (sclr.wgsl, 패스 밖 명령을 줄임)
@@ -704,6 +710,7 @@ impl Engine {
                 if c.split_pass { drop(cp); mk!("bin"); cp = enc.begin_compute_pass(&Default::default()); }
                 if !c.freeze { if c.do_gas { self.airwall.gas_save(&mut cp, c.wg); } if c.do_armor { if arm_snap() { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, &self.armor.snap, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); } self.armor.dispatch(&mut cp, s, c.wg); } }
                 if let Some((_, b, _, _)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, b, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
+                if self.trace_on && self.trace.is_some() { drop(cp); if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[0], *ti as u64 * 128, tb, ((s * 5 + 1) * 128) as u64, 128); } } cp = enc.begin_compute_pass(&Default::default()); }
                 if c.split_pass { drop(cp); mk!("armor+gas_save"); cp = enc.begin_compute_pass(&Default::default()); }
                 // 잠자기 판정: 깨어 있는 입자 번호만 모은다 (sleep.wgsl)
                 cp.set_pipeline(&self.p_wake); cp.set_bind_group(0, &self.g_wake[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
@@ -719,6 +726,7 @@ impl Engine {
             }
             mk!("phys");
             if let Some((_, _, c2, _)) = &self.dbg_st { enc.copy_buffer_to_buffer(&self.st[1], 0, c2, 0, c.nv as u64 * 128); }
+            if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[1], *ti as u64 * 128, tb, ((s * 5 + 2) * 128) as u64, 128); } }
             // 일시정지 중(멈춘 단계)에도 덩어리 합을 새로 낸다: 발사·잡기가 멈춘 채 덩어리를 돌리면(orient) 형상 맞춤이
             // 돌리기 전 합으로 당겨, 재생하면 탄이 뒤틀리며 속도의 대부분을 잃고 끈 방향과 다르게 날아갔다
             if self.rigid {
@@ -752,6 +760,7 @@ impl Engine {
                   if !c.freeze && self.rigid { if let Some(h) = self.heavy.as_ref().filter(|h| h.active) { h.dispatch(&mut cp, c.wg, (rows * GSW).div_ceil(64)); } } }
                 cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
                 if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
+                if self.trace_on && self.trace.is_some() { drop(cp); if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[0], *ti as u64 * 128, tb, ((s * 5 + 3) * 128) as u64, 128); } } cp = enc.begin_compute_pass(&Default::default()); }
                 if jon { self.joint.finish(&mut cp, c.wg); }
                 if !c.freeze && self.rigid { if self.plate_mpm { self.mpm.dispatch(&mut cp); } else { self.lsm.dispatch(&mut cp, c.wg, s == 0); } }
                 if !c.freeze && self.rigid { self.bondfix.dispatch(&mut cp, c.wg); }
@@ -783,6 +792,7 @@ impl Engine {
             mk!("splat_air");
             if c.air_n[s] > 0 && self.airwave.encode_n(enc, c.air_n[s]) { clear_tex(enc, &self.air_src.view); }
             mk!("airwave");
+            if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[0], *ti as u64 * 128, tb, ((s * 5 + 4) * 128) as u64, 128); } }
         }
     }
 
@@ -1116,6 +1126,29 @@ impl Engine {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
         let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
         bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec()
+    }
+    /// n: 이 묶음 세부 단계 수, s0: 이 프레임에서 이 묶음 앞까지 지난 세부 단계 수, ci: 묶음 번호, total: 이 프레임 전체 세부 단계 수.
+    /// 줄 이름 '엔진프레임 F 묶음 ci 세부 g/total'에서 g = s0 + 묶음 안 번호라 프레임 안에서 순서대로 오른다 (예전엔 묶음마다 0부터 다시 세서 239 → 118처럼 보였다)
+    fn trace_read(&mut self, n: usize, s0: usize, ci: usize, total: usize) {
+        let Some((tb, ti)) = &self.trace else { return }; let ti = *ti; let sz = (n * 5 * 128) as u64;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("trace_rb"), size: sz, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(tb, 0, &buf, 0, sz);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        let v = bytemuck::cast_slice::<u8, [f32; 4]>(&raw).to_vec();
+        let cs = CELL_M * 60.0 * self.db.sub as f32;
+        let names = ["시작", "장갑뒤", "물리뒤", "맞춤뒤", "끝"];
+        let fno = self.frame_no; let sdt = self.sub_dt;   // 물리 패스는 v·dt만큼 옮기는 게 정상이라 그만큼 빼고 본다
+        if ci == 0 { self.trace_out.push(format!("  trace #{ti} 엔진프레임 {fno}: 세부 단계 {total}개 ({}묶음)", total.div_ceil(MAX_SUB))); }
+        for s in 0..n { let mut line = format!("  trace #{ti} 엔진프레임 {fno} 묶음{ci} 세부{}/{total}:", s0 + s); let mut last: Option<[f32; 4]> = None; let mut lq = [0.0f32; 4];
+            for k in 0..5 { let b = (s * 5 + k) * 8; if b + 2 >= v.len() { break; } let p = v[b]; let q = v[b + 1]; let r = v[b + 2];
+                let ch = last.map(|l| { let ex = [p[0] - l[0] - if k == 2 { p[2] * sdt } else { 0.0 }, p[1] - l[1] - if k == 2 { p[3] * sdt } else { 0.0 }]; ex[0].abs() + ex[1].abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0 || (q[0] - lq[0]).abs() > 0.5 || (q[1] - lq[1]).abs() > 50.0 }).unwrap_or(k == 0);
+                if ch { line += &format!(" {} ({:.2},{:.2}) v({:.0},{:.0}) m{} T{:.0} g{:.0} fl{}", names[k], p[0], p[1], p[2] * cs, p[3] * cs, q[0] as i32, q[1], r[0], r[1] as i32); }
+                last = Some(p); lq = q; }
+            self.trace_out.push(line); }
     }
     pub fn read_xfer(&self) -> Vec<[f32; 4]> {
         let sz = self.xfer_buf.size();
