@@ -47,6 +47,8 @@ struct PU {
 // 화약 연소 가스 압력 (propgas.wgsl): 칸마다 [주인, 막힘 입자 수, 힘 x, 힘 y], 입자마다 [힘 x, 힘 y, 부피, 0], 끝에 [켜짐, 가스 수]
 @group(0) @binding(22) var<storage, read> pix: array<u32>;
 @group(0) @binding(23) var<storage, read_write> pg: array<atomic<i32>>;   // 덩어리별 벽 접촉 dp 합(xy), 회전 몫(z), 지난 단계 벽 접촉 입자 수(w)
+// 홀로 나기 후보 목록 ([0] 수, [1..3] solo.wgsl 간접 디스패치 크기, [4] 이번 묶음에 후보가 있던 세부 단계 수(엔진이 읽어 solo 패스를 켬), [5..] 입자 번호 | 0x80000000 = 막히면 속도 상한). 수는 sclr이 세부 단계마다 지운다
+@group(0) @binding(24) var<storage, read_write> sol: array<atomic<u32>>;
 
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 // 폭약 자료 (src/explosives.rs가 재질 표 끝에 붙인다): 0 = (생성 기체 °C, 가스 압력, 폭발열, 폭연 지연 초), 1 = (파편 m/s, TNT 당량, CJ GPa, 폭속)
@@ -250,7 +252,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 새 입자(F_FRESH)·용접(F_WELD)은 첫 단계에 옆 입자와 결합을 맺는다. 일시정지 중(도구만 먹는 멈춘 단계)에는 결합을 찾지 않으니 표시를 지우지 않고
   // 재생할 때까지 둔다 (멈춘 채 그리고 도구를 쓰면 결합 없이 표시만 지워져, 핀을 뽑으면 낱알로 흩어졌다)
   let keepNew = select(0, F_FRESH | F_WELD, u.freeze > 0.5);
-  var fl = fl0 & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | F_XFER | F_XFER2 | F_DETGO | F_HARDC | F_DPX | select(0, F_FISS, u.fs == 1)) & ~keepNew);
+  var fl = fl0 & ~F_SOLO & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | F_XFER | F_XFER2 | F_DETGO | F_HARDC | F_DPX | select(0, F_FISS, u.fs == 1)) & ~keepNew);
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
   let fixedMat = m7.y > 0.5; let infinite = HD > 1e5;
   var pos = P.xy; var vel = P.zw;
@@ -1128,10 +1130,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!(abs(vel.x) < 1e6 && abs(vel.y) < 1e6)) { vel = vec2<f32>(0.0); }
     let vc = select(VCAP, u.vcap, u.vcap > 0.0); let sp = length(vel); if (sp > vc) { vel *= vc / sp; }
     // 한 세부단계에 0.5칸 넘게 움직이지 않는다 (칸 건너뛰기 방지). 속도는 그대로 두고 엔진이 다음 프레임부터 단계를 쪼갠다
-    var mv = vel * dt; let ml = length(mv); if (ml > 0.5) { mv *= 0.5 / ml;
+    var mv = vel * dt; let ml = length(mv);
+    // 홀로 날 수 있는 빠른 낱개 조각 후보(덩어리 아님, 고정 아님, 기본 세부 단계에 0.45칸 넘게): 번호만 solo 목록에 넣는다.
+    // 이웃 보기와 칸 격자 행진은 solo.wgsl이 phys 뒤에 후보만 따로 한다 (여기 이웃 고리에 넣으면 낱개가 없는 평소 장면도 phys가 느려졌다)
+    let cand = SOLO_MARCH && (u32(u.pad3) & 32u) != 0u && length(vel) > 0.45 && !inBody && grp < 0.5 && kind >= 1 && kind <= 3 && !pinned && !fixedMat && u.edge != 2;
+    let dClamp = solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u;
+    if (cand) { let k = atomicAdd(&sol[0], 1u); if (k == 0u) { atomicAdd(&sol[4], 1u); } if (k + 5u < arrayLength(&sol)) { if (k % 64u == 0u) { atomicAdd(&sol[1], 1u); } atomicStore(&sol[k + 5u], u32(i) | select(0u, 0x80000000u, dClamp)); } }
+    if (ml > 0.5) { mv *= 0.5 / ml;
       // 덩어리에서 풀려나 결합으로만 이어진 금속 입자는 한 단계 이동 상한을 넘는 속도를 갖지 않는다 (위치만 막고 속도를 남기면 결합·접촉 용수철이
       // 다음 단계에 그 차이를 다시 밀어 키운다: 박혀 끼인 탄·판이 큰 단계(dt=1)에서 수십 m/s로 튀며 운동 에너지가 생기고 그게 열이 되었다)
-      if (solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u) { vel *= 0.5 / ml; } }
+      if (dClamp) { vel *= 0.5 / ml; } }   // 후보여도 금속 낱개 상한은 예전대로 (26d2f7d는 후보면 빼서 강철 낱개가 −62 m/s로 되튀어 mbt 126 폭발)
     pos += mv;
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {

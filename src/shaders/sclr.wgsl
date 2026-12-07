@@ -6,11 +6,13 @@ struct CU { ncell: u32, nvec: u32, lst2: u32, pad: u32 };
 @group(0) @binding(2) var<storage, read> srcB: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> dstA: array<vec4<f32>>;
 @group(0) @binding(4) var<uniform> cu: CU;
+// 홀로 나기 후보 목록 수·간접 디스패치 x (solo.wgsl)
+@group(0) @binding(5) var<storage, read_write> solw: array<u32>;
 // 칸 개수 지우기 + 깨어 있는 입자 수(lst[0])·다음 목록 수(lst[3+NP]) 지우기
 @compute @workgroup_size(256) fn clr(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x + gid.y * 65535u * 256u;
   if (i < cu.ncell) { grid[i] = 0u; }
-  if (i == 0u) { lstw[0] = 0u; lstw[cu.lst2] = 0u; }
+  if (i == 0u) { lstw[0] = 0u; lstw[cu.lst2] = 0u; solw[0] = 0u; solw[1] = 0u; }
 }
 // 입자 상태 B → A (입자마다 vec4 여덟)
 @compute @workgroup_size(256) fn cpy(@builtin(global_invocation_id) gid: vec3<u32>) {

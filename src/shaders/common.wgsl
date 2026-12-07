@@ -20,6 +20,8 @@ const F_DPX: i32 = 131072;
 const F_PSMOKE: i32 = 262144;
 // 화약 가스(M_PGAS) 중 무연화약(M_SPOW)에서 온 것: 연소 값을 EX(M_SPOW)에서 읽고, 다 타면 흰 화약 연기 대신 옅은 연기가 된다
 const F_SPG: i32 = 1048576;
+// 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
+const F_SOLO: i32 = 2097152;   // 262144는 화약 연기(F_PSMOKE), 524288은 무거운 표적(F_HEAVY), 1048576은 무연화약 가스(F_SPG)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;
