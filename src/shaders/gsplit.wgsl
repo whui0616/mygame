@@ -13,6 +13,9 @@ struct GU { nw: u32, nres: u32, brgap: f32, brmin: u32, base: f32, bmax: f32, bc
 @group(0) @binding(5) var<storage, read_write> wk: array<atomic<u32>>; // 덩어리 칸마다 GS_N × 3: 조각 크기, 큰 조각 번호/새 번호, 격자 표시
 @group(0) @binding(6) var<uniform> u: GU;
 @group(0) @binding(7) var<storage, read_write> cnt: array<atomic<u32>>;   // 덩어리 칸마다 이번 프레임에 쓴 새 번호 수 (CPU가 프레임마다 지움)
+// 덩어리 칸마다 지난번에 "한 조각"으로 끝났을 때의 결합 서명 (CPU가 프레임마다 INV로). 이번 서명이 같으면 결합이 안 끊겼으니
+// 다시 퍼뜨려도 같은 한 조각이라 건너뛴다 (GSPLIT_SIG=0이면 늘 다시 계산)
+@group(0) @binding(8) var<storage, read_write> sig: array<u32>;
 
 const INV: u32 = 0xffffffffu;
 const BIGMAX: u32 = 32u;
@@ -28,6 +31,8 @@ var<workgroup> adjc: array<atomic<u32>, 32>;
 var<workgroup> bpar: array<u32, 32>;
 var<workgroup> bsz: array<u32, 32>;
 var<workgroup> bb: array<atomic<i32>, 4>;
+var<workgroup> sga: atomic<u32>;
+fn hsh(x0: u32) -> u32 { var x = x0 * 0x9e3779b1u; x ^= x >> 15u; x *= 0x85ebca77u; x ^= x >> 13u; return x; }
 
 fn MT0(m: i32) -> vec4<f32> { return matT[m * MTW]; }
 fn okp(i: u32, g: f32) -> bool {
@@ -44,12 +49,30 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   let hd = vec4<u32>(mem[w * 4u], mem[w * 4u + 1u], mem[w * 4u + 2u], mem[w * 4u + 3u]);
   let off = hd.x; let n = min(hd.y, GS_N); let g = bitcast<f32>(hd.z);
   let wb = w * GS_N * 3u;
-  if (li == 0u) { atomicStore(&ncomp, 0u); atomicStore(&nbig, 0u); atomicStore(&best, 0u);
+  if (li == 0u) { atomicStore(&sga, 0u); atomicStore(&ncomp, 0u); atomicStore(&nbig, 0u); atomicStore(&best, 0u);
     atomicStore(&bb[0], 1 << 30); atomicStore(&bb[1], 1 << 30); atomicStore(&bb[2], -(1 << 30)); atomicStore(&bb[3], -(1 << 30)); }
   if (li < 32u) { atomicStore(&adj[li], 0u); atomicStore(&adjc[li], 0u); bpar[li] = li; bsz[li] = 0u; }
   for (var k = li; k < n; k += 256u) { let i = mem[off + k]; loc[i] = k; lab[k] = select(INV, k, okp(i, g)); }
   for (var k = li; k < GS_N; k += 256u) { atomicStore(&wk[wb + k], 0u); atomicStore(&wk[wb + GS_N + k], INV); atomicStore(&wk[wb + 2u * GS_N + k], 0u); }
   storageBarrier(); workgroupBarrier();
+  // 결합 서명: 쓸 수 있는 입자와 이을 수 있는 결합(같은 목록·늘어남 한계 안)의 해시 합
+  if (u.p2 != 0u) {
+    for (var k = li; k < n; k += 256u) {
+      if (lab[k] == INV) { continue; }
+      let i = mem[off + k]; let o = i * 8u; var h = hsh(i + 1u);
+      for (var b = 0u; b < 8u; b++) {
+        var jf = 0.0; if (b < 4u) { jf = cur[o + 3u][b]; } else { jf = cur[o + 4u][b - 4u]; } if (jf < 0.5) { continue; }
+        let j = u32(round(jf)) - 1u; let kj = loc[j];
+        if (kj >= n || mem[off + kj] != j || lab[kj] == INV) { continue; }
+        if (u.bmax > 0.0 && distance(cur[o].xy, cur[j * 8u].xy) > u.bmax) { continue; }
+        h += hsh((i + 1u) * 0x01000193u ^ (j + 7u));
+      }
+      atomicAdd(&sga, h);
+    }
+    workgroupBarrier();
+    if (li == 0u) { let sv = atomicLoad(&sga); chg = select(0u, 1u, sig[w] == sv && sv != INV); if (chg == 0u) { sig[w] = INV; } }   // 한 조각으로 끝날 때만 아래에서 적는다
+    if (workgroupUniformLoad(&chg) != 0u) { return; }
+  }
   // 결합으로 이어진 조각: 이웃의 작은 번호를 받고 자기 번호가 가리키는 번호로 건너뛴다(줄 길이 L이면 대략 log L ~ L 번)
   var done = false;
   for (var it = 0; it < 512; it++) {
@@ -76,7 +99,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   // 조각 크기 (뿌리 = 조각 안 가장 작은 자리)
   for (var k = li; k < n; k += 256u) { let r = lab[k]; if (r == INV) { continue; } atomicAdd(&wk[wb + r], 1u); if (r == k) { atomicAdd(&ncomp, 1u); } }
   storageBarrier(); workgroupBarrier();
-  if (li == 0u) { uq = atomicLoad(&ncomp); }
+  if (li == 0u) { uq = atomicLoad(&ncomp); if (u.p2 != 0u && uq < 2u) { sig[w] = atomicLoad(&sga); } }
   if (workgroupUniformLoad(&uq) < 2u) { return; }
   // 큰 조각 번호 매기기와 쉼 자세 범위
   for (var k = li; k < n; k += 256u) {
