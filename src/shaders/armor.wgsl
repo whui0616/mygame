@@ -32,6 +32,12 @@ fn ledger(i: i32, to: i32, dp: vec2<f32>, heat: f32) -> bool {
   if (LED_DBG) { xfer[4 * i32(arrayLength(&xfer) / 6u) + i] = vec4<f32>(f32(to + 1), dp, 0.0); }
   return true;
 }
+// CRATER_W(기본 켬, CRATER_W=0이면 예전): 빠른 탄(유체 영역)의 구멍은 탄 지름보다 넓다 (텅스텐 장봉 1.5~2 km/s 강철 구멍 지름 ≈ 탄 지름 1.5~2배).
+// 탄 몸이 비켜 지나가는 옆 표적도 비켜난 거리 CRATER_L칸까지 구멍 벽으로 깎는다 (예전 0.8칸 = 탄 폭 구멍). CRATER_V0~V1 km/s 사이에서 0.8→CRATER_L로 늘림. 분류(jet)와 무른 조직(Rt ≤ CAV_R, SOFT_CAV가 맡음)은 예전대로
+fn craterL(vk: f32, jet: bool) -> f32 {
+  if (!CRATER_W || jet) { return 0.8; }
+  return 0.8 + (CRATER_L - 0.8) * clamp((vk - CRATER_V0) / max(CRATER_V1 - CRATER_V0, 1e-3), 0.0, 1.0);
+}
 // LJ_CAP: 탄 머리가 잃은 일(lj)을 받는 앞 표적 한 입자가 녹는점 LJ_CAPF배를 넘지 않을 만큼만 받고, 넘는 몫은 탄 머리(나) 자신의 열이 된다.
 // 예전엔 탄 전체 소성 일이 구멍 입자 하나에 들어가 깨지기 전에 7000°C 증기가 되어, 마개·후면 파편이 못 나갔다 (LJ_CAP=0이면 예전)
 fn ljCap(j: i32, h: f32) -> f32 {
@@ -264,7 +270,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.0 && dot(wj, -dn) > 0.0 && spj > pushS) { pushS = spj; pushV = vj; pushD = -dn; pushJ = j; pushG = Rj.x; }
         // 나보다 앞에 있는 빠른 덩어리 입자(탄 몸 옆에 낀 조각인지 보기)
         if (broken && !isJet && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && spj > u.vmin && r < 1.45 && dot(d, vj) > 0.3 * r * length(vj)) { aheadG = Rj.x; }
-        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35 && !(grzOn && abs(wj.x * dn.y - wj.y * dn.x) / spj * r > 0.8)) || (r < 0.75 && (flj & F_PEN) != 0))) {
+        if (atk && !broken && (fl0 & F_PEN) == 0 && !(grp > 0.5 && sp > max(u.vmin, 0.5 * length(vj))) && spj > u.vmin && ((dot(wj, -dn) > 0.0 && dot(-dn, wj / spj) > 0.35 && !(grzOn && abs(wj.x * dn.y - wj.y * dn.x) / spj * r > craterL(spj * k2v, (flj & F_JET) != 0 || st.y <= CAV_R))) || (r < 0.75 && (flj & F_PEN) != 0))) {
           if (r < 0.75 && (flj & F_PEN) != 0) { overlap = true; }
           let jj = (flj & F_JET) != 0 || (mj == M_COPPER && (flj & (F_DET | F_BROKEN)) == (F_DET | F_BROKEN));
           let Vj = spj * k2v * select(1.0, u.jet, jj);
