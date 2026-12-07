@@ -393,7 +393,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   // YH_WALLN: 덩어리-고정 입자 충돌 항복(탄 쪽 yieldHit, 벽 쪽 닻)의 다가옴 속도를 구슬 하나의 법선이 아니라 맞닿은 고정 입자(또는 덩어리 입자)들 법선 합(벽 면 법선)으로 잰다
-  var ywN = vec2<f32>(0.0); var ywV = vec2<f32>(0.0); var ywC = 0.0; var ywHit = false; var awN = vec2<f32>(0.0); var awV = vec2<f32>(0.0); var awC = 0.0; var awJ = 0.0; var awHit = false; var wsN = vec2<f32>(0.0);
+  var ywN = vec2<f32>(0.0); var ywV = vec2<f32>(0.0); var ywC = 0.0; var ywHit = false; var awN = vec2<f32>(0.0); var awV = vec2<f32>(0.0); var awC = 0.0; var awJ = 0.0; var awHit = false; var awOld = vec2<f32>(0.0); var wsN = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
@@ -539,12 +539,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               if (!ductM(mat)) { ancJ -= n * (1.0 + e) * (-vn) * mu; }
               // 맞닿는 압력(탄 쪽 ½ρv² + 탄 항복)이 장갑 저항보다 작으면 무른 탄이 표면에서 뭉개질 뿐 장갑은 풀리지 않는다 (400 m/s 납 → 강철: 1.6 < 4.5 GPa)
               else {
-                let awOn = YH_WALLN && jBody && kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj);
+                let awOn = YH_WALLN && jBody && kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && delta < YH_D;   // 얕게 겹친 접촉(구슬 벽 위 미끄럼)만: 깊이 파고드는 구멍 옆 벽은 예전대로
                 if (awOn) { awN += n; awV += rv; awC += 1.0; }
                 if (kj == 1 && (flj & F_BROKEN) == 0 && ductM(mj) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT
                        && 0.5 * n0.y * pow(-vn * CELL_M * 60.0 * u.sub * 1e-3, 2.0) + DUCT_RGPA * n1.x / 0.27 >= DUCT_RGPA * m1.x / 0.27) {
                   let jn = (1.0 + select(e, 0.0, vn > -0.02)) * (-vn) * mu;
-                  if ((ANC_DBG & 8u) != 0u && jBody) { } else if ((ANC_DBG & 16u) != 0u && !jBody) { } else if (awOn) { awHit = true; awJ = max(awJ, jn); } else if (jn > length(ancJ)) { ancJ = -n * jn; }
+                  if ((ANC_DBG & 8u) != 0u && jBody) { } else if ((ANC_DBG & 16u) != 0u && !jBody) { } else if (awOn) { awHit = true; awJ = max(awJ, jn); if (jn > length(awOld)) { awOld = -n * jn; } } else if (jn > length(ancJ)) { ancJ = -n * jn; }
                 }
               }
             }
@@ -1027,8 +1027,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // YH_WALLN: 모은 법선 합(벽 면)으로 다가옴 속도를 다시 재서 탄도 속도(DUCT_VHIT)를 넘을 때만 항복·닻 하중. 구슬 벽 줄 위를 빠르게 미끄러지는 덩어리는 구슬마다 법선이 기울어 정면 충돌로 잡혔다
   if (ywHit) { let l = length(ywN); if (l < 1e-3 || -dot(ywV / max(ywC, 1.0), ywN / l) * CELL_M * 60.0 * u.sub > DUCT_VHIT) { yieldHit = true; } }
-  if (awHit) { let ls = length(wsN); let l = select(length(awN), 1.0, ls > 0.5); var nn = vec2<f32>(0.0); var ok = l < 1e-3; if (!ok) { nn = select(awN / max(length(awN), 1e-6), wsN / ls, ls > 0.5); ok = -dot(awV / max(awC, 1.0), nn) * CELL_M * 60.0 * u.sub > DUCT_VHIT; }
-    if (ok && awJ > length(ancJ)) { ancJ = select(-nn, normalize(awV + vec2<f32>(1e-6)), l < 1e-3) * awJ; } }
+  if (awHit) { let ls = length(wsN); let l = select(length(awN), 1.0, ls > 0.5); var nn = vec2<f32>(0.0); var ok = l < 1e-3; let vb = awV / max(awC, 1.0); var par = false;
+    if (!ok) { nn = select(awN / max(length(awN), 1e-6), wsN / ls, ls > 0.5); ok = -dot(vb, nn) * CELL_M * 60.0 * u.sub > DUCT_VHIT; par = abs(dot(vb, nn)) < YH_PAR * length(vb); }
+    // 벽과 거의 나란히 미끄러지는 덩어리만 벽 면 법선으로 잰다. 비스듬히 파고드는 덩어리(판을 30°로 치는 포탄)는 예전처럼 쌍 법선
+    if (!par) { if (length(awOld) > length(ancJ)) { ancJ = awOld; } }
+    else if (ok && awJ > length(ancJ)) { ancJ = -nn * awJ; } }
   for (var k = 0; k < 16; k++) { if (k >= u.nrel) { break; } if (abs(grp - u.rel[k / 4][k % 4]) < 0.5) { grp = u.relTo; resetS = true; } }
   // 항복할 만큼 세게 맞은 연성 금속 입자는 덩어리에서 빠진다 (shape.wgsl이 더는 강체 자세로 붙잡지 않음, 결합은 그대로)
   // 판 입자는 덩어리에 남는다 (lsm.wgsl이 입자 단위로 휘게 하고, 맞은 자리가 너무 빨리 밀리면 거기서 마개처럼 뜯어낸다)
