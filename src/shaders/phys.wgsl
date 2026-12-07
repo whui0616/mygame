@@ -303,6 +303,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (m7.w > 0.0 && h1(fi + f32(k) * 3.7) < m7.w * 0.6) { dmg += HD * 0.7; cdmg += 0.01; }
         continue;
       }
+      // GLASS_SPLIT: 서로 다른 덩어리(강체)에 속한 두 입자 사이 결합은 한쪽이라도 연성 금속이 아니면 잇지 않는다 (유리 금으로 나뉜 조각, 시험 GLASS_CRACK=1일 때만).
+      // 붙이기(W)로 묶은 물체는 한 덩어리라 해당 없고, 연성 금속 조각 덩어리(판 휨·관절)는 결합으로 이어진 채 둔다
+      if (GLASS_SPLIT && grp > 0.5 && Rj.x > 0.5 && abs(Rj.x - grp) > 0.5 && !(ductM(mat) && ductM(mj))) { continue; }
       let ko = (k + 4) % 8;
       let back = select(ld(j, 4)[ko % 4], ld(j, 3)[ko % 4], ko < 4);
       if (abs(back - (fi + 1.0)) > 0.5) { continue; }

@@ -341,6 +341,7 @@ impl Engine {
         // MW_POS(기본 켬, MW_POS_OFF=1이면 예전): 판 틈 막기가 속도만 지우고 이번 단계 이동(pos += v·dt, 막기보다 먼저)은 남겨 실시간 납이 속도 0으로 판을 기어 지나갔다. 판 쪽 이동도 되돌린다
         let consts = consts + &format!("const MW_POS: bool = {};\n", std::env::var("MW_POS_OFF").is_err());
         let consts = consts + &format!("const CRUSH_LL: bool = {};\n", std::env::var("CRUSH_LL").is_ok());
+        let consts = consts + &format!("const GLASS_SPLIT: bool = {};\n", std::env::var("GLASS_CRACK").is_ok());
         let consts = consts + &format!("const MW_POSV: f32 = {:.1};\n", std::env::var("MW_POSV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0));
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
         let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
@@ -1391,6 +1392,7 @@ impl Engine {
         }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
+        for c in crate::armor::take_cracks(self) { self.glass_crack(&c, lim); }
         self.auto_cluster(lim);
         self.auto_aim(lim);
         self.mpm_detach(lim);
@@ -1941,6 +1943,53 @@ impl Engine {
             let r = find(&mut par, s as u32);
             if let Some(ng) = remap.get(&r) { rel[s] = [d[s * 8 + 2][0], if *ng == 0.0 { 0.25 } else { *ng }, 0.0, 0.0]; }
         }
+        self.relab_put(&rel);
+    }
+
+    /// 유리(취성 재질)에 탄이 처음 맞은 자리: 실제 유리판은 구멍에서 방사형 금(맞은 자리에서 사방으로)과 동심 금이 퍼지고,
+    /// 뒷면은 원뿔(헤르츠 원뿔, 축에서 약 60°) 모양으로 넓게 떨어져 나간다. 그 금을 덩어리 나누기로 낸다:
+    /// 맞은 자리에서 GLASS_CR칸 안을 무작위 방향 GLASS_NR개 금(부채꼴)과 반지름 절반의 동심 금으로 잘라 조각마다 새 덩어리(강체)로,
+    /// 원뿔 안(뒤쪽, 축과 GLASS_CONE° 안, 시선 두께+2칸 안)은 낱개 파편으로. 조각 사이 결합은 다음 단계에 늘어나며 끊긴다(유리 결합 변형 한계).
+    /// 에너지: 금 표면 에너지(유리 약 8 J/m²)는 1 cm² 금에 1 mJ라 무시. 조각이 얻는 운동은 탄이 접촉으로 준다(여기서 속도를 주지 않음)
+    fn glass_crack(&mut self, c: &crate::armor::Crack, lim: usize) {
+        let d = &self.rb.data;
+        // 맞은 자리 가장 가까운 그 재질 덩어리
+        let mut best = (f32::MAX, 0.0f32);
+        for s in 0..lim { let q = d[s * 8 + 1]; let r = d[s * 8 + 2]; if q[0] as usize != c.mat || r[0] < 0.5 || (r[1] as i32 & (F_BROKEN | F_PIN)) == F_BROKEN { continue; }
+            let p = d[s * 8]; let e2 = (p[0] - c.at[0]).powi(2) + (p[1] - c.at[1]).powi(2); if e2 < best.0 { best = (e2, r[0]); } }
+        if best.0 > 16.0 { return; }
+        let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|x| x.parse::<f32>().ok()).unwrap_or(v);
+        let (rmax, nr, cone) = (env("GLASS_CR", 24.0), env("GLASS_NR", 6.0).max(2.0) as usize, env("GLASS_CONE", 60.0).to_radians());
+        // 금 방향: 무작위 시작각 + 고르게 나눈 각에 흔들림
+        let a0 = self.rand() * std::f32::consts::TAU;
+        let mut ang: Vec<f32> = (0..nr).map(|k| a0 + (k as f32 + (self.rand() - 0.5) * 0.6) * std::f32::consts::TAU / nr as f32).map(|a| a.rem_euclid(std::f32::consts::TAU)).collect();
+        ang.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ring = rmax * (0.4 + 0.2 * self.rand());
+        let d = &self.rb.data;
+        // 조각 번호: 부채꼴 k, 안쪽 고리면 + nr. 원뿔 안은 낱개(-1)
+        let mut piece: Vec<i32> = vec![-2; lim];
+        let mut cnt: std::collections::HashMap<i32, usize> = Default::default();
+        for s in 0..lim {
+            let r = d[s * 8 + 2]; if r[0] < 0.5 || d[s * 8 + 1][0] as usize != c.mat || (r[1] as i32 & F_BROKEN) != 0 { continue; }
+            let p = d[s * 8]; let (rx, ry) = (p[0] - c.at[0], p[1] - c.at[1]); let dist = (rx * rx + ry * ry).sqrt();
+            if dist > rmax { continue; }
+            if r[1] as i32 & F_PIN != 0 { continue; }   // 고정(틀에 끼운) 자리는 그대로
+            // 뒷면 원뿔: 겉면 안쪽(법선 반대)으로, 법선 축과 cone 안
+            let inw = -(rx * c.nrm[0] + ry * c.nrm[1]); let lat = (rx * c.nrm[1] - ry * c.nrm[0]).abs();
+            let k = if inw > -0.5 && inw < c.los + 1.0 && lat < env("GLASS_R0", 1.5) + inw.max(0.0) * cone.tan() { -1 } else {
+                let a = ry.atan2(rx).rem_euclid(std::f32::consts::TAU); let sec = ang.iter().rposition(|&x| x <= a).unwrap_or(nr - 1) as i32;
+                sec + if dist < ring { nr as i32 } else { 0 } };
+            // 덩어리마다 따로 센다 (구멍으로 이미 갈라진 판 위·아래가 다른 덩어리일 수 있음)
+            let k = if k < 0 { k } else { k + 1000 * (r[0].round() as i32 % 1000) }; piece[s] = k; *cnt.entry(k).or_default() += 1;
+        }
+        // 조각마다 새 덩어리 (가장 큰 바깥 조각 하나는 원래 번호 그대로 둬도 되지만, 고정된 바깥과 이어지게 남은 부분은 원래 덩어리)
+        let mut gid: std::collections::HashMap<i32, f32> = Default::default();
+        for (&k, &n) in &cnt { if k >= 0 && n > 1 { self.group_seq += 1.0; gid.insert(k, self.group_seq); } }
+        let mut rel = vec![[0.0f32; 4]; lim]; let mut nl = 0;
+        for s in 0..lim { let k = piece[s]; if k == -2 { continue; }
+            let ng = gid.get(&k).copied().unwrap_or(0.25); if ng < 0.5 { nl += 1; }
+            rel[s] = [d[s * 8 + 2][0], ng, if ng < 0.5 { F_BROKEN as f32 } else { 0.0 }, 0.0]; }
+        if std::env::var("GLASS_DBG").is_ok() { eprintln!("유리 금: 덩어리 {:.0} 맞은 자리 ({:.1},{:.1}) 조각 {} 낱개 {nl} 고리 {ring:.1}", best.1, c.at[0], c.at[1], gid.len()); }
         self.relab_put(&rel);
     }
 

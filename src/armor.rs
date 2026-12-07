@@ -516,6 +516,10 @@ pub fn probe(e: &mut Engine) {
             let mut over: Vec<_> = cnt.iter().filter(|(_, v)| v.0 > 7).collect(); over.sort();
             println!("  칸 넘침(>7) {}곳: {:?}", over.len(), over.iter().take(30).map(|(k, v)| format!("{},{}:{}(남{})", k.0, k.1, v.0, v.1)).collect::<Vec<_>>());
         }
+        // PROBE_GRP=f: 표적 재질 입자의 덩어리 번호별 수·깨짐 수 (유리 금 확인)
+        if std::env::var("PROBE_GRP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) { let pm = e.db.id(&plate_mat); let mut h: std::collections::BTreeMap<i64, (usize, usize)> = Default::default();
+            for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize != pm { continue; } let r = e.rb.data[s * 8 + 2]; let en = h.entry((r[0] * 4.0) as i64).or_default(); en.0 += 1; if (r[1] as i32) & 32 != 0 { en.1 += 1; } }
+            println!("  grp f{f}: {:?}", h); }
         // PROBE_PPROF=f: 맞은 자리 둘레 판 입자 자리(판이 뒤로 밀렸는지·구멍이 났는지 보기)
         if std::env::var("PROBE_PPROF").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) { let pm = e.db.id(&plate_mat);
             let mut v: Vec<(f32, f32, i32, f32)> = vec![]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm { continue; } let p = e.rb.data[s * 8]; if (p[1] - py).abs() < 7.0 && p[0] > 190.0 && p[0] < 215.0 { v.push((p[1], p[0], e.rb.data[s * 8 + 2][1] as i32, q[1])); } }
@@ -782,9 +786,16 @@ struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2], nrm
 /// (예전엔 탄 길 방향만 봐서, 얕은 각에서 판 겉면을 따라 미끄러져 튕겨 나간 탄도 '관통'으로 셌다)
 fn behind(h: &Impact, p: [f32; 4], m: f32) -> bool { let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]); rx * h.dir[0] + ry * h.dir[1] > h.los + m && (std::env::var("PASS_OLD").is_ok() || -(rx * h.nrm[0] + ry * h.nrm[1]) > (h.los * h.ang.to_radians().cos()).max(1.0) + m && (rx * h.nrm[1] - ry * h.nrm[0]).abs() < h.los + 40.0) }   // 판 겉면을 따라 멀리 미끄러진 뒤 판 끝을 돌아 넘은 것도 관통이 아님
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize, rico: f32 }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize, rico: f32, cracked: bool }
 #[derive(Default)]
-struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
+struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)>, cracks: Vec<Crack> }
+/// 취성 재질(유리)에 처음 맞은 자리: 엔진이 다음 읽기에 금(덩어리 나누기)을 낸다
+#[derive(Clone, Copy)]
+pub struct Crack { pub at: [f32; 2], pub dir: [f32; 2], pub nrm: [f32; 2], pub los: f32, pub mat: usize, pub v: f32 }
+/// 쌓인 금 요청을 꺼낸다 (engine.glass_crack이 처리)
+pub fn take_cracks(e: &Engine) -> Vec<Crack> { std::mem::take(&mut e.armor.notes.borrow_mut().cracks) }
+/// 금이 가는 취성 재질 (BRITTLE_MATS=이름,이름 으로 바꿈, 기본 유리만. 세라믹 장갑은 테이트 저항·원뿔 마개를 따로 맡으니 뺌)
+pub fn brittle_mat(e: &Engine, m: usize) -> bool { let v = std::env::var("BRITTLE_MATS").unwrap_or_else(|_| "GLASS".into()); m > 0 && m < e.db.mats.len() && v.split(',').any(|k| e.db.ids.get(k.trim()).copied() == Some(m)) }
 
 fn solid_grid(e: &Engine, skip: f32) -> Vec<u16> {
     // 칸마다 깨지지 않은 고체 재질 (탄 덩어리는 뺌). 0이면 빈칸
@@ -851,15 +862,19 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
     let dir = if sp > 1e-4 { [v[0] / sp, v[1] / sp] } else { return };
     sh.spall = count_spall(e).saturating_sub(sh.spall0);
     let slowed = sp < sh.v0 * 0.93;
+    let mut crk: Option<Crack> = None;
     if sh.hit.is_none() {
         let passed = sh.aim.is_some_and(|a| (f[0] - a.at[0]) * a.dir[0] + (f[1] - a.at[1]) * a.dir[1] > -0.5);
-        if slowed || passed { sh.hit = sh.aim; }
+        if slowed || passed { sh.hit = sh.aim;
+            if let Some(h) = sh.hit { if !sh.cracked && std::env::var("GLASS_CRACK").is_ok() && brittle_mat(e, h.mat) { sh.cracked = true; crk = Some(Crack { at: h.at, dir: h.dir, nrm: h.nrm, los: h.los, mat: h.mat, v: sh.v0 }); } } }
         else {
             // 이미 바짝 다가갔으면(겉면이 3칸 안) 앞서 잰 값을 그대로 둔다: 닿는 순간엔 구멍 속을 재게 된다
             let g = solid_grid(e, group);
             if let Some(a) = aim(e, &g, [f[0], f[1]], dir) {
                 let d = ((a.at[0] - f[0]).powi(2) + (a.at[1] - f[1]).powi(2)).sqrt();
                 if d > 3.0 || sh.aim.is_none() { sh.aim = Some(a); }
+                // 유리 금: 탄이 곧(다음 두 읽기 안에) 닿을 만큼 다가오면 미리 낸다. 맞은 뒤에 내면 탄이 이미 지나가 원뿔 파편을 밀지 못한다
+                if !sh.cracked && d < 2.0 + 2.5 * sp && std::env::var("GLASS_CRACK").is_ok() && brittle_mat(e, a.mat) { sh.cracked = true; crk = Some(Crack { at: a.at, dir: a.dir, nrm: a.nrm, los: a.los, mat: a.mat, v: sp }); }
             } else { sh.aim = None; }
         }
         if let Some(h) = sh.hit {
@@ -867,6 +882,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             nb.marks.push((mk, 0, std::time::Instant::now()));
         }
     }
+    if let Some(c) = crk { nb.cracks.push(c); }
     let Some(sh) = nb.shots.get_mut(&group.to_bits()) else { return };
     // 판이 휘며 탄과 같이 밀려가면(판 휨) 탄 꼬리가 판 뒤 선을 넘은 뒤에도 한동안 더 느려진다:
     // 처음 넘은 순간에 재면 화면 프레임이 짧은 슬로모션일수록 덜 느려진 값을 재서 슬로와 실시간 잔여 속도가 달랐다.
