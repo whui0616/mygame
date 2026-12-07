@@ -267,7 +267,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (kind == 4 && mat != M_PGAS) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
-  let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
+  // 시험 LIQ_FLOW(pad3 256): 같은 크기 물 입자가 고른 격자로 쌓여 버티는 힘(항복)을 없앤다. 음압·응집 당김을 끄고, 겹침 반발(0.05→0.006)·물 마찰(0)·점성(0.25→0.05)을
+  // 줄이고 SPH 압력을 1.5배로 해 압력이 밀게 한다. 예전엔 U자관 칸막이 아래 12칸 틈으로 물이 덜 흘러 양쪽 수면이 6칸 차이로 굳었다(지금 0.5칸 안)
+  let LQF = (u32(u.pad3) & 256u) != 0u; let LQN = select(-0.08, 0.0, LQF); let KLQ = select(K_LIQ, K_LIQ * 1.5, LQF);
+  let Pi_l = KLQ * max(rhoPrev - RHO_LIQ, LQN);
   var rhoNew = 0.0; var nNb = 0.0;
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0; var vImp = 0.0;
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
@@ -429,14 +432,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (kind == 3 && kj <= 3 && r < H_LIQ && r > 1e-4) {
             let w = 1.0 - r / H_LIQ; if (kj == 3 || pinj0) { rhoNew += w * w; }
             if (kj == 3 || pinj0) {
-              var Pj = Pi_l; if (kj == 3) { Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, -0.08); }
+              var Pj = Pi_l; if (kj == 3) { Pj = KLQ * max(ld(j, 6).x - RHO_LIQ, LQN); }
               acc -= (d / r) * (Pi_l + Pj) * 0.5 * w / max(mass, 0.3);
             }
           }
           // 물속 가루·고체: 둘레 액체의 압력을 받는다(아르키메데스). 무게가 더 크면 가라앉는다
           if (kind <= 2 && kj == 3 && r < H_LIQ && r > 1e-4 && !pinned && !fixedMat) {
             let w = 1.0 - r / H_LIQ;
-            let Pj = K_LIQ * max(ld(j, 6).x - RHO_LIQ, 0.0);
+            let Pj = KLQ * max(ld(j, 6).x - RHO_LIQ, 0.0);
             acc -= (d / r) * Pj * w / max(mass, 0.3);
           }
           // 접촉
@@ -525,7 +528,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             dvMax = max(dvMax, (1.0 + e) * min(mu / max(mass, 1e-4), 1.0) * max(-vn, 0.0));   // 이 접촉이 줄 수 있는 가장 큰 속도 변화 (반발 e)
             var kc = u.kc;
             if (kind >= 4 && kj >= 4) { kc *= 0.3; } else if (kind >= 4 || kj >= 4) { kc *= 0.5; }
-            if (kind == 3 && kj == 3) { kc *= LIQ_KC; }
+            if (kind == 3 && kj == 3) { kc *= select(LIQ_KC, 0.006, LQF); }
             // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
             let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat;
             if (fluidPair) { kc *= 0.5; }   // 유체와 알갱이는 서로 조금 물러서 깊이 겹쳐도 튀지 않게
@@ -563,7 +566,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (LED_DBG) { if (jBody) { accDB -= n * fn_ * red; } else if (pinj) { accDW -= n * fn_ * red; } else { accDL -= n * fn_ * red; } }
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
             let vt = rv - vn * n; let vtl = length(vt);
-            let muf = sqrt(m1.w * n1.w);
+            let muf = select(sqrt(m1.w * n1.w), 0.0, LQF && (kind == 3 || kj == 3));
             if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); }
             let ithr = select(0.03, 0.12, m3.y > 0.0);
             let sameBody = grp > 0.5 && abs(Rj.x - grp) < 0.5;
@@ -776,7 +779,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 전기
           if (Rj.z >= 16.5 && MT(mj, 3).w > 0.5 && r < 1.4) { if (m3.w > 0.5) { elecHit = true; } sparkNear = true; }
           // 액체끼리 같이 흐름
-          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0) { acc += normalize(d) * 0.0002 * (1.4 - r); } }
+          if (kind == 3 && kj == 3 && r < 1.4) { liqN += 1.0; liqV += Pj.zw; if (r > 1.0 && !LQF) { acc += normalize(d) * 0.0002 * (1.4 - r); } }
           // 반응
           if (mj == M_VOID && !fixedMat && !infinite) { die = true; }
           if (mat == M_CLONE && aux < 0.5 && mj != M_CLONE && mj != M_WALL && mj != M_VOID && MT(mj, 7).y < 0.5) { aux = f32(mj); }
@@ -882,8 +885,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       else { if (nB1[k - 4] < 0.5) { nB1[k - 4] = cand[k]; nL1[k - 4] = candD[k]; } }
     }
   }
-  if (liqN > 0.0) { acc += (liqV / liqN - vel) * m4.w * 0.25; }
-  if (kind == 3) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.00012; }
+  if (liqN > 0.0) { acc += (liqV / liqN - vel) * m4.w * select(0.25, 0.05, LQF); }
+  if (kind == 3 && !LQF) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.00012; }
   if (kind >= 4) { acc += vec2<f32>(h1(fi + 17.0) - 0.5, h1(fi + 19.0) - 0.5) * 0.004; }
   // ---- 폭풍과 공기, 방사선, 자기
   let uv = pos / vec2<f32>(f32(W), f32(H));
