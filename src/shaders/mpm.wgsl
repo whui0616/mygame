@@ -569,7 +569,16 @@ fn quiet(t: u32, go: u32, fuse: bool) {
   workgroupBarrier();
   let nA = atomicLoad(&ancJ[2]);
   if (nA > 0 && (u32(u.q2) & 192u) == 0u) {   // 닻 하중: 고정 안 된 덩어리(JB)만 기본, 8192는 모두. 고정 판에 켜면 닻을 멈춘 점으로 보는 동안 덩어리가 움직여 판이 늘어나 45° 판에서 열 폭주
-    let J = vec2<f32>(f32(atomicLoad(&ancJ[0])), f32(atomicLoad(&ancJ[1]))) / JSC / f32(nA);
+    var J = vec2<f32>(f32(atomicLoad(&ancJ[0])), f32(atomicLoad(&ancJ[1]))) / JSC / f32(nA);
+    // 시험(MPM_DBGB 4194304): 닻 하중의 느린 몫(판 무게·받침이 늘 받는 힘)은 빼고 충격만 넘긴다 (ctr[20..21] = 지수 평균, 세부 단계마다 2%).
+    // 고정 판에 닻 하중을 켜면 맞은 뒤에도 늘 같은 하중이 남은 덩어리에 들어가 몇십 프레임 뒤 그 덩어리 핀이 다 풀리고 판이 늘어나 열 폭주
+    if ((u32(u.q2) & 4194304u) != 0u) {
+      let ema = vec2<f32>(bitcast<f32>(atomicLoad(&ctr[20])), bitcast<f32>(atomicLoad(&ctr[21])));
+      let e2 = ema + (J - ema) * 0.02;
+      workgroupBarrier();
+      if (t == 0u) { atomicStore(&ctr[20], bitcast<u32>(e2.x)); atomicStore(&ctr[21], bitcast<u32>(e2.y)); }
+      J -= ema;
+    }
     for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x) && ancJon(k)) {
       // 실제 충격량 통로(xfer[3NP+i], F_DPX): 다음 phys가 이 입자의 dpE에 더해 gsum이 덩어리 운동량에 나누지 않고 더한다 (z = 1e30 표시)
       // (닻 입자 속도에 바로 더하면 형상 맞춤이 일부만 덩어리로 섞어, 닻 속도로 판을 끄는 것과 되먹임이 생겨 실시간에서 폭주했다)
