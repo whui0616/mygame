@@ -418,12 +418,15 @@ fn step(@builtin(local_invocation_index) t: u32) {
   // 창 크기: 깨어 있는 입자들의 바운딩 박스 + 3칸
   // 판 둘레 창: 판 입자 모두의 바운딩 박스 + 3칸. 공유 메모리에 안 들어가면(뜯겨 날아간 조각 등) 고정 입자 바운딩 박스를 들어가는 만큼 넓혀 쓰고,
   // 창 밖으로 나간 입자는 이번 세부 단계 동안 그냥 날아간다(속도 그대로). 다음 읽기에 엔진이 고정과 끊긴 조각을 강체로 돌린다
-  for (var k = t; k < u.n; k += NT) { if (alive(k)) {
+  // 잠든 세부 단계(iters 0)는 창을 안 쓰니 창 크기 고리를 건너뛴다 (fuse일 때만, 판 계산 고정 비용)
+  let needWin = iters > 0u || !fuse;
+  if (needWin) { for (var k = t; k < u.n; k += NT) { if (alive(k)) {
     let x = vec2<i32>(floor(ms[k * 7u + 2u].xy)); atomicMin(&bbx[0], x.x); atomicMin(&bbx[1], x.y); atomicMax(&bbx[2], x.x); atomicMax(&bbx[3], x.y);
     if (pinned(k)) { atomicMin(&bbx[4], x.x); atomicMin(&bbx[5], x.y); atomicMax(&bbx[6], x.x); atomicMax(&bbx[7], x.y); }
-  } }
+  } } }
   workgroupBarrier();
-  if (t == 0u) {
+  if (t == 0u && !needWin) { fit = 0u; }
+  if (t == 0u && needWin) {
     var a = vec4<i32>(atomicLoad(&bbx[0]) - 3, atomicLoad(&bbx[1]) - 3, atomicLoad(&bbx[2]) + 4, atomicLoad(&bbx[3]) + 4);
     var ok = u.n <= NT * PPT && u.q3 < 0.5 && a.z > a.x && a.w > a.y;
     if (ok && u32((a.z - a.x) * (a.w - a.y)) > NW) {
