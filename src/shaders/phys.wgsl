@@ -268,7 +268,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
   let rhoPrev = L1.x;
   let Pi_l = K_LIQ * max(rhoPrev - RHO_LIQ, -0.08);
-  var rhoNew = 0.0; var nNb = 0.0;
+  var rhoNew = 0.0; var nNb = 0.0; var nbD = vec2<f32>(0.0);
   var dT = 0.0; var dmg = 0.0; var cdmg = 0.0; var impE = 0.0; var vImp = 0.0;
   // 전도: 에너지 보존 (열용량 C로 나눈다. 무거운 벽도 열용량대로 데워진다). 온도가 고정된 것(불꽃, 가열기)과의 접촉은 예전처럼 온도 차만 본다
   let resI = kind == 5 || m5.y > -9000.0;
@@ -395,7 +395,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Pj = ld(j, 0);
           let d = Pj.xy - pos; let r = length(d); if (r > 1.6) { continue; }
           let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
-          if (r < 1.3) { nNb += 1.0; }
+          if (r < 1.3) { nNb += 1.0; nbD += d / max(r, 1e-3); }
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           // 화약 가스는 다른 재질과 입자 접촉(밀기)을 하지 않는다: 미는 힘은 propgas가 면 압력 p·A로 주고, 벽은 gaswall이 막는다(막힌 운동량은 벽이 받음).
@@ -914,7 +914,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (kind >= 4) { acc += (air.xy - vel) * m4.z; }
     else {
       let rv = vel - air.xy; let rs = length(rv);
-      let exA = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
+      var exA = clamp(1.0 - nNb / 4.0, 0.0, 1.0);
+      // AIR_DIR (pad3 64): 바람을 받는 넓이 = 바람 쪽으로 열린 면의 투영. 열린 방향 o = −Σ(이웃 방향), 짝 없이 열린 면은 o·ŵ, 마주 보며 둘 다 열린 면 짝은
+      // 하나가 바람을 받으니 짝마다 약 ½(|ŵx|+|ŵy|)로 어림. 예전(빈 면 수/4)은 방향을 안 봐서 막대가 옆으로 날든 앞으로 날든 항력이 같았고
+      // 옆 바람의 수직 힘(자세 복원)이 없어 고른 막대도 정렬하고 꼬리 날개가 소용없었다
+      if ((u32(u.pad3) & 64u) != 0u && rs > 1e-6) {
+        let wd = rv / rs; let o = -nbD; let ol = length(o);
+        let pairs = max(4.0 - nNb - ol, 0.0) * 0.5;
+        exA = clamp(max(dot(o, wd), 0.0) + pairs * 0.5 * (abs(wd.x) + abs(wd.y)), 0.0, 1.5);
+      }
+      if ((u32(u.pad3) & 128u) != 0u) { exA = 0.0; }
       if (rs > 1e-6 && exA > 0.0) {
         let a = 6e-4 * (m4.z / 0.003) * rs * rs / max(mass, 0.05) * exA;
         acc -= rv / rs * min(a, rs / max(dt, 1e-3));

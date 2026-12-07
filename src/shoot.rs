@@ -27,6 +27,9 @@ pub struct Orient { pub kind: i32, pub group: f32, pub new_group: f32, pub rect:
     /// 돌린 뒤 옮길 만큼 (다른 물체에 파묻히지 않게)
     pub off: [f32; 2] }
 
+/// 시험 AERO_PHYS=1: 실제 크기 공기 힘 (aero.wgsl p0 1). AERO_CN = 면 수직 힘 계수 배수(1)
+pub fn aero_phys() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("AERO_PHYS").map(|v| v != "0").unwrap_or(false)) }
+fn aero_cn() -> f32 { std::env::var("AERO_CN").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0) }
 /// 공기 힘 계수 (세부 단계 하나 기준, 속도 단위는 칸/세부 단계)
 pub const KD: f32 = 0.004;
 pub const KL: f32 = 0.06;
@@ -106,7 +109,10 @@ impl ShootGpu {
         if run && self.aero > 0.0 {
             let k = self.aero;
             let dt = if dt > 0.0 && dt < 1.0 { dt } else { 1.0 };
-            let u = AU { count: nv, subs: subs as f32 * dt, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() };
+            // AERO_PHYS=1: 실제 크기 공기 힘. 예전 계수는 실제(½ρ_air·v²·면, 칸 단위 6e-4·v²/밀도)의 항력 6.7배·양력 100배라 고른 막대까지 0.15초 만에 정렬했다.
+            // 항력은 phys.wgsl(AIR_DIR, 바람 쪽 면 투영)이 맡고, 여기선 뉴턴 충돌 흐름의 면 수직 힘 중 진행에 수직인 몫(양력)만: −k·cn²·(n − cn·û), k = 6e-4 × AERO_CN(1)
+            let u = if aero_phys() { AU { count: nv, subs: subs as f32 * dt, kd: 0.0, kl: 6e-4 * aero_cn() * k, kf: 0.0, vmin: 0.02, p0: 1.0, ..Default::default() } }
+                else { AU { count: nv, subs: subs as f32 * dt, kd: KD * k, kl: KL * k, kf: KF * k, vmin: 0.02, ..Default::default() } };
             q.write_buffer(&self.au, 0, bytemuck::bytes_of(&u));
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.p_aero); cp.set_bind_group(0, &self.g_aero, &[]); cp.dispatch_workgroups(wg, 1, 1);

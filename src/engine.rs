@@ -38,6 +38,8 @@ fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock:
 fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v == "copy").unwrap_or(false)) }
 pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0" && v != "copy").unwrap_or(true)) }
 fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+/// 시험용: AIR_DIR=1이면 고체 항력의 드러난 넓이를 바람 쪽으로 향한 빈 면만으로 (phys.wgsl pad3 64). 기본 꺼짐: 빈 이웃 수(방향 없음)
+fn air_dir() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("AIR_DIR").map(|v| v != "0").unwrap_or(false) || crate::shoot::aero_phys()) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 /// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
 fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -860,7 +862,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + (if crate::propgas::burst_off() { 8.0 } else { 0.0 }) + (if crate::propgas::psmoke_off() { 16.0 } else { 0.0 }) + if solo_go { 32.0 } else { 0.0 }, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + (if crate::propgas::burst_off() { 8.0 } else { 0.0 }) + (if crate::propgas::psmoke_off() { 16.0 } else { 0.0 }) + (if solo_go { 32.0 } else { 0.0 }) + (if air_dir() { 64.0 } else { 0.0 }) + if std::env::var("AIR_NODRAG").is_ok() { 128.0 } else { 0.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {

@@ -56,7 +56,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let cn = dot(n, uh);
   let q = sp * sp;
   var F = -uh * (u.kf * q);
-  if (cn > 0.0) { F -= q * (u.kd * cn * cn * uh + u.kl * cn * (n - cn * uh)); }
+  if (cn > 0.0) {
+    if (u.p0 > 0.5) { F -= q * u.kl * cn * cn * (n - cn * uh); }   // AERO_PHYS: 뉴턴 흐름 면 압력 −k·cn²·n 중 진행에 수직인 몫만 (항력 몫은 phys.wgsl)
+    else { F -= q * (u.kd * cn * cn * uh + u.kl * cn * (n - cn * uh)); } }
   var dv = F * u.subs / max(m0.y, 0.05);
   let dl = length(dv); let cap = 0.25 * sp; if (dl > cap) { dv *= cap / dl; }
   cur[o] = vec4<f32>(pos, vel + dv);
