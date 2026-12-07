@@ -41,6 +41,7 @@ fn decide(i: i32) -> bool {
   // 최근에 변한 입자는 둘레 구역을 깨운다. 다만 주변 온도의 기체(식은 연기·증기)는 고체·액체에 열도 힘도 거의 주지 않으니 깨우지 않는다
   let coolGas = kind == 4 && abs(Q.y - AMB) < 1.0;
   if (q < QUIET_N && !coolGas) { mark(P.xy); }
+  if (SLEEP_WHY && kind <= 3 && (SLEEP_G < 0.0 || abs(R.x - SLEEP_G) < 0.5)) { let b = LST_G + 4u; if (q < select(QUIET_N, QUIET_LIQ, kind == 3)) { atomicAdd(&lst[b], 1u); } else if (!(u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && u.trectOn == 0 && u.freeze < 0.5 && u.nosleep < 0.5)) { atomicAdd(&lst[b + 1u], 1u); } else if (!(length(P.zw) < VSLP && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4 && (fl & ~(F_PIN | F_BROKEN)) == 0)) { atomicAdd(&lst[b + 2u], 1u); } }
   if (q < select(QUIET_N, QUIET_LIQ, kind == 3)) { }
   else if (sleepableMat(mat, kind, MT(nucMat(mat, Q.w), 9), MT(mat, 10).y) && u.freeze < 0.5 && u.nosleep < 0.5 && (fl & ~(F_PIN | F_BROKEN)) == 0
       && length(P.zw) < VSLP && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
@@ -50,12 +51,18 @@ fn decide(i: i32) -> bool {
     let ac = clamp(vec2<i32>(floor(P.xy / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));
     let Ta = airTC[ac.y * (W / 4) + ac.x].x;
     if (abs(Ta - Q.y) <= 0.05 && dot(bf, bf) < 1e-12 && nu.x + nu.y + nu.w < 1e-6 && length(ai.xy) < 0.002 && abs(ai.z) < 0.05 && areaQuiet(P.xy)) { awake = false; }
+    if (SLEEP_WHY && awake && (SLEEP_G < 0.0 || abs(R.x - SLEEP_G) < 0.5)) { let b = LST_G + 4u;
+      if (abs(Ta - Q.y) > 0.05) { atomicAdd(&lst[b + 3u], 1u); } if (dot(bf, bf) >= 1e-12) { atomicAdd(&lst[b + 4u], 1u); } if (nu.x + nu.y + nu.w >= 1e-6) { atomicAdd(&lst[b + 5u], 1u); }
+      if (length(ai.xy) >= 0.002) { atomicAdd(&lst[b + 6u], 1u); } if (abs(ai.z) >= 0.05) { atomicAdd(&lst[b + 7u], 1u); } if (!areaQuiet(P.xy)) { atomicAdd(&lst[b + 8u], 1u); } }
   }
   // 닻(고정 입자)은 자기 덩어리가 깨어 있으면 같이 깬다: 닻 하중(덩어리가 받은 운동량)은 닻 입자의 phys가 세는데, 맞은 자리에서 먼
   // 판 끝의 닻이 잠들어 있으면 하중을 한 번도 세지 않아 아무리 세게 쳐도 핀이 풀리지 않았다 (지난 단계 표시를 본다: 이번 단계 표시는 순서가 정해지지 않음)
-  if (!awake && (fl & F_PIN) != 0 && kind == 1 && R.x > 0.5 && u32(u.step) - slp[SLP_G0 + gIdx(R.x)] <= 1u) { awake = true; mark(P.xy); }
+  // 닻 깨움만으로 깬 입자는 덩어리 표시(아래)를 새로 하지 않는다: 하면 "덩어리 깸 → 닻 깸 → 덩어리 깸" 고리가 되어
+  // 멈춘 고정 블록이 영영 잠들지 못했다 (PIN_WAKE_LOOP=1이면 예전처럼)
+  var pinOnly = false;
+  if (!awake && (fl & F_PIN) != 0 && kind == 1 && R.x > 0.5 && u32(u.step) - slp[SLP_G0 + gIdx(R.x)] <= 1u) { awake = true; pinOnly = !PIN_WAKE_LOOP; if (PIN_WAKE_LOOP) { mark(P.xy); } }
   // 깨어 있는 고체가 있는 덩어리만 이번 단계에 덩어리 합(gsum)을 낸다
-  if (awake && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); if (atomicLoad(&lst[LST_G]) != u.count) { atomicStore(&lst[LST_G], u.count); } }
+  if (awake && !pinOnly && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); if (atomicLoad(&lst[LST_G]) != u.count) { atomicStore(&lst[LST_G], u.count); } }
   return awake;
 }
 var<workgroup> wn: atomic<u32>;

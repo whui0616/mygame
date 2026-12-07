@@ -930,7 +930,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   if (liqN > 0.0) { acc += (liqV / liqN - vel) * m4.w * 0.25; }
-  if (kind == 3) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.00012; }
+  if (kind == 3 && (u32(u.pad3) & 512u) == 0u) { acc += vec2<f32>(h1(fi + 11.0) - 0.5, h1(fi + 13.0) - 0.5) * 0.00012; }
   if (kind >= 4) { acc += vec2<f32>(h1(fi + 17.0) - 0.5, h1(fi + 19.0) - 0.5) * 0.004; }
   // ---- 폭풍과 공기, 방사선, 자기
   let uv = pos / vec2<f32>(f32(W), f32(H));
@@ -1607,6 +1607,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let still = sleepable && near && mat == ri(Q.x) && abs(T - Q.y) < 1e-4 && abs(T - AMB) < 0.5
     && hp == Q.z && aux == Q.w && f32(fl) == R.y && abs(elec) < 1e-4
     && (!keepBonds || (all(nB0 == B0) && all(nB1 == B1)));   // 결합이 새로 생기거나 바뀐 고체도 아직 조용하지 않다
+  if (SLEEP_WHY && sleepable && kind <= 3 && !still && (SLEEP_G < 0.0 || abs(grp - SLEEP_G) < 0.5)) { let b = LST_G + 13u;
+    if (!near) { atomicAdd(&lst[b], 1u); } if (abs(T - Q.y) >= 1e-4) { atomicAdd(&lst[b + 1u], 1u); } if (abs(T - AMB) >= 0.5) { atomicAdd(&lst[b + 2u], 1u); }
+    if (hp != Q.z) { atomicAdd(&lst[b + 3u], 1u); } if (aux != Q.w) { atomicAdd(&lst[b + 4u], 1u); } if (f32(fl) != R.y) { atomicAdd(&lst[b + 5u], 1u); }
+    if (abs(elec) >= 1e-4) { atomicAdd(&lst[b + 6u], 1u); } if (keepBonds && !(all(nB0 == B0) && all(nB1 == B1))) { atomicAdd(&lst[b + 7u], 1u); } }
   if (!still) { slp[ra] = bitcast<u32>(pos.x); slp[ra + 1] = bitcast<u32>(pos.y); }
   // 이번 단계에 굳은(F_FUSE)·용접된(F_WELD) 입자는 다음 단계에 둘레와 결합을 맺으니 둘레 구역을 미리 깨운다
   if ((fl & (F_FUSE | F_WELD)) != 0) { slp[blk(pos)] = u32(u.step); }

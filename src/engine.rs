@@ -312,7 +312,7 @@ impl Engine {
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
-        let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
+        let consts = db.wgsl_consts(GSW) + &include_str!("shaders/common.wgsl").replace("const SLEEP_WHY: bool = false;", if std::env::var("SLEEP_WHY").is_ok() { "const SLEEP_WHY: bool = true;" } else { "const SLEEP_WHY: bool = false;" }).replace("const PIN_WAKE_LOOP: bool = false;", if std::env::var("PIN_WAKE_LOOP").map(|v| v != "0").unwrap_or(false) { "const PIN_WAKE_LOOP: bool = true;" } else { "const PIN_WAKE_LOOP: bool = false;" }).replace("const SLEEP_G: f32 = -1.0;", &format!("const SLEEP_G: f32 = {:?};", std::env::var("SLEEP_G").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(-1.0))).replace("const DEPS: f32 = 0.01;", &format!("const DEPS: f32 = {:?};", std::env::var("SLEEP_DEPS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.01)));
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
         let consts = consts + &format!("const CAV_NOHEAT: bool = {};\n", std::env::var("CAV_NOHEAT").is_ok()) + &format!("const SOFT_CAV: bool = {};\nconst CAV_R: f32 = {:.4};\nconst CAV_K: f32 = {:.3};\nconst CAV_V: f32 = {:.3};\nconst CAV_AX: f32 = {:.3};\nconst CAV_LAT: f32 = {:.3};\n", std::env::var("SOFT_CAV_OFF").is_err(), ev("CAV_R", 0.05), ev("CAV_K", 1.0), ev("CAV_V", 100.0), ev("CAV_AX", 0.5), ev("CAV_LAT", 0.3));
@@ -386,7 +386,7 @@ impl Engine {
         let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (96 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let lst = buf("awake", (120 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
@@ -705,6 +705,7 @@ impl Engine {
         }
         self.air_due = air;
         if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
+        if std::env::var("AWAKE_MAT").is_ok() && self.frame_no % 30 == 0 { self.read_sync(); let m = self.awake_by_mat(); eprintln!("awake_mat f{} {:?}", self.frame_no, m); }
     }
 
     /// 세부 단계들의 명령 기록 (frame_chunk 안쪽 반복). &self만 쓰니 여러 스레드가 나눠 기록할 수 있다 (발사 렉 3단계)
@@ -903,7 +904,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + (if crate::propgas::burst_off() { 8.0 } else { 0.0 }) + (if crate::propgas::psmoke_off() { 16.0 } else { 0.0 }) + if solo_go { 32.0 } else { 0.0 }, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + (if crate::propgas::burst_off() { 8.0 } else { 0.0 }) + (if crate::propgas::psmoke_off() { 16.0 } else { 0.0 }) + (if solo_go { 32.0 } else { 0.0 }) + if std::env::var("LIQ_NONOISE").is_ok() { 512.0 } else { 0.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {

@@ -47,7 +47,10 @@ const LST_V: u32 = 1u + 262144u;
 const LST_WQ: u32 = 6u + 262144u;
 const LST_T: u32 = 88u + 262144u;   // TOUCH_SPLIT: 표적에 맞닿은 탄 입자의 가장 빠른 속도 (f32 비트, atomicMax, 묶음마다 비움)
 const LST_ED: u32 = 8u + 262144u;   // lst[LST_ED..+16]: EDIAG=1일 때 패스별 에너지 진단 (0.01 J, phys 잃음/얻음, shape 잃음/얻음, 맞춤이 지운 KE/그중 열, phys 속도 상한, 화면 끝 되튐)   // lst[LST_WQ..+1]: 덩어리가 벽에 서며 벽 쪽으로 빠져나간 열 누적 (shape.wgsl, 0.01 J 단위 64비트)
-const LST_G: u32 = 92u + 262144u;   // lst[LST_G..+4]: gsum 간접 그리기 인자 [꼭짓점 수, 1, 0, 0] (sleep.wgsl이 씀)
+const LST_G: u32 = 92u + 262144u;
+const SLEEP_WHY: bool = false;
+const SLEEP_G: f32 = -1.0;
+const PIN_WAKE_LOOP: bool = false;   // true = 닻 깨움으로 깬 입자도 덩어리를 깨움 (예전, 고정 블록이 안 잠드는 고리)   // 시험: SLEEP_WHY를 이 덩어리만 센다   // 시험: 잠 못 드는 까닭을 lst[LST_G+4..+13]에 센다 (엔진이 SLEEP_WHY=1이면 true로 바꿔 컴파일)   // lst[LST_G..+4]: gsum 간접 그리기 인자 [꼭짓점 수, 1, 0, 0] (sleep.wgsl이 씀)
 const LST_A: u32 = 2u + 262144u;   // lst[LST_A..+4]: 폭풍·공기 뿌리기 간접 그리기 인자 [6, 인스턴스 수, 0, 0]. phys가 폭발(F_DET)·기화(F_VAPOR) 입자를 쓰면 인스턴스 수를 전체로, 없으면 0이라 그리지 않는다   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
 const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
 const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
