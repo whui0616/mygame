@@ -584,6 +584,9 @@ fn quiet(t: u32, go: u32, fuse: bool) {
   if (!fuse) { for (var k = t; k < u.n; k += NT) { ancCnt(k); } }
   workgroupBarrier();
   let af = workgroupUniformLoad(&alocF);
+  // 고정 덩어리(JB 아님, 8192)는 판이 잠잠하면(awake 0) 닻 하중을 안 넘긴다: 멈춘 판의 늘 같은 무게가 핀 걸린 덩어리를 매 단계 밀고 핀이 되밀어
+  // 형상 맞춤이 그 떨림을 지우며 열이 프레임마다 약 10 J씩 쌓였다(45° 납 350 실시간 f19~f99 +790 J, 끔은 0). 비트 33554432면 예전
+  let aw = workgroupUniformLoad(&awake) != 0u || (u32(u.q2) & 33554432u) != 0u;
   let nA = atomicLoad(&ancJ[2]);
   if (nA > 0 && (u32(u.q2) & 192u) == 0u) {   // 닻 하중: 고정 안 된 덩어리(JB)만 기본, 8192는 모두. 고정 판에 켜면 닻을 멈춘 점으로 보는 동안 덩어리가 움직여 판이 늘어나 45° 판에서 열 폭주
     var J = vec2<f32>(f32(atomicLoad(&ancJ[0])), f32(atomicLoad(&ancJ[1]))) / JSC / f32(nA);
@@ -596,7 +599,7 @@ fn quiet(t: u32, go: u32, fuse: bool) {
       if (t == 0u) { atomicStore(&ctr[32], bitcast<u32>(e2.x)); atomicStore(&ctr[33], bitcast<u32>(e2.y)); }
       J -= ema;
     }
-    for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x) && ancJon(k)) {
+    for (var k = t; k < u.n; k += NT) { if (anch(k) && alive(k) && !pinned_i(lst[k].x) && ancJon(k) && (aw || (lst[k].y & JB) != 0u)) {
       // 실제 충격량 통로(xfer[3NP+i], F_DPX): 다음 phys가 이 입자의 dpE에 더해 gsum이 덩어리 운동량에 나누지 않고 더한다 (z = 1e30 표시)
       // (닻 입자 속도에 바로 더하면 형상 맞춤이 일부만 덩어리로 섞어, 닻 속도로 판을 끄는 것과 되먹임이 생겨 실시간에서 폭주했다)
       let o = lst[k].x * 8u; let R = st[o + 2u]; let xa = 3u * (arrayLength(&xfer) / 6u) + lst[k].x;
