@@ -140,7 +140,7 @@ impl Mpm {
         let c2 = 1.0 / (CELL_M * CELL_M);   // (m/s)² → (칸/초)²
         self.last_iters.set(k);
         let u = MU { n: self.items.len() as u32, iters: if self.prof == 2 { 0 } else { k }, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
-            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
+            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 } | if std::env::var("ANC_JB_ONLY").is_ok() { 0 } else { 8192 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
         self.stamp = self.stamp.wrapping_add(k + 1).max(1);
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&u));
     }
