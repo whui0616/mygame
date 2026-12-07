@@ -95,6 +95,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
     for f in 0..nf {
         e.frame(true, false);
         e.read_sync();
+        // YIELD_DBG=1: 이번 프레임에 항복 판정(덩어리 풀림)한 포탄 입자와 그 상대·맞닿는 속도 (xfer [6NP,7NP))
+        if std::env::var("YIELD_DBG").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 7; for s in 0..np.min(e.rb.n) { let v = xf[6 * np + s]; if v[0] > 0.5 { let j = v[0] as usize - 1; let pj = e.rb.data[j * 8]; println!("   yield f{f} #{s} p({:.2},{:.2}) <- #{j} p({:.2},{:.2}) vn {:.0} vt {:.0} m/s mj {}", e.rb.data[s * 8][0], e.rb.data[s * 8][1], pj[0], pj[1], v[1], v[2], v[3]); } } }
         // PROBE_PNG=폴더: 프레임마다 실제 그린 화면 (포구 불꽃·연기·반동 눈으로 보기)
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); }
         let (mut n_ex, mut n_b, mut bx, mut bvx, mut bvy, mut bfront, mut bback) = (0, 0, 0.0f32, 0.0f32, 0.0f32, -1e9f32, 1e9f32);
@@ -107,6 +109,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
             let m = q[0] as usize; if m == 0 { continue; }
             let fl = r[1] as i32;
             if m == exm { n_ex += 1; }
+            // CANNON_BOREDUMP=f: 그 프레임에 포탄 앞뒤 10칸 안 포신 안쪽 줄(y 176~184) 입자 (포탄이 포신 안에서 무엇에 세게 맞는지)
+            if std::env::var("CANNON_BOREDUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f as i32) && last_x > 0.0 && p[0] > last_x - 6.0 && p[0] < last_x + 60.0 && p[1] > 176.9 && p[1] < 183.1 && (r[0] - c.ball).abs() >= 0.5 && m != pgm { println!("   bore#{s} m{m} p({:.2},{:.2}) v({:.1},{:.1}) m/s g{:.0} fl{} T{:.0}", p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], fl, q[1]); }
             if m == pgm && std::env::var("CANNON_GASNEAR").is_ok() && p[0] > 290.0 { println!("   gas#{s} p({:.1},{:.1}) v({:.0},{:.0}) m/s T{:.0} P{:.0}bar", p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), q[1], e.rb.data[s * 8 + 5][3]); }
             if m == pgm { let l0 = e.rb.data[s * 8 + 5]; npg += 1; pmax = pmax.max(l0[3]); if p[0] < bx_prev { nrt += l0[0] as f64 * 8.314 * (q[1] as f64 + 273.15); vgas += l0[1] as f64; if l0[3] > 3000.0 { nhot += 1; } } tg_sum += q[1]; unb += l0[2]; vsum += l0[1]; }
             // 포탄: 덩어리 입자, 그리고 맞닿아 소성으로 덩어리에서 풀렸어도 포탄 재질로 같이 날아가는 입자 (지난 프레임 포탄 속도의 절반 넘게, 포탄 근처)
