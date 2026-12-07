@@ -2160,7 +2160,8 @@ struct ShareEng<'a>(&'a Engine);
 unsafe impl Sync for ShareEng<'_> {}
 
 /// 빠른 입자가 한 세부 단계에 움직이는 칸 상한 (기본 0.5칸). 시험 SPLIT_CELL=0.25 등
+/// TOUCH_CELL 기본 0.4칸: 0.25칸은 맞는 프레임 +24~38%(노트북)·포탄 800 30° 양끝고정 8칸이 박힘. 0.4칸이면 실시간 강철막대 400 열 비율 1.10→1.01, pen_suite 14/14
 fn touch_split() -> bool { std::env::var("TOUCH_SPLIT").map(|v| v != "0").unwrap_or(false) }
-fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.25) }
+fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.4) }
 fn touch_hold() -> u64 { std::env::var("TOUCH_HOLD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2) }
 fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.5) }
