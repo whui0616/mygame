@@ -262,6 +262,7 @@ pub struct Engine {
     /// 지금까지 쓴 가장 큰 덩어리 번호 (덩어리 합 텍스처에서 이 줄까지만 지우고 그린다)
     gmax: f32,
     vfast_frame: u64,
+    touch_frame: u64,
     /// 지난 그리기 이후 지나간 게임 시간(프레임): 잔광 식힘에 쓴다
     glow_age: f32,
     /// 이번 프레임 실제 세부단계 간격 (슬로모션 dt ÷ 자동 분할 배수). 세부단계마다 힘을 주는 모듈은 이 값을 곱하면 된다.
@@ -330,6 +331,8 @@ impl Engine {
         let consts = consts + &format!("const MOLTEN_WALL: bool = {};\n", std::env::var("MOLTEN_WALL_OFF").is_err());
         // MELT_BLOCK: 탄이 녹은 금속을 멀쩡한 판 쪽으로 밀어 넣지 않게 (MELT_BLOCK_OFF=1이면 예전)
         let consts = consts + &format!("const MELT_BLOCK: bool = {};\n", std::env::var("MELT_BLOCK_OFF").is_err());
+        // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음 뒤에만 세부 단계를 TOUCH_CELL칸으로 잘게 (armor가 lst[LST_T]에 맞닿은 탄 속도를 적는다, 기본 끔)
+        let consts = consts + &format!("const TOUCH_SPLIT: bool = {};\nconst TOUCH_LOOK: f32 = {:.3};\n", touch_split(), std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * db.sub.max(1) as f32);
         // LOOSE_WALL(시험, 기본 끔): 판 틈 막기를 낱개 고체·가루에도. 켜면 강철막대 400 → 양끝고정 강철 열 비율 0.82→1.13(낀 조각을 막대가 세부 단계마다 다시 쳐서 충돌 열이 겹쳐 셈)
         let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").is_ok());
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
@@ -380,7 +383,7 @@ impl Engine {
         let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (88 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let lst = buf("awake", (92 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
@@ -551,7 +554,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -649,6 +652,8 @@ impl Engine {
     pub fn frame(&mut self, run: bool, freeze_once: bool) {
         if !run { self.time_scale = 1.0; return self.frame_chunk(false, freeze_once, 0, self.dt); }
         if let Some(l) = &self.launch { let v = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); self.bump_v(v); }
+        // TOUCH_SPLIT: 쏘는 프레임은 GPU 읽기가 아직 없으니, 지난 읽기로 탄 길 앞 3프레임 거리 안에 남의 고체가 있는지 CPU에서 본다
+        if touch_split() && !self.launch_hold { if let Some(l) = self.launch.clone() { if self.launch_touch(&l) { self.touch_frame = self.frame_no.max(1); if std::env::var("SPLIT_DBG").is_ok() { eprintln!("쏘는 프레임 f{} 탄 길 앞에 표적: 잘게 쪼갬", self.frame_no); } } } }
         self.launch_hold = false;
         // 조각낸 판을 통째로 발사하면: 이번 프레임에 조각을 원래 덩어리로 합치고 다음 프레임에 쏜다 (발사는 덩어리 하나만 고른다)
         if let Some(g) = self.launch.as_ref().filter(|l| l.kind == 1).map(|l| l.group.round() as i64) {
@@ -667,7 +672,9 @@ impl Engine {
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         self.glow_age += dt0;
         let base = self.sub_steps.max(1) as usize;
-        let sc = split_cell();
+        // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음(읽기가 1~2묶음 늦다) 뒤 TOUCH_HOLD 묶음 동안만 TOUCH_CELL칸으로 잘게
+        let touch = touch_split() && self.touch_frame > 0 && self.frame_no <= self.touch_frame + touch_hold();
+        let sc = if touch { touch_cell() } else { split_cell() };
         let need = ((self.vfast.min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
@@ -935,6 +942,7 @@ impl Engine {
             let split_pass = self.prof.is_some();
             mk!("pre");
             enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4));
+            if touch_split() { enc.clear_buffer(&self.lst, (88 + NP as u64) * 4, Some(4)); }
             enc.clear_buffer(&self._sol, 16, Some(4));
             // 공기 압력파는 세부 단계마다 그 시간 간격만큼 (airwave.rs). 원천은 그 단계의 폭발 가스까지 바로 들어간다
             let air_on = run && std::env::var("AIR_FRAME").is_err();
@@ -972,10 +980,11 @@ impl Engine {
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
-            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 12, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 16, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             enc.copy_buffer_to_buffer(&self.lst, 0, &st, 0, 4);
             enc.copy_buffer_to_buffer(&self.lst, (1 + NP as u64) * 4, &st, 4, 4);
             enc.copy_buffer_to_buffer(&self._sol, 16, &st, 8, 4);
+            if touch_split() { enc.copy_buffer_to_buffer(&self.lst, (88 + NP as u64) * 4, &st, 12, 4); }
             self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
         }
         let cb = enc.finish();
@@ -995,7 +1004,8 @@ impl Engine {
         let Some(ok) = done else { return };
         let (st, fr, _) = self.awake_rb.take().unwrap();
         if ok {
-            let (v, vf, ns) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]])), u32::from_le_bytes([m[8], m[9], m[10], m[11]])) };
+            let (v, vf, ns, tv) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]])), u32::from_le_bytes([m[8], m[9], m[10], m[11]]), f32::from_bits(u32::from_le_bytes([m[12], m[13], m[14], m[15]]))) };
+            if touch_split() && tv.is_finite() && tv > 0.0 { self.touch_frame = fr; if std::env::var("SPLIT_DBG").is_ok() { eprintln!("맞닿음 f{fr} 탄 속도 {tv:.3}"); } }
             // 홀로 나기 후보가 있던 묶음 뒤에만 solo 패스를 기록한다 (낱개가 없는 평소 장면은 디스패치·장벽 하나도 안 늘게)
             self.solo_live = ns > 0 || std::env::var("SOLO_ALWAYS").is_ok(); if ns > 0 && std::env::var("SOLO_DBG").is_ok() { eprintln!("홀로 후보 f{fr}: 세부 단계 {ns}개"); }
             st.unmap(); self.awake_seen = (fr, v);
@@ -1536,6 +1546,22 @@ impl Engine {
             let wd = (hi - lo + 1.0).max(1.0);
             if tk_los > mt * wd { let bc = 0.5 * (lo + hi); mid = Some([tk_los, wd, org[0] - dir[1] * bc, org[1] + dir[0] * bc]); } } }
         Ok(PlatePlan { g, whole, hit: hp, rad, reg, mem, width: hi - lo + 1.0, mid })
+    }
+    /// TOUCH_SPLIT: 쏘는 탄 앞끝에서 진행 방향으로 3프레임(TOUCH_LOOK) 거리 안, 탄 폭 안에 남의 고체 입자가 있으면 true (지난 읽기 기준)
+    fn launch_touch(&self, l: &Launch) -> bool {
+        let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8); if lim == 0 { return false; }
+        let vl = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); if vl < 1e-4 { return false; }
+        let dir = [l.vel[0] / vl, l.vel[1] / vl];
+        let shot = |s: usize| { let p = d[s * 8]; let r = d[s * 8 + 2];
+            if l.kind == 1 { (r[0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] } };
+        let (mut fr, mut lo, mut hi, mut any) = (f32::MIN, f32::MAX, f32::MIN, false);
+        for s in 0..lim { if d[s * 8 + 1][0] < 0.5 || !shot(s) { continue; } let p = d[s * 8]; any = true;
+            fr = fr.max(p[0] * dir[0] + p[1] * dir[1]); let b = -p[0] * dir[1] + p[1] * dir[0]; lo = lo.min(b); hi = hi.max(b); }
+        if !any { return false; }
+        let look = std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * self.sub_steps.max(1) as f32 * vl + 2.0;
+        (0..lim).any(|s| { if d[s * 8 + 1][0] < 0.5 || shot(s) || self.db.table_kind(d[s * 8 + 1][0] as usize) != 1 { return false; }
+            let p = d[s * 8]; let a = p[0] * dir[0] + p[1] * dir[1] - fr; let b = -p[0] * dir[1] + p[1] * dir[0];
+            a > -1.0 && a < look && b > lo - 1.0 && b < hi + 1.0 })
     }
     /// 실험 "무거운 표적": 탄 길에서 처음 만나는 고체 덩어리(쏘는 탄 제외)를 무겁게 표시한다. 덩어리 입자에 F_HEAVY가 붙어 갈라져도 무겁다
     fn heavy_aim(&mut self, l: &Launch) {
@@ -2121,4 +2147,7 @@ struct ShareEng<'a>(&'a Engine);
 unsafe impl Sync for ShareEng<'_> {}
 
 /// 빠른 입자가 한 세부 단계에 움직이는 칸 상한 (기본 0.5칸). 시험 SPLIT_CELL=0.25 등
+fn touch_split() -> bool { std::env::var("TOUCH_SPLIT").map(|v| v != "0").unwrap_or(false) }
+fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.25) }
+fn touch_hold() -> u64 { std::env::var("TOUCH_HOLD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2) }
 fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.5) }

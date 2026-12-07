@@ -351,6 +351,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // EOV_ONE: 탄 입자 하나가 쓸고 가는 면은 하나다. 겹친 표적이 둘셋이어도(입자 격자 사이를 지날 때) 일은 평균 한 몫만 (예전엔 겹친 수만큼 더해
   // 374 g 포탄 424 m/s가 나무 6.5 cm에서 운동량 25%를 잃음, 기대 약 12%). EOV_SUM=1이면 예전
   if (EOV_ONE && nOv > 1.0) { eOv /= nOv; }
+  // TOUCH_SPLIT: 맞닿았거나, 앞으로 TOUCH_LOOK 단계(약 3프레임) 안에 닿을 남의 고체가 진행 선 위에 있으면 그 속도를 적는다.
+  // 엔진이 묶음마다 읽어 다음 묶음들을 TOUCH_CELL칸으로 잘게 쪼갠다 (읽기가 1~2묶음 늦어서 미리 본다). 덩어리 탄 몸 입자만, 칸마다 첫 입자만 본다
+  if (TOUCH_SPLIT && !broken && grp > 0.5 && sp > u.vmin) {
+    var hit = tJ >= 0 && tRr < 1.6;
+    let dir = vel / sp; let L = min(sp * TOUCH_LOOK, 96.0);
+    for (var s = 1.5; s < L && !hit; s += 1.0) {
+      let cc = vec2<i32>(floor(pos + dir * s)); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { break; }
+      let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+      for (var L2 = 0u; L2 < cnt; L2++) {
+        let j = i32(grid[gE(cell, L2)]) - 1; if (j < 0) { continue; }
+        let mj = ri(nb(j, 1).x); if (mj == 0 || ri(MT(mj, 0).x) != 1) { continue; }
+        if (sameBody(grp, nb(j, 2).x)) { continue; }
+        hit = true; break;
+      }
+    }
+    if (hit) { atomicMax(&lstA[LST_T], bitcast<u32>(sp)); }
+  }
   if (tGot) { tgtN += tgtNO; tgtW += tgtWO; tRho += tRhoO; tR += tRO; tZ += tZO; tV += tVO; tDuct += tDuctO; }
   if (tGot && tgtW > 0.0 && (!broken || isJet)) {
     // 겉면 방향은 둘레의 표적 입자 전부로 잰다: 평평한 겉면이면 법선, 이미 판 구멍 속이면 벽이 서로 지워져 앞쪽이 된다
