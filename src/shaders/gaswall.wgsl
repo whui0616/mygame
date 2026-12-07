@@ -76,7 +76,13 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   if (!hit) { return; }
   var v = P.zw;
-  let rb = select(-0.2, 0.0, VAPOR_STICK && mat == M_VAPOR);
+  // 금속 증기(M_VAPOR, 녹은 탄·판이 끓은 무거운 입자)는 벽에 닿으면 들러붙어 식으므로 법선 속도만 잃는다.
+  // 예전엔 가벼운 기체처럼 −0.2배로 튕겨서, 1.3 km/s로 앞으로 가던 텅스텐 증기가 장갑에 닿자 −260 m/s로 뒤집히고
+  // 곧 고체로 굳어 거꾸로 날아가는 조각이 됐다(bounce:mbt #8950). VAPOR_REFL=1이면 예전
+  // 6000°C 넘게 달궈진 금속 증기는 플라스마(M_PLASMA, aux = 원래 금속)가 된다: 이것도 식으면 다시 금속이 되니 똑같이 들러붙는다.
+  // 예전 고침은 M_VAPOR만 봐서, 1300 m/s 텅스텐 증기 시험(bounce:edge BS_MATS=VAPOR:TUNG:6000)에서 플라스마로 바뀐 입자가 −240 m/s로 뒤집혔다
+  let ob = ri(cur[o + 1].w); let metalPl = mat == M_PLASMA && ob > 0 && ob < NM && ri(MT(ob, 0).x) <= 3;
+  let rb = select(-0.2, 0.0, VAPOR_STICK && (mat == M_VAPOR || metalPl));
   if (hitX) { v.x = rb * v.x; }
   if (hitY) { v.y = rb * v.y; }
   // 화약 가스가 잃은 운동량은 막은 화소의 고체가 받는다 (작용·반작용)

@@ -395,7 +395,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var sepD = vec2<f32>(0.0); var sepB = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var sepB = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -577,6 +577,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
               let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0));
               fn_ = min(fn_, max(vsep - vn, 0.0) / max(red * select(dt, 2.0 * dt, !pinj), 1e-4));
             }
+            // PIN_CAP: 낱개 입자가 고정 입자(그린 벽·고정 장갑)에 겹쳐 밀려날 때도 떨어지는 속도는 탄성 한계 속도(velEl, 고체 몇 m/s)·1 m/s까지만 (화면 끝 EDGE_CAP과 같은 뜻).
+            // 예전엔 겹침 스프링이 속도와 상관없이 되돌려, 1275 m/s로 날던 녹은 텅스텐이 전차 고정 장갑에 맞아 −124 m/s로 거꾸로 날았다
+            // 낱개끼리(LL_CAP)도: 화면 윗줄·구석에 몰려 겹친 텅스텐 조각이 겹침 용수철로 −74·−115 m/s씩 차여 나갔다. 탄성 한계보다 빠르게 떨어지는 건 물리적으로도 안 튄다
+            if (!inBody && fn_ > 0.0 && ((PIN_CAP && pinj) || (LL_CAP && !jBody && kind <= 2 && kj <= 2))) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), select(0.0, velEl(mat), kind <= 2)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(red * select(dt, 2.0 * dt, !pinj), 1e-4)); }
             acc -= n * fn_ * red; accC -= n * fn_ * red;
             if (LED_DBG) { if (jBody) { accDB -= n * fn_ * red; } else if (pinj) { accDW -= n * fn_ * red; } else { accDL -= n * fn_ * red; } }
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
@@ -715,11 +719,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (exPair) { let g = -n * dvn * mu / max(mass, 1e-4); gD += g;
                   let ledg = jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u));
                   if (exSoft) { gW += dot(g, Pj.zw - P.zw); if (!jBody) { gM += dot(g, g) / max(mjm, 1e-4); } } else if (!jBody && !pinj) { gW += 0.5 * dot(g, Pj.zw - P.zw); } else if (ledg || pinj) { gW += dot(g, select(Pj.zw, vec2<f32>(0.0), pinj) - P.zw); } else { gW += dot(g, -P.zw); } }
+                // FAST_FRIC: 빠른 충돌의 법선 충격량에는 쿨롱 마찰 충격량(≤ FAST_MU × 법선, 미끄럼을 멈추는 데까지)이 따른다. 예전엔 마찰이 겹침 용수철 힘에만 걸려
+                // 1367 m/s 녹은 텅스텐이 고정 장갑에 비스듬히 맞으면 접선 속도 244 m/s를 그대로 들고 미끄러지다 다음 면에 맞아 −100 m/s로 거꾸로 날았다. 지운 미끄럼 에너지는 열로
+                // 고정 입자(벽·고정 장갑)와의 쌍만: 상대 몫 장부가 필요 없고 비용이 작다 (FAST_FRIC_ALL=1이면 모든 빠른 충돌)
+                var fdv = vec2<f32>(0.0);
+                if (FAST_FRIC && (pinj || FAST_FRIC_ALL) && vtl > 1e-6 && dvn > 0.0) { let dl = min(FAST_MU * dvn, vtl); fdv = vt / vtl * dl * mu / max(mass, 1e-4); gImp += fdv; fQ += select(0.5, 1.0, pinj || jBody) * mu * (vtl * dl - 0.5 * dl * dl); }
                 // 연성 금속끼리도 장부로 낸다(DUCT_LED). 단 맞닿는 속도 DUCT_LED_V(500 m/s) 넘는 탄도 관통은 armor 테이트 저항이 맡으니 예전대로(같이 세면 1700 m/s 텅스텐 막대가 판 조각에 30% 더 느려졌다).
                 // 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
                 // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
                 // 덩어리 입자에 맞은 낱개 입자: 실제로 받은 만큼(아래 평균·상한 뒤) 장부로 그 덩어리에 달아 둔다 (덩어리 쪽은 이 쌍을 dp로 따로 세지 않는다)
-                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
+                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4) + select(vec2<f32>(0.0), fdv, FAST_FRIC_ALL); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -867,12 +876,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var fn_ = u.kc * delta - select(0.0, cdm * vn, vn < 0.0);
       // 덩어리 입자는 겹침 스프링이 벽에서 떨어지는 속도를 약 1 m/s까지만 만든다 (입자끼리와 같음): 관통한 뒤 화면 끝 벽에 박힌 탄이
       // 항복해 바뀐 쉼 모양과 벽 겹침이 서로 밀어 세부 단계마다 같은 힘을 받아, 거꾸로 점점 빨라지며 50 m/s 넘게 날아갔다
-      if (inBody && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) { let vsep = select(1.0, EDGE_VSEP, EDGE_BODY) / (CELL_M * 60.0 * max(u.sub, 1.0)); fn_ = min(fn_, max(vsep - vn, 0.0) / max(1.3 * dt, 1e-4)); }
+      if (inBody && fn_ > 0.0 && (u32(u.pad2) & 2147483648u) == 0u) { let vsep = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); fn_ = min(fn_, max(vsep - vn, 0.0) / max(1.3 * dt, 1e-4)); }
       // EDGE_STICK: 화면 끝에 닿은 덩어리 입자가 vsep보다 빨리 떨어지려 하면 붙잡는다(끌어당김은 닿은 반 칸 안에서만). 끝에 박힌 포탄이 자세 보정·용수철 되돌림으로 수 m/s씩 되돌아왔다
-      if (EDGE_STICK && inBody && vn > select(1.0, EDGE_VSEP, EDGE_BODY) / (CELL_M * 60.0 * max(u.sub, 1.0))) { fn_ = min(fn_, (select(1.0, EDGE_VSEP, EDGE_BODY) / (CELL_M * 60.0 * max(u.sub, 1.0)) - vn) / max(1.3 * dt, 1e-4)); }
+      if (EDGE_STICK && inBody && vn > 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0))) { fn_ = min(fn_, (1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)) - vn) / max(1.3 * dt, 1e-4)); }
       // 낱개 입자도 화면 끝에서 떨어지는 속도를 탄성 한계 속도(velEl, 몇 m/s)까지만: 예전엔 겹침 스프링·감쇠가 속도와 상관없이 30%를 되돌려
       // 1000 m/s 조각이 300 m/s로 거꾸로 날아갔다 (그린 고정 벽 입자에는 같은 조각이 10 m/s 안팎으로 멈춘다)
-      if (EDGE_CAP && !inBody && fn_ > 0.0) { let vcap = select(max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)), EDGE_VSEP / (CELL_M * 60.0 * max(u.sub, 1.0)), EDGE_BODY); fn_ = min(fn_, max(vcap - vn, 0.0) / max(1.3 * dt, 1e-4)); }
+      if (EDGE_CAP && !inBody && fn_ > 0.0) { let vcap = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); fn_ = min(fn_, max(vcap - vn, 0.0) / max(1.3 * dt, 1e-4)); }
       acc -= n * fn_ * 1.3;
       // EDGE_SPONGE: 화면 끝은 실제 벽이 아니라 세계의 끝이다. 닿은 고체·가루는 떨어져 나가는 속도(끝에서 멀어지는 쪽)를 세부 단계마다 EDGE_SK 비율로 지우고 그 운동 에너지는 열로.
       // 끝에 박힌 포탄이 끝에 눌린 파편 더미를 용수철처럼 밀어 수 m/s로 되돌아왔다
@@ -1167,6 +1176,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
     var dvcK = 1.0;
     if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; dvc *= dvcK; } }
+    if (FAST_FRIC && fQ > 0.0 && gImpN > 0.0) { let cS = CELL_M * 60.0 * u.sub; dTe += fQ * dvcK / gImpN * 1e-3 * cS * cS / max(Ci, 0.1); }
     if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; xTag = 0.0; }
     if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK) - 0.5 * mass * sK * sK * gM); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); edAdd(72u, hJ); } }
     if (edM) { let k = dot(vel, vel); edSt(edB, k - edKs, mass); edKs = k; }
@@ -1204,9 +1214,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (u.edge == 1) { die = true; }
       // 되튀는 속도 상한: 낱개 고체·가루는 탄성 한계 속도(velEl, 몇 m/s)까지만. 빠른 조각은 한 단계에 0.5칸씩 움직여 겹침 스프링보다 먼저 여기 걸리는데,
       // 예전엔 속도와 상관없이 30%를 되돌려 1000 m/s 조각이 300 m/s로 화면을 거꾸로 가로질렀다 (그린 고정 벽에서는 10 m/s 안팎으로 멈춤)
-      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2)) { rb = select(max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)), EDGE_VSEP / (CELL_M * 60.0 * max(u.sub, 1.0)), EDGE_BODY); }
-      // EDGE_BODY: 덩어리 입자도 화면 끝에서 되튀는 속도를 약 1 m/s까지만 (겹침 스프링 상한 vsep과 같음). 예전엔 30%를 되돌려 400 m/s 포탄이 끝에 박힌 뒤 덩어리 평균 수 % 속도로 되돌아왔다
-      if (EDGE_BODY && inBody) { rb = EDGE_VSEP / (CELL_M * 60.0 * max(u.sub, 1.0)); }
+      // 액체(녹은 금속 포함)도 화면 끝에 30%로 튀지 않는다: 폭발 뒤 260 m/s 녹은 강철이 화면 끝에서 −79 m/s로 되돌아왔다 (EDGE_LIQ_OLD=1이면 예전)
+      // 금속 증기·금속 플라스마(aux = 고체·액체 원래 재질)도: 화면 끝에 닿은 텅스텐 증기가 e 0.22로 291 m/s 되돌아왔다 (식으면 다시 금속 조각이 된다)
+      let edgeOb = ri(aux); let edgeMetalGas = EDGE_LIQ && (mat == M_VAPOR || mat == M_PLASMA) && edgeOb > 0 && edgeOb < NM && ri(MT(edgeOb, 0).x) <= 3;
+      var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2 || (kind == 3 && EDGE_LIQ) || edgeMetalGas)) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
+      // EDGE_BODY: 덩어리 입자도 화면 끝에서 되튀는 속도는 약 1 m/s까지만 (EDGE_BODY_OLD=1이면 예전 30%)
+      if (EDGE_BODY && inBody) { rb = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); }
       if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * 0.3, rb); }
       if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
       if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
