@@ -1481,7 +1481,14 @@ impl Engine {
         let mut t = 0.0f32;
         while t < 2000.0 { let mut bb = lo - ob; while bb <= hi - ob + 0.01 {
                 let x = org[0] + dir[0] * t - dir[1] * bb; let y = org[1] + dir[1] * t + dir[0] * bb;
-                if let Some(&g) = cell.get(&(x.floor() as i32, y.floor() as i32)) { h.hg = g.round(); h.active = true; eprintln!("무거운 표적: 덩어리 {} ×{}", h.hg, h.k); return; }
+                if let Some(&g) = cell.get(&(x.floor() as i32, y.floor() as i32)) { h.hg = g.round(); h.active = true;
+                    // 시험 HEAVY_AUTO=1: 배수를 깊이 비로. 2D 한 장은 모든 물체가 1칸 깊이라, 실제 무게 비는 (표적 깊이 / 탄 깊이)배가 빠져 있다.
+                    // 탄 깊이 = 탄 지름(탄 길에 수직인 폭), 표적 깊이 = 표적의 가장 긴 쪽(전차·상자처럼 앞뒤로도 그만큼 있다고 봄)
+                    if std::env::var("HEAVY_AUTO").is_ok() { let (mut b0, mut b1) = ([f32::MAX; 2], [f32::MIN; 2]);
+                        for s in 0..lim { let r = d[s * 8 + 2]; if d[s * 8 + 1][0] < 0.5 || (r[0] - g).abs() > 0.5 { continue; } let p = d[s * 8]; for k in 0..2 { b0[k] = b0[k].min(p[k]); b1[k] = b1[k].max(p[k]); } }
+                        let dt = (b1[0] - b0[0]).max(b1[1] - b0[1]) + 1.0; let ds = (hi - lo + 1.0).max(1.0); h.k = (dt / ds).clamp(1.0, 1000.0);
+                        eprintln!("무거운 표적 깊이 비: 표적 깊이 {dt:.0}칸 / 탄 깊이 {ds:.0}칸"); }
+                    eprintln!("무거운 표적: 덩어리 {} ×{:.1}", h.hg, h.k); return; }
                 bb += 1.0; } t += 0.5; }
     }
     /// 쏘는 탄의 길을 따라가며 처음 만나는 연성 금속 덩어리를 찾는다 (지난 읽기 기준). 그 덩어리가 곧은 판이면 통째로,
