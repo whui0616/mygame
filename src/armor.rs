@@ -743,7 +743,7 @@ fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2]
 #[derive(Clone, Copy)]
 struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8 }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
 
@@ -906,7 +906,12 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             let mut other: std::collections::HashSet<(i32, i32)> = Default::default();
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] < 0.5 || q[0] as usize == h.mat || (r[0] - group).abs() < 0.5 || e.db.table_kind(q[0] as usize) != 1 { continue; } let p = e.rb.data[s * 8]; other.insert((p[0].floor() as i32, p[1].floor() as i32)); }
             let hit_other = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| other.contains(&(x + a, y + b)))) });
-            sh.exit = Some(if kf * 2 >= k && !hit_other { vs / kf as f32 } else { 0.0 });
+            // 탄 길의 표적이 그대로(구멍 없음)인데 탄 입자가 판 뒤에 있으면 뚫은 게 아니라 스며 지난 것(물리 버그): 관통으로 치지 않고 따로 적는다.
+            // 탄 길 가운데 옆 ±2칸 × 판 속 깊이를 훑어 표적 몸통 칸이 80% 넘게 남았으면 구멍 없음 (PROBE_SEEP_OFF=1이면 예전)
+            let (mut fill, mut tot) = (0, 0);
+            let mut dd = 0.5f32; while dd < h.los - 0.4 { for b in -2..=2 { let (x, y) = (h.at[0] + h.dir[0] * dd - h.dir[1] * b as f32, h.at[1] + h.dir[1] * dd + h.dir[0] * b as f32); tot += 1; if tgt.contains(&(x.floor() as i32, y.floor() as i32)) { fill += 1; } } dd += 1.0; }
+            if std::env::var("PROBE_SEEP_OFF").is_err() && tot > 0 && fill * 5 >= tot * 4 { sh.seep = sh.seep.max(k); }
+            else { sh.exit = Some(if kf * 2 >= k && !hit_other { vs / kf as f32 } else { 0.0 }); }
         }
         if sp < 0.01 { sh.stuck = true; }
     }
@@ -924,6 +929,7 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
             Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
             Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
             None if sh.carried => out.push("관통 못 함 (표적이 탄을 감싼 채 같이 움직임: 휜 판에 박혔거나, 고정이 뽑혔거나, 고정되지 않은 표적)".into()),
+            None if sh.seep > 0 => out.push(format!("관통 못 함 (판에 구멍 없이 탄 입자 {}개가 판 뒤로 스며 지남: 물리 버그)", sh.seep)),
             None => out.push("관통 못 함".into()),
         }
     }
