@@ -55,7 +55,7 @@ fn decide(i: i32) -> bool {
   // 판 끝의 닻이 잠들어 있으면 하중을 한 번도 세지 않아 아무리 세게 쳐도 핀이 풀리지 않았다 (지난 단계 표시를 본다: 이번 단계 표시는 순서가 정해지지 않음)
   if (!awake && (fl & F_PIN) != 0 && kind == 1 && R.x > 0.5 && u32(u.step) - slp[SLP_G0 + gIdx(R.x)] <= 1u) { awake = true; mark(P.xy); }
   // 깨어 있는 고체가 있는 덩어리만 이번 단계에 덩어리 합(gsum)을 낸다
-  if (awake && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); }
+  if (awake && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); if (atomicLoad(&lst[LST_G]) != u.count) { atomicStore(&lst[LST_G], u.count); } }
   return awake;
 }
 var<workgroup> wn: atomic<u32>;

@@ -386,10 +386,12 @@ impl Engine {
         let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (92 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let lst = buf("awake", (96 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
+        // lst[LST_G..+4]: 덩어리 합(gsum) 간접 그리기 인자 [꼭짓점 수, 1, 0, 0]. sleep이 깨어 있는 덩어리 고체를 보면 꼭짓점 수를 입자 수로, 없으면 0 (세부 단계마다 sclr가 지움)
+        queue.write_buffer(&lst, (92 + NP as u64) * 4, bytemuck::cast_slice(&[0u32, 1, 0, 0]));
         let canvas_u = buf("canvas_u", 16, uu);
 
         let gs: Vec<Tex> = (0..7).map(|k| mk_tex(d, GSW, GSW, GF, &format!("gs{k}"))).collect();
@@ -722,6 +724,7 @@ impl Engine {
                 enc.clear_buffer(&self.grid, 0, Some(self.w as u64 * self.h as u64 * 4));   // 칸 개수만 (shaders/common.wgsl GOFF)
                 enc.clear_buffer(&self.lst, 0, Some(4));
                 enc.clear_buffer(&self.lst, (3 + NP as u64) * 4, Some(4));
+                if !gsum_all() { enc.clear_buffer(&self.lst, (92 + NP as u64) * 4, Some(4)); }
                 enc.clear_buffer(&self._sol, 0, Some(8));
             }
             mk!("grid_clear");
@@ -763,7 +766,7 @@ impl Engine {
                     let mut rp = begin(enc, &[&self.gs[0].view, &self.gs[1].view, &self.gs[2].view], false);
                     rp.set_scissor_rect(0, 0, GSW, rows);
                     rp.set_pipeline(&self.p_gclr[0]); rp.draw(0..3, 0..1);
-                    rp.set_pipeline(&self.p_gsum0); rp.set_bind_group(0, &self.g_gsum0, &[]); rp.draw(0..c.nv, 0..1);
+                    rp.set_pipeline(&self.p_gsum0); rp.set_bind_group(0, &self.g_gsum0, &[]); if gsum_all() { rp.draw(0..c.nv, 0..1); } else { rp.draw_indirect(&self.lst, (92 + NP as u64) * 4); }
                 }
                 {
                     // 두 번째 합(gsum1: 회전)과 실제·벽 충격량 합(gsum1b)은 둘 다 첫 합만 읽으니 한 렌더 패스에서 목표 넷으로 그린다
@@ -771,8 +774,11 @@ impl Engine {
                     let mut rp = begin(enc, &[&self.gs[3].view, &self.gs[4].view, &self.gs[5].view, &self.gs[6].view], false);
                     rp.set_scissor_rect(0, 0, GSW, rows);
                     rp.set_pipeline(&self.p_gclr[1]); rp.draw(0..3, 0..1);
-                    rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..c.nv, 0..1);
-                    rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw(0..c.nv, 0..1);
+                    if gsum_all() { rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw(0..c.nv, 0..1);
+                    rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw(0..c.nv, 0..1); } else {
+                    // 깨어 있는 덩어리가 없는 세부 단계는 꼭짓점 0개로 그린다(결과 같음: 잠든 덩어리 입자는 어차피 gsum에서 아무것도 안 냄)
+                    rp.set_pipeline(&self.p_gsum1); rp.set_bind_group(0, &self.g_gsum1, &[]); rp.draw_indirect(&self.lst, (92 + NP as u64) * 4);
+                    rp.set_pipeline(&self.p_gsum1b); rp.set_bind_group(0, &self.g_gsum1b, &[]); rp.draw_indirect(&self.lst, (92 + NP as u64) * 4); }
                 }
             }
             mk!("gsum");
@@ -952,7 +958,7 @@ impl Engine {
             // 세부 단계마다 하던 버퍼 지우기·B→A 복사를 계산 디스패치로 (OLD_CLR=1이면 예전처럼 패스 밖 명령)
             let old_clr = std::env::var("OLD_CLR").is_ok();
             let ncell = self.w * self.h;
-            if !old_clr { self.queue.write_buffer(&self.sclr_u, 0, bytemuck::cast_slice(&[ncell, nv * 8, 3 + NP, 0u32])); }
+            if !old_clr { self.queue.write_buffer(&self.sclr_u, 0, bytemuck::cast_slice(&[ncell, nv * 8, 3 + NP, if gsum_all() { 0u32 } else { 92 + NP }])); }
             let air_n: Vec<u32> = (0..subs).map(|_| if air_on { self.airwave.take_n(pdt) } else { 0 }).collect();
             let c = SubCtx { idle, air_n, old_clr, ncell, nv, wg, freeze, do_gas, do_armor, split_pass, do_fx, do_world, do_circ, do_splat, do_pg, booms: !booms.is_empty(), clear_blast, pdt };
             let mut prof = self.prof.take();
@@ -2161,3 +2167,5 @@ fn touch_split() -> bool { std::env::var("TOUCH_SPLIT").map(|v| v != "0").unwrap
 fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.25) }
 fn touch_hold() -> u64 { std::env::var("TOUCH_HOLD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2) }
 fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.5) }
+/// GSUM_ALL=1이면 예전처럼 세부 단계마다 덩어리 합을 모든 입자로 그린다 (기본: 깨어 있는 덩어리가 없으면 꼭짓점 0개 간접 그리기)
+fn gsum_all() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("GSUM_ALL").map(|v| v != "0").unwrap_or(false)) }
