@@ -61,6 +61,8 @@ pub fn extend_mats(db: &mut MatDb) {
     let laser = add(db, "LASER", "레이저", "한 가지 색의 빛 입자를 한 방향으로 계속 쏘아요. 방향과 색은 그리기 전에 고르세요. 고정돼요.",
         Row { kind: K_SOLID, mass: 40.0, hp: 1e6, cond: 0.02, grav: 1.0, drag: 0.0006, t0: 22.0, c: [200, 40, 70], v: 6.0, elec: false, pin: true, re: 0.2, fr: 0.5 });
     db.tools.insert("bolt".into(), Tool { name: "번개".into(), c: [200, 190, 255], desc: "누른 곳에서 아래로 번개가 쳐요. 지나는 길의 공기는 플라스마가 되고, 맞은 곳은 달궈지고 전기가 흘러요. 천둥 압력파가 퍼져요.".into(), brush: false });
+    let tesla = add(db, "TESLA", "테슬라 코일", "높은 전압(기본 40만 V)이 걸린 고정 단자. 공기의 절연 파괴 세기(긴 불꽃 약 0.5 MV/m)를 넘는 거리 안에 물체가 있으면 그쪽으로 불꽃이 튀어요(전도체·높은 것으로 잘 튐). 기압이 낮거나 공기가 뜨거우면(밀도가 낮으면) 더 멀리 튀고, 닿을 것이 없으면 짧은 가지 방전만 나요. 불꽃 길의 공기는 플라스마가 되고, 맞은 전도체에 전기가 흘러요.",
+        Row { kind: K_SOLID, mass: 40.0, hp: 1e6, cond: 0.3, grav: 1.0, drag: 0.0, t0: 22.0, c: [120, 200, 255], v: 6.0, elec: false, pin: true, re: 0.2, fr: 0.5 });
     let mut items: Vec<CatItem> = Vec::new();
     let m = |id: usize| CatItem { m: Some(id), t: None };
     for k in ["FIRE"] { items.push(m(db.ids[k])); }
@@ -69,7 +71,7 @@ pub fn extend_mats(db: &mut MatDb) {
     items.push(m(plasma));
     items.push(CatItem { m: None, t: Some("bolt".into()) });
     items.push(CatItem { m: None, t: Some("fire".into()) });
-    items.push(m(photon)); items.push(m(laser));
+    items.push(m(photon)); items.push(m(laser)); items.push(m(tesla));
     for k in ["GLASS", "WATER", "ICE", "STEEL", "WOOD", "COAL", "OIL", "THERMITE"] { if let Some(&id) = db.ids.get(k) { items.push(m(id)); } }
     for k in ["DIAMOND", "MG", "O"] { if let Some(&id) = db.el.get(k) { items.push(m(id)); } }
     let at = db.cats.iter().position(|c| c.name.contains("기체")).map(|p| p + 1).unwrap_or(db.cats.len());
@@ -130,6 +132,12 @@ pub struct Fx {
     pub laser_nm: f32,
     pub flash: f32,
     bolt_pending: Vec<[f32; 4]>,
+    /// 테슬라 코일 불꽃 선분 (번개 뒤에 붙여 GPU로: 기체는 플라스마, 고체는 조금만 데우고 전도체에 전기)
+    arc_pending: Vec<[f32; 4]>,
+    /// 테슬라 코일 단자(덩어리마다 가장 위 칸)와 다음 불꽃까지 남은 프레임
+    teslas: Vec<(f32, f32)>, tesla_next: f32,
+    /// 게임 시간 누계(초): 엔진이 세부 단계를 돌린 만큼 더한다 (일시정지면 안 늘고 슬로모션이면 느리게)
+    pub game_s: f32,
     segs: Vec<([f32; 4], f32, f32)>, // 선분, 세기, 폭
     emitters: Vec<(f32, f32, i32, f32)>,
     last_rb: u64,
@@ -137,6 +145,8 @@ pub struct Fx {
     burn_prev: std::collections::HashMap<u32, (u32, f32)>,
     /// 검사용 누계: 탄 연료(입자 개수 단위)와 그 연료로 만든 불꽃 입자 수
     pub fuel_burned: f64, pub flames_made: u64,
+    /// 검사용 누계: 테슬라 불꽃 수, 물체에 닿은 수, 닿은 불꽃 길이 합(칸), 마지막 도달 거리(칸)
+    pub arcs: u64, pub arc_hits: u64, pub arc_len_sum: f64, pub arc_reach: f32,
     rng: u64,
     bolt_cool: u32,
     nbolt_now: i32,
@@ -226,7 +236,7 @@ impl Fx {
             p_bloom, g_bloom, p_trail, g_trail, p_copy, g_copy, p_o2v, g_o2v,
             bloom_a, bloom_b, trail, trail_cur: 0, trail_fresh: true, o2_cur: 0,
             bloom: true, laser_dir: 0, laser_nm: 650.0, flash: 0.0,
-            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), fuel_burned: 0.0, flames_made: 0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
+            bolt_pending: Vec::new(), arc_pending: Vec::new(), teslas: Vec::new(), tesla_next: 0.0, game_s: 0.0, segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), fuel_burned: 0.0, flames_made: 0, arcs: 0, arc_hits: 0, arc_len_sum: 0.0, arc_reach: 0.0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
         };
         fx.reset();
         fx
@@ -249,19 +259,21 @@ impl Fx {
         self.queue.write_buffer(&self.cons, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.occ, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.energy, 0, bytemuck::cast_slice(&vec![0u32; (self.w * self.h) as usize]));
-        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear();
+        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.arc_pending.clear(); self.teslas.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear();
     }
 
     /// 한 프레임의 세부 단계 균일값을 미리 쓴다 (엔진 frame 안에서, 세부 단계 계산 전에)
     pub fn prepare(&mut self, enc: &mut wgpu::CommandEncoder, subs: usize, sub: f32, step0: i32, amb: f32, count: u32, freeze: bool, dt: f32) {
         let mut bytes = vec![0u8; self.fx_stride as usize * subs];
-        let nb = self.bolt_pending.len().min(128);
-        if nb > 0 { self.queue.write_buffer(&self.bolt_buf, 0, bytemuck::cast_slice(&self.bolt_pending[..nb])); }
-        self.bolt_pending.clear();
+        let nfull = self.bolt_pending.len().min(128);
+        let mut all = std::mem::take(&mut self.bolt_pending); all.truncate(nfull);
+        all.extend(self.arc_pending.drain(..).take(128 - nfull));
+        let nb = all.len();
+        if nb > 0 { self.queue.write_buffer(&self.bolt_buf, 0, bytemuck::cast_slice(&all[..nb])); }
         self.nbolt_now = nb as i32;
         for s in 0..subs {
             let flags = (if s == 0 { 1 } else { 0 }) | (if s + 1 == subs { 2 } else { 0 }) | (if freeze { 4 } else { 0 });
-            let u = FxU { sub, step: step0 + s as i32 + 1, seed: self.rand() * 100.0, flags, nbolt: if s == 0 { nb as i32 } else { 0 }, amb, count, c: LIGHT_C, aw: self.aw as i32, ah: self.ah as i32, dt: if dt > 0.0 && dt < 1.0 { dt } else { 1.0 }, ..Default::default() };
+            let u = FxU { sub, step: step0 + s as i32 + 1, seed: self.rand() * 100.0, flags, nbolt: if s == 0 { nb as i32 } else { 0 }, amb, count, c: LIGHT_C, aw: self.aw as i32, ah: self.ah as i32, dt: if dt > 0.0 && dt < 1.0 { dt } else { 1.0 }, p1: nfull as f32 };
             let off = s * self.fx_stride as usize;
             bytes[off..off + std::mem::size_of::<FxU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
@@ -271,7 +283,7 @@ impl Fx {
     }
     /// 세부 단계 s: 물리(A 버퍼 갱신) 뒤에
     /// 빛 발사구도 번개도 없음 (모두 잠든 장면을 건너뛸 수 있는지 볼 때)
-    pub fn quiet(&self) -> bool { self.emitters.is_empty() && self.bolt_pending.is_empty() }
+    pub fn quiet(&self) -> bool { self.emitters.is_empty() && self.bolt_pending.is_empty() && self.arc_pending.is_empty() && self.teslas.is_empty() }
     pub fn substep(&self, enc: &mut wgpu::CommandEncoder, s: usize, count: u32) {
         let mut cp = enc.begin_compute_pass(&Default::default());
         cp.set_pipeline(&self.p_fx); cp.set_bind_group(0, &self.g_fx[s][self.o2_cur], &[]); cp.dispatch_workgroups(count.div_ceil(128), 1, 1);
@@ -365,7 +377,8 @@ pub fn tick(e: &mut Engine) {
     let fresh = e.rb.frame != e.fx.last_rb && e.rb.n > 0;
     if fresh {
         e.fx.last_rb = e.rb.frame;
-        let laser = e.db.id("LASER"); let fire = e.db.id("FIRE");
+        let laser = e.db.id("LASER"); let fire = e.db.id("FIRE"); let tesla = e.db.id("TESLA");
+        let mut tcells: Vec<(usize, usize)> = Vec::new();
         let n = e.rb.n;
         let mut occ = vec![0u8; w * h]; // 1 고체·가루·액체, 2 레이저
         let mut lasers = Vec::new(); let mut burning = Vec::new();
@@ -376,9 +389,11 @@ pub fn tick(e: &mut Engine) {
             let k = e.db.mats[t].kind;
             if (1..=3).contains(&k) { occ[y * w + x] = if t == laser { 2 } else { 1 }; }
             if t == laser { lasers.push((x, y, q[3])); }
+            if t == tesla { tcells.push((x, y)); }
             if (e.rb.data[s * 8 + 2][1] as i32) & 2 != 0 { burning.push((s, t, p[0], p[1], q[3])); }
         }
         e.fx.emitters.clear();
+        e.fx.teslas = tesla_tops(&tcells, w, h);
         for (x, y, aux) in lasers {
             let d = (aux.round() as i32).rem_euclid(10); let nm = (aux / 10.0).floor().clamp(380.0, 700.0);
             let (dx, dy) = dir_vec(d);
@@ -417,6 +432,14 @@ pub fn tick(e: &mut Engine) {
             }
         }
         e.fx.burn_prev = seen;
+    }
+    // 테슬라 코일: 단자마다 불꽃 하나
+    if !e.fx.teslas.is_empty() && e.fx.game_s >= e.fx.tesla_next {
+        // 불꽃 빈도 TESLA_HZ(기본 15번/초)는 게임 시간으로: 일시정지면 안 튀고 슬로모션이면 느리게 튄다
+        let hz = std::env::var("TESLA_HZ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(15.0).max(0.1);
+        e.fx.tesla_next = e.fx.game_s.max(e.fx.tesla_next) + 1.0 / hz;
+        let ts = e.fx.teslas.clone();
+        for (x, y) in ts { tesla_arc(e, x, y); }
     }
     // 레이저: 프레임마다 발사구 하나에 빛 하나 (빛은 한 프레임에 세부 단계 수만큼 나아가니 줄기가 이어진다)
     let photon = e.db.id("PHOTON");
@@ -572,6 +595,14 @@ pub fn shot(scene: &str) {
             fill(&mut e, steel, 100, h - 30, 140, h - 6, SpawnOpt::default());
             fill(&mut e, wood, 300, h - 20, 360, h - 6, SpawnOpt::default());
         }
+        "tesla" => {
+            // 테슬라 코일(왼쪽) → 강철 기둥(전도체, 오른쪽 45칸) · 나무 덩어리(가운데 위, 부도체) · 오른쪽 끝 둘째 코일은 닿을 것 없이 가지 방전
+            let tesla = id(&e, "TESLA"); let steel = id(&e, "STEEL"); let wood = id(&e, "WOOD");
+            fill(&mut e, tesla, 120, h - 46, 126, h - 6, SpawnOpt::default());
+            fill(&mut e, steel, 170, h - 40, 176, h - 6, SpawnOpt { flags: 1, ..Default::default() });
+            fill(&mut e, wood, 140, h - 70, 150, h - 64, SpawnOpt { flags: 1, ..Default::default() });
+            fill(&mut e, tesla, 400, h - 120, 404, h - 6, SpawnOpt::default());
+        }
         "boom" => {
             let tnt = id(&e, "TNT"); let stone = id(&e, "STONE"); let hex = id(&e, "HEX"); let fire = id(&e, "FIRE");
             fill(&mut e, stone, 60, h - 40, 200, h - 6, SpawnOpt::default());
@@ -725,4 +756,94 @@ pub fn firecheck(e: &mut Engine, more: usize) {
         // 불꽃 수는 탄 연료를 넘지 않아야 한다 (확률 반올림 여유 3σ)
         let lim = e.fx.fuel_burned * FLAMES_PER_FUEL as f64; assert!((e.fx.flames_made as f64) <= lim + 3.0 * lim.sqrt() + 3.0, "불꽃이 탄 연료보다 많다");
     }
+}
+
+/// 테슬라 코일 단자: 이어진 코일 칸 덩어리마다 가장 위(같으면 가운데) 칸
+fn tesla_tops(cells: &[(usize, usize)], w: usize, h: usize) -> Vec<(f32, f32)> {
+    if cells.is_empty() { return Vec::new(); }
+    let mut id = std::collections::HashMap::with_capacity(cells.len());
+    for (k, &(x, y)) in cells.iter().enumerate() { id.insert(y * w + x, k); }
+    let mut seen = vec![false; cells.len()]; let mut out = Vec::new();
+    for k0 in 0..cells.len() {
+        if seen[k0] { continue; }
+        let mut st = vec![k0]; seen[k0] = true; let mut top: Vec<(usize, usize)> = Vec::new();
+        while let Some(k) = st.pop() {
+            let (x, y) = cells[k];
+            if top.is_empty() || y < top[0].1 { top.clear(); top.push((x, y)); } else if y == top[0].1 { top.push((x, y)); }
+            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy); if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 { continue; }
+                if let Some(&j) = id.get(&(ny as usize * w + nx as usize)) { if !seen[j] { seen[j] = true; st.push(j); } }
+            }
+        }
+        top.sort(); let (x, y) = top[top.len() / 2];
+        if out.len() < 16 { out.push((x as f32 + 0.5, y as f32 + 0.5)); }
+    }
+    out
+}
+
+/// 테슬라 코일 불꽃 (공기 절연 파괴): 단자 전압 V(TESLA_KV, 기본 400 kV)를 긴 불꽃의 평균 파괴 세기 E_b(0.5 MV/m, 1기압·20°C)로 나눈 거리까지 튄다.
+/// 기체의 파괴 세기는 기체 밀도에 비례한다(파셴 법칙의 높은 pd 쪽): E_b = E_b0 × (p/p0) × (T0/T). 그래서 기압이 낮거나 공기가 뜨거우면 더 멀리 튄다.
+/// 그 거리 안에서 가장 '끌리는' 물체(전도체는 2.5배 가까이 친다, 번개와 같은 규칙)로 휘어 가며 긋고, 없으면 거리의 1/3쯤 짧은 가지 방전만 낸다.
+pub fn tesla_arc(e: &mut Engine, x: f32, y: f32) {
+    let (w, h) = (e.w as usize, e.h as usize);
+    let tesla = e.db.id("TESLA"); let mtw = e.db.mtw * 4;
+    let mut occ = vec![0u8; w * h]; // 1 물체, 2 전도체, 3 코일
+    for s in 0..e.rb.n {
+        let t = e.rb.data[s * 8 + 1][0].round() as usize; if t == 0 || !(1..=3).contains(&e.db.mats[t].kind) { continue; }
+        let p = e.rb.data[s * 8]; let (cx, cy) = (p[0] as usize, p[1] as usize); if cx >= w || cy >= h { continue; }
+        occ[cy * w + cx] = if t == tesla { 3 } else if e.db.table[t * mtw + 15] > 0.5 { 2 } else { 1 };
+    }
+    let kv = std::env::var("TESLA_KV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(400.0);
+    let air = e.air_at(x, y - 2.0);
+    let p_kpa = (101.325 + 5.0 * air.p).max(1.0);
+    // 뜨거운 공기(지난 불꽃이 데운 길)는 덜 버티지만 공기 칸 평균이라 단자 바로 옆 불꽃 열로 끝없이 길어지지 않게 밀도 비는 0.5까지만
+    let rel = (p_kpa / 101.325).max(0.02) * (293.15 / (air.temp_c + 273.15).max(50.0)).clamp(0.5, 1.5);
+    let reach = (kv * 1e3 / (0.5e6 * rel) / crate::engine::CELL_M).clamp(2.0, 400.0);
+    // 끌리는 곳: 단자에서 reach 안, 코일이 아닌 물체 (전도체는 거리/2.5). 바닥(화면 아래 끝)도 땅
+    let r = reach.ceil() as i32; let mut best: Option<(f32, f32, f32)> = None;
+    for dy in -r..=r { for dx in -r..=r {
+        let (cx, cy) = (x as i32 + dx, y as i32 + dy); if cx < 0 || cy < 0 || cx >= w as i32 || cy >= h as i32 { continue; }
+        let o = occ[cy as usize * w + cx as usize]; if o == 0 || o == 3 { continue; }
+        let d = ((dx * dx + dy * dy) as f32).sqrt(); if d > reach { continue; }
+        let sc = d / if o == 2 { 2.5 } else { 1.0 };
+        if best.is_none_or(|b| sc < b.2) { best = Some((cx as f32 + 0.5, cy as f32 + 0.5, sc)); }
+    } }
+    if best.is_none() && (h as f32 - 1.0 - y) <= reach { best = Some((x, h as f32 - 1.0, h as f32 - 1.0 - y)); }
+    let (tx, ty, hit_target) = match best { Some(b) => (b.0, b.1, true), None => {
+        let a = (e.fx.rand() - 0.5) * 2.4 - std::f32::consts::FRAC_PI_2; let l = reach * (0.2 + 0.15 * e.fx.rand());
+        (x + a.cos() * l, y + a.sin() * l, false) } };
+    let blocked = |px: f32, py: f32| -> u8 { let (cx, cy) = (px as isize, py as isize); if cx < 0 || cy < 0 || cx >= w as isize || cy >= h as isize { 1 } else { occ[cy as usize * w + cx as usize] } };
+    // 단자 위·옆 빈칸에서 출발
+    let mut p = (x, y - 1.0);
+    let mut path = vec![p]; let mut segs: Vec<([f32; 4], f32, f32)> = Vec::new();
+    let maxs = (reach * 3.0) as usize + 8;
+    let mut dir = { let (dx, dy) = (tx - p.0, ty - p.1); let l = (dx * dx + dy * dy).sqrt().max(1e-3); (dx / l, dy / l) };
+    let mut reached = false;
+    for _ in 0..maxs {
+        let (gx, gy) = (tx - p.0, ty - p.1); let gl = (gx * gx + gy * gy).sqrt();
+        if gl < 1.2 { reached = true; break; }
+        let a = (e.fx.rand() - 0.5) * 1.1; let (c, s) = (a.cos(), a.sin());
+        let mut nd = (dir.0 * c - dir.1 * s, dir.0 * s + dir.1 * c);
+        nd = (nd.0 * 0.65 + gx / gl * 0.35, nd.1 * 0.65 + gy / gl * 0.35);
+        let l = (nd.0 * nd.0 + nd.1 * nd.1).sqrt().max(1e-3); nd = (nd.0 / l, nd.1 / l);
+        let len = (1.0 + e.fx.rand() * 2.5).min(gl);
+        let mut q = p; let mut t = 0.0; let mut stop = false;
+        while t < len { t += 0.5; let c = (p.0 + nd.0 * t, p.1 + nd.1 * t); let b = blocked(c.0, c.1); if b != 0 && b != 3 { stop = true; break; } q = c; }
+        segs.push(([p.0, p.1, q.0, q.1], 1.0, if hit_target { 0.8 } else { 0.5 }));
+        path.push(q); p = q; dir = nd;
+        if stop { reached = true; break; }
+    }
+    // 가는 가지 몇 개
+    for k in 1..path.len().saturating_sub(1) {
+        if e.fx.rand() < 0.15 { let o = path[k]; let a = (e.fx.rand() - 0.5) * 3.0; let l = 1.0 + e.fx.rand() * 3.0;
+            segs.push(([o.0, o.1, o.0 + (dir.0 * a.cos() - dir.1 * a.sin()) * l, o.1 + (dir.0 * a.sin() + dir.1 * a.cos()) * l], 0.7, 0.35)); }
+    }
+    e.fx.arc_pending.extend(segs.iter().filter(|s| s.2 > 0.4).take(96).map(|s| s.0));
+    e.fx.segs.extend(segs.iter().copied());
+    // 불꽃 길에 플라스마 입자는 새로 만들지 않는다: 몇 J짜리 불꽃이라 번개처럼 뜨거운 기체 덩어리를 남기지 않고(남기면 식으며 불·연기가 됐다),
+    // 그 길에 이미 있던 기체만 GPU 선분 계산이 달군다
+    // 딱 소리(작은 압력파): 맞은 곳에서만
+    if hit_target && reached { let end = *path.last().unwrap(); e.air_point(Boom { x: end.0, y: end.1, r: 2.0, pow: [0.0, 0.0, 0.6, 0.0] }); }
+    e.fx.arcs += 1; if hit_target && reached { e.fx.arc_hits += 1; e.fx.arc_len_sum += path.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum::<f32>() as f64; }
+    e.fx.arc_reach = reach;
 }

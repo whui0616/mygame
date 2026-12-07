@@ -826,6 +826,7 @@ impl Engine {
     fn frame_chunk(&mut self, run: bool, freeze_once: bool, nsub: usize, pdt: f32) {
         let t_chunk = std::time::Instant::now();
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
+        self.fx.game_s += if run { nsub as f32 * pdt / (self.sub_steps.max(1) as f32 * 60.0) } else { 0.0 };
         crate::fx::tick(self);
         self.awake_poll();
         // 모두 잠든 장면: 지난 읽기에서 깨어 있는 입자가 0이고 그 뒤로 사건(새 입자, 도구, 발사, 폭발, 바람 도구, 빛 발사구, 번개,
