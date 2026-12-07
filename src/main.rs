@@ -76,6 +76,8 @@ impl App {
         install_fonts(&cc.egui_ctx);
         let rs = cc.wgpu_render_state.as_ref().expect("wgpu 렌더러가 필요해요");
         let mut eng = Engine::new(&rs.device, &rs.queue);
+        // 게임 창의 가장자리 기본값: 벽 너머는 사라짐 (사용자 요청). 시험 도구(PROBE·pen_suite)는 Env 기본값(벽) 그대로
+        eng.world.env.edge = 1;
         let tex_id = rs.renderer.write().register_native_texture(&rs.device, eng.target_view(), wgpu::FilterMode::Linear);
         // 돋보기용 (칸이 또렷하게)
         let mag_id = rs.renderer.write().register_native_texture(&rs.device, eng.target_view(), wgpu::FilterMode::Nearest);
@@ -613,12 +615,17 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let a = acc.entry(e.db.mats[q[0] as usize].name.clone()).or_insert((0.0, -1e9, 0)); a.0 += p[1]; a.1 = a.1.max(q[1]); a.2 += 1; }
             println!("{k}: {}", acc.iter().map(|(n, a)| format!("{n} y{:.1} Tmax{:.0}", a.0 / a.2 as f32, a.1)).collect::<Vec<_>>().join(" | ")); }
         let pt: usize = std::env::var("PROBE_PINAT").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let grp = std::env::var("PROBE_GRP").is_ok();
         if sc == "pin" && std::env::var("PROBE_BRK").is_ok() && (26..32).contains(&k) { e.read_sync(); let mut v: Vec<(f32, f32, f32, f32)> = Vec::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - 5.0).abs() > 0.1 || q[3] < 1000.0 { continue; } let a = q[3] as f64; let nc = (a / 1e6).floor(); let r = a - nc * 1e6 - 1000.0; let dv = (r / 1000.0).floor(); let d = (r - dv * 1000.0) / 100.0; v.push((e.rb.data[s * 8][1], d as f32, (dv / 100.0) as f32, nc as f32)); }
             v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()); println!("brk f{k}: {} 개, 예: {:?}", v.len(), v.iter().step_by((v.len() / 8).max(1)).take(10).map(|x| format!("y{:.1} d{:.3} dvB{:.2} nC{}", x.0, x.1, x.2, x.3)).collect::<Vec<_>>()); }
-        if sc == "pin" && pt > 0 && k == pt { e.op.tool = 4; e.op.tp = [155.0, 190.0]; e.op.tr = 40.0; }
+        if sc == "pin" && pt > 0 && k == pt && !grp { e.op.tool = 4; e.op.tp = [155.0, 190.0]; e.op.tr = 40.0; }
         if sc == "pin" && pt > 0 && k == pt + 2 { e.op.tool = 0; }
         let ut: usize = std::env::var("PROBE_UNPINAT").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
-        if sc == "pin" && k == ut { e.op.tool = 5; e.op.tp = if pt > 0 { [155.0, 190.0] } else { [155.0, std::env::var("PROBE_Y0").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(80.0) + 7.0] }; e.op.tr = 40.0; }
+        // PROBE_GRP=1: 핀 뽑기 붓 대신 Ctrl+Shift+클릭처럼 덩어리 통째로 고정 풀기 (PROBE_PINAT 프레임에는 통째로 고정)
+        if sc == "pin" && grp && (k == ut || (pt > 0 && k == pt)) { e.read_sync();
+            if let Some(s) = (0..e.rb.n).find(|&s| { let q = e.rb.data[s * 8 + 1]; q[0] > 0.5 && e.db.mats[q[0] as usize].kind == 1 && !e.db.mats[q[0] as usize].pin && e.rb.data[s * 8 + 2][0] > 0.5 }) {
+                let g = e.rb.data[s * 8 + 2][0]; e.shoot.pin_ops.push((g, k != ut)); println!("덩어리 {g} 통째로 {}", if k != ut { "고정" } else { "풀기" }); } }
+        if sc == "pin" && k == ut && !grp { e.op.tool = 5; e.op.tp = if pt > 0 { [155.0, 190.0] } else { [155.0, std::env::var("PROBE_Y0").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(80.0) + 7.0] }; e.op.tr = 40.0; }
         if sc == "pin" && k == ut + 2 && std::env::var("PROBE_SWEEP").is_err() { e.op.tool = 0; }
         // 일시정지 중에 핀 뽑기 (도구만 먹고 움직이지 않는 프레임 3번) 뒤 다시 재생
         if sc == "pin" && k == ut && std::env::var("PROBE_PAUSE").is_ok() { for _ in 0..3 { e.frame(false, false); } e.op.tool = 0; }

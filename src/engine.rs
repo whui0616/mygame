@@ -315,6 +315,7 @@ impl Engine {
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
         let consts = consts + &format!("const CAV_NOHEAT: bool = {};\n", std::env::var("CAV_NOHEAT").is_ok()) + &format!("const SOFT_CAV: bool = {};\nconst CAV_R: f32 = {:.4};\nconst CAV_K: f32 = {:.3};\nconst CAV_V: f32 = {:.3};\nconst CAV_AX: f32 = {:.3};\nconst CAV_LAT: f32 = {:.3};\n", std::env::var("SOFT_CAV_OFF").is_err(), ev("CAV_R", 0.05), ev("CAV_K", 1.0), ev("CAV_V", 100.0), ev("CAV_AX", 0.5), ev("CAV_LAT", 0.3));
+        let consts = consts + &format!("const PG_BURST_LOCAL: bool = {};\n", std::env::var("PG_BURST_LOCAL").is_ok());
         let consts = consts + &format!("const DUCT_LED: bool = {};\nconst DUCT_LED_V: f32 = {:.1};\nconst WALL_HEAT: bool = {};\n", std::env::var("DUCT_LED_OLD").is_err(), std::env::var("DUCT_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(500.0), std::env::var("WALL_HEAT_OLD").is_err());
         let consts = consts + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const EDGE_CAP: bool = {};\n", std::env::var("EDGE_OLD").is_err()) + &format!("const PIN_CAP: bool = {};\n", std::env::var("PIN_CAP_OFF").is_err()) + &format!("const LL_CAP: bool = {};\n", std::env::var("LL_CAP").is_ok()) + &format!("const FAST_FRIC: bool = {};\nconst FAST_MU: f32 = {:.3};\n", std::env::var("FAST_FRIC_OFF").is_err(), std::env::var("FAST_MU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3)) + &format!("const FAST_FRIC_ALL: bool = {};\nconst EDGE_BODY: bool = {};\n", std::env::var("FAST_FRIC_ALL").is_ok(), std::env::var("EDGE_BODY_OLD").is_err()) + &format!("const VAPOR_STICK: bool = {};\nconst EDGE_LIQ: bool = {};\n", std::env::var("VAPOR_REFL").is_err(), std::env::var("EDGE_LIQ_OLD").is_err()) + &format!("const WALL_FRONT: bool = {};\nconst WALL_LB: f32 = {:.3};\n", std::env::var("WALL_FRONT_OFF").is_err(), std::env::var("WALL_LB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const WALL_FULL: bool = {};\nconst WALL_YREF: f32 = {:.4};\n", std::env::var("WALL_FULL").is_ok(), std::env::var("WALL_YREF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.27)) + &format!("const WALL_S5: bool = {};\nconst WALL_KE: bool = {};\n", std::env::var("WALL_S5").is_ok(), std::env::var("WALL_KE").map(|v| v != "0").unwrap_or(true)) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
@@ -794,7 +795,7 @@ impl Engine {
         // 회로 벽·장치, 세계 설정; 식물은 물이 있어야 자라는데 물은 잠들지 않으니 따로 안 봄)이 없으면 세부단계 계산을 건너뛴다. 잠든 입자는 어차피 그대로이니 같은 시간 흐름이다.
         // 공기·산소 마당은 그대로 돌고, 판정 패스만 한 번 돌려 바람 등으로 깨어날 입자가 생기면 다음 프레임부터 다시 계산한다.
         let w = &self.world.env;
-        let event = !self.spawn_recs.is_empty() || self.op.tool != 0 || !self.tool_q.is_empty() || self.launch.is_some() || self.rel.is_some()
+        let event = !self.spawn_recs.is_empty() || self.op.tool != 0 || !self.tool_q.is_empty() || self.launch.is_some() || self.rel.is_some() || !self.shoot.pin_ops.is_empty()
             || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on || self.circuit.any_walls() || self.devs_live || !self.fx.quiet()
             || w.newton || w.amb_on || w.grav != crate::world::GravMode::Down || !self.world.holes.is_empty() || !self.world.portals.is_empty();
         if event || !run { self.ev_frame = self.frame_no + 1; }
@@ -813,11 +814,13 @@ impl Engine {
         mk!("-");
         // 새 입자·용접(탄 돌리기·풀기)은 그 첫 세부단계에만 옆 입자와 결합을 맺으니, 그 단계는 모두 깨워 잠든 옆 입자도 결합을 맺게 한다
         // 일시정지 중에 생긴 새 입자·용접은 결합을 못 맺은 채 기다리니(F_FRESH 유지), 다시 재생하는 첫 단계에도 모두 깨운다
-        let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty();
+        let wake_new = !self.spawn_recs.is_empty() || self.shoot.orient.is_some() || !self.shoot.released.is_empty() || self.shoot.pin_ops.iter().any(|o| !o.1);
         let wake0 = wake_new || (run && self.fresh_wait);
         if run { self.fresh_wait = false; } else if wake_new { self.fresh_wait = true; }
         // 일시정지 중에 붙이기(용접 표시)를 칠했으면 재생하는 첫 단계에 모두 깨운다: 잠든 입자는 결합을 맺지 못하고 표시만 남는다
         if !run && (self.op.tool == T_WELD_CODE || self.tool_q.iter().any(|o| o.tool == T_WELD_CODE)) { self.fresh_wait = true; }
+        // 핀 도구 Ctrl+Shift+클릭으로 덩어리 고정을 풀면 잠자기 장부를 비운다: 오래 고정돼 잠든 덩어리는 표시만 바뀌어선(phys가 바뀐 것으로 안 봄) 깨지 않고 공중에 떠 있었다
+        if self.shoot.pin_ops.iter().any(|o| !o.1) { enc.clear_buffer(&self.slp, 0, None); }
         self.flush_spawns(&mut enc);
         mk!("spawns");
         let nv = self.high_water;
@@ -825,7 +828,7 @@ impl Engine {
         // 일시정지 중에도 도구는 먹는다 (움직임 없이 한 단계씩)
         // 잡기 도구가 일시정지 중에 덩어리를 옮기는 것(orient)도 도구처럼 먹인다
         let mut pre_cb: Option<wgpu::CommandBuffer> = None; let mut mid_cbs: Vec<wgpu::CommandBuffer> = Vec::new();
-        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some();
+        let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some() || !self.shoot.pin_ops.is_empty();
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
             let vcap = VCAP;
@@ -1267,7 +1270,7 @@ impl Engine {
         t
     }
     fn after_read(&mut self, n: u32) {
-        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfs = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX);
+        let mut alive = 0; let mut moving = 0; let mut vf = 0.0f32; let mut vfs = usize::MAX; let pgas = self.db.ids.get("PGAS").copied().unwrap_or(usize::MAX); let gpow = self.db.ids.get("GUNPOW").copied().unwrap_or(usize::MAX); let spow = self.db.ids.get("SPOW").copied().unwrap_or(usize::MAX);
         let lim = n.min(self.high_water) as usize;
         let (d0, d1, ph) = (self.db.id("SEMI_P") as f32, self.db.id("CONVEYOR") as f32, self.db.id("PHOTON") as f32);
         let mut devs = false;
@@ -1288,7 +1291,7 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
-                if m == pgas || m == gpow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
+                if m == pgas || m == gpow || m == spow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
