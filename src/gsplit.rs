@@ -3,7 +3,7 @@
 use eframe::wgpu;
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct GU { nw: u32, nres: u32, brgap: f32, brmin: u32, base: f32, p0: u32, p1: u32, p2: u32 }
+struct GU { nw: u32, nres: u32, brgap: f32, brmin: u32, base: f32, bmax: f32, bcur: f32, p2: u32 }
 
 pub const GS_W: usize = 4;
 pub struct Gsplit { p: wgpu::ComputePipeline, g: wgpu::BindGroup, ub: wgpu::Buffer, mem: wgpu::Buffer, cnt: wgpu::Buffer, pub nmax: usize, pub nres: u32, pub nw: u32,
@@ -41,7 +41,7 @@ impl Gsplit {
         q.write_buffer(&self.mem, 0, bytemuck::cast_slice(&hd));
         q.write_buffer(&self.cnt, 0, bytemuck::cast_slice(&[0u32; GS_W]));
         // 덩어리 w는 base + w·nres부터 nres개를 쓴다
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&GU { nw: self.nw, nres: self.nres, brgap, brmin, base, ..Default::default() }));
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&GU { nw: self.nw, nres: self.nres, brgap, brmin, base, bmax: envf("SPLIT_BOND_MAX", 3.0), bcur: envf("HOLE_BRIDGE_CUR", 2.0), ..Default::default() }));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>) {
         if self.nw == 0 { return; }
@@ -50,3 +50,6 @@ impl Gsplit {
 }
 
 fn be(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
+
+/// find_splits(대포 스레드 claude/shell-selfmove-fix)와 같은 규칙 값: SPLIT_BOND_MAX(3칸, 넘게 늘어난 결합으로 안 이음), HOLE_BRIDGE_CUR(2칸, 다리는 지금 거리도 쉼 거리+이만큼 안). 0이면 끔
+fn envf(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
