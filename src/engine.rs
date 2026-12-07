@@ -1641,8 +1641,14 @@ impl Engine {
         // 중간안 마개(PLATE_MID_PLUG): 큰 구조의 맞을 자리에선 마개를 판 입자로 바꾸지 않고 원래 강체 구조에 남긴다 (끔처럼 구멍 모델)
         let mut plug: Vec<(u32, bool)> = Vec::new();
         if let Some(m) = plan.mid { if self.mid_plug_on() {
-            let r0 = Self::mid_r0(m[1]); let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+            let r0 = Self::mid_r0(m[1]);
             let lat = |s: u32| (-(d[s as usize * 8][0] - m[2]) * dir[1] + (d[s as usize * 8][1] - m[3]) * dir[0]).abs();
+            // 판보다 무른 탄(납, 탄 항복 < 판 항복 × PLATE_MID_SOFT 0.5)이면 통째 경로(mid_plug)처럼 둘레 PLATE_MID_PIN(2.5)칸 닻: 없으면 실시간 납 350이
+            // 전차 3칸 앞판 마개를 통째로 밀어내고 뒤판까지 갔다(끔은 앞판에서 멈춤). 단단한 탄은 예전처럼 닻 없음. PLATE_MID_PIN_R이 먼저
+            let pys: Vec<f32> = reg.iter().filter(|&&s| lat(s) <= r0).map(|&s| { let mm = d[s as usize * 8 + 1][0] as usize; self.db.table[mm * self.db.mtw * 4 + 4] }).collect();
+            let plate_y = pys.iter().sum::<f32>() / pys.len().max(1) as f32;
+            let soft = proj_y < plate_y * std::env::var("PLATE_MID_SOFT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
+            let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if soft { std::env::var("PLATE_MID_PIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.5) } else { 0.0 });
             // 마개는 원래 덩어리에서 떼어 새 강체 덩어리로 (통째 판의 mid_plug와 같게). 예전엔 원래 덩어리에 남겨, 둘레가 판 입자로 빠진 뒤에도
             // 마개가 멀리 양끝 핀과 한 강체로 이어져 있었다: 포탄 800 30° → 양끝고정 8칸이 데스크탑에서 막히고 클라우드도 슬로 0.05에서 32%(끔 64%)
             // 큰 구조의 마개엔 닻을 안 둔다(PLATE_MID_PIN_R, 기본 0): 둘레 닻 2.5칸이면 30° 8칸에서 0.01·0.02·0.05가 18·21·33%로 막힐 듯했고, 닻 없이 58·59%(끔 64%)
