@@ -233,6 +233,7 @@ impl App {
         ui.add_enabled_ui(self.eng.joint_auto, |ui| {
             ui.indent("plate_exp", |ui| {
                 ui.checkbox(&mut self.eng.plate_mid, "두꺼운 판은 마개로 뚫기").on_hover_text("기본 켬. 판 두께가 탄 폭의 0.3배를 넘으면 판째로 U자로 말지 않고,\n탄 크기 마개가 한 덩어리로 밀려 나가며 구멍 둘레만 조금 부풀고 빛나요.\n얇은 판은 꽃잎으로 휘어요. 끄면 두꺼운 판도 판째로 휘어요(실험)");
+                ui.add_enabled_ui(self.eng.plate_mid, |ui| { ui.checkbox(&mut self.eng.plate_lip, "구멍 둘레 뒤로 말기").on_hover_text("기본 켬. 마개로 뚫을 때 구멍 가장자리 6칸이 깊이 받침 없이 탄이 지나간 쪽으로 휘고 말려요.\n끄면 구멍이 탄 크기로 곧게 잘려요"); });
                 ui.horizontal(|ui| { ui.label("휘는 범위");
                     ui.radio_value(&mut self.eng.plate_r, 16.0, "16칸").on_hover_text("큰 구조(전차 차체 등)에서 맞을 자리 둘레 몇 칸을 휘게 할지. 16칸은 넓게 휘어요");
                     ui.radio_value(&mut self.eng.plate_r, 8.0, "8칸").on_hover_text("8칸은 맞은 자리만 좁게 휘고 찢겨요"); });
