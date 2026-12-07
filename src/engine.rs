@@ -726,7 +726,9 @@ impl Engine {
                 if bleft > 0 {
                     self.vf_gpu = f32::NAN;
                     let _ = self.device.poll(wgpu::PollType::wait_indefinitely()); self.awake_poll();
-                    if self.vf_gpu.is_finite() { vcur = self.vf_gpu.min(VCAP); let n2 = ((vcur * tau) / 0.5 - 1e-3).ceil().max(1.0) as usize;
+                    // 묶음 사이에 읽은 맞닿음(TOUCH_SPLIT, awake_poll이 touch_frame을 갱신)도 바로 반영: 맞닿은 동안은 TOUCH_CELL칸, 아니면 SPLIT_CELL칸
+                    let sc2 = if touch_split() && self.touch_frame > 0 && self.frame_no <= self.touch_frame + touch_hold() { touch_cell() } else { split_cell() };
+                    if self.vf_gpu.is_finite() { vcur = self.vf_gpu.min(VCAP); let n2 = ((vcur * tau) / sc2 - 1e-3).ceil().max(1.0) as usize;
                         if std::env::var("SPLIT_DBG").is_ok() { eprintln!("adapt f{} 남은 {bleft} 쪼갬 {c2} → {n2}", self.frame_no); } cur = n2; }
                 }
             }
