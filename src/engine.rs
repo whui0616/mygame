@@ -1357,7 +1357,20 @@ impl Engine {
         let mut lists: std::collections::HashMap<i64, Vec<u32>> = ws.iter().map(|&(g, _)| (g, Vec::new())).collect();
         if !lists.is_empty() { for s in 0..lim { let r = d[s * 8 + 2]; if r[0] < 0.5 || d[s * 8 + 1][0] < 0.5 { continue; } if let Some(v) = lists.get_mut(&(r[0].round() as i64)) { v.push(s as u32); } } }
         gs.list = ws.iter().map(|&(g, _)| (g as f32, lists.remove(&g).unwrap_or_default())).collect();
-        if std::env::var("GSPLIT_DBG").is_ok() && !gs.list.is_empty() { eprintln!("세부 단계 나누기 f{frame}: 지켜봄 {:?}", gs.list.iter().map(|(g, m)| (*g, m.len())).collect::<Vec<_>>()); }
+        if std::env::var("GSPLIT_DBG").is_ok() && !gs.list.is_empty() { eprintln!("세부 단계 나누기 f{frame}: 지켜봄 {:?}", gs.list.iter().map(|(g, m)| (*g, m.len())).collect::<Vec<_>>());
+            // 결합 조각과 큰 조각 사이 쉼 자세 최소 거리 (셰이더 판단 확인용)
+            for (g, m) in &gs.list {
+                let idx: std::collections::HashMap<u32, usize> = m.iter().enumerate().map(|(k, &s)| (s, k)).collect();
+                let mut par: Vec<usize> = (0..m.len()).collect();
+                fn f(p: &mut [usize], mut x: usize) -> usize { while p[x] != x { p[x] = p[p[x]]; x = p[x]; } x }
+                for (k, &s) in m.iter().enumerate() { let s = s as usize; for b in 0..8 { let jf = if b < 4 { d[s * 8 + 3][b] } else { d[s * 8 + 4][b - 4] }; if jf < 0.5 { continue; }
+                    if let Some(&kj) = idx.get(&(jf.round() as u32 - 1)) { let (a, c) = (f(&mut par, k), f(&mut par, kj)); if a != c { par[a] = c; } } } }
+                let mut cs: std::collections::HashMap<usize, Vec<usize>> = Default::default(); for k in 0..m.len() { let r = f(&mut par, k); cs.entry(r).or_default().push(k); }
+                let mut big: Vec<&Vec<usize>> = cs.values().filter(|v| v.len() >= 40).collect(); big.sort_by_key(|v| std::cmp::Reverse(v.len()));
+                let mut dm = Vec::new();
+                for i in 0..big.len() { for j in i + 1..big.len() { let mut md = f32::MAX; for &a in big[i] { let qa = d[m[a] as usize * 8 + 7]; for &b in big[j] { let qb = d[m[b] as usize * 8 + 7]; md = md.min(((qa[0] - qb[0]).powi(2) + (qa[1] - qb[1]).powi(2)).sqrt()); } } dm.push((i, j, md)); } }
+                eprintln!("  덩어리 {g}: 조각 {} 큰 조각 {:?} 쉼 거리 {:?}", cs.len(), big.iter().map(|v| v.len()).collect::<Vec<_>>(), dm);
+            } }
     }
     /// 판 입자 중 고정 입자와 더는 이어지지 않은 조각(뜯겨 날아간 것)은 판 계산에서 빼 예전처럼 덩어리(강체, 지금 모양 그대로)로 돌린다.
     /// 떨어진 조각까지 판 둘레 창에 넣으면 창이 커져 빠른 길을 못 쓰고, 날아가는 조각이 판을 계속 깨워 맞은 뒤 프레임이 수백 ms 걸렸다.
