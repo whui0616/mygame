@@ -340,6 +340,7 @@ impl Engine {
         let consts = consts + &format!("const SOFT_WALL: bool = {};\n", std::env::var("SOFT_WALL").map(|v| v != "0").unwrap_or(true));
         // MW_POS(기본 켬, MW_POS_OFF=1이면 예전): 판 틈 막기가 속도만 지우고 이번 단계 이동(pos += v·dt, 막기보다 먼저)은 남겨 실시간 납이 속도 0으로 판을 기어 지나갔다. 판 쪽 이동도 되돌린다
         let consts = consts + &format!("const MW_POS: bool = {};\n", std::env::var("MW_POS_OFF").is_err());
+        let consts = consts + &format!("const CRUSH_LL: bool = {};\n", std::env::var("CRUSH_LL").is_ok());
         let consts = consts + &format!("const MW_POSV: f32 = {:.1};\n", std::env::var("MW_POSV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0));
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
         let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
