@@ -38,6 +38,7 @@ fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock:
 fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v == "copy").unwrap_or(false)) }
 pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0" && v != "copy").unwrap_or(true)) }
 fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+fn gs_every() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("GSPLIT_EVERY").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(8).max(1)) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 /// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
 fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -754,7 +755,8 @@ impl Engine {
                 { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
                   if jon { self.joint.solve(&mut cp, c.wg, wgg); } else { self.joint.clear(&mut cp, wgg); }
                   if !c.freeze && self.rigid { if let Some(h) = self.heavy.as_ref().filter(|h| h.active) { h.dispatch(&mut cp, c.wg, (rows * GSW).div_ceil(64)); } } }
-                if !c.freeze && self.rigid && self.gs_live { if let Some(g) = self.gsplit.as_ref() { g.dispatch(&mut cp); } }
+                // GSPLIT_EVERY(기본 8) 세부 단계마다 한 번만: 쪼갠 세부 단계마다 돌면 발사 프레임이 4.6배(노트북 f0 1946 대 426 ms)
+                if !c.freeze && self.rigid && self.gs_live && s % gs_every() == 0 { if let Some(g) = self.gsplit.as_ref() { g.dispatch(&mut cp); } }
                 cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
                 if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                 if jon { self.joint.finish(&mut cp, c.wg); }

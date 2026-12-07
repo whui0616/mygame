@@ -4,7 +4,7 @@
 // find_splits와 같은 규칙으로 나눈다: 큰 조각(HOLE_BRIDGE_MIN 입자 이상)끼리 쉼 자세가 HOLE_BRIDGE칸 안이면 안 나눔(2D 단면 구멍 다리),
 // 가장 큰 조각은 원래 번호, 나머지는 CPU가 미리 떼어 둔 번호(조각 둘 이상 입자) 또는 낱개(0.25). 실제 바꾸기는 relab으로 shape가 한다.
 // 다리 판정은 격자(HOLE_BRIDGE칸) 3×3 이웃이라 CPU 정확한 거리보다 조금 넓게 잇는다(덜 나눔): 남은 건 다음 읽기에 CPU가 나눈다.
-struct GU { nw: u32, nres: u32, brgap: f32, brmin: u32, base: f32, p0: u32, p1: u32, p2: u32 };
+struct GU { nw: u32, nres: u32, brgap: f32, brmin: u32, base: f32, bmax: f32, bcur: f32, p2: u32 };   // bmax: SPLIT_BOND_MAX, bcur: HOLE_BRIDGE_CUR (0이면 끔)
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> relab: array<vec4<f32>>;
@@ -24,6 +24,7 @@ var<workgroup> ncomp: atomic<u32>;
 var<workgroup> nbig: atomic<u32>;
 var<workgroup> best: atomic<u32>;
 var<workgroup> adj: array<atomic<u32>, 32>;
+var<workgroup> adjc: array<atomic<u32>, 32>;
 var<workgroup> bpar: array<u32, 32>;
 var<workgroup> bsz: array<u32, 32>;
 var<workgroup> bb: array<atomic<i32>, 4>;
@@ -45,7 +46,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   let wb = w * GS_N * 3u;
   if (li == 0u) { atomicStore(&ncomp, 0u); atomicStore(&nbig, 0u); atomicStore(&best, 0u);
     atomicStore(&bb[0], 1 << 30); atomicStore(&bb[1], 1 << 30); atomicStore(&bb[2], -(1 << 30)); atomicStore(&bb[3], -(1 << 30)); }
-  if (li < 32u) { atomicStore(&adj[li], 0u); bpar[li] = li; bsz[li] = 0u; }
+  if (li < 32u) { atomicStore(&adj[li], 0u); atomicStore(&adjc[li], 0u); bpar[li] = li; bsz[li] = 0u; }
   for (var k = li; k < n; k += 256u) { let i = mem[off + k]; loc[i] = k; lab[k] = select(INV, k, okp(i, g)); }
   for (var k = li; k < GS_N; k += 256u) { atomicStore(&wk[wb + k], 0u); atomicStore(&wk[wb + GS_N + k], INV); atomicStore(&wk[wb + 2u * GS_N + k], 0u); }
   storageBarrier(); workgroupBarrier();
@@ -61,6 +62,8 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
         var jf = 0.0; if (b < 4u) { jf = cur[o + 3u][b]; } else { jf = cur[o + 4u][b - 4u]; } if (jf < 0.5) { continue; }
         let j = u32(round(jf)) - 1u; let kj = loc[j];
         if (kj >= n || mem[off + kj] != j) { continue; }
+        // find_splits와 같게: 지금 거리가 SPLIT_BOND_MAX 넘게 늘어난 결합(무른 결합이 실처럼 남은 것)으로는 잇지 않는다
+        if (u.bmax > 0.0 && distance(cur[o].xy, cur[j * 8u].xy) > u.bmax) { continue; }
         let lj = lab[kj]; if (lj != INV) { m = min(m, lj); }
       }
       m = min(m, lab[m]);
@@ -110,6 +113,39 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
       mk &= ~(1u << b); if (mk != 0u) { atomicOr(&adj[b], mk); }
     }
     workgroupBarrier();
+    // find_splits와 같게(HOLE_BRIDGE_CUR): 지금 자리도 가까워야(쉼 거리 + bcur 안) 다리로 잇는다. 격자(칸 = 다리 거리 + bcur) 3×3 이웃으로 어림
+    if (u.bcur > 0.0) {
+      let cs2 = cs + u.bcur;
+      if (li == 0u) { atomicStore(&bb[0], 1 << 30); atomicStore(&bb[1], 1 << 30); atomicStore(&bb[2], -(1 << 30)); atomicStore(&bb[3], -(1 << 30)); }
+      for (var k = li; k < GS_N; k += 256u) { atomicStore(&wk[wb + 2u * GS_N + k], 0u); }
+      storageBarrier(); workgroupBarrier();
+      for (var k = li; k < n; k += 256u) {
+        let r = lab[k]; if (r == INV) { continue; } let b = atomicLoad(&wk[wb + GS_N + r]); if (b == INV) { continue; }
+        let c = vec2<i32>(floor(cur[mem[off + k] * 8u].xy / cs2));
+        atomicMin(&bb[0], c.x); atomicMin(&bb[1], c.y); atomicMax(&bb[2], c.x); atomicMax(&bb[3], c.y);
+      }
+      workgroupBarrier();
+      let cx0 = atomicLoad(&bb[0]); let cy0 = atomicLoad(&bb[1]); let cgw = atomicLoad(&bb[2]) - cx0 + 1; let cgh = atomicLoad(&bb[3]) - cy0 + 1;
+      if (li == 0u) { uq = select(0u, 1u, cgw * cgh > i32(GS_N)); }
+      if (workgroupUniformLoad(&uq) != 0u) { return; }
+      for (var k = li; k < n; k += 256u) {
+        let r = lab[k]; if (r == INV) { continue; } let b = atomicLoad(&wk[wb + GS_N + r]); if (b == INV) { continue; }
+        let c = vec2<i32>(floor(cur[mem[off + k] * 8u].xy / cs2)) - vec2<i32>(cx0, cy0);
+        atomicOr(&wk[wb + 2u * GS_N + u32(c.y * cgw + c.x)], 1u << b);
+      }
+      storageBarrier(); workgroupBarrier();
+      for (var k = li; k < n; k += 256u) {
+        let r = lab[k]; if (r == INV) { continue; } let b = atomicLoad(&wk[wb + GS_N + r]); if (b == INV) { continue; }
+        let c = vec2<i32>(floor(cur[mem[off + k] * 8u].xy / cs2)) - vec2<i32>(cx0, cy0);
+        var mk = 0u;
+        for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let q = c + vec2<i32>(dx, dy);
+          if (q.x < 0 || q.y < 0 || q.x >= cgw || q.y >= cgh) { continue; } mk |= atomicLoad(&wk[wb + 2u * GS_N + u32(q.y * cgw + q.x)]); } }
+        mk &= ~(1u << b); if (mk != 0u) { atomicOr(&adjc[b], mk); }
+      }
+      workgroupBarrier();
+      if (li < 32u) { atomicAnd(&adj[li], atomicLoad(&adjc[li])); }
+      workgroupBarrier();
+    }
     if (li == 0u) {
       for (var a = 0u; a < nb; a++) { let m = atomicLoad(&adj[a]); for (var c = 0u; c < nb; c++) { if ((m & (1u << c)) != 0u) { let ra = bfind(a); let rc = bfind(c); if (ra != rc) { bpar[max(ra, rc)] = min(ra, rc); } } } }
       for (var a = 0u; a < nb; a++) { let ra = bfind(a); if (ra != a) { bsz[ra] += bsz[a]; bsz[a] = 0u; } }
