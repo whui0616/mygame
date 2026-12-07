@@ -71,7 +71,7 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
         let sx = shut(vec2<i32>(qc.x, c.y), s + 3u); let sy = shut(vec2<i32>(c.x, qc.y), s + 4u);
         hitX = sx || !sy;
         hitY = shut(vec2<i32>(c.x, qc.y), s + 5u) || !hitX;
-        // 운동량 받는 쪽: x 성분은 옆(x) 화소가 막았으면 그 화소, y 성분은 옆(y) 화소가 막았으면 그 화소 (PGW_DIAG=1 예전: 둘 다 대각선 화소).
+        // 운동량 받는 쪽: x 성분은 옆(x) 화소가 막았으면 그 화소, y 성분은 옆(y) 화소가 막았으면 그 화소 (기본 PGW_DIAG=예전: 둘 다 대각선 화소, PGW_SPLIT=1이면 나눠 받음).
         // 예전엔 포탄 뒷면 모서리에서 아래 벽(대각선)에 막힌 가스의 x 운동량까지 벽에, 포탄 화소에 y 운동량이 몰려 포탄이 포신 속에서 아래로 밀리다 튀었다
         if (!PGW_DIAG) { if (sx) { qcX = vec2<i32>(qc.x, c.y); } if (sy) { qcY = vec2<i32>(c.x, qc.y); } }
       } else { hitX = mx; hitY = my; }
