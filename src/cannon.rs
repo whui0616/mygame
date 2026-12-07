@@ -281,3 +281,133 @@ pub fn percussion(e: &mut crate::engine::Engine) {
     }
     println!("안 탐");
 }
+
+/// 뇌 속에서 멈춘 탄이 저절로 춤추는지 (PROBE=1 PROBE_SCENE=dance): 고정 뼈 상자 속 뇌(DANCE_TGT, 기본 BRAIN)에
+/// 버섯 모양 탄(DANCE_MAT 기본 COPPER, 22×6칸)을 DANCE_V m/s(기본 400)로 쏘고, 멈춘 뒤 탄 재질 입자 전체(덩어리+풀린 것)의
+/// 질량 중심·운동량, 덩어리에 남은 수, 풀린(grp0) 수를 찍는다. DANCE_NF 프레임(기본 240). DANCE_TIME=재생 %(기본 100)
+pub fn dance(e: &mut crate::engine::Engine) {
+    e.reset();
+    let (h, w) = (e.h as i32, e.w as i32);
+    let bone = e.db.id(&std::env::var("DANCE_BOX").unwrap_or("BONE".into())); let tgt = { let t = std::env::var("DANCE_TGT").unwrap_or("BRAIN".into()); if t == "none" { 0 } else { e.db.id(&t) } };
+    let bm = e.db.id(&std::env::var("DANCE_MAT").unwrap_or("COPPER".into()));
+    // DANCE_IN=1: 상자를 작게(DANCE_BW×DANCE_BH, 기본 60×40) 하고 탄을 상자 한가운데 뇌 속에 가만히(DANCE_V 기본 0) 만든다
+    let inside = std::env::var("DANCE_IN").is_ok();
+    let (bw, bh) = (env("DANCE_BW", 60.0) as i32, env("DANCE_BH", 40.0) as i32);
+    let small = inside || std::env::var("DANCE_BW").is_ok();
+    let (x0, x1, y0, y1) = if small { (w / 2 - bw / 2, w / 2 + bw / 2, h / 2 - bh / 2, h / 2 + bh / 2) } else { (120, w - 40, h / 2 - 50, h / 2 + 50) };
+    let xs = if inside { (w / 2 - 11) as f32 } else { (x0 - 3 - 26) as f32 };
+    let cy = (h / 2) as f32;
+    let in_b = |x: i32, y: i32| inside && x >= xs as i32 && x < xs as i32 + 22 && y >= cy as i32 - 3 && y < cy as i32 + 3;
+    let gb = e.new_group();
+    for x in x0 - 3..x1 + 3 { for y in y0 - 3..y1 + 3 { if x >= x0 && x < x1 && y >= y0 && y < y1 { continue; } e.spawn(x as f32 + 0.5, y as f32 + 0.5, bone, SpawnOpt { group: gb, flags: F_PIN, ..Default::default() }); } }
+    let gt = e.new_group();
+    if std::env::var("DANCE_TGT").map(|v| v == "none").unwrap_or(false) {
+        // 뇌 없이 고정 뼈 상자만: 탄이 앞 벽을 뚫고 상자 안에서 뒷벽에 부딪혀 뭉개진다
+    } else { for x in x0..x1 { for y in y0..y1 { if in_b(x, y) { continue; } e.spawn(x as f32 + 0.5, y as f32 + 0.5, tgt, SpawnOpt { group: gt, ..Default::default() }); } } }
+    // 앞 뼈 줄에 구멍(탄 지름)
+    e.frame(false, false); e.read_sync();
+    println!("화면 {w}×{h}, 뼈 상자 x {x0}~{x1} y {y0}~{y1}");
+    let g = e.new_group(); let v0 = crate::engine::ms_to_cells(env("DANCE_V", if inside { 0.0 } else { 400.0 }), e.db.sub);
+    for i in 0..22 { for j in -3..3 { let x = xs + i as f32; let y = cy + j as f32; e.spawn(x + 0.5, y + 0.5, bm, SpawnOpt { group: g, vx: v0, ..Default::default() }); } }
+    e.shoot.aero = env("DANCE_AERO", 1.0);
+    let mut tc = crate::snapshot::TimeCtl::default(); tc.set(env("DANCE_TIME", 100.0));
+    let base = e.sub_steps.max(1);
+    let nf = env("DANCE_NF", 240.0) as i32;
+    let mut f = 0;
+    while f < nf {
+        let (n, dt) = tc.steps(base, true); if n == 0 { continue; }
+        tc.run(e, n, dt); f += 1; e.read_sync();
+        if let Ok(dir) = std::env::var("PROBE_PNG") { if f % env("DANCE_PNGK", 10.0) as i32 == 0 { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); } }
+        let (mut m, mut px, mut py, mut sx, mut sy, mut ng, mut nl, mut nt) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0, 0, 0);
+        let mut tmax = -300.0f32;
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let mm = e.db.table_mass(bm) as f64;
+            m += mm; px += mm * p[2] as f64; py += mm * p[3] as f64; sx += mm * p[0] as f64; sy += mm * p[1] as f64; nt += 1; tmax = tmax.max(q[1]);
+            if (r[0] - g).abs() < 0.5 { ng += 1; } else if r[0] < 0.5 { nl += 1; } }
+        if std::env::var("LED_DBG").is_ok() {
+            // 마지막 세부 단계 패스별 Σm·v: 장갑 앞(0)→장갑 뒤(1)→물리 뒤(2)→형상 맞춤 뒤(3)→끝. 탄 재질 / 나머지(고정 빼고)
+            let a: Vec<Vec<[f32; 4]>> = (0..4).map(|k| e.read_dbg(k)).collect();
+            let nn = e.rb.n.min(a[0].len() / 8);
+            let sum = |d: &[[f32; 4]]| { let mut t = [[0.0f64; 2]; 2]; for s2 in 0..nn { let q = d[s2 * 8 + 1]; if q[0] < 0.5 { continue; } let r = d[s2 * 8 + 2]; if (r[1] as i32) & F_PIN != 0 { continue; } let mm = e.db.table_mass(q[0] as usize) as f64; let c = if q[0] as usize == bm { 0 } else { 1 }; t[c][0] += mm * d[s2 * 8][2] as f64; t[c][1] += mm * d[s2 * 8][3] as f64; } t };
+            let t: Vec<[[f64; 2]; 2]> = vec![sum(&a[0]), sum(&a[1]), sum(&a[2]), sum(&a[3]), sum(&e.rb.data)];
+            // 탄 둘레 3칸 안 입자(고정 빼고)의 물리 패스 Δ(m·v)와 그들의 중력 몫: 접촉 힘이 주고받기로 맞으면 Δ = 중력
+            {
+                let bp: Vec<[f32; 2]> = (0..nn).filter(|&s2| a[1][s2 * 8 + 1][0] as usize == bm).map(|s2| [a[1][s2 * 8][0], a[1][s2 * 8][1]]).collect();
+                let mut cells: std::collections::HashSet<(i32, i32)> = Default::default(); for p in &bp { for dx in -3..=3 { for dy in -3..=3 { cells.insert((p[0].floor() as i32 + dx, p[1].floor() as i32 + dy)); } } }
+                let (mut dpx, mut dpy, mut mg, mut nc) = (0.0f64, 0.0f64, 0.0f64, 0); let mut by: std::collections::BTreeMap<String, (f64, f64)> = Default::default();
+                for s2 in 0..nn { let q = a[1][s2 * 8 + 1]; if q[0] < 0.5 { continue; } let r = a[1][s2 * 8 + 2]; if (r[1] as i32) & F_PIN != 0 { continue; } let p = a[1][s2 * 8]; if !cells.contains(&(p[0].floor() as i32, p[1].floor() as i32)) { continue; }
+                    let mm = e.db.table_mass(q[0] as usize) as f64; let dx = mm * (a[2][s2 * 8][2] - p[2]) as f64; let dy = mm * (a[2][s2 * 8][3] - p[3]) as f64; dpx += dx; dpy += dy; mg += mm; nc += 1;
+                    let key = format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else if r[0] > 0.5 { "(덩어리)" } else { "" }); let en = by.entry(key).or_default(); en.0 += dx; en.1 += dy; }
+                let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3; let gy = mg * 1e-3 * 9.8 / (60.0 * e.db.sub as f64);
+                let t2: Vec<String> = by.iter().map(|(k, v)| format!("{k} ({:+.4},{:+.4})", v.0 * kk, v.1 * kk)).collect();
+                if std::env::var("PHYS_SPLIT").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 6; let mut c = [0.0f64; 10];
+                    for s2 in 0..nn.min(np) { if (a[1][s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } let b5 = xf[5 * np + s2]; let b4 = xf[4 * np + s2]; let mm = e.db.table_mass(a[1][s2 * 8 + 1][0] as usize) as f64;
+                        c[0] += b5[0] as f64; c[1] += b5[1] as f64; c[2] += b5[2] as f64; c[3] += b5[3] as f64; c[4] += b4[0] as f64; c[5] += b4[1] as f64; c[6] += b4[2] as f64; c[7] += b4[3] as f64;
+                        c[8] += mm * (a[2][s2 * 8][2] - a[1][s2 * 8][2]) as f64; c[9] += mm * (a[2][s2 * 8][3] - a[1][s2 * 8][3]) as f64; }
+                    let r = [c[8] - c[0] - c[2] - c[4] - c[6], c[9] - c[1] - c[3] - c[5] - c[7]];
+                    println!("  탄 물리 나눔 f{f} kg·m/s: 결합 ({:+.4},{:+.4}) 고정·덩어리 접촉 ({:+.4},{:+.4}) 낱개 접촉 ({:+.4},{:+.4}) 자리바꾸기 ({:+.4},{:+.4}) 나머지 ({:+.4},{:+.4}) 합 ({:+.4},{:+.4})", c[0] * kk, c[1] * kk, c[2] * kk, c[3] * kk, c[4] * kk, c[5] * kk, c[6] * kk, c[7] * kk, r[0] * kk, r[1] * kk, c[8] * kk, c[9] * kk); }
+                println!("  둘레 f{f}: 입자 {nc} 물리 Δp ({:+.4},{:+.4}) 중력 몫 (0,{:+.4}) kg·m/s | {}", dpx * kk, dpy * kk, gy, t2.join(" · "));
+            }
+            let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3;
+            let d = |i: usize, c: usize| format!("({:+.4},{:+.4})", (t[i + 1][c][0] - t[i][c][0]) * kk, (t[i + 1][c][1] - t[i][c][1]) * kk);
+            println!("  pass f{f} kg·m/s 탄: 장갑 {} 물리 {} 맞춤 {} 나머지 {} | 그 밖: 장갑 {} 물리 {} 맞춤 {} 나머지 {}", d(0, 0), d(1, 0), d(2, 0), d(3, 0), d(0, 1), d(1, 1), d(2, 1), d(3, 1));
+        }
+        if std::env::var("DANCE_NB").is_ok() && f % 5 == 0 {
+            // 탄 입자 1.5칸 안 다른 입자: 재질별 수, 탄보다 위(y 작음)/아래
+            let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+            for s2 in 0..e.rb.n { if e.rb.data[s2 * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[s2 * 8]; cells.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default().push(s2); }
+            let mut hist: std::collections::BTreeMap<String, [usize; 2]> = Default::default(); let mut seen = std::collections::HashSet::new();
+            for s2 in 0..e.rb.n { let q = e.rb.data[s2 * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s2 * 8];
+                for dx in -2..=2 { for dy in -2..=2 { if let Some(v) = cells.get(&(p[0].floor() as i32 + dx, p[1].floor() as i32 + dy)) { for &j in v { let qj = e.rb.data[j * 8 + 1]; if qj[0] as usize == bm { continue; } let pj = e.rb.data[j * 8]; let d = ((pj[0] - p[0]).powi(2) + (pj[1] - p[1]).powi(2)).sqrt(); if d > 1.5 || !seen.insert(j) { continue; }
+                    let rj = e.rb.data[j * 8 + 2]; let key = format!("{}{}", e.db.mats[qj[0] as usize].name, if (rj[1] as i32) & F_PIN != 0 { "(고정)".to_string() } else if rj[0] > 0.5 { format!("(g{:.0}{})", rj[0], if (rj[0] - gt).abs() < 0.5 { "=원래 뇌" } else { "" }) } else { String::new() }); hist.entry(key).or_default()[if pj[1] < p[1] { 0 } else { 1 }] += 1; } } } } }
+            let t: Vec<String> = hist.iter().map(|(k, v)| format!("{k} 위{} 아래{}", v[0], v[1])).collect();
+            println!("  이웃 f{f}: {}", t.join(" · "));
+            // 탄 옆 원래 뇌 조각이 상자 안 뇌와 이어지는 '병목' 결합 길이 (결합을 짧은 것부터 이어 갈 때 둘이 처음 만나는 길이) 와 그때 결합 수
+            let lim = e.rb.n; let d = &e.rb.data;
+            let near: Vec<usize> = seen.iter().copied().filter(|&j| (d[j * 8 + 2][0] - gt).abs() < 0.5).collect();
+            if !near.is_empty() {
+                let mut ed: Vec<(f32, usize, usize)> = Vec::new();
+                for s2 in 0..lim { if (d[s2 * 8 + 2][0] - gt).abs() > 0.5 || d[s2 * 8 + 1][0] < 0.5 { continue; } for k in 0..8 { let jf = if k < 4 { d[s2 * 8 + 3][k] } else { d[s2 * 8 + 4][k - 4] }; if jf < 0.5 { continue; } let j = jf.round() as usize - 1; if j >= lim || j <= s2 || (d[j * 8 + 2][0] - gt).abs() > 0.5 { continue; } let (a, b) = (d[s2 * 8], d[j * 8]); ed.push((((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt(), s2, j)); } }
+                ed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                let mut par: Vec<usize> = (0..lim).collect();
+                fn fd(p: &mut [usize], mut x: usize) -> usize { while p[x] != x { p[x] = p[p[x]]; x = p[x]; } x }
+                let inside: Vec<usize> = (0..lim).filter(|&j| (d[j * 8 + 2][0] - gt).abs() < 0.5 && d[j * 8][0] > (x0 + 20) as f32 && d[j * 8][0] < (x1 - 20) as f32 && d[j * 8][1] > (y0 + 10) as f32 && d[j * 8][1] < (y1 - 10) as f32).take(1).collect();
+                let mut hit = None;
+                if let Some(&c) = inside.first() { for (k, &(l, a, b)) in ed.iter().enumerate() { let (ra, rb) = (fd(&mut par, a), fd(&mut par, b)); if ra != rb { par[ra] = rb; } if k % 64 == 0 || l > 1.3 { let rc = fd(&mut par, c); if near.iter().any(|&n| fd(&mut par, n) == rc) { hit = Some(l); break; } } } }
+                let n2 = ed.iter().filter(|x| x.0 > 2.0).count(); let n3 = ed.iter().filter(|x| x.0 > 3.0).count();
+                let mut fc: std::collections::BTreeMap<i32, usize> = Default::default(); for &j in &near { *fc.entry((d[j * 8 + 2][1] as i32) & (F_BROKEN | 4 | 8 | 32768 | 2097152)).or_default() += 1; }
+                let nb: Vec<usize> = near.iter().map(|&j| (0..8).filter(|&k| (if k < 4 { d[j * 8 + 3][k] } else { d[j * 8 + 4][k - 4] }) > 0.5).count()).collect();
+                println!("  조각 깃발 f{f}: {:?} 결합 수 {:?}", fc, &nb[..nb.len().min(20)]);
+                println!("  병목 f{f}: {:?} 칸 (원래 뇌 결합 {}개, 2칸 넘는 것 {n2}, 3칸 넘는 것 {n3})", hit, ed.len());
+            }
+        }
+        if std::env::var("DANCE_BOND").is_ok() && f % 5 == 0 {
+            // 탄 입자의 결합 상대: 재질·덩어리·고정·지금 거리
+            let d = &e.rb.data; let mut hist: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+            for s2 in 0..e.rb.n { if d[s2 * 8 + 1][0] as usize != bm { continue; } for k in 0..8 { let jf = if k < 4 { d[s2 * 8 + 3][k] } else { d[s2 * 8 + 4][k - 4] }; if jf < 0.5 { continue; } let j = jf.round() as usize - 1; if j >= e.rb.n { continue; } let mj = d[j * 8 + 1][0] as usize; if mj == bm { continue; }
+                let rj = d[j * 8 + 2]; let r = ((d[j * 8][0] - d[s2 * 8][0]).powi(2) + (d[j * 8][1] - d[s2 * 8][1]).powi(2)).sqrt();
+                let key = format!("{}{}{}", e.db.mats[mj].name, if (rj[1] as i32) & F_PIN != 0 { "(고정)" } else { "" }, if (rj[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else { "" });
+                let en = hist.entry(key).or_insert((0, 0.0)); en.0 += 1; en.1 = en.1.max(r); } }
+            let t: Vec<String> = hist.iter().map(|(k, v)| format!("{k} {}개 최대 {:.1}칸", v.0, v.1)).collect();
+            println!("  탄 결합 f{f}: {}", if t.is_empty() { "다른 재질 없음".into() } else { t.join(" · ") });
+        }
+        if std::env::var("DANCE_DV").is_ok() && (f % 5 == 0 || std::env::var("DANCE_DV").map(|v| v == "all").unwrap_or(false)) {
+            // 마지막 세부 단계: 탄 입자와 그 둘레 2칸 입자의 패스별 Δv (장갑→물리→맞춤→끝), m/s
+            let a: Vec<Vec<[f32; 4]>> = (0..4).map(|k| e.read_dbg(k)).collect();
+            let nn = e.rb.n.min(a[0].len() / 8); let cv = |x: f32| cells_to_ms(x, e.db.sub);
+            let shot: Vec<usize> = (0..nn).filter(|&s2| (e.rb.data[s2 * 8 + 2][0] - g).abs() < 0.5).collect();
+            let (mut bx, mut by) = (0.0f32, 0.0f32); for &s2 in &shot { bx += e.rb.data[s2 * 8][0]; by += e.rb.data[s2 * 8][1]; } bx /= shot.len().max(1) as f32; by /= shot.len().max(1) as f32;
+            // 탄 입자별 물리 Δv 합과 가장 큰 것
+            let mut sp = [0.0f32; 2]; let mut big: Vec<(f32, usize)> = Vec::new();
+            for &s2 in &shot { let dv = [a[2][s2 * 8][2] - a[1][s2 * 8][2], a[2][s2 * 8][3] - a[1][s2 * 8][3]]; sp[0] += dv[0]; sp[1] += dv[1]; big.push((dv[1], s2)); }
+            big.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
+            println!("  dv f{f}: 탄 중심 ({bx:.1},{by:.1}) 물리 Δv 평균 ({:.2},{:.2}) m/s, 맞춤 뒤 탄 v ({:.2},{:.2})", cv(sp[0] / shot.len() as f32), cv(sp[1] / shot.len() as f32), cv(a[3][shot[0] * 8][2]), cv(a[3][shot[0] * 8][3]));
+            for &(dvy, s2) in big.iter().take(if std::env::var("DANCE_DV").map(|v| v == "all").unwrap_or(false) { 1 } else { 4 }) { let p = a[1][s2 * 8]; println!("    탄 #{s2} ({:.1},{:.1}) 물리 Δvy {:.1} m/s", p[0], p[1], cv(dvy));
+                for j in 0..nn { if j == s2 || a[1][j * 8 + 1][0] < 0.5 { continue; } let pj = a[1][j * 8]; let r = ((pj[0] - p[0]).powi(2) + (pj[1] - p[1]).powi(2)).sqrt(); if r > 1.6 { continue; } let rj = a[1][j * 8 + 2]; if (rj[0] - g).abs() < 0.5 { continue; }
+                    println!("      ← #{j} {} ({:.2},{:.2}) v({:.1},{:.1}) g{:.0} fl{} 물리 Δv ({:.1},{:.1}) r {r:.2}", e.db.mats[a[1][j * 8 + 1][0] as usize].name, pj[0] - p[0], pj[1] - p[1], cv(pj[2]), cv(pj[3]), rj[0], rj[1] as i32, cv(a[2][j * 8][2] - pj[2]), cv(a[2][j * 8][3] - pj[3])); } }
+        }
+        if std::env::var("DANCE_W").is_ok() { let k = m.max(1e-9); let (cx, cy, vx, vy) = (sx / k, sy / k, px / k, py / k); let (mut lz, mut ii) = (0.0f64, 0.0f64);
+            for s2 in 0..e.rb.n { if (e.rb.data[s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } let p = e.rb.data[s2 * 8]; let (rx, ry) = (p[0] as f64 - cx, p[1] as f64 - cy); lz += rx * (p[3] as f64 - vy) - ry * (p[2] as f64 - vx); ii += rx * rx + ry * ry; }
+            let w = lz / ii.max(1e-9); println!("  회전 f{f}: ω {:.1} rad/s (가장자리 속도 {:.1} m/s), 덩어리 입자 {ng}", w as f32 * 60.0 * e.db.sub as f32, cells_to_ms((w * (ii / ng.max(1) as f64).sqrt()) as f32, e.db.sub)); }
+        if f % 5 == 0 || f < 5 || std::env::var("DANCE_DV").map(|v| v == "all").unwrap_or(false) { let k = m.max(1e-9); println!("f{f:03} t {:.0} ms | 탄 재질 {nt}개(덩어리 {ng}, 풀림 {nl}) 중심 ({:.1},{:.1}) 평균 v ({:.1},{:.1}) m/s 최고 {tmax:.0}°C 둘레 최대 바람 ({:.1},{:.1}) m/s", e.sim_t * 1000.0, sx / k, sy / k, cells_to_ms((px / k) as f32, e.db.sub), cells_to_ms((py / k) as f32, e.db.sub), { let mut b = (0.0f32, 0.0f32); for ax in -4..=4 { for ay in -4..=4 { let a = e.air_at((sx / k) as f32 + ax as f32 * 4.0, (sy / k) as f32 + ay as f32 * 4.0); if a.vx * a.vx + a.vy * a.vy > b.0 * b.0 + b.1 * b.1 { b = (a.vx, a.vy); } } } cells_to_ms(b.0, e.db.sub) }, { let mut b = (0.0f32, 0.0f32); for ax in -4..=4 { for ay in -4..=4 { let a = e.air_at((sx / k) as f32 + ax as f32 * 4.0, (sy / k) as f32 + ay as f32 * 4.0); if a.vx * a.vx + a.vy * a.vy > b.0 * b.0 + b.1 * b.1 { b = (a.vx, a.vy); } } } cells_to_ms(b.1, e.db.sub) }); }
+    }
+}
