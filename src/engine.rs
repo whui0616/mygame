@@ -322,6 +322,10 @@ impl Engine {
         let consts = consts + &format!("const MELT_PUSH: bool = {};\n", std::env::var("MELT_GHOST").is_err());
         // LJ_SPLIT: 깎이며 뚫는 탄 머리가 잃은 일 중 표적 몫은 U/V(경계면이 표적 쪽으로 간 몫), 나머지 (V−U)/V는 깎이는 탄 머리 자신의 소성 열 (테이트). 예전엔 전부 앞 표적 한 입자에 줘 구멍 판 입자가 깨지기도 전에 끓었다. 기본 끔(LJ_SPLIT=1로 켬): 8칸 판 뒤 파편이 6→3으로 줄어 뺌
         let consts = consts + &format!("const LJ_SPLIT: bool = {};\n", std::env::var("LJ_SPLIT").is_ok());
+        // PSEP_BLOCK: 무른 금속 자리 밀기가 다른 고체 쪽으로 안 가게 (PSEP_THRU=1이면 예전: 녹은 납이 멀쩡한 판을 새어 지나감)
+        let consts = consts + &format!("const PSEP_BLOCK: bool = {};\n", std::env::var("PSEP_THRU").is_err());
+        // MOLTEN_HIT: 녹은 금속도 고체와 빠른 충돌은 충격량으로 (MOLTEN_SOFT=1이면 예전: 용수철만이라 녹은 납이 판 입자 사이를 지나감)
+        let consts = consts + &format!("const MOLTEN_HIT: bool = {};\n", std::env::var("MOLTEN_SOFT").is_err());
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));

@@ -403,7 +403,10 @@ pub fn probe(e: &mut Engine) {
         if ft { e.gpu_wait(); }
         let t0 = std::time::Instant::now(); e.t_enc = 0.0; e.t_submit = 0.0;
         if std::env::var("LED_DBG").is_ok() { e.clear_xfer_dbg(); }
+        // BS_TRACE=번호 PROBE_TF=첫,끝: 그 시험 프레임들 동안 입자 하나를 세부 단계·패스마다 찍기 (bounce 장면과 같은 엔진 trace)
+        if let Ok(tf) = std::env::var("PROBE_TF") { let v: Vec<i32> = tf.split(',').filter_map(|x| x.parse().ok()).collect(); e.trace_on = e.trace.is_some() && f as i32 >= v[0] && f as i32 <= *v.get(1).unwrap_or(&v[0]); }
         e.frame(true, false);
+        if !e.trace_out.is_empty() { e.read_sync(); println!("  trace f{f}:"); for l in e.trace_out.drain(..) { println!("{l}"); } }
         if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
         if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms (기록 {:.1} · 제출 {:.1}) · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, e.t_enc * 1e3, e.t_submit * 1e3, t0.elapsed().as_secs_f64() * 1e3); e.t_enc = 0.0; e.t_submit = 0.0; }
         if ft {
@@ -499,6 +502,16 @@ pub fn probe(e: &mut Engine) {
         if std::env::var("PROBE_SHOTPOS").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; if !ins(s, r[0]) { continue; }
                 println!("  탄자리 #{s} {} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) T={:.0}", e.db.mats[q[0] as usize].name, r[0], p[0], p[1], p[2], p[3], q[1]); }
+        }
+        // PROBE_TANOUT=f: 그 프레임에 판 줄(px+두께+1) 뒤로 넘어간 탄 입자 번호·자리·속도 (멀쩡한 판을 탄이 새어 지나가는지 보기)
+        if std::env::var("PROBE_TANOUT").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                if ins(s, r[0]) && p[0] > 201.0 { println!("  out#{s} m{} g={:.0} p=({:.2},{:.2}) v=({:.3},{:.3}) fl={} T={:.0}", q[0], r[0], p[0], p[1], p[2], p[3], r[1] as i32, q[1]); } }
+            // 칸(1×1)마다 입자 수: GCAP(7) 넘는 칸은 번호 큰 입자가 이웃 찾기에서 빠진다
+            let mut cnt: HashMap<(i32, i32), (u32, u32)> = HashMap::new();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let en = cnt.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default(); en.0 += 1; if !ins(s, e.rb.data[s * 8 + 2][0]) { en.1 += 1; } }
+            let mut over: Vec<_> = cnt.iter().filter(|(_, v)| v.0 > 7).collect(); over.sort();
+            println!("  칸 넘침(>7) {}곳: {:?}", over.len(), over.iter().take(30).map(|(k, v)| format!("{},{}:{}(남{})", k.0, k.1, v.0, v.1)).collect::<Vec<_>>());
         }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
