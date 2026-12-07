@@ -147,6 +147,18 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 let en = g.entry(r[0] as i64).or_insert((0, 1e9, -1e9, 1e9, -1e9, 0)); en.0 += 1; en.1 = en.1.min(p[0]); en.2 = en.2.max(p[0]); en.3 = en.3.min(p[1]); en.4 = en.4.max(p[1]); if (r[1] as i32) & F_PIN != 0 { en.5 += 1; } }
             for (k, v) in g.iter().filter(|v| v.1.0 > 3) { println!("     강철 덩어리 {k}: {}개 x {:.0}~{:.0} y {:.0}~{:.0} 고정 {}", v.0, v.1, v.2, v.3, v.4, v.5); }
         }
+        if std::env::var("CANNON_SHELLDUMP").is_ok() {
+            // 포탄 덩어리 입자: 자리 범위, 평균 온도, 깃발 합, 재질, 고정 수, 둘레(1.5칸) 다른 입자 재질
+            let (mut x0_, mut x1_, mut y0_, mut y1_, mut ts, mut n, mut fo, mut npin) = (1e9f32, -1e9f32, 1e9f32, -1e9f32, 0.0f32, 0, 0i32, 0);
+            let mut ms: std::collections::BTreeMap<String, u32> = Default::default();
+            let mut pts = vec![];
+            for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[0] - c.ball).abs() >= 0.5 { continue; } let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1];
+                x0_ = x0_.min(p[0]); x1_ = x1_.max(p[0]); y0_ = y0_.min(p[1]); y1_ = y1_.max(p[1]); ts += q[1]; n += 1; fo |= r[1] as i32; if (r[1] as i32) & F_PIN != 0 { npin += 1; } *ms.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; pts.push((p[0], p[1])); }
+            let mut nb: std::collections::BTreeMap<String, u32> = Default::default();
+            for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if (r[0] - c.ball).abs() < 0.5 { continue; } let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; }
+                if pts.iter().any(|t| (t.0 - p[0]).abs() < 1.5 && (t.1 - p[1]).abs() < 1.5) { *nb.entry(format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & F_PIN != 0 { "(고정)" } else { "" })).or_default() += 1; } }
+            println!("     포탄 덩어리 {n}개 x {x0_:.1}~{x1_:.1} y {y0_:.1}~{y1_:.1} 평균 {:.0}°C 깃발합 {fo} 고정 {npin} 재질 {ms:?} | 둘레 {nb:?}", ts / n.max(1) as f32);
+        }
         let lg = e.pg_ledger();
         println!("   가스 힘 충격량 x (N·s): 고체 {:.2} 가스 {:.2} 고정 {:.2}", lg[0], lg[1], lg[2]);
         if std::env::var("CANNON_DBG").is_ok() {
@@ -196,6 +208,28 @@ pub fn slide(e: &mut crate::engine::Engine) {
         for &s in &ids { let p = e.rb.data[s * 8]; if (e.rb.data[s * 8 + 2][0] - gb).abs() < 0.5 { sx += p[0]; svx += p[2]; n += 1.0; } }
         let x = sx / n.max(1.0); let x0v = *x0.get_or_insert(x);
         if f % 5 == 0 { println!("f{f:02} t {:.0} ms | 덩어리 x {:.1} (밀린 {:.1} cm) vx {:.2} m/s", e.sim_t * 1000.0, x, (x - x0v) * CELL_M * 100.0, cells_to_ms(svx / n.max(1.0), e.db.sub)); }
+    }
+}
+
+/// 벽 타고 오르기 시험 (PROBE=1 PROBE_SCENE=climb): 바닥 위 강철 덩어리(CLIMB_W×CLIMB_H, 기본 7×6)를 오른쪽으로 CLIMB_V m/s(30)로
+/// 고정 강철 벽(CLIMB_EDGE=1이면 화면 오른쪽 끝)에 부딪히게 하고 CLIMB_T °C(150)로 데운 뒤, 무게중심 y·vy를 찍는다. 중력이면 벽 옆에서 떨어지거나 서 있어야 한다
+pub fn climb(e: &mut crate::engine::Engine) {
+    e.reset();
+    let st = e.db.id("STEEL"); let (h, w) = (e.h as i32, e.w as i32);
+    let edge = env("CLIMB_EDGE", 0.0) > 0.5;
+    let gf = e.new_group();
+    for x in 0..w { for y in h - 8..h - 5 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: gf, flags: F_PIN, ..Default::default() }); } }
+    let wx = if edge { w } else { 300 };
+    if !edge { let gw = e.new_group(); for x in wx..wx + 2 { for y in h - 70..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: gw, flags: F_PIN, ..Default::default() }); } } }
+    let (bw, bh) = (env("CLIMB_W", 7.0) as i32, env("CLIMB_H", 6.0) as i32);
+    let gb = e.new_group(); let v0 = crate::engine::ms_to_cells(env("CLIMB_V", 30.0), e.db.sub); let t = env("CLIMB_T", 150.0);
+    for x in wx - bw - 6..wx - 6 { for y in h - 8 - bh..h - 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: gb, vx: v0, temp: Some(t), ..Default::default() }); } }
+    e.frame(false, false); e.read_sync();
+    for f in 0..env("PROBE_NF", 90.0) as i32 {
+        e.frame(true, false); e.read_sync();
+        let (mut sx, mut sy, mut svx, mut svy, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for s in 0..e.rb.n { if (e.rb.data[s * 8 + 2][0] - gb).abs() < 0.5 { let p = e.rb.data[s * 8]; sx += p[0]; sy += p[1]; svx += p[2]; svy += p[3]; n += 1.0; } }
+        if f % 5 == 0 { println!("f{f:02} t {:.0} ms | 덩어리 {n}개 x {:.1} y {:.1} (바닥 위 {:.1}칸) vx {:.2} vy {:.2} m/s", e.sim_t * 1000.0, sx / n.max(1.0), sy / n.max(1.0), (h - 8) as f32 - sy / n.max(1.0) - bh as f32 / 2.0, cells_to_ms(svx / n.max(1.0), e.db.sub), cells_to_ms(svy / n.max(1.0), e.db.sub)); }
     }
 }
 
