@@ -9,7 +9,7 @@ pub enum Pick { Mat(usize), Tool(&'static str) }
 
 pub struct Scene { pub key: &'static str, pub name: &'static str }
 
-pub const LIST: [Scene; 14] = [
+pub const LIST: [Scene; 15] = [
     Scene { key: "range", name: "관통 시험장" },
     Scene { key: "bridge", name: "무너지는 다리" },
     Scene { key: "tank", name: "유리 수조" },
@@ -23,6 +23,7 @@ pub const LIST: [Scene; 14] = [
     Scene { key: "armor", name: "장갑 시험" },
     Scene { key: "bombs", name: "폭약 시험장" },
     Scene { key: "cannon", name: "화약 대포" },
+    Scene { key: "cannon2", name: "무연화약 대포" },
     Scene { key: "empty", name: "빈 실험대" },
 ];
 
@@ -368,7 +369,9 @@ pub fn build(db: &MatDb, key: &str) -> Option<Sketch> {
             b.tools(tl("fire"), ERASE);
             b.text("폭약 시험장", "왼쪽부터 폭약, 고성능 폭약, 파편 폭약, 냉기 폭탄, 전자기 폭탄이에요. 점화 도구로 하나씩 눌러 보세요. 고성능 폭약은 불로는 안 터지니 옆 폭약을 먼저 터뜨리거나 전기를 흘려야 해요. 오른쪽 강철판 위 테르밋도 점화해 보세요. 속도를 10%쯤으로 낮추면 슬로모션으로 볼 수 있어요.");
         }
-        "cannon" => {
+        "cannon" | "cannon2" => {
+            // cannon2 '무연화약 대포': 같은 포신·포탄에 약실만 무연화약(점화 구멍은 실제 포처럼 흑색 화약 점화약), 과녁에 강철판을 더함
+            let sp = key == "cannon2";
             // 화약 대포 (src/cannon.rs 시험과 같은 꼴): 안지름 6칸(6.5 cm) 강철 포신 140칸(1.5 m), 벽 4칸, 뒤는 막힘.
             // 약실에 흑색 화약 12×6칸(86 g), 그 앞에 포신에 꼭 맞는 강철 포탄 8×6칸(374 g). 약실 위 점화 구멍에 화약을 채워 두었다
             let (wall, steel, gp, wood, concrete) = m!(WALL, STEEL, GUNPOW, WOOD, CONCRETE);
@@ -387,12 +390,20 @@ pub fn build(db: &MatDb, key: &str) -> Option<Sketch> {
             // 점화 구멍 (약실 위, 화약으로 채움)
             let vx = x0 + 3;
             for y in y0 - thick..y0 { b.nr(vx, y, vx, y, gp, false, Some(0)); }
-            b.n(x0 + 1, y0, x0 + 12, y1 - 1, gp);
-            b.nr(x0, y0, x0, y1 - 1, gp, false, Some(0));
+            let charge = if sp { b.m("SPOW") } else { gp };
+            b.n(x0 + 1, y0, x0 + 12, y1 - 1, charge);
+            b.nr(x0, y0, x0, y1 - 1, charge, false, Some(0));
             b.n(x0 + 13, y0, x0 + 20, y1 - 1, steel);
             // 과녁: 나무 판과 콘크리트 벽
             b.np(330, 150, 335, 199, wood);
             b.np(420, 120, 431, 199, concrete);
+            if sp {
+                // 강철판 2칸(2.2 cm, 바닥에 고정) — 나무와 콘크리트 사이
+                b.np(375, 140, 376, 199, steel);
+                b.tools(tl("fire"), ERASE);
+                b.text("무연화약 대포", "약실에 무연화약을 넣은 대포예요. 같은 무게의 흑색 화약보다 가스를 3배 넘게 내서 포탄이 1.5배쯤 빨리(약 700~800 m/s) 나가고, 흰 연기가 거의 없어요. 점화 구멍은 실제 포처럼 흑색 화약이 불씨 역할을 해요. 점화 도구로 포신 뒤쪽 위 점화 구멍을 눌러 보세요. 과녁은 나무판, 강철판(2.2 cm), 콘크리트 벽이에요.");
+                return Some(b.s);
+            }
             b.tools(tl("fire"), ERASE);
             b.text("화약 대포", "점화 도구로 포신 뒤쪽 위의 점화 구멍(화약)을 누르면 약실 화약이 타면서 가스 압력으로 포탄이 날아가요. 슬로모션(1~10%)으로 보면 포신 안에서 빨라지는 게 보여요. 직접 만들 때는 고정한 강철로 한쪽이 막힌 포신을 그리고, 안에 화약, 그 앞에 구멍을 꽉 채우는 포탄을 넣고, 화약까지 이어지는 점화 구멍을 남겨 두세요.");
         }
