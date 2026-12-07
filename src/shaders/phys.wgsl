@@ -563,7 +563,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // MOLTEN_HIT: 녹은 금속은 고체와 빠르게 부딪칠 때 고체 조각처럼 충격량으로 법선 속도를 지운다(양쪽 같은 판단, 녹은 것끼리는 예전대로 용수철).
             // 예전엔 액체라 용수철만 받아, 짓눌려 녹은 납이 100 m/s로 멀쩡한 강철 판 입자 사이를 그대로 지나갔다(납 350 → 3칸 판 '관통')
             let molI = MOLTEN_HIT && mat == M_MOLTEN; let molJ = MOLTEN_HIT && mj == M_MOLTEN;
-            let fastHit = !inBody && ((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2) || (molI && kj <= 2) || (kind <= 2 && molJ)) && vn < -0.3 && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
+            // REL_LED: 덩어리에 안 묶인 멀쩡한 고체 낱개(덩어리에서 풀린 연성 금속 소성 영역 등, 결합으로 이어져 있음)와 덩어리의 느린 쌍(restV < 다가오는 속도 < 0.3)도
+            // 빠른 쌍처럼 낱개 쪽이 충격량을 받고 같은 양을 장부(gImpB)로 덩어리에 넘긴다. 예전엔 덩어리 쪽만 속도 충격량을 받고 낱개 쪽은 아무것도 안 받아,
+            // 멈춘 포탄·탄이 결합 남은 제 조각들과 맞닿은 채 반작용 없이 밀려 혼자 떠오르고 춤췄다 (REL_LED_OFF=1이면 예전)
+            let relL = REL_LED && ledPh && kind == 1 && !broken && grp < 0.5 && jBody && !infinite && vn < -u.restV;
+            let fastHit = !inBody && ((((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2) || (molI && kj <= 2) || (kind <= 2 && molJ)) && vn < -0.3) || relL) && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
@@ -770,7 +774,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다
-                let freeFast = ledPh && !jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((fl0 & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5;
+                let freeFast = (ledPh && !jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((fl0 & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u)) && kind <= 2 && kj <= 2 && vn < -0.3 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5)
+                  || (REL_LED && ledPh && !jBody && !pinj && kj == 1 && (flj & F_BROKEN) == 0 && Rj.x < 0.5 && kind <= 2 && !sameGrp(grp, Rj.x) && n0.z < 1e5 && MT(mj, 7).y < 0.5 && vn < -u.restV);   // REL_LED: 위 낱개 쪽 relL과 같은 쌍
                 // 판 입자가 강체 덩어리(탄)와 맞으면: 덩어리는 접촉 충격량 합을 접촉 입자 수로 나눠 받으니(강체 맞춤), 판 입자도 같은 수로 나눠 받아야
                 // 주고받은 운동량이 같다 (안 나누면 판이 탄이 잃은 운동량의 접촉 수 배를 받아 에너지가 생겼다)
                 if ((fl0 & F_LSM) != 0 && jBody && (flj & F_LSM) == 0 && PLATE_MPM && LSM_ONE && !freeFast) { oneP += dp; if (dot(dp, dp) > oneM) { oneM = dot(dp, dp); oneJ = j; } }
@@ -1177,10 +1182,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 명시적 적분이 진동을 키워 운동 에너지가 생긴다. 박힌 탄 둘레가 실시간(dt=1) 단계에서 터지듯 튀어 그 에너지가 열이 되었다 (박히면 열이 갑자기 두세 배).
     // 그만큼 용수철 힘만 줄인다 (연성 금속만. 보통은 k·dt²이 이보다 작아 그대로)
     let kdt2 = kSum * dt * dt;
-    if (kdt2 > SPRING_KDT2 && solid && ductM(mat) && (u32(u.pad2) & 16384u) == 0u) { let sc = 1.0 - SPRING_KDT2 / kdt2; acc -= accS * sc; accC -= accSC * sc; }
+    // 덩어리(강체)에 묶인 입자는 빼다(KDT_BODY, KDT_BODY_OLD=1이면 예전): 덩어리 속도는 강체 맞춤이 몸 전체 질량으로 내니 입자 하나의 명시적 적분 안정은 상관없고,
+    // 이 입자 쪽만 용수철 힘을 줄이면 상대(결합 남은 풀린 조각·낱개)는 다 받아 주고받기가 깨진다. 멈춘 포탄이 제 조각들에 둘러싸인 채 이 차이로
+    // 공중에서도 중력의 10~20배 힘을 받아 혼자 떠오르고 춤췄다
+    if (kdt2 > SPRING_KDT2 && solid && ductM(mat) && (u32(u.pad2) & 16384u) == 0u && !(KDT_BODY && inBody)) { let sc = 1.0 - SPRING_KDT2 / kdt2; acc -= accS * sc; accC -= accSC * sc; if (PHYS_SPLIT) { accDE -= accS * sc; } }
     var dvc = accC * dt; if (gImpN > 0.0) { dvc += gImp / gImpN; }
     var dvcK = 1.0;
-    if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; dvc *= dvcK; } }
+    if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; if (PHYS_SPLIT) { accDE += dvc * (dvcK - 1.0) / max(dt, 1e-4); } dvc *= dvcK; } }
     if (FAST_FRIC && fQ > 0.0 && gImpN > 0.0) { let cS = CELL_M * 60.0 * u.sub; dTe += fQ * dvcK / gImpN * 1e-3 * cS * cS / max(Ci, 0.1); }
     if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; xTag = 0.0; }
     if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK) - 0.5 * mass * sK * sK * gM); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); edAdd(72u, hJ); } }

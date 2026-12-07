@@ -159,6 +159,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
                 if pts.iter().any(|t| (t.0 - p[0]).abs() < 1.5 && (t.1 - p[1]).abs() < 1.5) { *nb.entry(format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & F_PIN != 0 { "(고정)" } else { "" })).or_default() += 1; } }
             println!("     포탄 덩어리 {n}개 x {x0_:.1}~{x1_:.1} y {y0_:.1}~{y1_:.1} 평균 {:.0}°C 깃발합 {fo} 고정 {npin} 재질 {ms:?} | 둘레 {nb:?}", ts / n.max(1) as f32);
         }
+        if std::env::var("CANNON_SPLIT").is_ok() { pass_split(e, c.ball, &format!("f{f:02}")); }
         let lg = e.pg_ledger();
         println!("   가스 힘 충격량 x (N·s): 고체 {:.2} 가스 {:.2} 고정 {:.2}", lg[0], lg[1], lg[2]);
         if std::env::var("CANNON_DBG").is_ok() {
@@ -209,6 +210,55 @@ pub fn slide(e: &mut crate::engine::Engine) {
         let x = sx / n.max(1.0); let x0v = *x0.get_or_insert(x);
         if f % 5 == 0 { println!("f{f:02} t {:.0} ms | 덩어리 x {:.1} (밀린 {:.1} cm) vx {:.2} m/s", e.sim_t * 1000.0, x, (x - x0v) * CELL_M * 100.0, cells_to_ms(svx / n.max(1.0), e.db.sub)); }
     }
+}
+
+/// 덩어리 g의 마지막 세부 단계 패스별 Σm·Δv (kg·m/s): 장갑, 물리(PHYS_SPLIT이면 결합/고정·덩어리/낱개/자리바꾸기/나머지), 형상 맞춤, 그 뒤. LED_DBG=1 필요
+pub fn pass_split(e: &crate::engine::Engine, g: f32, tag: &str) {
+    let a: Vec<Vec<[f32; 4]>> = (0..4).map(|k| e.read_dbg(k)).collect();
+    if a[0].is_empty() { return; }
+    let nn = e.rb.n.min(a[0].len() / 8);
+    let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3;
+    let mut d = [[0.0f64; 2]; 4]; let mut mg = 0.0f64; let mut c = [0.0f64; 8];
+    let xf = if std::env::var("PHYS_SPLIT").is_ok() { e.read_xfer() } else { vec![] }; let np = xf.len() / 6;
+    for s2 in 0..nn { if (a[1][s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } let q = a[1][s2 * 8 + 1]; if q[0] < 0.5 { continue; } let mm = e.db.table_mass(q[0] as usize) as f64; mg += mm;
+        let st = [&a[0], &a[1], &a[2], &a[3]]; let end = &e.rb.data;
+        for k in 0..4 { let (x0, x1) = if k < 3 { (st[k][s2 * 8], st[k + 1][s2 * 8]) } else { (st[3][s2 * 8], end[s2 * 8]) }; d[k][0] += mm * (x1[2] - x0[2]) as f64; d[k][1] += mm * (x1[3] - x0[3]) as f64; }
+        if s2 < np { let b5 = xf[5 * np + s2]; let b4 = xf[4 * np + s2]; for k in 0..4 { c[k] += b5[k] as f64; c[4 + k] += b4[k] as f64; } } }
+    let gy = mg * 1e-3 * 9.8 / (60.0 * e.db.sub as f64);
+    // 둘레 3칸 안 모든 입자(고정 빼고) 패스별 Σm·Δv와 재질별 물리 Δp: 안쪽 힘이 주고받기로 맞으면 공중에선 물리 Δp 합 = 0, 형상·그 뒤 합 = 중력
+    {
+        let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
+        for s2 in 0..nn { if (a[1][s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } let p = a[1][s2 * 8]; for dx in -3..=3 { for dy in -3..=3 { cells.insert((p[0].floor() as i32 + dx, p[1].floor() as i32 + dy)); } } }
+        let mut dd = [[0.0f64; 2]; 4]; let mut mc = 0.0f64; let mut nc = 0; let mut by: std::collections::BTreeMap<String, (f64, f64, u32)> = Default::default(); let mut npin = 0;
+        for s2 in 0..nn { let q = a[1][s2 * 8 + 1]; if q[0] < 0.5 { continue; } let p = a[1][s2 * 8]; if !cells.contains(&(p[0].floor() as i32, p[1].floor() as i32)) { continue; } let r = a[1][s2 * 8 + 2];
+            if (r[1] as i32) & F_PIN != 0 { npin += 1; continue; }
+            let mm = e.db.table_mass(q[0] as usize) as f64; mc += mm; nc += 1;
+            let st = [&a[0], &a[1], &a[2], &a[3]]; let end = &e.rb.data;
+            for k in 0..4 { let (x0, x1) = if k < 3 { (st[k][s2 * 8], st[k + 1][s2 * 8]) } else { (st[3][s2 * 8], end[s2 * 8]) }; dd[k][0] += mm * (x1[2] - x0[2]) as f64; dd[k][1] += mm * (x1[3] - x0[3]) as f64; }
+            let key = format!("{}{}", e.db.mats[q[0] as usize].name, if (r[0] - g).abs() < 0.5 { "(탄)" } else if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else if r[0] > 0.5 { "(덩어리)" } else { "" });
+            let en = by.entry(key).or_default(); en.0 += mm * (a[2][s2 * 8][2] - a[1][s2 * 8][2]) as f64; en.1 += mm * (a[2][s2 * 8][3] - a[1][s2 * 8][3]) as f64; en.2 += 1; }
+        let gc = mc * 1e-3 * 9.8 / (60.0 * e.db.sub as f64);
+        let xf = if std::env::var("PHYS_SPLIT").is_ok() { e.read_xfer() } else { vec![] }; let np = xf.len() / 6;
+        if np > 0 { let mut cc = [0.0f64; 8]; let mut ccb = [0.0f64; 8]; let mut rem: std::collections::BTreeMap<String, (f64, f64, u32)> = Default::default();
+            for s2 in 0..nn.min(np) { let q = a[1][s2 * 8 + 1]; if q[0] < 0.5 { continue; } let p = a[1][s2 * 8]; if !cells.contains(&(p[0].floor() as i32, p[1].floor() as i32)) { continue; } let r = a[1][s2 * 8 + 2]; if (r[1] as i32) & F_PIN != 0 { continue; }
+                let b5 = xf[5 * np + s2]; let b4 = xf[4 * np + s2]; let isb = r[0] > 0.5 && (r[1] as i32) & F_BROKEN == 0; let mm = e.db.table_mass(q[0] as usize) as f64;
+                let rx = mm * (a[2][s2 * 8][2] - a[1][s2 * 8][2]) as f64 - (b5[0] + b5[2] + b4[0] + b4[2]) as f64; let ry = mm * (a[2][s2 * 8][3] - a[1][s2 * 8][3]) as f64 - (b5[1] + b5[3] + b4[1] + b4[3]) as f64;
+                let gq = mm * 9.8 / (60.0 * e.db.sub as f64) / (cells_to_ms(1.0, e.db.sub) as f64);   // 중력 몫 (g·칸/세부단계)
+                let key = format!("{}{}", e.db.mats[q[0] as usize].name, if isb { "(덩어리)" } else if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else if r[0] > 0.5 { "(덩어리 번호)" } else { "(낱개)" }); let en = rem.entry(key).or_default(); en.0 += rx; en.1 += ry - gq; en.2 += 1;
+                let tgt = if isb { &mut ccb } else { &mut cc }; for k in 0..4 { tgt[k] += b5[k] as f64; tgt[4 + k] += b4[k] as f64; } }
+            println!("  {tag} 둘레 나머지(중력 뺌): {}", rem.iter().map(|(k, v)| format!("{k}×{} ({:+.4},{:+.4})", v.2, v.0 * kk, v.1 * kk)).collect::<Vec<_>>().join(" "));
+            let f2 = |c: &[f64; 8]| format!("결합 ({:+.4},{:+.4}) 고정·덩어리 ({:+.4},{:+.4}) 낱개 ({:+.4},{:+.4}) 줄임 ({:+.4},{:+.4})", c[0] * kk, c[1] * kk, c[2] * kk, c[3] * kk, c[4] * kk, c[5] * kk, c[6] * kk, c[7] * kk);
+            println!("  {tag} 둘레 나눔 덩어리 입자: {} | 낱개: {}", f2(&ccb), f2(&cc)); }
+        println!("  {tag} 둘레 {nc}개(고정 {npin}) 중력 몫 +{gc:.4}: 장갑 ({:+.4},{:+.4}) 물리 ({:+.4},{:+.4}) 형상 ({:+.4},{:+.4}) 그 뒤 ({:+.4},{:+.4}) | 물리 재질별 {}", dd[0][0] * kk, dd[0][1] * kk, dd[1][0] * kk, dd[1][1] * kk, dd[2][0] * kk, dd[2][1] * kk, dd[3][0] * kk, dd[3][1] * kk,
+            by.iter().map(|(k, v)| format!("{k}×{} ({:+.4},{:+.4})", v.2, v.0 * kk, v.1 * kk)).collect::<Vec<_>>().join(" "));
+    }
+    let f = |v: [f64; 2]| format!("({:+.4},{:+.4})", v[0] * kk, v[1] * kk);
+    let (mut cx, mut cy, mut cn) = (0.0f32, 0.0f32, 0.0f32); for s2 in 0..nn { if (a[1][s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } cx += a[1][s2 * 8][0]; cy += a[1][s2 * 8][1]; cn += 1.0; }
+    if cn > 0.0 { let (cx, cy) = (cx / cn, cy / cn); let mut b = (0.0f32, 0.0f32, 0.0f32); for ax in -3..=3 { for ay in -3..=3 { let q = e.air_at(cx + ax as f32 * 2.0, cy + ay as f32 * 2.0); if q.vx * q.vx + q.vy * q.vy > b.0 * b.0 + b.1 * b.1 { b = (q.vx, q.vy, q.p); } } }
+        println!("  {tag} 포탄 둘레 최대 바람 ({:.2},{:.2}) m/s 압력 {:.3}", cells_to_ms(b.0, e.db.sub), cells_to_ms(b.1, e.db.sub), b.2); }
+    let mut line = format!("  {tag} 덩어리 패스 Δp kg·m/s (중력 몫 +{gy:.4}): 장갑 {} 물리 {} 형상 {} 그 뒤 {}", f(d[0]), f(d[1]), f(d[2]), f(d[3]));
+    if np > 0 { line += &format!(" | 물리 나눔: 결합 {} 고정·덩어리 {} 낱개 {} 자리바꾸기 {} 나머지 {}", f([c[0], c[1]]), f([c[2], c[3]]), f([c[4], c[5]]), f([c[6], c[7]]), f([d[1][0] - c[0] - c[2] - c[4] - c[6], d[1][1] - c[1] - c[3] - c[5] - c[7]])); }
+    println!("{line}");
 }
 
 /// 벽 타고 오르기 시험 (PROBE=1 PROBE_SCENE=climb): 바닥 위 강철 덩어리(CLIMB_W×CLIMB_H, 기본 7×6)를 오른쪽으로 CLIMB_V m/s(30)로
