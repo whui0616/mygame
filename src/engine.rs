@@ -702,11 +702,15 @@ impl Engine {
         if adapt_split() && need >= adapt_min() {
             // 묶음마다 쪼갬 cur. 예산(cap = sub_budget/기본)을 넘으면 예전 규칙처럼 cap에서 멈추고 세부 단계 시간을 0.5칸/속도로 줄인다(게임 시간이 느려짐)
             let k = adapt_k().clamp(2, base.max(2)); let bsz = base.div_ceil(k); let cap = (budget / base).max(1);
+            // 기본 세부 단계 하나가 흘리는 게임 시간 tau는 예전 식(total·sdt/base)과 같게 둔다: 켬·끔이 프레임마다 같은 게임 시간을 흘려야 한다
+            // (예전엔 예산에 걸린 첫 묶음 뒤 느려진 묶음을 dt0/쪼갬으로 돌려, 포구 프레임이 끔보다 1.5 ms 더 흘렀다)
+            let tau = total as f32 * sdt / base as f32;
             let (mut bleft, mut cur, mut vcur) = (base, need, self.vfast.min(VCAP)); let mut cov = 0.0f32;
+            let _ = vcur;
             while bleft > 0 {
                 let nb = bleft.min(bsz); bleft -= nb;
-                let c2 = cur.min(cap); let sd = if cur > cap { (dt0 / c2 as f32).min(0.5 / vcur.max(1e-6)) } else { dt0 / c2 as f32 };
-                let pdt = if c2 > 1 || dt0 < 1.0 { sd } else { self.dt }; cov += (nb * c2) as f32 * sd;
+                let c2 = cur.clamp(1, cap); let sd = tau / c2 as f32;
+                let pdt = if c2 > 1 || dt0 < 1.0 || (sd - self.dt).abs() > 1e-6 { sd } else { self.dt }; cov += (nb * c2) as f32 * sd;
                 self.split = c2 as u32; self.sub_dt = sd;
                 let mut left = nb * c2;
                 while left > 0 {
@@ -722,13 +726,14 @@ impl Engine {
                 if bleft > 0 {
                     self.vf_gpu = f32::NAN;
                     let _ = self.device.poll(wgpu::PollType::wait_indefinitely()); self.awake_poll();
-                    if self.vf_gpu.is_finite() { vcur = self.vf_gpu.min(VCAP); let n2 = ((vcur * dt0) / 0.5 - 1e-3).ceil().max(1.0) as usize;
+                    if self.vf_gpu.is_finite() { vcur = self.vf_gpu.min(VCAP); let n2 = ((vcur * tau) / 0.5 - 1e-3).ceil().max(1.0) as usize;
                         if std::env::var("SPLIT_DBG").is_ok() { eprintln!("adapt f{} 남은 {bleft} 쪼갬 {c2} → {n2}", self.frame_no); } cur = n2; }
                 }
             }
             // 게임 시간: 위에서 예전 식(total·sdt)으로 더해 둔 것을 실제로 돈 만큼으로 고친다
             self.sim_t += (cov - total as f32 * sdt) as f64 * (FRAME_S as f64 / self.db.sub.max(1) as f64);
             self.time_scale = cov / (base as f32 * dt0);
+            if std::env::var("SPLIT_DBG").is_ok() { eprintln!("adapt f{} 게임 시간 {:.5} (예전 식 {:.5})", self.frame_no, cov, total as f32 * sdt); }
             self.air_due = air;
             if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
             return;
