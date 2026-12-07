@@ -1647,7 +1647,9 @@ impl Engine {
             // 전차 3칸 앞판 마개를 통째로 밀어내고 뒤판까지 갔다(끔은 앞판에서 멈춤). 단단한 탄은 예전처럼 닻 없음. PLATE_MID_PIN_R이 먼저
             let pys: Vec<f32> = reg.iter().filter(|&&s| lat(s) <= r0).map(|&s| { let mm = d[s as usize * 8 + 1][0] as usize; self.db.table[mm * self.db.mtw * 4 + 4] }).collect();
             let plate_y = pys.iter().sum::<f32>() / pys.len().max(1) as f32;
-            let soft = proj_y < plate_y * std::env::var("PLATE_MID_SOFT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
+            // 닻(F_PIN)은 세상에 붙은 점이라, 어디에도 고정되지 않은 덩어리(바닥에 놓인 상자·떠 있는 차체)에 걸면 탄 운동량이 세상으로 사라진다(핀 없는 상자 운동량 12095 → 0)
+            let pinned_g = mem.iter().any(|&s| (d[s * 8 + 2][1] as i32) & F_PIN != 0);
+            let soft = pinned_g && proj_y < plate_y * std::env::var("PLATE_MID_SOFT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
             let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if soft { std::env::var("PLATE_MID_PIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.5) } else { 0.0 });
             // 마개는 원래 덩어리에서 떼어 새 강체 덩어리로 (통째 판의 mid_plug와 같게). 예전엔 원래 덩어리에 남겨, 둘레가 판 입자로 빠진 뒤에도
             // 마개가 멀리 양끝 핀과 한 강체로 이어져 있었다: 포탄 800 30° → 양끝고정 8칸이 데스크탑에서 막히고 클라우드도 슬로 0.05에서 32%(끔 64%)
@@ -1720,7 +1722,9 @@ impl Engine {
         let ks: Vec<usize> = self.mpm.items.iter().enumerate().filter(|(_, it)| it.1 & 0x8000_0000 == 0 && (it.1 & 0x0fff_ffff) as i64 == g && (it.0 as usize) < lim && lat(it.0 as usize) <= r0).map(|(k, _)| k).collect();
         if ks.is_empty() { return; }
         let plate_y = ks.iter().map(|&k| { let m = d[self.mpm.items[k].0 as usize * 8 + 1][0] as usize; self.db.table[m * self.db.mtw * 4 + 4] }).sum::<f32>() / ks.len() as f32;
-        let anc_on = match env("PLATE_MID_KE") { Some(k) => kr < k as f64, None => proj_y < plate_y * env("PLATE_MID_SOFT").unwrap_or(0.5) };
+        // 어디에도 고정되지 않은 판(덩어리에 F_PIN이 하나도 없음)엔 닻을 걸지 않는다: 닻은 세상에 붙은 점이라 탄 운동량이 세상으로 사라진다
+        let pinned_g = (0..lim).any(|s| (d[s * 8 + 2][0] - g as f32).abs() < 0.25 && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_PIN != 0);
+        let anc_on = pinned_g && match env("PLATE_MID_KE") { Some(k) => kr < k as f64, None => proj_y < plate_y * env("PLATE_MID_SOFT").unwrap_or(0.5) };
         let pw = if anc_on { env("PLATE_MID_PIN").unwrap_or(2.5) } else { 0.0 };
         self.group_seq += 1.0; let ng = self.group_seq;
         let mut rel = vec![[0.0f32; 4]; lim]; let mut npin = 0;
