@@ -292,6 +292,7 @@ pub struct Engine {
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
     pub joint: crate::joint::Joint,
     heavy: Option<crate::heavy::Heavy>,
+    gsplit: Option<crate::gsplit::Gsplit>, gs_live: bool,
     /// 게임 안 실험 설정: 두꺼운 판 중간안(PLATE_MID 0.3 + 마개 + 덤), 판 휨 범위(PLATE_R 칸), 쏘는 표적을 무겁게(숨은 깊이 무게 ×HEAVY_K)
     pub plate_mid: bool, pub plate_lip: bool, pub plate_r: f32, pub heavy_target: bool,
 }
@@ -533,6 +534,7 @@ impl Engine {
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
         let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
         let heavy = crate::heavy::Heavy::new(d, &consts, [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view, &gs[5].view, &gs[6].view], &joint_jd, [&st[0], &st[1]], GSW);
+        let gsplit = crate::gsplit::Gsplit::new(d, &consts, &mat_buf, &st[1], &relab, NP);
         let lsm = crate::lsm::Lsm::new(d, &consts, &mat_buf, &st[0], NP);
         let mpm = crate::mpm::Mpm::new(d, &consts, &mat_buf, &st[0], &xfer, w, h);
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
@@ -557,7 +559,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, gsplit, gs_live: false, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -670,6 +672,8 @@ impl Engine {
         // 금속판 휨: 쏘는 순간 탄 길에 있는 연성 금속을 찾아 맞을 자리를 판 계산으로 바꿔 둔다 (기다리지 않고, 큰 구조는 그 둘레만)
         // 실험 "무거운 표적": 쏘는 순간 탄 길에서 처음 맞는 고체 덩어리에 숨은 깊이 무게를 단다 (판 휨과 따로)
         if self.heavy_target && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { self.heavy_aim(&l); } }
+        // 세부 단계 덩어리 나누기(GSPLIT): 쏘는 순간 탄 길의 덩어리를 바로 지켜본다 (보통 속도에선 첫 프레임 안에 다 맞고 끝난다)
+        if self.gsplit.is_some() && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { let lim = self.rb.n.min(self.rb.data.len() / 8); self.gs_pick(lim, Some(&l)); } }
         if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold && launch_aim() { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
         else if self.launch.is_some() && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준 안 함: auto {} mpm {} rigid {} hold {}", self.joint_auto, self.plate_mpm, self.rigid, self.launch_hold); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
@@ -785,6 +789,7 @@ impl Engine {
                 { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
                   if jon { self.joint.solve(&mut cp, c.wg, wgg); } else { self.joint.clear(&mut cp, wgg); }
                   if !c.freeze && self.rigid { if let Some(h) = self.heavy.as_ref().filter(|h| h.active) { h.dispatch(&mut cp, c.wg, (rows * GSW).div_ceil(64)); } } }
+                if !c.freeze && self.rigid && self.gs_live { if let Some(g) = self.gsplit.as_ref() { g.dispatch(&mut cp); } }
                 cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
                 if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                 if self.trace_on && self.trace.is_some() { drop(cp); if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[0], *ti as u64 * 128, tb, ((s * 5 + 3) * 128) as u64, 128); } } cp = enc.begin_compute_pass(&Default::default()); }
@@ -876,6 +881,12 @@ impl Engine {
             // 고체·가루 막힘 화소 (airwall.rs: 공기 면, 불·연기 막기, 폭발 가스)
             self.airwall.mark(&self.queue, &mut enc, &self.air_bufs, nv, self.circuit.any_walls());
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
+            // 세부 단계 덩어리 나누기(GSPLIT): 지켜볼 덩어리 목록을 올리고 새 번호를 미리 뗀다 (gsum 줄 수가 새 번호까지 덮게 rec_subs 전에)
+            self.gs_live = false;
+            if !freeze && self.rigid { if let Some(gs) = self.gsplit.as_mut() { if !gs.list.is_empty() {
+                let ev = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+                gs.prepare(&self.queue, self.group_seq + 1.0, ev("HOLE_BRIDGE", 5.0), ev("HOLE_BRIDGE_MIN", 40.0) as u32);
+                self.group_seq += (gs.nres * gs.nw) as f32; self.gs_live = gs.nw > 0; } } }
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
             self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
@@ -906,7 +917,7 @@ impl Engine {
                 }
                 let off = s * self.pu_stride as usize;
                 pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
-                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 } + 4.0 * shape_dbg(), p2: self.db.sub as f32 };
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: ((s == 0 && self.relab_on) || self.gs_live) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 } + 4.0 * shape_dbg(), p2: self.db.sub as f32 };
                 let off = s * self.su_stride as usize;
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
@@ -979,7 +990,7 @@ impl Engine {
             }
             self.prof = prof;
             if clear_blast { self.blast_dirty = false; }
-            if self.relab_on { self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
+            if self.relab_on || self.gs_live { self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
@@ -1387,9 +1398,54 @@ impl Engine {
         }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
+        self.gs_pick(lim, None);
         self.auto_cluster(lim);
         self.auto_aim(lim);
         self.mpm_detach(lim);
+    }
+    /// 세부 단계 덩어리 나누기(GSPLIT)가 지켜볼 덩어리 고르기: 빠른 입자(GSPLIT_MS, 기본 80 m/s)가 앞으로 두 프레임 갈 길(8칸 격자)에 입자가 있는
+    /// 다른 덩어리 중 많이 걸친 것 최대 4개. 고른 뒤 GSPLIT_HOLD(8) 읽기 동안 계속 본다. 판 입자(F_LSM)·붙이기 중(F_WELD)·너무 큰 덩어리는 뺀다
+    fn gs_pick(&mut self, lim: usize, shot: Option<&Launch>) {
+        let Some(gs) = self.gsplit.as_ref() else { return };
+        let (nmax, frame) = (gs.nmax, self.rb.frame);
+        let ev = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let thr = ms_to_cells(ev("GSPLIT_MS", 80.0), self.db.sub); let hold = ev("GSPLIT_HOLD", 8.0) as u64;
+        let look = 2.0 * self.db.sub as f32 * self.sub_dt.max(0.01);
+        let d = &self.rb.data; const CS: f32 = 8.0;
+        let mut mark: std::collections::HashSet<(i32, i32)> = Default::default();
+        let mut fastg: std::collections::HashMap<i64, (f32, u32)> = Default::default();
+        for s in 0..lim {
+            let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let mut p = d[s * 8]; let r = d[s * 8 + 2];
+            if let Some(l) = shot { if if l.kind == 1 { (r[0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] } { p[2] = l.vel[0]; p[3] = l.vel[1]; } }
+            let v = (p[2] * p[2] + p[3] * p[3]).sqrt();
+            if r[0] > 0.5 { let e = fastg.entry(r[0].round() as i64).or_insert((0.0, 0)); e.0 += v; e.1 += 1; }
+            if v < thr { continue; }
+            let len = (v * look).min(600.0); let nst = (len / (CS * 0.5)).ceil().max(1.0) as i32;
+            for k in 0..=nst { let t = k as f32 / nst as f32 * look; let x = p[0] + p[2] * t; let y = p[1] + p[3] * t;
+                for dy in -1..=1 { for dx in -1..=1 { mark.insert(((x / CS).floor() as i32 + dx, (y / CS).floor() as i32 + dy)); } } }
+        }
+        let mut cnt: std::collections::HashMap<i64, (u32, u32, bool)> = Default::default();   // 길 위 입자 수, 전체 입자 수, 뺄 덩어리
+        for s in 0..lim {
+            let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = d[s * 8 + 2]; if r[0] < 0.5 { continue; }
+            let g = r[0].round() as i64; let p = d[s * 8];
+            let e = cnt.entry(g).or_insert((0, 0, false)); e.1 += 1;
+            if (r[1] as i32) & (F_LSM | F_WELD) != 0 { e.2 = true; }
+            if !mark.is_empty() && mark.contains(&((p[0] / CS).floor() as i32, (p[1] / CS).floor() as i32)) { e.0 += 1; }
+        }
+        let gs = self.gsplit.as_mut().unwrap();
+        for (&g, &(on, n, bad)) in &cnt {
+            let fast = fastg.get(&g).map(|&(sv, k)| sv / k.max(1) as f32 >= thr).unwrap_or(false);
+            if on > 0 && !bad && !fast && n >= 2 && (n as usize) <= nmax { gs.watch.insert(g, frame); }
+            if bad || n as usize > nmax { gs.watch.remove(&g); }
+        }
+        gs.watch.retain(|g, f| frame.saturating_sub(*f) <= hold && cnt.contains_key(g));
+        let mut ws: Vec<(i64, u32)> = gs.watch.keys().map(|&g| (g, cnt.get(&g).map(|c| c.0).unwrap_or(0))).collect();
+        ws.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0))); ws.truncate(crate::gsplit::GS_W);
+        let mut lists: std::collections::HashMap<i64, Vec<u32>> = ws.iter().map(|&(g, _)| (g, Vec::new())).collect();
+        if !lists.is_empty() { for s in 0..lim { let r = d[s * 8 + 2]; if r[0] < 0.5 || d[s * 8 + 1][0] < 0.5 { continue; } if let Some(v) = lists.get_mut(&(r[0].round() as i64)) { v.push(s as u32); } } }
+        gs.list = ws.iter().map(|&(g, _)| (g as f32, lists.remove(&g).unwrap_or_default())).collect();
+        if std::env::var("GSPLIT_DBG").is_ok() && !gs.list.is_empty() { eprintln!("세부 단계 나누기 f{frame}: 지켜봄 {:?}", gs.list.iter().map(|(g, m)| (*g, m.len())).collect::<Vec<_>>()); }
     }
     /// 판 입자 중 고정 입자와 더는 이어지지 않은 조각(뜯겨 날아간 것)은 판 계산에서 빼 예전처럼 덩어리(강체, 지금 모양 그대로)로 돌린다.
     /// 떨어진 조각까지 판 둘레 창에 넣으면 창이 커져 빠른 길을 못 쓰고, 날아가는 조각이 판을 계속 깨워 맞은 뒤 프레임이 수백 ms 걸렸다.
