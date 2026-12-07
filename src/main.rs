@@ -565,6 +565,17 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         demo(e);
     } else if let Some(key) = sc.strip_prefix("s:") {
         match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
+    } else if sc == "creep" {
+        // 잠들기 문턱(DEPS) 시험: 느리게 움직이는 것들이 잠들어 얼지 않는지. 비탈 위 돌 덩어리, 살짝 기운 나무 기둥, 가파른 모래 더미, 물 붓기
+        let (stone, wood, sand) = (e.db.id("STONE"), e.db.id("WOOD"), e.db.id("SAND"));
+        let sl: f32 = std::env::var("PROBE_SLOPE").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
+        for x in 240..400 { let top = h - 5 - ((400 - x) as f32 / sl) as i32; for y in top..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let g = e.new_group(); let bx = 250;
+        for x in bx..bx + 8 { let top = h - 5 - ((400 - x) as f32 / sl) as i32; for y in 1..=4 { e.spawn(x as f32 + 0.5, (top - y) as f32 + 0.5, stone, SpawnOpt { group: g, ..Default::default() }); } }
+        let gp = e.new_group(); let lean: f32 = std::env::var("PROBE_LEAN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.08);
+        for y in 0..30 { for x in 0..2 { e.spawn(120.5 + x as f32 + y as f32 * lean, (h - 5 - y) as f32 + 0.5, wood, SpawnOpt { group: gp, ..Default::default() }); } }
+        for y in 0..24 { for x in (170 - (24 - y))..(170 + (24 - y)) { e.spawn(x as f32 + 0.5, (h - 5 - y) as f32 + 0.5, sand, SpawnOpt::default()); } }
+        for x in 30..60 { for y in h - 60..h - 30 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
@@ -593,6 +604,12 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         }
         let tf = std::time::Instant::now();
         e.frame(true, false);
+        if sc == "creep" && k % 100 == 99 { e.read_sync(); let (stone, wood, sand) = (e.db.id("STONE") as f32, e.db.id("WOOD") as f32, e.db.id("SAND") as f32);
+            let (mut sx, mut sn, mut wtop, mut wty, mut s0, mut s1, mut sy, mut wa0, mut wa1) = (0f64, 0, 0f32, 1e9f32, 1e9f32, -1e9f32, 1e9f32, 1e9f32, -1e9f32);
+            for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1][0]; let p = e.rb.data[i * 8];
+                if q == stone { sx += p[0] as f64; sn += 1; } if q == wood && p[1] < wty { wty = p[1]; wtop = p[0]; }
+                if q == sand { s0 = s0.min(p[0]); s1 = s1.max(p[0]); sy = sy.min(p[1]); } if (q - e.db.id("WATER") as f32).abs() < 0.1 { wa0 = wa0.min(p[0]); wa1 = wa1.max(p[0]); } }
+            println!("creep f{k}: 비탈 돌 x {:.3} · 기둥 꼭대기 ({wtop:.2}, {wty:.2}) · 모래 폭 {s0:.1}..{s1:.1} 꼭대기 {sy:.2} · 물 폭 {wa0:.1}..{wa1:.1} · 깨어 있음 {}", sx / sn.max(1) as f64, e.awake_count()); }
         if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
         if let Some(ti) = std::env::var("PROBE_TRACE").ok().and_then(|v| v.parse::<usize>().ok()) { if (25..34).contains(&k) { e.read_sync(); let d = &e.rb.data[ti * 8..ti * 8 + 8]; println!("추적 f{k}: P{:?} Q{:?} R{:?} S{:?}", d[0], d[1], d[2], d[7]);
             if k == 25 || k == 29 { let mut cols: std::collections::BTreeMap<i32, String> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - 334.0).abs() < 0.5 && p[1] > 160.0 && p[1] < 210.0 { cols.entry(p[1] as i32).or_default().push_str(&format!("{}({}) ", e.db.mats[q[0] as usize].name, e.rb.data[s * 8 + 2][1])); } } println!("  열 334: {:?}", cols); } } }
