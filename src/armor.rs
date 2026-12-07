@@ -644,6 +644,24 @@ pub fn probe(e: &mut Engine) {
             let pc = |k: f32| if n > 0 { angs[((n - 1) as f32 * k) as usize] } else { 0.0 };
             println!("  bad f{f} 판 뒤 파편(녹은 것 포함): 판 {nb} 탄 조각 {nbt} · 평균 {:.0} 최고 {:.0} m/s · 각 중앙 {:.0}° 90% {:.0}° · 판에 붙은 채 빛나는 입자 525°C {g525} 800°C {g800} 최고 {gmax:.0}°C", cells_to_ms(vsum / n.max(1) as f32), cells_to_ms(vmax), pc(0.5), pc(0.9));
         }
+        // PROBE_FLASH(입구 섬광 에너지 수지, 물리는 안 바꿈): 판 앞(입구 쪽)과 판 뒤로 나온 풀린 금속을 상태별 질량으로 세고,
+        // 미세 가루 몫(FLASH_FINE, 기본 1.5%)과 증기 전부가 공기 중에서 탄다면 낼 수 있는 연소 열(MJ/kg: 텅스텐 4.6·철 7.4·구리 2.5·납 1.1·알루미늄 31)을 잰다
+        if std::env::var("PROBE_FLASH").is_ok() {
+            let fine: f64 = std::env::var("FLASH_FINE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.015);
+            let hc = |name: &str| -> f64 { match name { "TUNG" => 4.6, "STEEL" | "IRON" | "FE" => 7.4, "COPPER" => 2.5, "LEAD" => 1.1, "ALUM" => 31.0, "TITAN" => 19.7, "DU" | "U" => 4.6, _ => 0.0 } };
+            let key_of = |m: usize| -> String { e.db.ids.iter().find(|(_, v)| **v == m).map(|(k, _)| k.clone()).unwrap_or_default() };
+            let mut side = [[0.0f64; 4]; 2]; // [앞, 뒤][고체 질량, 녹은 질량, 증기 질량, 탈 수 있는 열 J]
+            let mut nside = [0usize; 2];
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+                let m = q[0] as usize; let kd = e.db.mats[m].kind; let base = if kd >= 3 && q[3] > 0.5 { q[3] as usize } else { m };
+                let h = hc(&key_of(base)); if h <= 0.0 { continue; }
+                let mine = ss.get(s).copied().unwrap_or(false); if mine && ins(s, r[0]) { continue; } let loose = r[0] < 0.5 || (r[1] as i32) & 32 != 0; if !loose { continue; }
+                let dd = (p[0] - px) * inn[0] + (p[1] - py) * inn[1]; let k = if dd < -1.0 { 0 } else if dd > th + 1.5 { 1 } else { continue };
+                let kg = e.db.table_mass(m) as f64 * 1e-3; let st = if kd >= 4 { 2 } else if kd == 3 { 1 } else { 0 };
+                side[k][st] += kg; nside[k] += 1; side[k][3] += kg * h * 1e6 * if st == 2 { 1.0 } else { fine };
+            }
+            for (k, nm) in ["입구 앞", "판 뒤"].iter().enumerate() { println!("  flash f{f} {nm}: 풀린 금속 {}개 · 고체 {:.1} g 녹은 것 {:.1} g 증기 {:.2} g · 탈 수 있는 열(가루 {:.1}%·증기 전부) {:.0} J", nside[k], side[k][0] * 1e3, side[k][1] * 1e3, side[k][2] * 1e3, fine * 100.0, side[k][3]); }
+        }
         if std::env::var("PROBE_EMB").is_ok() { let (mut n, mut xs, mut vx, mut xmx, mut xmn, mut nb) = (0, 0.0f32, 0.0f32, -1e9f32, 1e9f32, 0); for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; n += 1; xs += p[0]; vx += p[2]; xmx = xmx.max(p[0]); xmn = xmn.min(p[0]); if (r[1] as i32) & 32 != 0 { nb += 1; } }
             let (mut n2, mut v2) = (0, 0.0f32); for s in 0..e.rb.n { if !ss.get(s).copied().unwrap_or(false) { continue; } let p = e.rb.data[s * 8]; if p[0] > xmx - 40.0 { n2 += 1; v2 += p[2]; } } { let mine: Vec<[f32; 4]> = (0..e.rb.n).filter(|&s| ss.get(s).copied().unwrap_or(false) && (e.rb.data[s * 8 + 2][1] as i32) & 32 == 0).map(|s| e.rb.data[s * 8]).collect(); let mut tl: Vec<String> = Vec::new();
               for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let mineb = ss.get(s).copied().unwrap_or(false) && (r[1] as i32) & 32 == 0; if mineb { continue; } let p = e.rb.data[s * 8]; if p[0] < xmn - 2.0 || p[0] > xmx + 2.0 { continue; }
