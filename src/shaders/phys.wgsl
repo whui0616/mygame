@@ -395,7 +395,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var sepB = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -438,7 +438,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // PSEP: 풀린 금속·녹은 금속끼리 깊이 겹치면(반 칸 안) 자리만 서로 밀어 부피를 지킨다 (속도는 안 바꿔 운동 에너지가 안 생긴다). 짓눌린 납이 판 앞에서 한 칸에 여럿 겹쳐 쌓이지 않고 옆으로 퍼진다
           if (psepI && r < PSEP_R && r > 1e-4 && kj <= 3 && (flj & F_PIN) == 0 && !(kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0) && metalLike(mj, Qj.w)) { sepD -= d / r * (PSEP_R - r) * 0.5; }
           // PSEP_BLOCK: 자리 밀기가 무른 금속이 아닌 고체(강철 판·벽·고정 입자) 쪽으로는 안 가게 그 방향을 모은다. 예전엔 짓눌린 녹은 납이 자리 밀기로 멀쩡한 판 입자 사이를 넘어가 판 뒤에서 겹침 용수철에 튕겨 탄보다 빠르게 나갔다
-          if (PSEP_BLOCK && psepI && r < 1.2 && r > 1e-4 && (kj == 1 || (flj & F_PIN) != 0) && !metalLike(mj, Qj.w)) { sepB += d / r; }
           if (mj == mat) { sameOff += d; } else if (kj == 1 && grp > 0.5 && abs(Rj.x - grp) < 0.5) { bodyOff += d; } else if (kj == 1) { tgtOff += d; }
           // 장부 나머지를 넘길 이웃 후보: 덩어리 둘(서로 다른 덩어리), 낱개 하나. 나에게 운동량을 준 쪽(탄)에 되돌려 주면 탄이 다시 빨라져 열만 쌓였다
           if (!FWD_SCAN && kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && r < 1.5 && n0.z < 1e5) { if (fwdNb < 0) { fwdNb = j; fwdG = Rj.x; } else if (fwdNb2 < 0 && abs(Rj.x - fwdG) > 0.5) { fwdNb2 = j; } }
@@ -1207,7 +1206,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 다음 단계에 그 차이를 다시 밀어 키운다: 박혀 끼인 탄·판이 큰 단계(dt=1)에서 수십 m/s로 튀며 운동 에너지가 생기고 그게 열이 되었다)
       if (dClamp) { if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(6u, 0.5 * mass * 1e-3 * cS * cS * dot(vel, vel) * (1.0 - 0.25 / (ml * ml))); } vel *= 0.5 / ml; } }   // 후보여도 금속 낱개 상한은 예전대로
     pos += mv;
-    if (PSEP) { if (PSEP_BLOCK) { let bl = length(sepB); if (bl > 1e-4) { let bn = sepB / bl; let tw = dot(sepD, bn); if (tw > 0.0) { sepD -= bn * tw; } } } let sl = length(sepD); if (sl > 1e-6) { pos += sepD * min(PSEP_K, PSEP_MAX / sl); } }
+    if (PSEP) { if (PSEP_BLOCK && psepI && dot(sepD, sepD) > 1e-12) {
+      // PSEP_BLOCK 막는 쪽(겹친 금속 아닌 고체·고정 입자 방향 합)은 밀어낼 게 있는 입자만 여기서 따로 모은다 (접촉 고리 안 변수가 모든 입자 비용이 됐다)
+      var sepB = vec2<f32>(0.0);
+      for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+        let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+        let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+        for (var L = 0u; L < cnt; L++) {
+          let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
+          let dd = ld(j, 0).xy - P.xy; let r = length(dd); if (r >= 1.2 || r <= 1e-4) { continue; }
+          let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; } let n0 = MT(mj, 0);
+          if ((ri(n0.x) == 1 || (ri(ld(j, 2).y) & F_PIN) != 0) && !metalLike(mj, Qj.w)) { sepB += dd / r; }
+        }
+      } }
+      let bl = length(sepB); if (bl > 1e-4) { let bn = sepB / bl; let tw = dot(sepD, bn); if (tw > 0.0) { sepD -= bn * tw; } } } let sl = length(sepD); if (sl > 1e-6) { pos += sepD * min(PSEP_K, PSEP_MAX / sl); } }
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       let edV = dot(vel, vel);
