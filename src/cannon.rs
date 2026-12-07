@@ -60,6 +60,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
         let skey = std::env::var("CANNON_SCENE").ok().filter(|v| v == "cannon2").unwrap_or("cannon".into()); let mut sk = crate::scenes::build(&e.db, &skey).expect("장면");
         // 과녁(나무 330칸~, 콘크리트 420칸~)은 빼고 잰다: 실시간에는 포탄이 첫 프레임 안에 과녁까지 가서, 프레임 끝에 재는 포구 속도가 과녁을 맞은 뒤 속도였다. CANNON_TGT=1이면 과녁 그대로
         if std::env::var("CANNON_TGT").is_err() { sk.clear_right(300); }
+        // CANNON_DRY=m/s(시험): 포신·화약·받침을 지우고 포탄만 남겨 그 속도로 바로 쏜다 (화약 가스 없이 과녁 맞기)
+        if std::env::var("CANNON_DRY").is_ok() { sk.clear_box(0, 0, x0 + 12, 199); sk.clear_box(x0 + 21, 0, 299, 199); sk.clear_box(x0 + 13, 0, x0 + 20, yc - 4); sk.clear_box(x0 + 13, yc + 3, x0 + 20, 199); }
         crate::scenes::commit(e, &sk);
         e.frame(false, false); e.read_sync();
         let gat = |e: &crate::engine::Engine, x: f32, y: f32| { (0..e.rb.n).find(|&s| { let p = e.rb.data[s * 8]; (p[0] - x).abs() < 0.3 && (p[1] - y).abs() < 0.3 && e.rb.data[s * 8 + 1][0] as usize == e.db.id("STEEL") }).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(-1.0) };
@@ -78,6 +80,8 @@ pub fn probe(e: &mut crate::engine::Engine) {
     if std::env::var("CANNON_CELL").is_ok() {
         // 전기로: 포신 뒤 바깥 벽에 전지를 붙인다 (강철 포신이 전기를 화약까지 전한다)
         let cell = e.db.id("CELL"); e.spawn((x0 - wall) as f32 - 0.5, yc as f32 + 0.5, cell, SpawnOpt { flags: F_PIN, ..Default::default() });
+    } else if scene && std::env::var("CANNON_DRY").is_ok() {
+        e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: c.ball, new_group: 0.0, vel: [crate::engine::ms_to_cells(env("CANNON_DRY", 677.0), e.db.sub), 0.0] });
     } else if scene {
         // 점화 도구처럼: 점화 구멍 맨 위 화약 바로 위에 뜨거운 화약 한 알
         let exm = e.db.id(&ex); e.spawn(x0 as f32 + 3.5, (yc - 3 - wall) as f32 - 0.5, exm, SpawnOpt { temp: Some(3000.0), ..Default::default() });
@@ -103,6 +107,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
             let m = q[0] as usize; if m == 0 { continue; }
             let fl = r[1] as i32;
             if m == exm { n_ex += 1; }
+            if m == pgm && std::env::var("CANNON_GASNEAR").is_ok() && p[0] > 290.0 { println!("   gas#{s} p({:.1},{:.1}) v({:.0},{:.0}) m/s T{:.0} P{:.0}bar", p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), q[1], e.rb.data[s * 8 + 5][3]); }
             if m == pgm { let l0 = e.rb.data[s * 8 + 5]; npg += 1; pmax = pmax.max(l0[3]); if p[0] < bx_prev { nrt += l0[0] as f64 * 8.314 * (q[1] as f64 + 273.15); vgas += l0[1] as f64; if l0[3] > 3000.0 { nhot += 1; } } tg_sum += q[1]; unb += l0[2]; vsum += l0[1]; }
             // 포탄: 덩어리 입자, 그리고 맞닿아 소성으로 덩어리에서 풀렸어도 포탄 재질로 같이 날아가는 입자 (지난 프레임 포탄 속도의 절반 넘게, 포탄 근처)
             let rides = m == bm && (r[0] - c.barrel).abs() >= 0.5 && fl & F_PIN == 0 && last_vx > 1.0 && p[2] > 0.5 * last_vx && p[0] > last_x - shot as f32;

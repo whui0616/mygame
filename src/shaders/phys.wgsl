@@ -766,7 +766,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let dpY = sY * CELL_M * CELL_M * (dt / (60.0 * u.sub)) / 1e-3 / (CELL_M * 60.0 * u.sub);
                   // 탄도 충돌(맞닿는 속도 약 50 m/s 넘게)에서, 상대도 금속처럼 단단할 때만: 떨어지거나 굴러 부딪치는 보통 충돌은 강체로 받고,
                   // 살·물 같은 무른 것을 지날 때는 탄이 무너지지 않는다 (그 저항은 armor.wgsl 테이트 식이 정한다)
-                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if ((Rj.x > 0.5 || pinj || ((YIELD_CHAIN || (ERODE && m1.x < ERODE_Y)) && Rj.x < 0.5 && ductJ && mj == mat)) && !(lsmP && MT(mj, 1).x < m1.x)) { yieldHit = true; } }
+                  let dl = length(dp); if (dl > dpY && (ductJ || (hardJ && u.pad1 < 0.5)) && -vn * CELL_M * 60.0 * u.sub > DUCT_VHIT) { dp *= dpY / dl; if ((Rj.x > 0.5 || pinj || ((YIELD_CHAIN || (ERODE && m1.x < ERODE_Y)) && Rj.x < 0.5 && ductJ && mj == mat)) && !(lsmP && MT(mj, 1).x < m1.x) && -vn * CELL_M * 60.0 * u.sub > YIELD_VHIT) { yieldHit = true; } }
                 }
                 // 낱개 입자가 빠르게 부딪친 쌍은 그 입자 쪽 장부(F_XFER2)로 낸다: 여기서 또 세면 두 번 센다.
                 // 연성 금속끼리(강철 탄과 강철 판 조각)는 빼고 예전대로: 판 조각이 고정 판과 탄 사이에서 튀며 탄에 계속 달려 테이트 저항을 두 번 셌다

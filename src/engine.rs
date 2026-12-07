@@ -333,7 +333,7 @@ impl Engine {
         let consts = consts + &format!("const MELT_BLOCK: bool = {};\n", std::env::var("MELT_BLOCK_OFF").is_err());
         // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음 뒤에만 세부 단계를 TOUCH_CELL칸으로 잘게 (armor가 lst[LST_T]에 맞닿은 탄 속도를 적는다, 기본 끔)
         let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
-        let consts = consts + &format!("const COLL_EX_PV: f32 = {:.3};\nconst CRATER_SPLASH: bool = {};\nconst SPLASH_F: f32 = {:.3};\nconst SPLASH_ETA: f32 = {:.3};\nconst SPLASH_DBG: bool = {};\nconst SPLASH_A: f32 = {:.4};\nconst SPLASH_LAT: f32 = {:.3};\nconst SPLASH_FRONT: bool = {};\nconst SPLASH_W: f32 = {:.3};\nconst SPLASH_AD: f32 = {:.4};\nconst SPLASH_RD: f32 = {:.3};\n", envf("COLL_EX_PV", 0.0), std::env::var("CRATER_SPLASH").map(|v| v != "0").unwrap_or(false), envf("SPLASH_F", 1.0), envf("SPLASH_ETA", 1.0), std::env::var("SPLASH_DBG").is_ok(), envf("SPLASH_A", 70.0).to_radians(), envf("SPLASH_LAT", 0.0), std::env::var("SPLASH_FRONT").map(|v| v != "0").unwrap_or(true), envf("SPLASH_W", 3.0), { let a = envf("SPLASH_AD", 0.0); if a < 0.0 { -1.0 } else { a.to_radians() } }, envf("SPLASH_RD", 3.0));
+        let consts = consts + &format!("const YIELD_VHIT: f32 = {:.1};\n", std::env::var("YIELD_VHIT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(50.0)) + &format!("const COLL_EX_PV: f32 = {:.3};\nconst CRATER_SPLASH: bool = {};\nconst SPLASH_F: f32 = {:.3};\nconst SPLASH_ETA: f32 = {:.3};\nconst SPLASH_DBG: bool = {};\nconst SPLASH_A: f32 = {:.4};\nconst SPLASH_LAT: f32 = {:.3};\nconst SPLASH_FRONT: bool = {};\nconst SPLASH_W: f32 = {:.3};\nconst SPLASH_AD: f32 = {:.4};\nconst SPLASH_RD: f32 = {:.3};\n", envf("COLL_EX_PV", 0.0), std::env::var("CRATER_SPLASH").map(|v| v != "0").unwrap_or(false), envf("SPLASH_F", 1.0), envf("SPLASH_ETA", 1.0), std::env::var("SPLASH_DBG").is_ok(), envf("SPLASH_A", 70.0).to_radians(), envf("SPLASH_LAT", 0.0), std::env::var("SPLASH_FRONT").map(|v| v != "0").unwrap_or(true), envf("SPLASH_W", 3.0), { let a = envf("SPLASH_AD", 0.0); if a < 0.0 { -1.0 } else { a.to_radians() } }, envf("SPLASH_RD", 3.0));
         let consts = consts + &format!("const CRATER_W: bool = {};\nconst CRATER_L: f32 = {:.3};\nconst CRATER_V0: f32 = {:.3};\nconst CRATER_V1: f32 = {:.3};\n", std::env::var("CRATER_W").map(|v| v != "0").unwrap_or(true), envf("CRATER_L", 1.3), envf("CRATER_V0", 0.8), envf("CRATER_V1", 1.6));
         let consts = consts + &format!("const LJ_CAP: bool = {};\nconst LJ_CAPF: f32 = {:.3};\nconst LJ_CAPV: f32 = {:.3};\n", std::env::var("LJ_CAP").map(|v| v != "0").unwrap_or(true), std::env::var("LJ_CAPF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8), std::env::var("LJ_CAPV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0));
         let consts = consts + &format!("const TOUCH_SPLIT: bool = {};\nconst TOUCH_LOOK: f32 = {:.3};\n", touch_split(), std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * db.sub.max(1) as f32);
@@ -686,7 +686,9 @@ impl Engine {
         // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음(읽기가 1~2묶음 늦다) 뒤 TOUCH_HOLD 묶음 동안만 TOUCH_CELL칸으로 잘게
         let touch = touch_split() && self.touch_frame > 0 && self.frame_no <= self.touch_frame + touch_hold();
         let sc = if touch { touch_cell() } else { split_cell() };
-        let need = ((self.vfast.min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
+        // VFAST_MIN(시험): 세부 단계 쪼갬을 이 빠르기(칸/프레임) 이상으로 강제 (다른 빠른 것 — 화약 가스 등 — 이 있는 장면 흉내)
+        let vf_min = std::env::var("VFAST_MIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        let need = ((self.vfast.max(vf_min).min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
         let budget = (self.sub_budget as usize).max(base);
