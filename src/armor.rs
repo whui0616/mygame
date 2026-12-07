@@ -204,6 +204,8 @@ pub fn probe(e: &mut Engine) {
     // PROBE_HEAD=R: 판 대신 바닥에 놓인 둥근 머리 (피부 3칸, 뼈 5칸, 안은 뇌; 각각 따로 덩어리). 공 높이 PROBE_BALLY(바닥 위)
     let head_r = env("PROBE_HEAD", 0.0);
     // PROBE_HULL=all|bottom|none: 판 대신 전차 차체 단면 같은 속 빈 상자(두께 PROBE_T, 앞 위는 비스듬한 장갑)를 한 덩어리로. 값은 핀 박는 곳
+    // PROBE_EDGE=1: 화면 가장자리 "사라짐"(게임 기본, 시험 도구는 벽 0)
+    if let Some(v) = std::env::var("PROBE_EDGE").ok().and_then(|v| v.parse::<i32>().ok()) { e.world.env.edge = v; }
     let hull = std::env::var("PROBE_HULL").ok();
     let plate = if head_r > 0.0 {
         let (cx, cy) = (px + head_r, (h - 5) as f32 - head_r - env("PROBE_LIFT", 0.0));
