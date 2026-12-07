@@ -394,7 +394,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let inBody = Mme > mass * 1.5; let edM0 = EDIAG && !inBody && metalLike2(mat, aux); let edN = EDIAG && !inBody && !metalLike2(mat, aux) && kind <= 2 && !pinned && !fixedMat; let edM = edM0 || edN; let edB = select(48u, 40u, edM0);
   let psepI = PSEP && !inBody && !pinned && kind <= 3 && metalLike(mat, aux);   // 이웃 고리 밖에서 한 번만
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
-  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
+  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var pairEx = false; var gImpBn = vec2<f32>(0.0); var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
@@ -679,6 +679,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 연성 금속이 맞은 자리에서 받는 충격열은 입자끼리의 환산 질량으로 센다 (덩어리 전체 질량으로 세면 실제 잃은 운동 에너지보다 커진다)
                 // 연성 금속이 낀 충돌은 금속끼리든 유리·돌·벽 같은 단단한 것과든 입자 둘의 환산 질량으로만 센다 (덩어리 질량으로 세면 바닥에 떨어진 강철이 수백 도로 달아올랐다).
                 // 살·젤처럼 무른 것을 지나는 탄은 여기서 데우지 않는다: 그 열은 armor.wgsl 테이트 식이 구멍 쪽에 준다
+                // LED_PHEAT(시험): 낱개↔덩어리 장부 쌍(아래 gImpB)은 그 쌍이 실제로 지운 운동 −(ΔK낱개+ΔK덩어리)을 낱개 쪽 열로 (이동 단계에서). 그 쌍의 ½μv² 반씩 열은 양쪽 다 뺀다.
+                // 입자 둘 환산 질량 반씩이면 덩어리(무거움)에 막힌 낱개가 잃는 ½mv²의 약 1/4만 열이 됐다 (납 350 → 고정 강철: 그 쌍 지운 운동 30.3 kJ 중 5.4 kJ)
+                let ledPair = LED_PHEAT && !pinj && kind <= 2 && kj <= 2 && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V)) && ((jBody && !inBody) || (inBody && Rj.x < 0.5 && (flj & F_PIN) == 0));
+                pairEx = false;
                 if (ductI || ductJ) { edDB = true;
                   // 실제 단위: 이 충돌이 지우는 운동 에너지 ½·μ·v²·(1−e²) (μ = 충격량에 쓰는 환산 질량, 덩어리면 덩어리 몫)를 J로 바꿔 둘이 반씩 열로 받는다.
                   // 항복 상한에 걸린 충돌은 실제로 준 충격량 J만큼만: J·v − J²/2μ (아래 덩어리 경로에서 따로 더한다)
@@ -688,8 +692,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   let exP = COLL_EX && fastHit && ((jBody && (COLL_EX_ANY || (COLL_EX_OWN && mj == mat) || dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw))) || (pinj && (COLL_EX_PIN || (COLL_EX_PV > 0.0 && -vm > COLL_EX_PV))) || (!jBody && !pinj && COLL_EX_LL)) && kind <= 2 && kj <= 2 && ((m5.w >= 0.69 && MT(mj, 5).w >= 0.69) || (ductI && !ductJ && pinj)) && (u32(u.pad2) & 4u) == 0u;
                   // COLL_EX_SOFT: 풀린 금속 조각이 무른 조직(금속 아님, 단단하지 않음)을 칠 때도 실제 충격량으로 (조직 쪽은 이 쌍에 열을 안 센다). 뭉개진 납 조각이 뇌를 지날 때 잃는 운동 에너지가 열 없이 사라졌다
                   let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && ((MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x) || (COLL_EX_HARD && !ductJ && (jBody || COLL_EX_HARDL))) && (u32(u.pad2) & 4u) == 0u;
-                  if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }
-                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
+                  pairEx = exP || exS; if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }
+                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u && !ledPair) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
                     // COLL_FDTE: 빠른 충돌(fastHit)은 속도 충격량으로 한 세부 단계에 서므로 그 열은 한 번 생기는 열(dTe)이다. dT로 두면 T += dT·dt에서
                   // 슬로(dt 0.1)일 때 열이 10분의 1로 줄었다(실시간은 dt=1이라 같음). 느리게 맞닿아 여러 단계 이어지는 용수철 접촉은 그대로 dT. 시험 스위치 COLL_FDTE=1(기본 끔): 쪼갠 세부 단계마다 fastHit이 이어져 겹쳐 세면 실시간 400 강철막대가 1.38로 에너지가 생겼다
                   // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
@@ -732,7 +736,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // 빼면 덩어리 쪽이 쌍 충격량을 맞닿은 수로 나눈 평균만 받아, 납탄에서 풀린 납이 핀 없는 강철 상자를 칠 때
                 // 탄이 잃은 운동량의 절반 가까이가 사라졌다. 덩어리는 낱개 입자가 실제로 받은 만큼(평균·상한 뒤)만 받는다
                 // 덩어리 입자에 맞은 낱개 입자: 실제로 받은 만큼(아래 평균·상한 뒤) 장부로 그 덩어리에 달아 둔다 (덩어리 쪽은 이 쌍을 dp로 따로 세지 않는다)
-                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4) + select(vec2<f32>(0.0), fdv, FAST_FRIC_ALL); gImpB += gi; if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
+                if (jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u))) { let gi = -n * dvn * mu / max(mass, 1e-4) + select(vec2<f32>(0.0), fdv, FAST_FRIC_ALL); gImpB += gi; if (!pairEx) { gImpBn += gi; } if (dot(gi, gi) > gBm) { gBm = dot(gi, gi); gB = j; } }
               }
               if (inBody) {
                 var dvn = -(1.0 + eE) * vn;
@@ -1192,6 +1196,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!inBody) { let lim = dvMax + u.kc * 0.5 * dt; let l = length(dvc); if (l > lim) { dvcK = lim / l; dvc *= dvcK; } }
     if (FAST_FRIC && fQ > 0.0 && gImpN > 0.0) { let cS = CELL_M * 60.0 * u.sub; dTe += fQ * dvcK / gImpN * 1e-3 * cS * cS / max(Ci, 0.1); }
     if (gB >= 0 && ledPh) { xferOut = gImpB / max(gImpN, 1.0) * dvcK * mass; xferTo = gB; xTag = 0.0; }
+    if (LED_PHEAT && gB >= 0 && ledPh && dot(gImpBn, gImpBn) > 0.0) { let cS = CELL_M * 60.0 * u.sub; let dvb = gImpBn / max(gImpN, 1.0) * dvcK; let vb = ld(gB, 0).zw;
+      // 낱개 쪽 운동 잃음은 세지 않는다(덩어리가 잃은 몫 − 낱개가 얻은 몫만): 실시간 큰 단계에선 겹침 용수철이 낱개에 만든 운동까지 지워 열이 처음 운동보다 커졌다(납 1.08)
+      let dKl = 0.5 * mass * (dot(vel + dvb, vel + dvb) - dot(vel, vel)); let q = (dot(dvb * mass, vb) - select(dKl, max(dKl, 0.0), !LED_PHEAT_FULL)) * 1e-3 * cS * cS; if (q > 0.0) { dTe += q / max(Ci, 0.1); edAdd(25u, q); } }
+    // 시험(ED_PAIR): 낱개↔덩어리 빠른 쌍의 실제 운동 변화 합 −(ΔK낱개 + ΔK덩어리)를 6번 칸에 (그 쌍에서 센 열 COLL_EX와 맞대 보기)
+    if (ED_PAIR && EDIAG && gB >= 0 && ledPh) { let cS = CELL_M * 60.0 * u.sub; let dvb = gImpB / max(gImpN, 1.0) * dvcK; let vb = ld(gB, 0).zw;
+      let dKl = 0.5 * mass * (dot(vel + dvb, vel + dvb) - dot(vel, vel)); let dKb = -dot(dvb * mass, vb);
+      let q = -(dKl + dKb) * 1e-3 * cS * cS; edAdd(6u, select(q, -q, ED_PAIRN)); }
     if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK) - 0.5 * mass * sK * sK * gM); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); edAdd(72u, hJ); } }
     if (edM) { let k = dot(vel, vel); edSt(edB, k - edKs, mass); edKs = k; }
     let edK1 = dot(vel, vel);
