@@ -1580,6 +1580,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       } }
     }
     if (MOLTEN_WALL && !frozen && mwC > 0.0 && length(mwN) > 0.3) { let wn = normalize(mwN); let vb = mwV / mwC; let vw = dot(vel - vb, wn);
+      if (MW_POS && u.edge != 2 && length(P.zw - vb) < ms2c(MW_POSV)) { let dw = dot(pos - P.xy - vb * dt, wn); if (dw > 0.0) { pos -= wn * dw; } }   // 이번 단계에 판 쪽으로 옮긴 몫도 되돌림 (속도만 지우면 자리가 판 틈을 기어 지나감). 느린 것만(MW_POSV): 빠른 탄 앞 녹은 조각까지 막으면 텅스텐 1500 몸이 1150→955 m/s로 더 느려짐
       if (vw > 0.0) { let dvw = -wn * vw; vel += dvw; let vm = vw * CELL_M * 60.0 * u.sub; if (LWALL_HEAT) { T += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); }
         if (mwJ >= 0 && ledPh) { if (xferTo < 0) { xferTo = mwJ; xferOut = dvw * mass; xTag = 0.0; } else { xferOut += dvw * mass; } } } }
   // 이번 단계에 깨져 덩어리에서 빠진 입자: 강체 맞춤(gsum)은 깨진 입자의 dp를 세지 않으니, 이 입자가 덩어리에 넘길 충격량을

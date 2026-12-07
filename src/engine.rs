@@ -338,6 +338,9 @@ impl Engine {
         let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").is_ok());
         // SOFT_WALL(기본 켬, SOFT_WALL=0이면 예전): 판 틈 막기를 무른 금속(납·구리) 낱개 고체에도. 슬로 DT 0.1 납 350 → 3칸 판 판 뒤 탄 8→0
         let consts = consts + &format!("const SOFT_WALL: bool = {};\n", std::env::var("SOFT_WALL").map(|v| v != "0").unwrap_or(true));
+        // MW_POS(기본 켬, MW_POS_OFF=1이면 예전): 판 틈 막기가 속도만 지우고 이번 단계 이동(pos += v·dt, 막기보다 먼저)은 남겨 실시간 납이 속도 0으로 판을 기어 지나갔다. 판 쪽 이동도 되돌린다
+        let consts = consts + &format!("const MW_POS: bool = {};\n", std::env::var("MW_POS_OFF").is_err());
+        let consts = consts + &format!("const MW_POSV: f32 = {:.1};\n", std::env::var("MW_POSV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0));
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
         let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
@@ -1200,7 +1203,7 @@ impl Engine {
         if ci == 0 { self.trace_out.push(format!("  trace #{ti} 엔진프레임 {fno}: 세부 단계 {total}개 ({}묶음)", total.div_ceil(MAX_SUB))); }
         for s in 0..n { let mut line = format!("  trace #{ti} 엔진프레임 {fno} 묶음{ci} 세부{}/{total}:", s0 + s); let mut last: Option<[f32; 4]> = None; let mut lq = [0.0f32; 4];
             for k in 0..5 { let b = (s * 5 + k) * 8; if b + 2 >= v.len() { break; } let p = v[b]; let q = v[b + 1]; let r = v[b + 2];
-                let ch = last.map(|l| { let ex = [p[0] - l[0] - if k == 2 { p[2] * sdt } else { 0.0 }, p[1] - l[1] - if k == 2 { p[3] * sdt } else { 0.0 }]; ex[0].abs() + ex[1].abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0 || (q[0] - lq[0]).abs() > 0.5 || (q[1] - lq[1]).abs() > 50.0 }).unwrap_or(k == 0);
+                let ch = std::env::var("TRACE_ALL").is_ok() || last.map(|l| { let ex = [p[0] - l[0] - if k == 2 { p[2] * sdt } else { 0.0 }, p[1] - l[1] - if k == 2 { p[3] * sdt } else { 0.0 }]; ex[0].abs() + ex[1].abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0 || (q[0] - lq[0]).abs() > 0.5 || (q[1] - lq[1]).abs() > 50.0 }).unwrap_or(k == 0);
                 if ch { line += &format!(" {} ({:.2},{:.2}) v({:.0},{:.0}) m{} T{:.0} g{:.0} fl{}", names[k], p[0], p[1], p[2] * cs, p[3] * cs, q[0] as i32, q[1], r[0], r[1] as i32); }
                 last = Some(p); lq = q; }
             self.trace_out.push(line); }

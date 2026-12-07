@@ -513,6 +513,10 @@ pub fn probe(e: &mut Engine) {
             let mut over: Vec<_> = cnt.iter().filter(|(_, v)| v.0 > 7).collect(); over.sort();
             println!("  칸 넘침(>7) {}곳: {:?}", over.len(), over.iter().take(30).map(|(k, v)| format!("{},{}:{}(남{})", k.0, k.1, v.0, v.1)).collect::<Vec<_>>());
         }
+        // PROBE_PPROF=f: 맞은 자리 둘레 판 입자 자리(판이 뒤로 밀렸는지·구멍이 났는지 보기)
+        if std::env::var("PROBE_PPROF").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) { let pm = e.db.id(&plate_mat);
+            let mut v: Vec<(f32, f32, i32, f32)> = vec![]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm { continue; } let p = e.rb.data[s * 8]; if (p[1] - py).abs() < 7.0 && p[0] > 190.0 && p[0] < 215.0 { v.push((p[1], p[0], e.rb.data[s * 8 + 2][1] as i32, q[1])); } }
+            v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()); for (y, x, fl, t) in v { println!("  판 y={y:.2} x={x:.2} fl={fl} T={t:.0}"); } }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();
