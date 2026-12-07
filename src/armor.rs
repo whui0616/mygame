@@ -416,7 +416,7 @@ pub fn probe(e: &mut Engine) {
         }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
-        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); if std::env::var("EDIAG").is_ok() { ed0 = e.ediag(); } }
+        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); if std::env::var("EDIAG").is_ok() && std::env::var("PROBE_ED0").is_err() { ed0 = e.ediag(); } }
         if std::env::var("PROBE_TDIFF").is_ok() {
             static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
             let mut pv = PREV.lock().unwrap();
