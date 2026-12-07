@@ -335,7 +335,7 @@ impl Engine {
         let consts = consts + &format!("const LJ_CAP: bool = {};\nconst LJ_CAPF: f32 = {:.3};\nconst LJ_CAPV: f32 = {:.3};\n", std::env::var("LJ_CAP").map(|v| v != "0").unwrap_or(true), std::env::var("LJ_CAPF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8), std::env::var("LJ_CAPV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0));
         let consts = consts + &format!("const TOUCH_SPLIT: bool = {};\nconst TOUCH_LOOK: f32 = {:.3};\n", touch_split(), std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * db.sub.max(1) as f32);
         // LOOSE_WALL(시험, 기본 끔): 판 틈 막기를 낱개 고체·가루에도. 켜면 강철막대 400 → 양끝고정 강철 열 비율 0.82→1.13(낀 조각을 막대가 세부 단계마다 다시 쳐서 충돌 열이 겹쳐 셈)
-        let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").is_ok());
+        let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").map(|v| v != "0").unwrap_or(true));
         // SOFT_WALL(기본 켬, SOFT_WALL=0이면 예전): 판 틈 막기를 무른 금속(납·구리) 낱개 고체에도. 슬로 DT 0.1 납 350 → 3칸 판 판 뒤 탄 8→0
         let consts = consts + &format!("const SOFT_WALL: bool = {};\n", std::env::var("SOFT_WALL").map(|v| v != "0").unwrap_or(true));
         // MW_POS(기본 켬, MW_POS_OFF=1이면 예전): 판 틈 막기가 속도만 지우고 이번 단계 이동(pos += v·dt, 막기보다 먼저)은 남겨 실시간 납이 속도 0으로 판을 기어 지나갔다. 판 쪽 이동도 되돌린다
