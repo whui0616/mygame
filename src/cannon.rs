@@ -373,7 +373,8 @@ pub fn dance(e: &mut crate::engine::Engine) {
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let mm = e.db.table_mass(bm) as f64;
             m += mm; px += mm * p[2] as f64; py += mm * p[3] as f64; sx += mm * p[0] as f64; sy += mm * p[1] as f64; nt += 1; tmax = tmax.max(q[1]);
             if (r[0] - g).abs() < 0.5 { ng += 1; } else if r[0] < 0.5 { nl += 1; } }
-        if std::env::var("LED_DBG").is_ok() {
+        if std::env::var("DANCE_SPLIT").is_ok() && f % 5 == 0 { pass_split(e, g, &format!("f{f:03}")); }
+        if std::env::var("LED_DBG").is_ok() && std::env::var("DANCE_SPLIT").is_err() {
             // 마지막 세부 단계 패스별 Σm·v: 장갑 앞(0)→장갑 뒤(1)→물리 뒤(2)→형상 맞춤 뒤(3)→끝. 탄 재질 / 나머지(고정 빼고)
             let a: Vec<Vec<[f32; 4]>> = (0..4).map(|k| e.read_dbg(k)).collect();
             let nn = e.rb.n.min(a[0].len() / 8);
