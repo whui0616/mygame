@@ -1564,7 +1564,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 3칸 판을 구멍 없이 스며 지나갔다(MOLTEN_WALL_OFF=1이면 예전)
     // 비용: 접촉 고리 안에서 모으면 모든 입자의 레지스터가 늘어(노트북 s:range phys +0.17 ms) 녹은 금속만 여기서 따로 이웃을 본다
     var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
-    if (MOLTEN_WALL && !frozen && !inBody && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2))) {
+    if (MOLTEN_WALL && !frozen && !inBody && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
       for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
         let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
