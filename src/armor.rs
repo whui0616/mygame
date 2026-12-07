@@ -516,6 +516,16 @@ pub fn probe(e: &mut Engine) {
         }
         let (n, cx, cy, vx, vy, front, maxt) = body(e, g, &ss);
         if std::env::var("PROBE_FLY").is_ok() { println!("  fly f{f} n={n} c=({cx:.1},{cy:.2}) v=({:.0},{:.1}) m/s", cells_to_ms(vx), cells_to_ms(vy)); }
+        // PROBE_YAW: 탄 몸 축(주축, 앞 = 진행 쪽 끝)과 속도 방향의 차이(받음각). 관통 뒤 텀블링을 본다
+        if std::env::var("PROBE_YAW").is_ok() && n > 2 {
+            let sl: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && ins(s, e.rb.data[s * 8 + 2][0])).collect();
+            let k = sl.len().max(1) as f64; let (mut mx, mut my) = (0.0f64, 0.0f64); for &s in &sl { let p = e.rb.data[s * 8]; mx += p[0] as f64; my += p[1] as f64; } mx /= k; my /= k;
+            let (mut a, mut b, mut c) = (0.0f64, 0.0f64, 0.0f64); for &s in &sl { let p = e.rb.data[s * 8]; let (dx, dy) = (p[0] as f64 - mx, p[1] as f64 - my); a += dx * dx; b += dy * dy; c += dx * dy; }
+            let ax = 0.5 * (2.0 * c).atan2(a - b); let (vxm, vym) = (vx as f64, vy as f64);
+            let mut d = (ax - vym.atan2(vxm)).to_degrees(); while d > 90.0 { d -= 180.0; } while d < -90.0 { d += 180.0; }
+            let el = ((a + b) / 2.0 + (((a - b) / 2.0).powi(2) + c * c).sqrt()) / ((a + b) / 2.0 - (((a - b) / 2.0).powi(2) + c * c).sqrt()).max(1e-6);
+            println!("  yaw f{f} 받음각 {d:.1}° (몸 길이/폭² 비 {:.1}) 속도 {:.0} m/s 입자 {}", el, cells_to_ms((vx * vx + vy * vy).sqrt()), sl.len());
+        }
         {
             let slots: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && ins(s, e.rb.data[s * 8 + 2][0])).collect();
             let fs = slots.iter().copied().max_by(|&a, &b| e.rb.data[a * 8][0].partial_cmp(&e.rb.data[b * 8][0]).unwrap());

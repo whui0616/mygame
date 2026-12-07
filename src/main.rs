@@ -482,7 +482,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     let wall = e.db.id("WALL"); let water = e.db.id("WATER"); let oil = e.db.id("OIL");
     let bare = sc == "drop" || sc == "demo" || sc.starts_with("s:");
     if !bare { for x in 0..w { for y in h - 4..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
-    if !bare { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
+    if !bare && sc != "dart" { for y in h - 80..h - 4 { for x in [100, 101, 220, 221] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } } }
     if sc == "dam" {
         for x in 102..130 { for y in h - 64..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         for x in 130..150 { for y in h - 30..h - 20 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, oil, SpawnOpt::default()); } }
@@ -539,6 +539,43 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             let (mut mx, mut mvx, mut mm, mut ys) = (0.0f32, 0.0f32, 0.0f32, (1e9f32, -1e9f32));
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let qm = q[0] as usize; if qm != steel && qm != wood { continue; } let m = e.db.table_mass(qm); let p = e.rb.data[s * 8]; mx += m * p[0]; mvx += m * p[2]; mm += m; ys.0 = ys.0.min(p[1]); ys.1 = ys.1.max(p[1]); }
             println!("{k}: x{:.1} vx{:.4} y {:.1}..{:.1}", mx / mm, mvx / mm, ys.0, ys.1); }
+        return;
+    } else if sc == "dart" {
+        // 탄 자세 시험: 길이 PROBE_L(30)칸·폭 3칸 막대(앞 PROBE_NOSE(6)칸 PROBE_A 강철, 나머지 PROBE_B 나무)를 속도 PROBE_V(20 m/s), 진행 각 PROBE_ANG(위로 45°),
+        // 몸 각 = 진행 각 + PROBE_AOA(0°)로 던지고, 프레임마다 몸 축(주축) 각과 속도 각, 그 차이(받음각)를 찍는다. PROBE_TAIL=n이면 꼬리 n칸에 위아래 2칸 깃(나무)
+        let a = e.db.id(&std::env::var("PROBE_A").unwrap_or("STEEL".into())); let b = e.db.id(&std::env::var("PROBE_B").unwrap_or("WOOD".into())); let g = e.new_group();
+        let ev = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let (l, nose, vms, ang, aoa, tail) = (ev("PROBE_L", 30.0) as i32, ev("PROBE_NOSE", 6.0) as i32, ev("PROBE_V", 20.0), ev("PROBE_ANG", 45.0), ev("PROBE_AOA", 0.0), ev("PROBE_TAIL", 0.0) as i32);
+        let th = (ang + aoa).to_radians(); let (c, s) = (th.cos(), -th.sin());
+        let (x0, y0) = (ev("PROBE_X", 60.0), ev("PROBE_Y", (h as f32) - 60.0));
+        let mut put = |u: f32, v: f32, m: usize| { e.spawn(x0 + u * c - v * s, y0 + u * s + v * c, m, SpawnOpt { group: g, ..Default::default() }); };
+        for x in 0..l { for y in -1..=1 { put(x as f32 - l as f32, y as f32, if x >= l - nose { a } else { b }); } }
+        for x in 0..tail { for y in [-3, -2, 2, 3] { put(x as f32 - l as f32, y as f32, b); } }
+        e.frame(false, true);
+        let vc = engine::ms_to_cells(vms, e.db.sub); let tv = ang.to_radians();
+        e.launch = Some(engine::Launch { kind: 1, rect: [0.0; 4], group: g as f32, new_group: 0.0, vel: [vc * tv.cos(), -vc * tv.sin()] });
+        let nf = ev("PROBE_NF", 90.0) as usize;
+        for k in 0..nf { e.frame(true, false); e.read_sync();
+            let (mut m, mut sx, mut sy, mut vx, mut vy, mut xx, mut yy, mut xy, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0);
+            let mut nx = (0.0f64, 0.0f64, 0.0f64);
+            for q in 0..e.rb.n { let r = e.rb.data[q * 8 + 2]; if (r[0] - g as f32).abs() > 0.5 || e.rb.data[q * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[q * 8]; let w = e.db.table_mass(e.rb.data[q * 8 + 1][0] as usize) as f64;
+                m += w; sx += w * p[0] as f64; sy += w * p[1] as f64; vx += w * p[2] as f64; vy += w * p[3] as f64; xx += p[0] as f64 * p[0] as f64; yy += p[1] as f64 * p[1] as f64; xy += p[0] as f64 * p[1] as f64; n += 1;
+                if e.rb.data[q * 8 + 1][0] as usize == a { nx.0 += p[0] as f64; nx.1 += p[1] as f64; nx.2 += 1.0; } }
+            if n == 0 { break; }
+            let (cx, cy) = (sx / m, sy / m); let nn = n as f64; let (gx, gy) = (xx / nn, yy / nn); let _ = (gx, gy);
+            let mut px = 0.0; let mut py = 0.0; let mut pxy = 0.0; let mut mxn = 0.0; let mut myn = 0.0;
+            for q in 0..e.rb.n { let r = e.rb.data[q * 8 + 2]; if (r[0] - g as f32).abs() > 0.5 || e.rb.data[q * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[q * 8]; mxn += p[0] as f64; myn += p[1] as f64; }
+            mxn /= nn; myn /= nn;
+            for q in 0..e.rb.n { let r = e.rb.data[q * 8 + 2]; if (r[0] - g as f32).abs() > 0.5 || e.rb.data[q * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[q * 8]; let (dx, dy) = (p[0] as f64 - mxn, p[1] as f64 - myn); px += dx * dx; py += dy * dy; pxy += dx * dy; }
+            let mut ax = 0.5 * (2.0 * pxy).atan2(px - py);   // 주축 각 (화면 y 아래)
+            // 머리 쪽(무거운 재질 평균)을 향하게
+            if nx.2 > 0.0 { let (hx, hy) = (nx.0 / nx.2 - mxn, nx.1 / nx.2 - myn); if hx * ax.cos() + hy * ax.sin() < 0.0 { ax += std::f64::consts::PI; } }
+            let body = -ax.to_degrees(); let vel = (-(vy / m)).atan2(vx / m).to_degrees();
+            let mut d = body - vel; while d > 180.0 { d -= 360.0; } while d < -180.0 { d += 360.0; }
+            let sp = engine::cells_to_ms(((vx / m).powi(2) + (vy / m).powi(2)).sqrt() as f32, e.db.sub);
+            println!("{k}: 중심 ({cx:.1},{cy:.1}) 속도 {sp:.1} m/s 진행 {vel:.1}° 몸 {body:.1}° 받음각 {d:.1}° 입자 {n}");
+            if cy > h as f64 - 6.0 || cx > w as f64 - 6.0 || cx < 6.0 { break; }
+        }
         return;
     } else if sc == "vine" {
         for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
