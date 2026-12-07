@@ -4,6 +4,7 @@
 @group(0) @binding(3) var tGS0: texture_2d<f32>;
 @group(0) @binding(4) var tGS1: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> slp: array<u32>;
+@group(0) @binding(2) var tGS2: texture_2d<f32>;   // 첫 합의 Σm·v.y (회전 합을 덩어리 평균 속도 기준으로 잴 때)
 @group(0) @binding(6) var<storage, read> xfer: array<vec4<f32>>;   // [3NP+i]: phys가 F_DPX와 함께 쓴 실제 충격량(나누지 않고 더한다)
 // 벽 열 앞쪽 무게: 움직이는 방향 앞쪽(덩어리 중심에서 본 자리 p·진행 방향)일수록 WALL_LB칸마다 e배. gsum이 덩어리별로 Σm·w를 모으고 shape가 같은 식으로 나눈다
 fn wallW(p: vec2<f32>, v: vec2<f32>) -> f32 { let sv = length(v); if (!WALL_FRONT || sv < 1e-5) { return 1.0; } return exp(clamp(dot(p, v / sv) / WALL_LB, -40.0, 40.0)); }
@@ -44,7 +45,10 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
   let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let q = r - rb; let p = q + (uu - ub);
   o.v0 = vec4<f32>(m * p.x * q.x, m * p.x * q.y, m * p.y * q.x, m * p.y * q.y);
   // w: 벽 열을 앞쪽에 몰아줄 무게 합 Σm·wf (shape.wgsl wallW와 같은 식이라 나눠 주는 열의 합이 정확히 맞다)
-  o.v1 = vec4<f32>(m * (p.x * v.y - p.y * v.x), m * dot(p, p), p.x * dp.y - p.y * dp.x, m * wallW(p, v));
+  // 각운동량은 덩어리 평균 속도에 대한 상대 속도로 잰다(GS_LREL). 그냥 v로 재면 Σm·p가 0이어야 하는데 중심(rb·ub)을 f32 합으로 구한 오차 δc만큼
+  // δc × (M·V)가 회전으로 새어, 공기·중력 없이 40 m/s로 나는 막대가 프레임마다 0.5~1°씩 혼자 돌았다(화면 높이·속도에 비례, 80 m/s면 2°)
+  var vw = v; if (GS_LREL) { let s2 = textureLoad(tGS2, pp.gt, 0); vw = v - vec2<f32>(s1.w, s2.x) / s0.x; }
+  o.v1 = vec4<f32>(m * (p.x * vw.y - p.y * vw.x), m * dot(p, p), p.x * dp.y - p.y * dp.x, m * wallW(p, v));
   return o;
 }
 // 실제 충격량(gs5)·벽 접촉(gs6) 합: F_DPX 입자(맞닿은 몇 개)만 점을 찍는다. 다른 입자는 화면 밖이라 섞기 일이 없다
