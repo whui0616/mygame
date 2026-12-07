@@ -552,6 +552,9 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         for x in 0..l { for y in -1..=1 { put(x as f32 - l as f32, y as f32, if x >= l - nose { a } else { b }); } }
         for x in 0..tail { for y in [-3, -2, 2, 3] { put(x as f32 - l as f32, y as f32, b); } }
         e.frame(false, true);
+        if std::env::var("PROBE_NOGRAV").is_ok() { e.phys.g0 = 0.0; }
+        if std::env::var("PROBE_NORIGID").is_ok() { e.rigid = false; }
+        if let Some(k) = std::env::var("AERO").ok().and_then(|v| v.parse().ok()) { e.shoot.aero = k; }
         let vc = engine::ms_to_cells(vms, e.db.sub); let tv = ang.to_radians();
         e.launch = Some(engine::Launch { kind: 1, rect: [0.0; 4], group: g as f32, new_group: 0.0, vel: [vc * tv.cos(), -vc * tv.sin()] });
         let nf = ev("PROBE_NF", 90.0) as usize;
@@ -562,6 +565,12 @@ fn probe_scene(e: &mut Engine, sc: &str) {
                 m += w; sx += w * p[0] as f64; sy += w * p[1] as f64; vx += w * p[2] as f64; vy += w * p[3] as f64; xx += p[0] as f64 * p[0] as f64; yy += p[1] as f64 * p[1] as f64; xy += p[0] as f64 * p[1] as f64; n += 1;
                 if e.rb.data[q * 8 + 1][0] as usize == a { nx.0 += p[0] as f64; nx.1 += p[1] as f64; nx.2 += 1.0; } }
             if n == 0 { break; }
+            if std::env::var("LED_DBG").is_ok() { let mut o = String::new(); for kk in [0usize, 1, 2, 3] { let d = e.read_dbg(kk); let np = d.len() / 8; let (mut m, mut sx, mut sy, mut vx, mut vy) = (0.0f64, 0.0, 0.0, 0.0, 0.0); let mut ps = Vec::new();
+                for q in 0..np { if (d[q * 8 + 2][0] - g as f32).abs() > 0.5 || d[q * 8 + 1][0] < 0.5 { continue; } let w = e.db.table_mass(d[q * 8 + 1][0] as usize) as f64; let p = d[q * 8]; m += w; sx += w * p[0] as f64; sy += w * p[1] as f64; vx += w * p[2] as f64; vy += w * p[3] as f64; ps.push((w, p)); }
+                if m <= 0.0 { continue; } let (cx, cy, cvx, cvy) = (sx / m, sy / m, vx / m, vy / m); let (mut lz, mut ii) = (0.0f64, 0.0f64);
+                for (w, p) in &ps { let (dx, dy) = (p[0] as f64 - cx, p[1] as f64 - cy); lz += w * (dx * (p[3] as f64 - cvy) - dy * (p[2] as f64 - cvx)); ii += w * (dx * dx + dy * dy); }
+                o += &format!(" s{kk} w {:.7} vy {:.6}", lz / ii, cvy); } eprintln!("PASS{k}{o}"); }
+            if std::env::var("PROBE_DUMP").is_ok() { let mut o = String::new(); for q in 0..e.rb.n { let r = e.rb.data[q * 8 + 2]; if (r[0] - g as f32).abs() > 0.5 || e.rb.data[q * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[q * 8]; let s7 = e.rb.data[q * 8 + 7]; o += &format!("{:.2},{:.2},{:.2},{:.2},{:.4},{:.4},{},{:.5},{:.5} ", p[0], p[1], s7[0], s7[1], p[2], p[3], e.rb.data[q * 8 + 1][0] as usize == a, s7[2], s7[3]); } eprintln!("DUMP{k} {o}"); }
             let (cx, cy) = (sx / m, sy / m); let nn = n as f64; let (gx, gy) = (xx / nn, yy / nn); let _ = (gx, gy);
             let mut px = 0.0; let mut py = 0.0; let mut pxy = 0.0; let mut mxn = 0.0; let mut myn = 0.0;
             for q in 0..e.rb.n { let r = e.rb.data[q * 8 + 2]; if (r[0] - g as f32).abs() > 0.5 || e.rb.data[q * 8 + 1][0] < 0.5 { continue; } let p = e.rb.data[q * 8]; mxn += p[0] as f64; myn += p[1] as f64; }
