@@ -278,6 +278,9 @@ pub fn probe(e: &mut Engine) {
     let g = match case.as_str() {
         "shot" => { let g = cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", true, None); cv.rect(e, 166, y0 - 2, 167, y0 + 1, "STEEL", true, Some(g)); g }
         "lead" => cv.rect(e, 150, y0 - 3, 165, y0 + 2, "LEAD", true, None),
+        // 구리 탄 (납과 같은 크기): 뭉개짐·버섯 모양 비교용
+        "copper" => cv.rect(e, 150, y0 - 3, 165, y0 + 2, "COPPER", true, None),
+        "cupistol" => cv.rect(e, 158, y0 - 1, 160, y0, "COPPER", true, None),
         // 큰 강철 공 (반지름 PROBE_BALLR칸, 오른쪽 끝 166칸): 느리고 무거운 둔기가 머리를 짓누르고 미는지 본다
         "ball" => { let r = env("PROBE_BALLR", 20.0) as i32; let m = e.db.id("STEEL"); let gb = e.new_group(); for dy in -r..=r { for dx in -r..=r { if dx * dx + dy * dy <= r * r { cv.put(env("PROBE_BALLX", 166.0) as i32 - r + dx, y0 + dy, m, gb, false); } } } gb }
         // 큰 포탄: 굵은 강철 몸통 + 뾰족한 머리 (느리고 무거운 탄이 판을 휘고 찢는지 본다)
@@ -741,7 +744,7 @@ pub fn probe(e: &mut Engine) {
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
         if std::env::var("LSM_E").is_ok() { let (mut hl, mut ho) = (0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { hl += h; } else { ho += h; } } println!("    열 나눔(강철 3.9 J/K 가정): 판 입자 {hl:.0} J · 나머지 {ho:.0} J");  let mut rows: std::collections::BTreeMap<i32, (f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; let r = rows.entry((p[1] / 5.0).floor() as i32).or_insert((0.0, 0.0, 0.0)); r.0 += p[0]; r.1 += 1.0; r.2 += e.rb.data[s * 8 + 7][0]; } println!("    판 모양(5칸 줄마다 평균 x / 쉼 x): {}", rows.iter().map(|(y, r)| format!("{}:{:.1}/{:.1}", y * 5, r.0 / r.1, r.2 / r.1)).collect::<Vec<_>>().join(" ")); }
-        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
+        println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "copper" | "cupistol" => "COPPER", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
         // 벽·화면 끝 쪽으로 빠져나간 열(벽 입자는 고정이라 데우지 않고 장부에만 적음): 장부 합 = 늘어난 열 + 빠져나간 열
         if std::env::var("EDIAG").is_ok() { let d = e.ediag(); let x: Vec<f64> = (0..80).map(|k| d[k] - ed0[k]).collect(); println!("진단(J): 물리 잃음 {:.0} 얻음 {:.0} (알짜 {:+.0}) · 맞춤 잃음 {:.0} 얻음 {:.0} (알짜 {:+.0}) · 맞춤이 지운 KE {:.0} 중 열 {:.0} · 물리 속도 상한 {:.0} · 화면 끝 {:.0}", x[0], x[1], x[1] - x[0], x[2], x[3], x[3] - x[2], x[4], x[5], x[6], x[7]); println!("  맞춤 나눔(알짜 J): 벽·고정 충격량 {:+.0} · 짓눌림·장부 충격량(s5) {:+.0} · 덩어리 속도로 섞기 {:+.0} · 자세 보정 속도 {:+.0} · (덩어리끼리 쌍 = 맞춤 알짜 − 나머지)", x[9] - x[8], x[11] - x[10], x[13] - x[12], x[15] - x[14]); println!("  물리 열(J): 짓누르는 일 {:.0} · 덩어리 쌍 ebH {:.0} · 장부 ledH {:.0} · 기타 dT·dTe {:.0}", x[16], x[17], x[18], x[19]); println!("  덩어리 입자가 받은 충격량·속도(J, −는 감속): 장부 {:+.0} · 짓눌림 {:+.0} · 고정 입자가 지운 KE {:.0}", x[21] - x[20], x[23] - x[22], x[24]); println!("  덩어리 입자가 받은 장부 감속(J) 보낸 쪽별: 연성 충돌 열: 덩어리 낀 쌍(DAMP_HEAT면 감쇠 열과 섞임) {:.0} · 낱개끼리 {:.0} · 낱개 정확(COLL_EX) {:.0} · 낱개→벽 {:.0} · armor 장부 열 {:.0} | phys 넘김: 낱개 충돌 {:.0} · 나머지 {:.0} · 깨져 나감 {:.0}", x[25], 0.0, x[27], x[28], x[30], x[29], x[31], x[26]); println!("  armor 패스(J): 운동 잃음 {:.0} 얻음 {:.0} · 열 얻음 {:.0} 잃음 {:.0}", x[32], x[33], x[34], x[35]); println!("  물리 패스 운동+열(J): 금속 잃음 {:.0} 얻음 {:.0} · 금속 아님 잃음 {:.0} 얻음 {:.0}", x[36], x[37], x[38], x[39]); println!("  풀린 금속 운동 잃음 단계별(J): 접촉 전 {:.0} · 빠른 충돌·용수철 맞춤(dvc) {:.0} · 나머지 힘 {:.0} · 접촉 뒤~장부 전 {:.0} · 장부~끝 {:.0} · 결합 감쇠 열(BOND_DHEAT) {:.0}", x[40], x[41], x[42], x[43], x[44], x[45]); println!("  맞춤: 비연성 덩어리 입자 운동 잃음 {:.0} 얻음 {:.0}", x[46], x[47]); println!("  풀린 금속 아님(고체·가루) 운동 잃음 단계별(J): 접촉 전 {:.0} · 빠른 충돌·용수철 맞춤 {:.0} · 나머지 힘 {:.0} · 접촉 뒤~장부 전 {:.0} · 장부~끝 {:.0} | 비연성 쌍 충돌 열 {:.0} · 풀린 금속 아님 열 늘어남 {:.0} · 같은 것 운동 얻음 {:.0}", x[48], x[49], x[50], x[51], x[52], x[53], x[54], x[55]); println!("  풀린 금속 아님 열 출처(J): dTe {:.0} · dT(전도 빼고) {:.0} · 전도 {:.0} · ledH {:.0} · 찢기 {:.0} · 조각 따라잡기 {:.0}", x[56], x[57], x[58], x[59], x[60], x[61]); println!("  풀린 금속 나머지 힘 나눔(J, 잃음/얻음): 결합 {:.0}/{:.0} · 마찰 {:.0}/{:.0} · 액체 압력 {:.0}/{:.0} | 금속 액체(kind 3) 운동 잃음 {:.0}", x[62], x[63], x[64], x[65], x[66], x[67], x[68]); println!("  armor 장부 열 lj(J): 적음 {:.0} (음수 {:.0}) · 못 적음 {:.0} | phys가 받은 ledH 전체 {:.0}", x[69], x[71], x[70], x[18]); println!("  풀린 금속 dvc 잃음 나눔(J): COLL_EX 쌍 있음 {:.0} (그 열 {:.0}) · 빠른 충돌 있지만 COLL_EX 아님 {:.0} · 용수철만 {:.0}", x[73], x[72], x[74], x[75]); println!("  COLL_EX 아닌 빠른 충돌 상대별(대략 J): 치는 쪽 아님·연성 아님(뼈 등) {:.0} · 치는 쪽 아님·연성 금속 {:.0} · 그 밖 덩어리 {:.0} · 낱개·고정 {:.0}", x[76], x[77], x[78], x[79]); }
@@ -774,9 +777,12 @@ fn body(e: &Engine, g: f32, ss: &[bool]) -> (usize, f32, f32, f32, f32, [f32; 2]
 
 // ───────────────────────── 발사 기록: 입사각, 시선 두께, 잔여 속도, 후면 파편 ─────────────────────────
 #[derive(Clone, Copy)]
-struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2] }
+struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2], nrm: [f32; 2] }
+/// 판 뒤로 빠져나왔나: 탄 길 방향으로 시선 두께를 넘고, 겉면 법선 안쪽으로도 수직 두께를 넘어야 한다
+/// (예전엔 탄 길 방향만 봐서, 얕은 각에서 판 겉면을 따라 미끄러져 튕겨 나간 탄도 '관통'으로 셌다)
+fn behind(h: &Impact, p: [f32; 4], m: f32) -> bool { let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]); rx * h.dir[0] + ry * h.dir[1] > h.los + m && (std::env::var("PASS_OLD").is_ok() || -(rx * h.nrm[0] + ry * h.nrm[1]) > (h.los * h.ang.to_radians().cos()).max(1.0) + m && (rx * h.nrm[1] - ry * h.nrm[0]).abs() < h.los + 40.0) }   // 판 겉면을 따라 멀리 미끄러진 뒤 판 끝을 돌아 넘은 것도 관통이 아님
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize, rico: f32 }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)> }
 
@@ -812,7 +818,8 @@ fn aim(e: &Engine, g: &[u16], from: [f32; 2], dir: [f32; 2]) -> Option<Impact> {
             // 시선 두께: 빈칸이 2칸 넘게 이어질 때까지
             let (mut l, mut gap, mut s) = (0.0f32, 0, t);
             while s < t + 300.0 { let v = at(from[0] + dir[0] * s, from[1] + dir[1] * s); if v != 0 { l = s - t + 0.5; gap = 0; } else { gap += 1; if gap > 4 { break; } } s += 0.5; }
-            return Some(Impact { at: [x, y], ang, los: l, mat: m as usize, dir });
+            let nrm = if nl > 0.1 { [nx / nl, ny / nl] } else { [-dir[0], -dir[1]] };
+            return Some(Impact { at: [x, y], ang, los: l, mat: m as usize, dir, nrm });
         }
         t += 0.5;
     }
@@ -871,7 +878,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; } let p = e.rb.data[s * 8]; cells.insert((p[0].floor() as i32, p[1].floor() as i32)); }
             // 판 뒤로 빠져나온 탄 입자만 본다: 판에 박혀 남은 탄 입자 하나가 계속 '닿음'·'꼬리'로 잡혀, 빠져나간 탄이 화면 끝 벽에 막혀 멈춘 속도를 잔여 속도로 재서
             // 같은 조건에서 잔여 속도가 70%와 2%로 갈렸다
-            let past = |s: usize| { let p = e.rb.data[s * 8]; (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1] > h.los + 1.0 };
+            let past = |s: usize| behind(&h, e.rb.data[s * 8], 1.0);
             // 빠져나온 입자 절반 넘게 판에 닿아 있을 때만 '닿음', 꼬리 대신 빠져나온 입자 평균 거리로 굳힌다 (판 바로 뒤에 떨어져 남은 탄 조각 몇 개가 재기를 붙잡지 않게)
             let (mut np, mut nt, mut dsum) = (0usize, 0usize, 0.0f32);
             for &s in slots.iter() { if !past(s) { continue; } let p = e.rb.data[s * 8]; np += 1; dsum += (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
@@ -884,11 +891,19 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
                 let p = e.rb.data[s * 8];
                 let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
                 let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
-                if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
+                if d > h.los + 1.0 && behind(&h, p, 1.0) { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
             }
             if tail <= h.los + 40.0 && k >= 3 && kf * 2 >= k && kf * 5 >= slots.len() { sh.exit = Some(v0.min(vs / kf as f32)); }
             if std::env::var("PROBE_XDBG").is_ok() { println!("    exit upd v0={v0:.3} now={:.3} k={k} kf={kf} tail={tail:.1} touch={touch}", vs / kf.max(1) as f32); }
         }
+    }
+    // 도탄: 맞은 뒤 관통 못 한 탄 무리가 판 안쪽으로 가지 않고 움직이며 맞은 자리 40칸 안에 있으면 그 속도를 적는다 (먼 벽에 튕긴 건 안 셈)
+    if let (Some(h), None) = (sh.hit, sh.exit) {
+        let vo = v[0] * h.nrm[0] + v[1] * h.nrm[1]; let dist = ((f[0] - h.at[0]).powi(2) + (f[1] - h.at[1]).powi(2)).sqrt();
+        let dep = -((f[0] - h.at[0]) * h.nrm[0] + (f[1] - h.at[1]) * h.nrm[1]);
+        // 겉면을 따라 미끄러지는 것도 도탄(실제 도탄 이탈각은 입사 스침각보다 작다): 판 안쪽으로 가지 않고(법선 성분 > −0.15) 앞쪽 절반 안에 있으면
+        if vo > -0.15 * sp && sp > 0.1 * sh.v0 && dist < 40.0 + h.los && dep < 0.5 * (h.los * h.ang.to_radians().cos()).max(1.0) { sh.rico = sh.rico.max(sp); }
+        if std::env::var("PROBE_XDBG").is_ok() { println!("    rico? vo={vo:.3} sp={sp:.3} v0={:.3} dist={dist:.1} nrm={:?} f=({:.1},{:.1})", sh.v0, h.nrm, f[0], f[1]); }
     }
     if sh.hit.is_some() && sh.exit.is_none() {
         let h = sh.hit.unwrap();
@@ -908,7 +923,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             if std::env::var("EXIT_OLD").is_err() && touch(p) { continue; }
             let d = (p[0] - h.at[0]) * h.dir[0] + (p[1] - h.at[1]) * h.dir[1];
             let vf = p[2] * h.dir[0] + p[3] * h.dir[1];
-            if d > h.los + 1.0 { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
+            if d > h.los + 1.0 && behind(&h, p, 1.0) { k += 1; if vf > 0.01 { kf += 1; vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } }
         }
 
         // 탄 머리 바로 앞(3칸 안, 탄 길 옆 3칸 안)에 아직 표적 재질이 붙어 있으면 뚫고 나온 게 아니라 표적을 통째로 밀고 가는 중이다
@@ -962,6 +977,7 @@ pub fn shot_notes(e: &Engine, group: f32) -> Vec<String> {
             Some(v) if v > 0.0 => out.push(format!("관통, 잔여 속도 {:.0} m/s ({:.0}%)", cells_to_ms(v), v / sh.v0.max(1e-6) * 100.0)),
             Some(_) => out.push("관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)".into()),
             None if sh.carried => out.push("관통 못 함 (표적이 탄을 감싼 채 같이 움직임: 휜 판에 박혔거나, 고정이 뽑혔거나, 고정되지 않은 표적)".into()),
+            None if sh.rico > 0.0 => out.push(format!("도탄, 튕긴 속도 {:.0} m/s ({:.0}%)", cells_to_ms(sh.rico), sh.rico / sh.v0.max(1e-6) * 100.0)),
             None if sh.seep > 0 => out.push(format!("관통 못 함 (판에 구멍 없이 탄 입자 {}개가 판 뒤로 스며 지남: 물리 버그)", sh.seep)),
             None => out.push("관통 못 함".into()),
         }
