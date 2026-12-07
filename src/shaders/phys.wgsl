@@ -393,6 +393,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
+  var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;   // MOLTEN_WALL: 녹은 금속이 맞닿은 멀쩡한 고체 덩어리·고정 입자 쪽 방향 합·속도 합
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
   var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var sepB = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
@@ -488,6 +489,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let redK = select(min(1.0, 1.3 * (mass + mjm) / (2.0 * max(mass, mjm))), 1.0, (u32(u.pad2) & 134217728u) != 0u);
             let red = select(min(1.3, 2.0 * mjm / (mass + mjm) * redK), 1.3, pinj);
             if (pinj && r < 0.95) { wallN += n; }
+            // MOLTEN_WALL: 녹은 금속(LOOSE_WALL이면 낱개 고체·가루도)이 다가오지 않는(벽처럼 선) 다른 덩어리의 멀쩡한 고체(판)·고정 입자와 겹쳐 있으면 그 쪽 방향을 모은다 (아래 이동 전에 그 방향 상대 속도를 지움)
+            if (MOLTEN_WALL && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2)) && !inBody && kj == 1 && mj != M_MOLTEN && (flj & F_BROKEN) == 0 && (jBody || pinj) && !sameGrp(grp, Rj.x) && r < 0.95 && dot(Pj.zw, -n) < ms2c(5.0)) { mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; if (jBody && r < mwR) { mwR = r; mwJ = j; } }
             let rv = Pj.zw - vel; let vn = dot(rv, n);
             if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             // 무른 조직 공동(SOFT_CAV): 탄에 밀려 빠르게 날아온 무른 조각이 아직 덩어리인 무른 조직을 치면, 맞닿는 압력 ½ρv²가 그 조직 강도를 넘을 때
@@ -1496,6 +1499,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cS = CELL_M * 60.0 * u.sub; let v1 = vel + select(vec2<f32>(0.0), dpo / max(mass, 1e-4), LSM_KEX); let v2 = v1 + ledP / max(mass, 1e-4);
     ledH = max(ledH - max(0.5 * mass * 1e-3 * cS * cS * (dot(v2, v2) - dot(v1, v1)), 0.0), 0.0);
   }
+  // HEAT_SPREAD: 탄이 잃은 일(장부 열 ledH)이 입자 하나를 HS_DT도 넘게 데우면, 같은 재질 고체 이웃(HS_R칸 안)과 똑같이 나눈다.
+  // 실제 소성 일은 넓은 소성 영역에 퍼지는데, 예전엔 맞닿은 판 입자 하나가 탄 머리의 일을 다 받아 깨지기도 전에 7000°C 증기가 되어 판 뒤 파편이 고체로 안 나왔다.
+  // 이웃 몫은 pg[j*4+3](원자적 정수, mJ)에 더하고, 받는 입자는 다음 읽을 때 열로 더한다 (에너지 장부는 그대로: 준 쪽에서 한 번 셈). 시험 스위치 HEAT_SPREAD=1(기본 끔)
+  if (HEAT_SPREAD && ledH > HS_DT * max(Ci, 0.05) && kind == 1 && !frozen) {
+    var nH = 0.0; let R2 = i32(ceil(HS_R));
+    for (var dy = -R2; dy <= R2; dy++) { for (var dx = -R2; dx <= R2; dx++) {
+      let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+      let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+      for (var L = 0u; L < cnt; L++) { let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; } let j = i32(gf) - 1; if (j == i) { continue; }
+        if (ri(ld(j, 1).x) != mat || length(ld(j, 0).xy - pos) > HS_R) { continue; } nH += 1.0; } } }
+    if (nH > 0.0) {
+      let sh = ledH / (nH + 1.0); let q = i32(round(sh * 1000.0));
+      for (var dy = -R2; dy <= R2; dy++) { for (var dx = -R2; dx <= R2; dx++) {
+        let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+        let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+        for (var L = 0u; L < cnt; L++) { let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; } let j = i32(gf) - 1; if (j == i) { continue; }
+          if (ri(ld(j, 1).x) != mat || length(ld(j, 0).xy - pos) > HS_R) { continue; } atomicAdd(&pg[j * 4 + 3], q); } } }
+      edAdd(18u, ledH); if (edN) { edAdd(59u, ledH); }
+      ledH = ledH - f32(q) * 0.001 * nH; T += ledH / max(Ci, 0.05); ledH = 0.0;
+    }
+  }
+  if (HEAT_SPREAD) { let hin = atomicExchange(&pg[i * 4 + 3], 0); if (hin != 0) { T += f32(hin) * 0.001 / max(Ci, 0.05); } }
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); edAdd(18u, ledH); if (edN) { edAdd(59u, ledH); } }
   T += lateQ;
   if (edM) { let k = dot(vel, vel); edSt(edB + 3u, k - edKs, mass); edKs = k; }
@@ -1525,6 +1550,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         else { vel += rem / mass; }
       } }
   }
+    // MOLTEN_WALL (장부로 받은 속도까지 다 더한 뒤): 짓눌린 녹은 금속은 멀쩡한 판 입자 둘 사이 틈(입자 격자의 빈 곳)으로 밀려 들어가지 않는다. 맞닿은 판 입자들 쪽 방향 합(틈 가운데 앞이면 판 안쪽을 가리킴)으로
+    // 그 판에 대한 상대 속도를 지우고(완전 비탄성), 그 운동량은 맞닿은 판 덩어리에 장부로, 지운 상대 운동 에너지는 열로. 예전엔 실시간(세부 단계가 큰) 납 350이
+    // 3칸 판을 구멍 없이 스며 지나갔다(MOLTEN_WALL_OFF=1이면 예전)
+    if (MOLTEN_WALL && !frozen && mwC > 0.0 && length(mwN) > 0.3) { let wn = normalize(mwN); let vb = mwV / mwC; let vw = dot(vel - vb, wn);
+      if (vw > 0.0) { let dvw = -wn * vw; vel += dvw; let vm = vw * CELL_M * 60.0 * u.sub; if (LWALL_HEAT) { T += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); }
+        if (mwJ >= 0 && ledPh) { if (xferTo < 0) { xferTo = mwJ; xferOut = dvw * mass; xTag = 0.0; } else { xferOut += dvw * mass; } } } }
   // 이번 단계에 깨져 덩어리에서 빠진 입자: 강체 맞춤(gsum)은 깨진 입자의 dp를 세지 않으니, 이 입자가 덩어리에 넘길 충격량을
   // 아직 붙어 있는 같은 덩어리 이웃에 장부(F_XFER2)로 넘겨 다음 단계에 덩어리가 받게 한다. 이게 없으면 상대(공)는 다 잃고 이쪽 덩어리는 못 받는다
   if ((fl & F_BROKEN) != 0 && (fl0 & (F_BROKEN | F_PIN)) == 0 && inBody && xferTo < 0 && bodyNb >= 0 && ledPh && (dot(dpo, dpo) + dot(dpE, dpE) + dpNW) > 0.0 && (u32(u.pad2) & 32768u) == 0u) {

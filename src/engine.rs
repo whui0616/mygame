@@ -326,6 +326,14 @@ impl Engine {
         let consts = consts + &format!("const PSEP_BLOCK: bool = {};\n", std::env::var("PSEP_THRU").is_err());
         // MOLTEN_HIT: 녹은 금속도 고체와 빠른 충돌은 충격량으로 (MOLTEN_SOFT=1이면 예전: 용수철만이라 녹은 납이 판 입자 사이를 지나감)
         let consts = consts + &format!("const MOLTEN_HIT: bool = {};\n", std::env::var("MOLTEN_SOFT").is_err());
+        // MOLTEN_WALL: 녹은 금속이 멀쩡한 판 입자 틈으로 스며 지나가지 않게 (MOLTEN_WALL_OFF=1이면 예전)
+        let consts = consts + &format!("const MOLTEN_WALL: bool = {};\n", std::env::var("MOLTEN_WALL_OFF").is_err());
+        // MELT_BLOCK: 탄이 녹은 금속을 멀쩡한 판 쪽으로 밀어 넣지 않게 (MELT_BLOCK_OFF=1이면 예전)
+        let consts = consts + &format!("const MELT_BLOCK: bool = {};\n", std::env::var("MELT_BLOCK_OFF").is_err());
+        // LOOSE_WALL(시험, 기본 끔): 판 틈 막기를 낱개 고체·가루에도. 켜면 강철막대 400 → 양끝고정 강철 열 비율 0.82→1.13(낀 조각을 막대가 세부 단계마다 다시 쳐서 충돌 열이 겹쳐 셈)
+        let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").is_ok());
+        // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
+        let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -659,11 +667,12 @@ impl Engine {
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         self.glow_age += dt0;
         let base = self.sub_steps.max(1) as usize;
-        let need = ((self.vfast.min(VCAP) * dt0) / 0.5 - 1e-3).ceil().max(1.0) as usize;
+        let sc = split_cell();
+        let need = ((self.vfast.min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
         let budget = (self.sub_budget as usize).max(base);
-        if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(0.5 / self.vfast.max(1e-6)); }
+        if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(sc / self.vfast.max(1e-6)); }
         self.time_scale = (total as f32 * sdt) / (base as f32 * dt0);
         self.split = need as u32; self.sub_dt = sdt;
         // 세부 단계 dt=1 하나 = FRAME_S / db.sub 초 (물리 상수가 이 척도로 정해져 있다)
@@ -2110,3 +2119,6 @@ fn par_rec_threads() -> usize {
 /// 단계마다 바뀌는 두 표시(lsm.conv_on, joint.dirty)는 원자 변수다. 기록하는 동안 주 스레드는 thread::scope에서 기다린다.
 struct ShareEng<'a>(&'a Engine);
 unsafe impl Sync for ShareEng<'_> {}
+
+/// 빠른 입자가 한 세부 단계에 움직이는 칸 상한 (기본 0.5칸). 시험 SPLIT_CELL=0.25 등
+fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.5) }

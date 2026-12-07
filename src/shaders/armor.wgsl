@@ -158,16 +158,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let Ci = aHC(mat, m0.y);
   // MELT_PUSH: 녹은·끓은 금속은 표적·탄 역할 없이, 빠르게 다가오는 탄 몸(깨지지 않은 덩어리 고체)에 밀리기만 한다 (조각 끌기와 같은 식, 운동량은 장부로 그 탄 입자가 낸다)
   if (fluidP) {
-    var fS = 0.0; var fV = vec2<f32>(0.0); var fD = vec2<f32>(0.0); var fJ = -1;
+    var fS = 0.0; var fV = vec2<f32>(0.0); var fD = vec2<f32>(0.0); var fJ = -1; var bN = vec2<f32>(0.0);   // MELT_BLOCK: 밀리지 않고 버티는 멀쩡한 고체(판·고정) 쪽 방향 합
     for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
       let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
       let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
       for (var L = 0u; L < cnt; L++) {
         let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
         let mj = ri(nb(j, 1).x); if (mj == 0 || ri(MT(mj, 0).x) != 1) { continue; }
-        let Rj = nb(j, 2); if (Rj.x < 0.5 || (ri(Rj.y) & F_BROKEN) != 0) { continue; }
+        let Rj = nb(j, 2); let pinJ = (ri(Rj.y) & F_PIN) != 0;
+        if ((Rj.x < 0.5 && !pinJ) || (ri(Rj.y) & F_BROKEN) != 0) { continue; }
         let Pj = nb(j, 0); let d = Pj.xy - pos; let r = length(d); if (r > 1.0 || r < 1e-4) { continue; }
         let wj = Pj.zw - vel; let spj = length(wj); let dn = d / r;
+        if (MELT_BLOCK && (pinJ || !(spj > u.vmin && dot(wj, -dn) > 0.0))) { bN += dn; }
+        if (Rj.x < 0.5) { continue; }
         if (spj > u.vmin && dot(wj, -dn) > 0.0 && spj > fS) { fS = spj; fV = Pj.zw; fD = -dn; fJ = j; }
       } } }
     if (fJ < 0 || !ledOn || (u32(u.p1) & 8u) != 0u) { return; }
@@ -176,6 +179,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let lat = fD - a * dot(fD, a);
     if (length(lat) > 1e-3) { let ln = normalize(lat); let lv = dot(v, ln); let lt = length(fV) * PUSH_LAT; if (lv < lt) { v += ln * (lt - lv); } }
     { let vm = length(fV); let sv = length(v); if (sv > vm) { v *= vm / sv; } }
+    // MELT_BLOCK: 탄 앞 녹은 금속이 멀쩡한 판에 맞닿아 있으면 판 쪽으로는 밀지 않는다(옆으로만 흘러 나감). 예전엔 탄 속도로 판 입자 사이 틈에 밀어 넣어,
+    // 실시간 납 350이 3칸 판을 구멍 없이 스며 지나갔다 (MELT_BLOCK_OFF=1이면 예전)
+    if (MELT_BLOCK && dot(bN, a) > 0.3) { let bn = normalize(bN); let vb = dot(v, bn); let v0b = max(dot(P.zw, bn), 0.0); if (vb > v0b) { v -= bn * (vb - v0b); } }
     v = P.zw + (v - P.zw) * eScale(v - P.zw, fV, P.zw);
     if (ledger(i, fJ, rho * (v - P.zw), 0.0)) {
       let dvv = v - P.zw; T += max(KJ * rho * dot(dvv, 2.0 * fV - P.zw - v), 0.0) / Ci;
