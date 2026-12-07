@@ -353,14 +353,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           var out = side * sgn; if (length(lat) > 0.15) { out = normalize(lat); }
           vel = P.zw + hitDir * uc * CAV_AX + out * uc * CAV_LAT * (0.85 + 0.3 * hq(i, 8));
         }
-        // CRATER_SPLASH(시험, 기본 끔): 입구 겉면 가까운 구멍 조각(탄 몸 말고 앞이 비었음)은 크레이터 가장자리 분출로 뒤·바깥 45°, 속도 SPLASH_F·U로 튄다.
+        // CRATER_SPLASH(시험, 기본 끔): 입구 겉면 가까운 구멍 조각(탄 몸 말고 앞이 비었고, SPLASH_W칸 옆 앞도 비었음 = 깊은 구멍 속이 아니라 겉면)은 크레이터 가장자리 분출로 뒤·바깥 45°, 속도 SPLASH_F·U로 튄다.
         // 운동량은 남는 판(같은 몸 이웃 bJ, 고정이면 닻)이 낸다(판이 앞으로 밀림, 탄은 뒤로 일을 못 하므로). 운동 에너지는 탄 머리(hitJ)가 앞쪽 운동량을 더 내어(감속) 낸다
         // (xfer 6NP 둘째 장부 칸): 구멍을 판 일 중 관성 몫 ½ρU²(조각마다 ½mU²의 SPLASH_ETA배까지)이 판 물질의 옆·뒤 흐름이 되는 것
+        let spSurf = SPLASH_W <= 0.0 || (!matAt(pos - hitDir * 1.2 + side * SPLASH_W, mat) && !matAt(pos - hitDir * 1.2 - side * SPLASH_W, mat));   // 겉면(옆 앞도 빔) 아니면 깊은 구멍 속: SPLASH_AD(≥0)면 구멍 벽 따라 뒤로 빠지는 각. SPLASH_RD: 내 뒤(탄 쪽) SPLASH_RD칸에 판이 남아 있을 때만 (얇은 판·뒷면 가까이는 마개·후면 파편으로 앞으로 나간다)
         let spOff = pos - nb(max(hitJ, 0), 0).xy; let spLat = length(spOff - hitDir * dot(spOff, hitDir));
-        if (CRATER_SPLASH && !rig && st.y > CAV_R && hitJ >= 0 && bodyTo(bJ) >= 0 && ((SPLASH_LAT > 0.0 && spLat > SPLASH_LAT) || (!matAt(pos - hitDir * 1.2, mat) && !matAt(pos - hitDir * 2.2, mat) && SPLASH_FRONT))) {
+        if (CRATER_SPLASH && !rig && st.y > CAV_R && hitJ >= 0 && bodyTo(bJ) >= 0 && ((SPLASH_LAT > 0.0 && spLat > SPLASH_LAT) || (!matAt(pos - hitDir * 1.2, mat) && !matAt(pos - hitDir * 2.2, mat) && SPLASH_FRONT && (SPLASH_W <= 0.0 || SPLASH_AD >= 0.0 || spSurf) && (SPLASH_RD <= 0.0 || matAt(pos + hitDir * SPLASH_RD, mat))))) {
           let hp = nb(hitJ, 0).xy; let off = pos - hp; let lat = off - hitDir * dot(off, hitDir);
           var out = side * sgn; if (length(lat) > 0.15) { out = normalize(lat); }
-          var dv = (out * sin(SPLASH_A) - hitDir * cos(SPLASH_A)) * uc * SPLASH_F * (0.8 + 0.4 * hq(i, 8));
+          let spA = select(SPLASH_AD, SPLASH_A, spSurf); var dv = (out * sin(spA) - hitDir * cos(spA)) * uc * SPLASH_F * (0.8 + 0.4 * hq(i, 8));
           let avail = KJ * rho * uc * uc * SPLASH_ETA;   // 이 조각 몫의 관성 일 ½·m·U²까지
           let ke = KJ * rho * dot(dv, dv); if (ke > avail) { dv *= sqrt(avail / max(ke, 1e-9)); }
           splE = KJ * rho * dot(dv, dv); if (splE > 0.0) { vel = P.zw + dv; splash = true; if (SPLASH_DBG) { fl |= 4194304; } }
