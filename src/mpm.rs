@@ -39,7 +39,7 @@ impl Mpm {
         let gr = sb("mpm_gr", nodes * 16, wgpu::BufferUsages::empty());
         let stp = sb("mpm_stp", nodes * 4, wgpu::BufferUsages::empty());
         let nl = sb("mpm_nl", MAXP as u64 * 9 * 4, wgpu::BufferUsages::empty());
-        let ctr = sb("mpm_ctr", 128, wgpu::BufferUsages::COPY_SRC);
+        let ctr = sb("mpm_ctr", 256, wgpu::BufferUsages::COPY_SRC);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("mpm_u"), size: std::mem::size_of::<MU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("mpm"), layout: None, module: &m, entry_point: Some("step"), compilation_options: Default::default(), cache: None });
         let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mpm"), layout: &p.get_bind_group_layout(0), entries: &[
