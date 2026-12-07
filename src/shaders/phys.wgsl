@@ -393,7 +393,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
-  var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;   // MOLTEN_WALL: 녹은 금속이 맞닿은 멀쩡한 고체 덩어리·고정 입자 쪽 방향 합·속도 합
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
   var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var sepB = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
@@ -489,8 +488,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let redK = select(min(1.0, 1.3 * (mass + mjm) / (2.0 * max(mass, mjm))), 1.0, (u32(u.pad2) & 134217728u) != 0u);
             let red = select(min(1.3, 2.0 * mjm / (mass + mjm) * redK), 1.3, pinj);
             if (pinj && r < 0.95) { wallN += n; }
-            // MOLTEN_WALL: 녹은 금속(LOOSE_WALL이면 낱개 고체·가루도)이 다가오지 않는(벽처럼 선) 다른 덩어리의 멀쩡한 고체(판)·고정 입자와 겹쳐 있으면 그 쪽 방향을 모은다 (아래 이동 전에 그 방향 상대 속도를 지움)
-            if (MOLTEN_WALL && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2)) && !inBody && kj == 1 && mj != M_MOLTEN && (flj & F_BROKEN) == 0 && (jBody || pinj) && !sameGrp(grp, Rj.x) && r < 0.95 && dot(Pj.zw, -n) < ms2c(5.0)) { mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; if (jBody && r < mwR) { mwR = r; mwJ = j; } }
             let rv = Pj.zw - vel; let vn = dot(rv, n);
             if (!(grp > 0.5 && abs(Rj.x - grp) < 0.5)) { vImp = max(vImp, -vn); }
             // 무른 조직 공동(SOFT_CAV): 탄에 밀려 빠르게 날아온 무른 조각이 아직 덩어리인 무른 조직을 치면, 맞닿는 압력 ½ρv²가 그 조직 강도를 넘을 때
@@ -1553,6 +1550,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // MOLTEN_WALL (장부로 받은 속도까지 다 더한 뒤): 짓눌린 녹은 금속은 멀쩡한 판 입자 둘 사이 틈(입자 격자의 빈 곳)으로 밀려 들어가지 않는다. 맞닿은 판 입자들 쪽 방향 합(틈 가운데 앞이면 판 안쪽을 가리킴)으로
     // 그 판에 대한 상대 속도를 지우고(완전 비탄성), 그 운동량은 맞닿은 판 덩어리에 장부로, 지운 상대 운동 에너지는 열로. 예전엔 실시간(세부 단계가 큰) 납 350이
     // 3칸 판을 구멍 없이 스며 지나갔다(MOLTEN_WALL_OFF=1이면 예전)
+    // 비용: 접촉 고리 안에서 모으면 모든 입자의 레지스터가 늘어(노트북 s:range phys +0.17 ms) 녹은 금속만 여기서 따로 이웃을 본다
+    var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
+    if (MOLTEN_WALL && !frozen && !inBody && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2))) {
+      for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+        let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+        let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+        for (var L = 0u; L < cnt; L++) {
+          let j = i32(grid[gE(cell, L)]) - 1; if (j < 0 || j == i) { continue; }
+          let Pj = ld(j, 0); let dd = Pj.xy - P.xy; let r = length(dd); if (r >= 0.95 || r < 1e-4) { continue; }
+          let mj = ri(ld(j, 1).x); if (mj == 0 || mj == M_MOLTEN) { continue; } let n0 = MT(mj, 0); if (ri(n0.x) != 1) { continue; }
+          let Rj = ld(j, 2); let flj = ri(Rj.y); if ((flj & F_BROKEN) != 0 || sameGrp(grp, Rj.x)) { continue; }
+          let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5; let jBody = !pinj && Rj.x > 0.5;
+          let n = dd / r; if (!(jBody || pinj) || dot(Pj.zw, -n) >= ms2c(5.0)) { continue; }
+          mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; if (jBody && r < mwR) { mwR = r; mwJ = j; }
+        }
+      } }
+    }
     if (MOLTEN_WALL && !frozen && mwC > 0.0 && length(mwN) > 0.3) { let wn = normalize(mwN); let vb = mwV / mwC; let vw = dot(vel - vb, wn);
       if (vw > 0.0) { let dvw = -wn * vw; vel += dvw; let vm = vw * CELL_M * 60.0 * u.sub; if (LWALL_HEAT) { T += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); }
         if (mwJ >= 0 && ledPh) { if (xferTo < 0) { xferTo = mwJ; xferOut = dvw * mass; xTag = 0.0; } else { xferOut += dvw * mass; } } } }
