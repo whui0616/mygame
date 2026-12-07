@@ -108,6 +108,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
             let rides = m == bm && (r[0] - c.barrel).abs() >= 0.5 && fl & F_PIN == 0 && last_vx > 1.0 && p[2] > 0.5 * last_vx && p[0] > last_x - shot as f32;
             if (r[0] - c.ball).abs() < 0.5 || (m == bm && m != st) || rides {
                 n_b += 1; bx += p[0]; bvx += p[2]; bvy += p[3]; bfront = bfront.max(p[0]); bback = bback.min(p[0]);
+                if std::env::var("CANNON_SHELLDUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f as i32) { println!("   shell#{s} p({:.2},{:.2}) v({:.1},{:.1}) m/s g{:.0} fl{} T{:.0}", p[0], p[1], cells_to_ms(p[2], sub), cells_to_ms(p[3], sub), r[0], fl, q[1]); }
                 if fl & F_BROKEN != 0 { b_brk += 1; }
                 tb_max = tb_max.max(q[1]); tb_sum += q[1];
                 px_b += (e.db.table_mass(m) * p[2]) as f64;
