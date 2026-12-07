@@ -1615,8 +1615,14 @@ impl Engine {
         let bw = env("PLATE_MID_B").unwrap_or(0.5 * tk).max(1.0);
         let fin = env("PLATE_MID_IN").unwrap_or(1.0).max(0.0);   // 마개 안쪽 받침 배수 (0이면 마개가 깊이 받침 없이 밀려 나감)
         let ff = 1.0 + env("PLATE_MID_G").unwrap_or(10.0) * (tk / wd) / td;
+        // 시험 PLATE_LIP=w(칸, 기본 0=끔): 구멍 둘레 입술. 마개 바깥 w칸은 깊이 받침을 0에서 1로 서서히 (smoothstep), 굳힌 고리는 그 바깥부터.
+        // 실제 판에서 구멍 가장자리는 깊이 방향으로도 끊긴 자유 끝이라 받쳐 줄 재료가 없다. 받침이 끝까지 있으면 구멍이 탄 크기로 깔끔히 뚫리기만 하고
+        // 기준 영상의 뒤로 말린 입술(플랩)이 안 생겼다 (PLATE_KF=0이면 생김)
+        let lw = env("PLATE_LIP").unwrap_or(0.0).max(0.0);
         move |p: [f32; 2]| { let b = (-(p[0] - hp[0]) * dir[1] + (p[1] - hp[1]) * dir[0]).abs();
-            let t = ((b - r0) / bw).clamp(0.0, 1.0); let t = t * t * (3.0 - 2.0 * t); fin + (ff - fin) * t }
+            let t = ((b - r0 - lw) / bw).clamp(0.0, 1.0); let t = t * t * (3.0 - 2.0 * t);
+            let lip = if lw > 0.0 { let u = ((b - r0) / lw).clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) } else { 1.0 };
+            (fin + (ff - fin) * t) * lip }
     }
     /// 시험 PLATE_MID_PLUG=1 (PLATE_MID와 같이): 중간안에서 탄 길의 마개(탄 폭 가운데 줄에서 옆 거리 r0 안, 마개 반지름은 mid_grade와 같음)를
     /// 판 입자에서 빼 새 강체 덩어리로 두고, 둘레 PLATE_MID_PIN(기본 2.5)칸 입자를 힘 한계 있는 닻(F_PIN)으로 묶는다.
