@@ -395,7 +395,7 @@ pub fn build(db: &MatDb, key: &str) -> Option<Sketch> {
             b.nr(x0, y0, x0, y1 - 1, charge, false, Some(0));
             b.n(x0 + 13, y0, x0 + 20, y1 - 1, steel);
             // 과녁: 나무 판과 콘크리트 벽
-            b.np(330, 150, 335, 199, wood);
+            if std::env::var("WOOD_FREE").is_ok() { b.n(330, 150, 335, 199, wood); } else { b.np(330, 150, 335, 199, wood); }
             b.np(420, 120, 431, 199, concrete);
             if sp {
                 // 강철판 2칸(2.2 cm, 바닥에 고정) — 나무와 콘크리트 사이

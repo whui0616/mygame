@@ -162,6 +162,14 @@ pub fn probe(e: &mut crate::engine::Engine) {
         let tg = e.sim_t;
         println!("f{f:02} t {:6.2} ms | 포탄 {n_b}/{nb0:.0} x {:.1} (앞 {:.0}, 포구 {muzzle:.0}) vx {vx:7.1} vy {vy:6.1} m/s 깨짐 {b_brk} | 화약 {n_ex}/{nex0:.0} 가스 {npg} 안탄 {unb:.1} 부피 {vsum:.0} 최고 {pmax:.0} bar 평균 {:.0} bar(3000 넘는 {nhot}) {:.0}°C 쪼갬 {} vfast {:.1} | 안 {gas_in} 앞으로 샘 {leak} 가스 최고 vx {:.0} | 포신 {n_bar} 깨짐 {n_brk} 풀림 {n_moved} 최고 {tmax_bar:.0}°C 평균 {:.1}°C 포탄 최고 {tb_max:.0} 평균 {:.1}°C | 포신 vx {:.2} m/s | 운동량 포탄 {:.1} 가스 {:.1} 포신 {:.1} g·m/s (속도 한계 {:.0}%) ({:.0}s)",
             tg * 1000.0, bxm, bfront, nrt / (vgas.max(1.0) * 1e-6) / 1e5, tg_sum / npg.max(1) as f32, e.split, e.vfast, cells_to_ms(gas_v, sub), tbar_sum / n_bar.max(1) as f32, tb_sum / n_b.max(1) as f32, cells_to_ms(bar_vx / n_bar.max(1) as f32, sub), cells_to_ms(px_b as f32, sub), cells_to_ms(px_gas as f32, sub), cells_to_ms(bar_px as f32, sub), e.time_scale * 100.0, t0.elapsed().as_secs_f32());
+        if std::env::var("CANNON_PSUM").is_ok() {
+            let mut by: std::collections::BTreeMap<String, (f64, f64, i32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if p[0] < 250.0 { continue; } let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32;
+                let mm = e.db.table_mass(q[0] as usize) as f64; let key = format!("{}{}", e.db.mats[q[0] as usize].name, if fl & F_PIN != 0 { "(고정)" } else if fl & F_BROKEN != 0 { "(깨짐)" } else if r[0] > 0.5 { "(덩어리)" } else { "(낱개)" });
+                let en = by.entry(key).or_default(); en.0 += mm * cells_to_ms(p[2], sub) as f64; en.1 += mm * cells_to_ms(p[3], sub) as f64; en.2 += 1; }
+            let tot: f64 = by.iter().filter(|(k, _)| !k.contains("고정")).map(|v| v.1 .0).sum();
+            println!("   x>250 운동량 g·m/s 고정 뺀 합 {tot:.0} | {}", by.iter().map(|(k, v)| format!("{k}×{} ({:.0},{:.0})", v.2, v.0, v.1)).collect::<Vec<_>>().join(" "));
+        }
         let _ = b_grp;
         if out_at.is_some() && f > out_at.unwrap() + std::env::var("CANNON_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(4) { break; }
     }
