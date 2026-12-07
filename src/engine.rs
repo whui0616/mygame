@@ -333,7 +333,7 @@ impl Engine {
         let consts = consts + &format!("const MELT_BLOCK: bool = {};\n", std::env::var("MELT_BLOCK_OFF").is_err());
         // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음 뒤에만 세부 단계를 TOUCH_CELL칸으로 잘게 (armor가 lst[LST_T]에 맞닿은 탄 속도를 적는다, 기본 끔)
         let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
-        let consts = consts + &format!("const COLL_EX_PV: f32 = {:.3};\n", envf("COLL_EX_PV", 0.0));
+        let consts = consts + &format!("const COLL_EX_PV: f32 = {:.3};\nconst CRATER_SPLASH: bool = {};\nconst SPLASH_F: f32 = {:.3};\nconst SPLASH_ETA: f32 = {:.3};\nconst SPLASH_DBG: bool = {};\nconst SPLASH_A: f32 = {:.4};\nconst SPLASH_LAT: f32 = {:.3};\nconst SPLASH_FRONT: bool = {};\n", envf("COLL_EX_PV", 0.0), std::env::var("CRATER_SPLASH").map(|v| v != "0").unwrap_or(false), envf("SPLASH_F", 1.0), envf("SPLASH_ETA", 1.0), std::env::var("SPLASH_DBG").is_ok(), envf("SPLASH_A", 70.0).to_radians(), envf("SPLASH_LAT", 0.0), std::env::var("SPLASH_FRONT").map(|v| v != "0").unwrap_or(true));
         let consts = consts + &format!("const CRATER_W: bool = {};\nconst CRATER_L: f32 = {:.3};\nconst CRATER_V0: f32 = {:.3};\nconst CRATER_V1: f32 = {:.3};\n", std::env::var("CRATER_W").map(|v| v != "0").unwrap_or(true), envf("CRATER_L", 1.3), envf("CRATER_V0", 0.8), envf("CRATER_V1", 1.6));
         let consts = consts + &format!("const LJ_CAP: bool = {};\nconst LJ_CAPF: f32 = {:.3};\nconst LJ_CAPV: f32 = {:.3};\n", std::env::var("LJ_CAP").map(|v| v != "0").unwrap_or(true), std::env::var("LJ_CAPF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8), std::env::var("LJ_CAPV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0));
         let consts = consts + &format!("const TOUCH_SPLIT: bool = {};\nconst TOUCH_LOOK: f32 = {:.3};\n", touch_split(), std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * db.sub.max(1) as f32);
@@ -391,7 +391,7 @@ impl Engine {
         let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         // 관통 운동량 장부 (armor.wgsl → phys.wgsl): 입자마다 (받을 입자 번호+1, 이번 단계에 내가 얻은 운동량 xy, _)
-        let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
+        let xfer = buf("xfer", 7 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
         let lst = buf("awake", (92 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
@@ -1237,7 +1237,7 @@ impl Engine {
         let f: &[f32] = bytemuck::cast_slice(&raw[..16]); [f[0], f[1], f[2], f[3]]
     }
     /// 시험용(LED_DBG): xfer 버퍼의 장부 기록 칸(4NP..6NP)을 지운다
-    pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 6; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
+    pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 7; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
     /// 공기 격자(속도 xy, 압력 z)를 읽어 온다 (시험용, 기다림). 칸 (aw, ah) 순서.
     /// 시험용: 공기 온도 열 E 합(J), 수증기 pool 합(µg), 산소 평균 (되돌리기 시험 PROBE_SCENE=undoair)
     pub fn air_sums(&self) -> (f64, i64, f64) {
