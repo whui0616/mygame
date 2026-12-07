@@ -398,7 +398,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
-  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var pinD = vec2<f32>(0.0); var gDp = vec2<f32>(0.0); var gWp = 0.0; var touchB = false; var fQ = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var gImp = vec2<f32>(0.0); var gImpN = 0.0; var pinD = vec2<f32>(0.0); var hqW = 0.0; var gDp = vec2<f32>(0.0); var gWp = 0.0; var touchB = false; var fQ = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -691,11 +691,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // COLL_EX_SOFT: 풀린 금속 조각이 무른 조직(금속 아님, 단단하지 않음)을 칠 때도 실제 충격량으로 (조직 쪽은 이 쌍에 열을 안 센다). 뭉개진 납 조각이 뇌를 지날 때 잃는 운동 에너지가 열 없이 사라졌다
                   let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && ((MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x) || (COLL_EX_HARD && !ductJ && (jBody || COLL_EX_HARDL))) && (u32(u.pad2) & 4u) == 0u;
                   if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }
-                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
+                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (WALL_FT && fastHit && pinj && !oneS) { hqW += hq; } else if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
                     // COLL_FDTE: 빠른 충돌(fastHit)은 속도 충격량으로 한 세부 단계에 서므로 그 열은 한 번 생기는 열(dTe)이다. dT로 두면 T += dT·dt에서
                   // 슬로(dt 0.1)일 때 열이 10분의 1로 줄었다(실시간은 dt=1이라 같음). 느리게 맞닿아 여러 단계 이어지는 용수철 접촉은 그대로 dT. 시험 스위치 COLL_FDTE=1(기본 끔): 쪼갠 세부 단계마다 fastHit이 이어져 겹쳐 세면 실시간 400 강철막대가 1.38로 에너지가 생겼다
                   // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
-                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { let hq = 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(28u, hq * Ci * select(dt, 1.0, oneS)); }
+                  else if (WALL_KE && ductI && !ductJ && !inBody && pinj && kind <= 2 && vm * vm > 25.0) { let hq = 0.5 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (WALL_FT && fastHit && !oneS) { hqW += hq; } else if (oneS) { dTe += hq; } else { dT += hq; } edAdd(28u, hq * Ci * select(dt, 1.0, oneS)); }
                 } else if (kind <= 2 && kj <= 2 && (u32(u.pad2) & 67108864u) == 0u) {
                   // 실제 단위: 두 입자의 환산 질량으로 이 충돌이 지우는 운동 에너지 ½·μ·v²·(1−e²)를 J로 (깨며 지나가면 깬 몫 Eu/Ef만), 약한 쪽이 더 받게 share로 나눈다.
                   // 짓누르는 일은 아래 짓누르는 덩어리 쪽이 실제로 준 충격량으로 센다. 한 번에 생기는 열이라 dt를 곱하지 않는다(dTe).
@@ -1189,6 +1189,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // PIN_POS: 낱개가 고정 입자를 친 충격 열은 이번 단계에 덩어리(탄 몸)와 맞닿지 않았을 때만: 탄 몸과 벽 사이에 끼어 짓눌리는 조각은
     // 탄 쪽 짓누름 열(CRUSH_HEAT)이 이미 세어, 벽 쪽 충격까지 세면 실시간 강철막대 400 열이 1.33배가 됐다 (PIN_POS_TB=1이면 늘 셈)
     if (!touchB || PIN_POS_TB) { gD += gDp; gW += gWp; }
+    // WALL_FT(시험): 낱개 연성 금속이 고정 벽을 빠르게 친 열(WALL_KE)을 덩어리와 안 맞닿은 단계면 한 번 생기는 열(dTe)로: dT로 두면 T += dT·dt라
+    // 슬로(dt 작음)에서 그만큼 줄어 납 350 슬로 열이 0.57에 머물렀다. 탄 몸과 벽 사이에 낀 조각(덩어리와 맞닿음)은 단계마다 이어지니 예전처럼 dT
+    if (hqW > 0.0) { if (!touchB) { dTe += hqW; } else { dT += hqW; } }
     if (COLL_EX && gImpN > 0.0 && dot(gD, gD) > 0.0) { let sK = dvcK / gImpN; let cS = CELL_M * 60.0 * u.sub; let hJ = mass * 1e-3 * cS * cS * (sK * gW - 0.5 * dot(gImp * sK, gD * sK) - 0.5 * mass * sK * sK * gM); if (hJ > 0.0) { dTe += hJ / max(Ci, 0.1); edAdd(27u, hJ); edAdd(72u, hJ); } }
     if (edM) { let k = dot(vel, vel); edSt(edB, k - edKs, mass); edKs = k; }
     let edK1 = dot(vel, vel);
