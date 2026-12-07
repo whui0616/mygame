@@ -50,6 +50,7 @@ const LST_ED: u32 = 8u + 262144u;   // lst[LST_ED..+16]: EDIAG=1일 때 패스�
 const LST_A: u32 = 2u + 262144u;   // lst[LST_A..+4]: 폭풍·공기 뿌리기 간접 그리기 인자 [6, 인스턴스 수, 0, 0]. phys가 폭발(F_DET)·기화(F_VAPOR) 입자를 쓰면 인스턴스 수를 전체로, 없으면 0이라 그리지 않는다   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
 const SLP_Q0: i32 = NB + 1; const SLP_G0: i32 = NB + 1 + 262144; const SLP_STEP: i32 = SLP_G0 + GSW * GSW; const SLP_R0: i32 = SLP_STEP + 1; // [SLP_R0+2i, +1] 조용해지기 시작한 자리(f32 비트)
 const SLP_DIED: u32 = 0xFFFFFFFFu;   // phys가 방금 없앤 입자: 다음 판정에서 그 자리 구역을 깨운다
+const PIN_WAKE_LOOP: bool = false;   // true = 닻 깨움으로 깬 입자도 구역·덩어리를 깨움 (예전: 고정 블록이 안 잠드는 고리, 엔진이 PIN_WAKE_LOOP=1이면 바꿈)
 const DEPS: f32 = 0.01;    // 조용해지기 시작한 자리에서 이만큼(0.1 mm) 안에 머물면 멈춘 것 (닿은 채 제자리에서 떨리는 것도 멈춘 것으로, 천천히 밀려가면 깨어남)
 const VSLP: f32 = 0.02;    // 이보다 빠르면(약 60 cm/s) 잠들지 않는다
 const QTICK: f32 = 1024.0;  // 조용한 시간 단위: 세부단계 dt=1을 1024로 센다 (슬로모션 dt=0.001도 1 이상)
