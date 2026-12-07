@@ -690,6 +690,7 @@ fn probe() {
     if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if sc == "undoair" { snapshot::probe_air(&mut e); return; } if sc == "det" { detspread::probe(&mut e); return; } if sc == "cannon" { cannon::probe(&mut e); return; }
         if sc == "slide" { cannon::slide(&mut e); return; }
         if sc == "climb" { cannon::climb(&mut e); return; }
+        if sc == "dance" { cannon::dance(&mut e); return; }
         if sc == "primer" { cannon::primer(&mut e); return; }
         if sc == "percussion" { cannon::percussion(&mut e); return; } if let Some(k) = sc.strip_prefix("bounce:") { bounce::probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
