@@ -548,6 +548,32 @@ fn probe_scene(e: &mut Engine, sc: &str) {
     } else if sc == "drop" {
         let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
         for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "utube" {
+        // U자관 수면 평형: 그릇(벽 100·220) 가운데 칸막이(x 159..161, 바닥 위 PROBE_GAP(12)칸은 뚫림)로 나누고 왼쪽에만 물을 채운다.
+        // 프레임마다 왼쪽·오른쪽 물 높이(물 입자 수 ÷ 폭, 칸)를 찍는다. 실제는 양쪽 수면이 같아진다
+        let gap = std::env::var("PROBE_GAP").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(12);
+        let liq = e.db.id(&std::env::var("PROBE_LIQ").unwrap_or("WATER".into()));
+        for y in h - 80..h - 4 - gap { for x in 159..162 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let top = std::env::var("PROBE_FILL").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(50);
+        for x in 102..159 { for y in h - 4 - top..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, liq, SpawnOpt::default()); } }
+        for x in 159..162 { for y in h - 4 - gap..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, liq, SpawnOpt::default()); } }
+        let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+        for k in 0..nf {
+            e.frame(true, false);
+            if k % 30 == 29 || k == nf - 1 { e.read_sync(); let (mut l, mut r, mut n) = (0usize, 0usize, 0usize); let mut vmax = 0.0f32;
+                for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0]; if m < 0.5 || (m as usize != liq && e.db.mats[m as usize].kind != 3) { continue; } let p = e.rb.data[q * 8]; n += 1;
+                    if p[1] < (h - 4 - gap) as f32 { if p[0] < 159.0 { l += 1; } else if p[0] >= 162.0 { r += 1; } }
+                    vmax = vmax.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
+                // 실제 수면: 열마다 가장 위 액체 입자 y의 가운데 값 (바닥 h-4에서 잰 높이)
+                let mut cols = vec![f32::MAX; 240];
+                for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0]; if m < 0.5 || (m as usize != liq && e.db.mats[m as usize].kind != 3) { continue; } let p = e.rb.data[q * 8]; let c = p[0].floor() as usize; if c < 240 { cols[c] = cols[c].min(p[1]); } }
+                let med = |a: usize, b: usize| { let mut v: Vec<f32> = cols[a..b].iter().cloned().filter(|y| *y < f32::MAX).collect(); v.sort_by(|x, y| x.partial_cmp(y).unwrap()); if v.is_empty() { 0.0 } else { (h - 4) as f32 - v[v.len() / 2] } };
+                if k == nf - 1 && std::env::var("PROBE_MAP").is_ok() { let mut g = vec![vec![b' '; 130]; 45]; for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0]; if m < 0.5 { continue; } let p = e.rb.data[q * 8]; let (cx, cy) = (p[0] as i32 - 96, p[1] as i32 - (h - 44)); if cx >= 0 && cx < 130 && cy >= 0 && cy < 45 { let c = &mut g[cy as usize][cx as usize]; let ch = if m as usize == liq { b'~' } else { b'#' }; if *c == b' ' || ch == b'#' { *c = ch; } else if *c == b'~' { *c = b'o'; } } } for row in g { println!("|{}", String::from_utf8_lossy(&row)); } }
+                println!("{k}: 표면 왼쪽 {:.1}칸 · 오른쪽 {:.1}칸 · 차이 {:.1}칸 · 움직임 {}", med(105, 156), med(165, 217), med(105, 156) - med(165, 217), e.rb.moving);
+                // 칸막이 아래 틈 위 높이 = gap + (입자 수 / 폭)
+                println!("{k}: 왼쪽 수면 {:.1}칸 · 오른쪽 수면 {:.1}칸 · 차이 {:.1}칸 · 액체 {n} · 최고 속도 {:.3}", gap as f32 + l as f32 / 57.0, gap as f32 + r as f32 / 58.0, (l as f32 / 57.0) - (r as f32 / 58.0), vmax); }
+        }
+        return;
     } else if sc == "pour" {
         for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         let sand = e.db.id("SAND");
