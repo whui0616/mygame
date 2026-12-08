@@ -175,6 +175,11 @@ fn solidAt(p: vec2<f32>, g: f32) -> bool {
   }
   return false;
 }
+// PLUG(시험, 기본 끔): 내 앞(d 방향)으로 판이 PLUG_N칸 안에서 끝나나 (뒷면이 가깝다: 남은 판이 버티지 못하고 마개로 빠진다)
+fn thinAhead(p: vec2<f32>, d: vec2<f32>, g: f32) -> bool {
+  for (var k = 0.0; k <= PLUG_N; k += 1.0) { let b = p + d * (1.2 + k); if (!solidAt(b, g) && !solidAt(b + d, g)) { return true; } }
+  return false;
+}
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -209,7 +214,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var sideDuct = false; var tDuct = 0.0;
   var brkJ = -1; var brkS = 0.0; var brkD = vec2<f32>(0.0);   // BRK_RING: 나를 끌고 나가는 가장 빠른 후면 파편
   var tgtNO = vec2<f32>(0.0); var tgtWO = 0.0; var tRhoO = 0.0; var tRO = 0.0; var tZO = 0.0; var tVO = vec2<f32>(0.0); var tDuctO = 0.0;
-  var nearAtk = false; var eOv = 0.0; var nOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0; var ljF = 1.0;
+  var nearAtk = false; var eOv = 0.0; var nOv = 0.0; var hitJ = -1; var hitR = 9.0; var hitWc = 0.0; var tJ = -1; var tRr = 9.0; var plJ = -1; var plS = 0.0; var plV = vec2<f32>(0.0); var plRho = 1.0; var ljF = 1.0;
   fl &= ~(F_PEN | F_XFER);
   let ledOn = (u32(u.p1) & 1024u) == 0u && (u32(u.p1) & 131072u) == 0u;
   let KJ = 0.5e-3 * k2v * k2v * 1e6;   // 운동 에너지 J = KJ × 질량(재질 표) × 속도²(칸/단계)
@@ -310,6 +315,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         // 표적 역할: j가 빠르게 나에게 온다
         let vj = Pj.zw; let wj = vj - vel; let spj = length(wj);
+        // PLUG: 마개 조각(구멍 속에서 앞으로 밀려 빠진 판 조각, F_SPALL)이 나에게 다가온다
+        if (PLUG && !broken && (flj & (F_SPALL | F_BROKEN)) == (F_SPALL | F_BROKEN) && spj > u.vmin && r < 1.45 && dot(wj, -dn) > 0.7 * spj && spj > plS) { plS = spj; plJ = j; plV = vj; plRho = n0.y; }
         // 이미 떨어져 나간 조각(분류 빼고)은 파고들지 않는다: 보통 물리 접촉으로 부딪힌다
         let atk = (flj & F_BROKEN) == 0 || (flj & F_JET) != 0 || (mj == M_COPPER && (flj & F_DET) != 0); // 막 터져 아직 분류 표시 전인 구리도 분류
         // 빠른 탄 몸이 나에게 올 때만 (가만히 있는 장갑 쪽으로 내가 날아가는 건 빼고: 그건 보통 접촉으로 튕기거나 쌓인다)
@@ -350,6 +357,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 조각을 밀고 나가는 탄: 진행 방향으로만 감속 (비틀림 없음)
   // 장부가 켜져 있으면 조각이 실제로 받은 운동량을 장부로 낸다 (어림값 dvDeb는 안 씀)
   if (!ledOn && (u32(u.p1) & 256u) == 0u && dvDeb > 0.0 && sp > 1e-4) { vel -= (vel / sp) * min(dvDeb, 0.25 * sp); }
+  // PLUG: 탄에 안 맞았지만 마개 조각이 밀고 들어오고 내 앞 뒷면이 가까우면(남은 판이 얇아 못 버팀) 그 조각과 비탄성으로 합쳐 함께 빠진다.
+  // 공통 속도 (m_i v_i + m_j v_j)/(m_i+m_j), 운동량은 장부로 그 조각이 낸다, 잃은 운동 에너지 ½μw²는 내 열
+  if (PLUG && ledOn && plJ >= 0 && hitV <= 0.0 && thinAhead(pos, normalize(plV - vel), 0.0)) {
+    let vn = (plRho * plV + rho * vel) / (plRho + rho);
+    let w = plV - vel; let mu = rho * plRho / (rho + plRho);
+    if (ledger(i, plJ, rho * (vn - P.zw), 0.0)) {
+      fl |= F_BROKEN | F_SPALL | F_XFER; fl &= ~F_PIN; R.x = 0.0;
+      T += KJ * mu * dot(w, w) / Ci;
+      wr(o, vec4<f32>(pos, vn)); wr(o + 1, vec4<f32>(Q.x, T, 0.0, Q.w)); wr(o + 2, vec4<f32>(R.x, f32(fl), R.z, R.w));
+      return;
+    }
+  }
   // ── 표적 역할: 구멍이 U칸/단계로 파고든다
   if (hitV > 0.0) {
     // 내 겉면 방향 (같은 몸 이웃의 반대쪽) 으로 입사각을 잰다
@@ -411,12 +430,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           var out = side * sgn; if (length(lat) > 0.15) { out = normalize(lat); }
           vel = P.zw + hitDir * uc * CAV_AX + out * uc * CAV_LAT * (0.85 + 0.3 * hq(i, 8));
         }
+        // PLUG: 남은 판이 얇으면(뒷면 PLUG_N칸 안) 구멍 속 조각은 뒤·옆으로 튀지 못하고 탄 머리에 밀려 앞으로 빠진다(마개·후면 파편).
+        // 상대 속도의 PLUG_F배 앞 + PLUG_LAT배 안 옆. 에너지는 아래 eScale이 탄이 줄 수 있는 만큼으로 줄이고, 운동량은 탄 머리(hitJ)가 장부로 낸다
+        var plugged = false;
+        if (PLUG && ledOn && hitJ >= 0 && thinAhead(pos, hitDir, hitG)) {
+          let rel = nb(hitJ, 0).zw - P.zw;
+          vel = P.zw + rel * PLUG_F + side * sgn * length(rel) * PLUG_LAT * hq(i, 8);
+          fl |= F_SPALL; plugged = true;
+        }
         // CRATER_SPLASH(시험, 기본 끔): 입구 겉면 가까운 구멍 조각(탄 몸 말고 앞이 비었고, SPLASH_W칸 옆 앞도 비었음 = 깊은 구멍 속이 아니라 겉면)은 크레이터 가장자리 분출로 뒤·바깥 45°, 속도 SPLASH_F·U로 튄다.
         // 운동량은 남는 판(같은 몸 이웃 bJ, 고정이면 닻)이 낸다(판이 앞으로 밀림, 탄은 뒤로 일을 못 하므로). 운동 에너지는 탄 머리(hitJ)가 앞쪽 운동량을 더 내어(감속) 낸다
         // (xfer 6NP 둘째 장부 칸): 구멍을 판 일 중 관성 몫 ½ρU²(조각마다 ½mU²의 SPLASH_ETA배까지)이 판 물질의 옆·뒤 흐름이 되는 것
         let spSurf = SPLASH_W <= 0.0 || (!matAt(pos - hitDir * 1.2 + side * SPLASH_W, mat) && !matAt(pos - hitDir * 1.2 - side * SPLASH_W, mat));   // 겉면(옆 앞도 빔) 아니면 깊은 구멍 속: SPLASH_AD(≥0)면 구멍 벽 따라 뒤로 빠지는 각. SPLASH_RD: 내 뒤(탄 쪽) SPLASH_RD칸에 판이 남아 있을 때만 (얇은 판·뒷면 가까이는 마개·후면 파편으로 앞으로 나간다)
         let spOff = pos - nb(max(hitJ, 0), 0).xy; let spLat = length(spOff - hitDir * dot(spOff, hitDir));
-        if (CRATER_SPLASH && !rig && st.y > CAV_R && hitJ >= 0 && bodyTo(bJ) >= 0 && ((SPLASH_LAT > 0.0 && spLat > SPLASH_LAT) || (!matAt(pos - hitDir * 1.2, mat) && !matAt(pos - hitDir * 2.2, mat) && SPLASH_FRONT && (SPLASH_W <= 0.0 || SPLASH_AD >= 0.0 || spSurf) && (SPLASH_RD <= 0.0 || matAt(pos + hitDir * SPLASH_RD, mat))))) {
+        if (CRATER_SPLASH && !plugged && !rig && st.y > CAV_R && hitJ >= 0 && bodyTo(bJ) >= 0 && ((SPLASH_LAT > 0.0 && spLat > SPLASH_LAT) || (!matAt(pos - hitDir * 1.2, mat) && !matAt(pos - hitDir * 2.2, mat) && SPLASH_FRONT && (SPLASH_W <= 0.0 || SPLASH_AD >= 0.0 || spSurf) && (SPLASH_RD <= 0.0 || matAt(pos + hitDir * SPLASH_RD, mat))))) {
           let hp = nb(hitJ, 0).xy; let off = pos - hp; let lat = off - hitDir * dot(off, hitDir);
           var out = side * sgn; if (length(lat) > 0.15) { out = normalize(lat); }
           let spA = select(SPLASH_AD, SPLASH_A, spSurf); var dv = (out * sin(spA) - hitDir * cos(spA)) * uc * SPLASH_F * (0.8 + 0.4 * hq(i, 8));
