@@ -771,6 +771,18 @@ pub fn probe(e: &mut Engine) {
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것
         // 실제 단위 장부 (엔진 Totals: ke_j 운동 에너지 J, heat_j 열용량 × (T − 주변) J). 열이 잃은 운동 에너지보다 많으면 에너지가 생긴 것
         if std::env::var("LSM_E").is_ok() { let (mut hl, mut ho) = (0.0f64, 0.0f64); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let h = (q[1] as f64 - 22.0).max(0.0) * 3.9; if (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0 { hl += h; } else { ho += h; } } println!("    열 나눔(강철 3.9 J/K 가정): 판 입자 {hl:.0} J · 나머지 {ho:.0} J");  let mut rows: std::collections::BTreeMap<i32, (f32, f32, f32)> = Default::default(); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 || (e.rb.data[s * 8 + 2][1] as i32) & 32768 == 0 { continue; } let p = e.rb.data[s * 8]; let r = rows.entry((p[1] / 5.0).floor() as i32).or_insert((0.0, 0.0, 0.0)); r.0 += p[0]; r.1 += 1.0; r.2 += e.rb.data[s * 8 + 7][0]; } println!("    판 모양(5칸 줄마다 평균 x / 쉼 x): {}", rows.iter().map(|(y, r)| format!("{}:{:.1}/{:.1}", y * 5, r.0 / r.1, r.2 / r.1)).collect::<Vec<_>>().join(" ")); }
+        if std::env::var("PROBE_HEATCAT").is_ok() {
+            // 재질 상태별 열(J): 고체·녹음·증기·플라스마 × 재질 이름, 공기 몫
+            let mut m: std::collections::BTreeMap<String, (f64, usize, f32)> = Default::default();
+            let (mo, va) = (e.db.id("MOLTEN"), e.db.id("VAPOR")); let pl = e.db.ids.get("PLASMA").copied().unwrap_or(usize::MAX);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let q0 = q[0].round() as usize; if q0 == 0 { continue; }
+                let base = if (q0 == mo || q0 == va || q0 == pl) && q[3] > 0.5 && (q[3] as usize) < e.db.mats.len() { q[3] as usize } else { q0 };
+                let st = if q0 == mo { "녹음" } else if q0 == va { "증기" } else if q0 == pl { "플라스마" } else { "고체" };
+                let h = e.heat_c(q0, base) as f64 * (q[1] as f64 - e.db.amb as f64);
+                let k = format!("{}·{}", e.db.mats[base].name, st); let ent = m.entry(k).or_insert((0.0, 0, 0.0)); ent.0 += h; ent.1 += 1; ent.2 = ent.2.max(q[1]); }
+            let v: Vec<String> = m.iter().filter(|(_, v)| v.0.abs() > 100.0).map(|(k, v)| format!("{k} {:.0} J({}개, 최고 {:.0}°C)", v.0, v.1, v.2)).collect();
+            println!("열 나눔: {} · 공기 {:.0} J", v.join(" · "), e.rb.air_heat_j);
+        }
         println!("절대: 처음 운동 에너지(발사 직후 추정) {:.1} J · 끝 열 {:.1} J (주변 기준)", 0.5 * e.db.table_mass(e.db.id(match case.as_str() { "rod" => "TUNG", "lead" | "pistol" => "LEAD", "copper" | "cupistol" => "COPPER", "du" => "DU", _ => "STEEL" })) as f64 * 1e-3 * (env("PROBE_MS", 1800.0) as f64).powi(2) * shot_n0 as f64, b.heat_j);
         println!("에너지: 잃은 운동 에너지 {:.1} J · 늘어난 열 {:.1} J · 비율 {:.2}", a.ke_j - b.ke_j, b.heat_j - a.heat_j, (b.heat_j - a.heat_j) / (a.ke_j - b.ke_j).max(1e-9));
         // 벽·화면 끝 쪽으로 빠져나간 열(벽 입자는 고정이라 데우지 않고 장부에만 적음): 장부 합 = 늘어난 열 + 빠져나간 열

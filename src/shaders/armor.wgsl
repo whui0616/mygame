@@ -29,6 +29,7 @@ fn rd(idx: i32) -> vec4<f32> { if (ARM_OUT) { if ((aflag[idx / 8] & (1u << u32(i
 fn ledger(i: i32, to: i32, dp: vec2<f32>, heat: f32) -> bool {
   if (to < 0 || (u32(u.p1) & 1024u) != 0u || (dot(dp, dp) < 1e-12 && heat <= 0.0)) { return false; }
   xfer[i] = vec4<f32>(f32(to + 1), dp, select(max(heat, 0.0), 0.0, (u32(u.p1) & 2048u) != 0u));
+  if (ED_SEND && heat > 0.0) { let rr = length(nb(to, 0).xy - nb(i, 0).xy); if (rr > 1.6) { edA(6u, heat); } else if ((ri(nb(to, 2).y) & F_PIN) != 0) { edA(4u, heat); } }
   if (LED_DBG) { xfer[4 * i32(arrayLength(&xfer) / 9u) + i] = vec4<f32>(f32(to + 1), dp, 0.0); }
   if (CRATER_SPLASH) { xfer[6 * i32(arrayLength(&xfer) / 9u) + i] = vec4<f32>(0.0); }
   return true;
@@ -264,7 +265,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         if ((flj & F_BROKEN) == 0 && !hard) { allN += dn; }
         // BRK_RING 후보: 막 떨어져 나간 같은 재질 판 조각이 나한테서 멀어진다
-        if (BRK_RING && !broken && r < 1.2 && (flj & F_BROKEN) != 0 && (flj & F_JET) == 0 && mj == mat) { let wv = Pj.zw - vel; let s = length(wv); if (s > 2.0 * u.vmin && dot(wv, dn) > 0.0 && s > brkS) { brkS = s; brkJ = j; brkD = d; } }
+        if (BRK_RING && !broken && r < 1.2 && (((flj & F_BROKEN) != 0 && (flj & F_JET) == 0 && mj == mat) || (BRK_ROD && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && !sameBody(grp, Rj.x) && mj != mat))) { let wv = Pj.zw - vel; let s = length(wv); if (s > 2.0 * u.vmin && dot(wv, dn) > 0.0 && s > brkS) { brkS = s; brkJ = j; brkD = d; } }
         // 내가 겹쳐 지나가는 표적(겹치면 표적 쪽에서 바로 물러난다): 그 일을 내가 낸다 (Rt + 밀어내는 관성)
         // EOV_SWEEP: 일 = 저항 × 이번 세부 단계에 쓸고 간 부피(지나간 거리 sp·dt ÷ 겹침 창 EOV_W칸). 예전엔 겹친 표적 하나에 세부 단계마다 한 입자 부피를 통째로 매겨
         // 겹친 동안(2~3단계) 여러 번 셌다: 374 g 포탄이 6.5 cm 나무판에서 36 kJ(기대 약 13 kJ)를 잃고 720→520 m/s. EOV_OLD=1이면 예전

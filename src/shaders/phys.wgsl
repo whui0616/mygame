@@ -106,6 +106,8 @@ fn heatC0(m: i32, kind: i32, mass: f32) -> f32 {
 // 녹은 것은 원래 재질의 열용량 (굳을 때 열이 생기거나 사라지지 않게)
 fn heatC(m: i32, kind: i32, mass: f32, aux: f32) -> f32 {
   if (m == M_MOLTEN) { var o = ri(aux); if (o <= 0 || o >= NM) { o = M_STONE; } let mo = MT(o, 0); return heatC0(o, ri(mo.x), mo.y); }
+  // VAP_HC: 금속 증기·플라스마도 원래 재질 열용량 (예전 1.0: 강철이 5000°C에서 증기가 되면 열 19.5→5 kJ로 줄어 에너지가 사라졌다. 텅스텐 1700 → 8칸 슬로에서 잃은 운동 에너지의 절반)
+  if (VAP_HC && (m == M_VAPOR || m == M_PLASMA)) { let o = ri(aux); if (o > 0 && o < NM && o != M_VAPOR && o != M_PLASMA && ri(MT(o, 0).x) <= 3) { let mo = MT(o, 0); return heatC0(o, ri(mo.x), mo.y); } }
   return heatC0(m, kind, mass);
 }
 // 잠열 (J, 입자 하나): 물 1 g 기화 2257 J, 얼음 1 cm³(0.917 g) 융해 306 J
