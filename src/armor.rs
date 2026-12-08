@@ -557,13 +557,13 @@ pub fn probe(e: &mut Engine) {
         // 판 앞면에서 판 안쪽 방향으로 잰 탄 머리 깊이
         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
         // PROBE_MOM: 운동량 x 장부 (탄 / 나머지 / 고정 입자 빼고) 와 운동 에너지
-        if std::env::var("PROBE_CAV").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 7; let mut k = 0;
+        if std::env::var("PROBE_CAV").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 9; let mut k = 0;
             for s in 0..np.min(e.rb.n) { let b = xf[5 * np + s]; if b[3] > -700.0 { continue; } k += 1; if k > 8 { continue; } let j = b[1] as usize; let p = e.rb.data[s * 8]; let pj = e.rb.data[j * 8]; let rj = e.rb.data[j * 8 + 2];
                 println!("    찢김 f{f} #{s} ({:.1},{:.1}) v({:.2},{:.2}) ← #{j} {} ({:.1},{:.1}) v({:.2},{:.2}) g{} fl{} 맞닿는 {:.0} m/s", p[0], p[1], p[2], p[3], e.db.mats[e.rb.data[j * 8 + 1][0] as usize].name, pj[0], pj[1], pj[2], pj[3], rj[0], rj[1] as i32, b[0]); }
             println!("  찢김 f{f} {k}개"); }
         if std::env::var("LED_DBG").is_ok() {
             // 장부 맞추기: armor가 적은 것(쓴 입자가 얻은 dp, 받는 쪽이 낼 것)과 phys가 실제로 받은 것 (x 성분, 운동량 단위 kg·m/s)
-            let xf = e.read_xfer(); let np = xf.len() / 7; let k = cells_to_ms(1.0) as f64 * 1e-3;
+            let xf = e.read_xfer(); let np = xf.len() / 9; let k = cells_to_ms(1.0) as f64 * 1e-3;
             let cls = |s: usize| -> usize { if ss.get(s).copied().unwrap_or(false) { 0 } else { let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 32 != 0 { 2 } else if r[0] > 0.5 { 1 } else { 3 } } };
             let mut w = [[0.0f64; 4]; 4]; let mut fb = [0.0f64; 4]; let mut fl_ = [0.0f64; 4]; let mut dv = [0.0f64; 4]; let mut got = [0.0f64; 4]; let mut got2 = [0.0f64; 4]; let mut nw = 0;
             let mut lost = [0.0f64; 4]; let mut lcat = [0.0f64; 5]; for s in 0..np.min(e.rb.n) { let a = xf[4 * np + s]; if a[0] < -0.5 { lost[cls(s)] += a[1] as f64 * k; lcat[(a[3].round() as usize).min(4)] += a[1] as f64 * k; } if a[0] > 0.5 { let t = a[0].round() as usize - 1; if t < e.rb.n { w[cls(s)][cls(t)] += a[1] as f64 * k; nw += 1; } }

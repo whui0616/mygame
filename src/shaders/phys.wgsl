@@ -73,7 +73,7 @@ fn nCg(g: f32) -> f32 { return max(textureLoad(tGS2, gTex(g), 0).w, 1.0); }
 // 짓눌림 판정에 쓰는 맞닿은 입자 수: 덩어리끼리·짓눌림(실제 충격량)·벽(고정) 접촉을 다 센다. 덩어리끼리만 세면 고정된 머리를 치는 공은 nC=1로 보여
 // 맞닿은 쌍마다 몸 전체를 세우는 충격량을 견딤 상한과 비교해 모두 짓눌렸고, 그 상한을 다 더한 게 공을 세우는 충격량을 넘어 공이 거꾸로 튀었다
 fn nCt(g: f32) -> f32 { let t = gTex(g); return max(textureLoad(tGS2, t, 0).w + textureLoad(tGS5, t, 0).w + textureLoad(tGS6, t, 0).w, 1.0); }
-fn XNP() -> i32 { return i32(arrayLength(&xfer) / 7u); }   // 입자 수 NP (xfer = 7×NP, [6NP,7NP) 입구 분출 열 장부)
+fn XNP() -> i32 { return i32(arrayLength(&xfer) / 9u); }   // 입자 수 NP (xfer = 9×NP, [6NP,7NP) 입구 분출 열 장부, [7NP,9NP) phys 둘째 장부 칸(MW_ROUTE, 단계 홀짝))
 fn h1(a: f32) -> f32 { return fract(sin(a * 12.9898 + u.seed * 78.233) * 43758.5453); }
 fn hq(i: i32, salt: i32) -> f32 { return f32(pcg(pcg(u32(i) * 3u + u32(salt)) ^ (u32(u.step) * 2654435761u) ^ u32(u.seed * 1000.0))) / 4294967296.0; }
 fn oct(d: vec2<f32>) -> i32 { let k = i32(floor(atan2(d.y, d.x) / 0.78539816 + 0.5)); return (k + 8) % 8; }
@@ -266,7 +266,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if ((fl0 & F_DET) != 0) { aux = select(select(0.0, (20.0 + h1(fi) * 40.0) * u.sub, mat == M_SMOKE), (3.0 + h1(fi) * 5.0) * u.sub, mat == M_FIRE); }
   let solid = kind == 1 && !broken;
   let frozen = u.freeze > 0.5;
-  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var edAB = vec2<f32>(0.0); var edAF = vec2<f32>(0.0); var edAL = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1; var xTag = 0.0;
+  var acc = vec2<f32>(0.0, u.grav * m4.y); var accC = vec2<f32>(0.0); var edAB = vec2<f32>(0.0); var edAF = vec2<f32>(0.0); var edAL = vec2<f32>(0.0); var dvMax = 0.0; var xferOut = vec2<f32>(0.0); var xferTo = -1; var xTag = 0.0; var mwOut = vec2<f32>(0.0); var mwTo = -1;
   var accS = vec2<f32>(0.0); var accSC = vec2<f32>(0.0); var kSum = 0.0;   // 용수철 힘(결합·접촉)과 그 강성 합: 한 입자에 용수철이 많이 걸리면 단계가 클 때 터진다 (아래 이동)   // 접촉 법선 힘만 따로, 접촉 하나가 줄 수 있는 가장 큰 속도 변화
   if (kind == 4 && mat != M_PGAS) { acc.y = u.grav * gasLift(mat, Q.y, AMB); }
   // 액체·기체 압력: 지난 단계 밀도(L1.x)로 정한다
@@ -435,6 +435,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; }
             if (CRATER_SPLASH) { let x6 = xfer[6 * XNP() + j]; if (i32(x6.x + 0.5) - 1 == i) { ledP -= x6.yz; if (LED_DBG) { ledA -= x6.yz; } } }   // CRATER_SPLASH 둘째 장부 칸: 입구 분출 조각의 운동 에너지 몫을 탄 머리가 앞쪽 운동량으로 낸다
             if (i32(x.x + 0.5) - 1 == i) { if (LED_DBG) { ledA -= x.yz; } if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let w = dot(x.yz, vel) * 1e-3 * cS * cS; edAdd(select(select(select(28u, 27u, Rj.x < 0.5), 26u, (flj & F_PIN) != 0), 25u, sameGrp(grp, Rj.x)), w); edAdd(30u, x.w); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
+          if (MW_ROUTE && (flj & F_XFER2) != 0 && ledPh) { let x = xfer[(7 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } } }
           if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let tg = fract(x.w); edAdd(select(select(29u, 31u, tg > 0.2), 26u, tg > 0.4), dot(x.yz, vel) * 1e-3 * cS * cS); } if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
           let jj = f32(j + 1);
           // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
@@ -1214,7 +1215,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (FRIC_LED && fbJ >= 0) { if (xferTo < 0) { xferTo = fbJ; xferOut = fricB * dt * mass; xTag = 0.0; } else { xferOut += fricB * dt * mass; } }
     if (LED_PHEAT && gB >= 0 && ledPh && dot(gImpBn, gImpBn) > 0.0) { let cS = CELL_M * 60.0 * u.sub; let dvb = gImpBn / max(gImpN, 1.0) * dvcK; let vb = ld(gB, 0).zw;
       // 낱개 쪽 운동 잃음은 세지 않는다(덩어리가 잃은 몫 − 낱개가 얻은 몫만): 실시간 큰 단계에선 겹침 용수철이 낱개에 만든 운동까지 지워 열이 처음 운동보다 커졌다(납 1.08)
-      let dKl = 0.5 * mass * (dot(vel + dvb, vel + dvb) - dot(vel, vel)); let q = (dot(dvb * mass, vb) - select(dKl, max(dKl, 0.0), !LED_PHEAT_FULL)) * 1e-3 * cS * cS; if (q > 0.0) { dTe += q / max(Ci, 0.1); edAdd(25u, q); } }
+      let dKl = 0.5 * mass * (dot(vel + dvb, vel + dvb) - dot(vel, vel)); var q = (dot(dvb * mass, vb) - select(dKl, max(dKl, 0.0), !LED_PHEAT_FULL)) * 1e-3 * cS * cS;
+      // LED_PCAP: 덩어리가 잃는 몫은 실제로 장부로 보내는 충격량(gImpB 전체, 다른 쌍의 되밀림 포함)으로 잰 것을 넘지 않는다.
+      // 낱개가 탄 몸과 전차 사이에 끼면 탄 몸 쌍(+)과 전차 쌍(−, COLL_EX)이 같이 장부로 탄 몸에 가서 탄 몸은 차이만 잃는데, 탄 몸 쌍만으로 세어 열이 처음 운동의 1.47배가 됐다
+      if (LED_PCAP) { let dvA = gImpB / max(gImpN, 1.0) * dvcK; q = min(q, (dot(dvA * mass, vb) - max(dKl, 0.0)) * 1e-3 * cS * cS); }
+      if (q > 0.0) { dTe += q / max(Ci, 0.1); edAdd(25u, q); } }
     // 시험(ED_PAIR): 낱개↔덩어리 빠른 쌍의 실제 운동 변화 합 −(ΔK낱개 + ΔK덩어리)를 6번 칸에 (그 쌍에서 센 열 COLL_EX와 맞대 보기)
     if (ED_PAIR && EDIAG && gB >= 0 && ledPh) { let cS = CELL_M * 60.0 * u.sub; let dvb = gImpB / max(gImpN, 1.0) * dvcK; let vb = ld(gB, 0).zw;
       let dKl = 0.5 * mass * (dot(vel + dvb, vel + dvb) - dot(vel, vel)); let dKb = -dot(dvb * mass, vb);
@@ -1639,7 +1644,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (MOLTEN_WALL && !frozen && mwC > 0.0 && length(mwN) > 0.3) { let wn = normalize(mwN); let vb = mwV / mwC; let vw = dot(vel - vb, wn);
       if (MW_POS && u.edge != 2 && length(P.zw - vb) < ms2c(MW_POSV)) { let dw = dot(pos - P.xy - vb * dt, wn); if (dw > 0.0) { pos -= wn * dw; } }   // 이번 단계에 판 쪽으로 옮긴 몫도 되돌림 (속도만 지우면 자리가 판 틈을 기어 지나감). 느린 것만(MW_POSV): 빠른 탄 앞 녹은 조각까지 막으면 텅스텐 1500 몸이 1150→955 m/s로 더 느려짐
       if (vw > 0.0) { let dvw = -wn * vw; vel += dvw; let vm = vw * CELL_M * 60.0 * u.sub; if (LWALL_HEAT) { T += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); }
-        if (mwJ >= 0 && ledPh) { if (xferTo < 0) { xferTo = mwJ; xferOut = dvw * mass; xTag = 0.0; } else { xferOut += dvw * mass; } } } }
+        // MW_ROUTE: 이미 다른 덩어리(나를 미는 탄 몸)에 장부를 보내면 판 틈 막기 반작용은 둘째 칸으로 판(mwJ)에 보낸다.
+        // 예전엔 판이 받을 반작용을 탄 몸 장부에 더해 탄 몸이 판에 밀려 도로 빨라지고, 다시 낀 납을 밀며 장부 쌍 열(LED_PHEAT)을 단계마다 셌다(전차 납 350 슬로 열 1.47배)
+        if (mwJ >= 0 && ledPh) { if (xferTo < 0) { xferTo = mwJ; xferOut = dvw * mass; xTag = 0.0; } else if (MW_ROUTE && xferTo != mwJ) { mwOut += dvw * mass; mwTo = mwJ; } else { xferOut += dvw * mass; } } } }
     if (ED_SPLIT && edM0) { let k = dot(vel, vel); edSt(6u, k - edKs, mass); edKs = k; }   // 시험(ED_SPLIT): 풀린 금속 장부 받기~판 틈 막기 몫을 6번 칸(속도 상한 줄)에
   // 이번 단계에 깨져 덩어리에서 빠진 입자: 강체 맞춤(gsum)은 깨진 입자의 dp를 세지 않으니, 이 입자가 덩어리에 넘길 충격량을
   // 아직 붙어 있는 같은 덩어리 이웃에 장부(F_XFER2)로 넘겨 다음 단계에 덩어리가 받게 한다. 이게 없으면 상대(공)는 다 잃고 이쪽 덩어리는 못 받는다
@@ -1651,6 +1658,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 강체 입자와 맞은 판 입자(LSM_ONE): 쌍 충격량은 판 쪽에서만 셈하고(나누지 않음), 강체에는 가장 세게 맞은 입자에 장부(F_XFER2)로 그 합을 넘긴다.
   // 양쪽이 따로 셈하면 쌍마다 값이 달라(맞닿은 수 나눔·평균 통로) 핀 없는 상자 납 350에서 운동량이 +11% 생겼다
   if (LSM_ONE && oneJ >= 0 && xferTo < 0 && ledPh && !die) { xferTo = oneJ; xferOut = oneP; }
+  if (ED_SEND && EDIAG && xferTo >= 0 && !die && xTag < 0.1) { let cS = CELL_M * 60.0 * u.sub; edAdd(6u, select(0.0, dot(xferOut, ld(xferTo, 0).zw) * 1e-3 * cS * cS, ld(xferTo, 2).x > 0.5)); }
+  if (MW_ROUTE && mwTo >= 0 && xferTo >= 0 && !die) { xfer[(7 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(mwTo + 1), mwOut, f32(u.step)); }
   if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step) + select(0.0, xTag, EDIAG)); fl |= F_XFER2; }
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
