@@ -26,6 +26,9 @@ pub const G_REAL: f32 = 9.81;
 /// dt=1 세부단계 하나의 실제 시간(초)
 pub fn sub_s(sub: u32) -> f32 { FRAME_S / sub.max(1) as f32 }
 /// m/s → 칸/(dt=1 세부단계)
+fn envf0(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+/// FLASH_BURN=1(시험, 기본 끔): 튀어 나간 뜨거운 금속 조각의 미세 가루 연소 (입구 섬광)
+pub fn flash_burn() -> bool { std::env::var("FLASH_BURN").map(|v| v != "0").unwrap_or(false) }
 pub fn ms_to_cells(ms: f32, sub: u32) -> f32 { ms * sub_s(sub) / CELL_M }
 pub fn cells_to_ms(c: f32, sub: u32) -> f32 { c * CELL_M / sub_s(sub) }
 pub const DRAW_S: u32 = 3;
@@ -333,7 +336,7 @@ impl Engine {
         let consts = consts + &format!("const MELT_BLOCK: bool = {};\n", std::env::var("MELT_BLOCK_OFF").is_err());
         // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음 뒤에만 세부 단계를 TOUCH_CELL칸으로 잘게 (armor가 lst[LST_T]에 맞닿은 탄 속도를 적는다, 기본 끔)
         let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
-        let consts = consts + &format!("const YIELD_VHIT: f32 = {:.1};\nconst YIELD_SLIDE: f32 = {:.2};\nconst YIELD_DBG: bool = {};\nconst YIELD_SURF: bool = {};\nconst ED_SPLIT: bool = {};\nconst ED_PAIR: bool = {};\nconst ED_PAIRN: bool = {};\nconst LED_PHEAT: bool = {};\nconst LED_PHEAT_FULL: bool = {};\n", std::env::var("YIELD_VHIT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(50.0), std::env::var("YIELD_SLIDE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("YIELD_DBG").is_ok(), std::env::var("YIELD_SURF").map(|v| v != "0").unwrap_or(false), std::env::var("ED_SPLIT").is_ok(), std::env::var("ED_PAIR").is_ok(), std::env::var("ED_PAIR").map(|v| v == "neg").unwrap_or(false), std::env::var("LED_PHEAT").is_ok(), std::env::var("LED_PHEAT_FULL").is_ok()) + &format!("const COLL_EX_PV: f32 = {:.3};\nconst CRATER_SPLASH: bool = {};\nconst SPLASH_F: f32 = {:.3};\nconst SPLASH_ETA: f32 = {:.3};\nconst SPLASH_DBG: bool = {};\nconst SPLASH_A: f32 = {:.4};\nconst SPLASH_LAT: f32 = {:.3};\nconst SPLASH_FRONT: bool = {};\nconst SPLASH_W: f32 = {:.3};\nconst SPLASH_AD: f32 = {:.4};\nconst SPLASH_RD: f32 = {:.3};\n", envf("COLL_EX_PV", 0.0), std::env::var("CRATER_SPLASH").map(|v| v != "0").unwrap_or(false), envf("SPLASH_F", 1.0), envf("SPLASH_ETA", 1.0), std::env::var("SPLASH_DBG").is_ok(), envf("SPLASH_A", 70.0).to_radians(), envf("SPLASH_LAT", 0.0), std::env::var("SPLASH_FRONT").map(|v| v != "0").unwrap_or(true), envf("SPLASH_W", 3.0), { let a = envf("SPLASH_AD", 0.0); if a < 0.0 { -1.0 } else { a.to_radians() } }, envf("SPLASH_RD", 3.0));
+        let consts = consts + &format!("const YIELD_VHIT: f32 = {:.1};\nconst YIELD_SLIDE: f32 = {:.2};\nconst YIELD_DBG: bool = {};\nconst YIELD_SURF: bool = {};\nconst ED_SPLIT: bool = {};\nconst ED_PAIR: bool = {};\nconst ED_PAIRN: bool = {};\nconst LED_PHEAT: bool = {};\nconst LED_PHEAT_FULL: bool = {};\nconst FLASH_BURN: bool = {};\nconst FLASH_FINE: f32 = {:.4};\nconst FLASH_TIG: f32 = {:.1};\nconst FLASH_V: f32 = {:.1};\n", std::env::var("YIELD_VHIT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(50.0), std::env::var("YIELD_SLIDE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("YIELD_DBG").is_ok(), std::env::var("YIELD_SURF").map(|v| v != "0").unwrap_or(false), std::env::var("ED_SPLIT").is_ok(), std::env::var("ED_PAIR").is_ok(), std::env::var("ED_PAIR").map(|v| v == "neg").unwrap_or(false), std::env::var("LED_PHEAT").is_ok(), std::env::var("LED_PHEAT_FULL").is_ok(), flash_burn(), envf0("FLASH_FINE", 0.015), envf0("FLASH_TIG", 700.0), envf0("FLASH_V", 100.0)) + &format!("const COLL_EX_PV: f32 = {:.3};\nconst CRATER_SPLASH: bool = {};\nconst SPLASH_F: f32 = {:.3};\nconst SPLASH_ETA: f32 = {:.3};\nconst SPLASH_DBG: bool = {};\nconst SPLASH_A: f32 = {:.4};\nconst SPLASH_LAT: f32 = {:.3};\nconst SPLASH_FRONT: bool = {};\nconst SPLASH_W: f32 = {:.3};\nconst SPLASH_AD: f32 = {:.4};\nconst SPLASH_RD: f32 = {:.3};\n", envf("COLL_EX_PV", 0.0), std::env::var("CRATER_SPLASH").map(|v| v != "0").unwrap_or(false), envf("SPLASH_F", 1.0), envf("SPLASH_ETA", 1.0), std::env::var("SPLASH_DBG").is_ok(), envf("SPLASH_A", 70.0).to_radians(), envf("SPLASH_LAT", 0.0), std::env::var("SPLASH_FRONT").map(|v| v != "0").unwrap_or(true), envf("SPLASH_W", 3.0), { let a = envf("SPLASH_AD", 0.0); if a < 0.0 { -1.0 } else { a.to_radians() } }, envf("SPLASH_RD", 3.0));
         let consts = consts + &format!("const CRATER_W: bool = {};\nconst CRATER_L: f32 = {:.3};\nconst CRATER_V0: f32 = {:.3};\nconst CRATER_V1: f32 = {:.3};\n", std::env::var("CRATER_W").map(|v| v != "0").unwrap_or(true), envf("CRATER_L", 1.3), envf("CRATER_V0", 0.8), envf("CRATER_V1", 1.6));
         let consts = consts + &format!("const LJ_CAP: bool = {};\nconst LJ_CAPF: f32 = {:.3};\nconst LJ_CAPV: f32 = {:.3};\n", std::env::var("LJ_CAP").map(|v| v != "0").unwrap_or(true), std::env::var("LJ_CAPF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8), std::env::var("LJ_CAPV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0));
         let consts = consts + &format!("const TOUCH_SPLIT: bool = {};\nconst TOUCH_LOOK: f32 = {:.3};\n", touch_split(), std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * db.sub.max(1) as f32);
@@ -394,7 +397,7 @@ impl Engine {
         let xfer = buf("xfer", 7 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (92 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let lst = buf("awake", (96 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
@@ -1179,6 +1182,18 @@ impl Engine {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
         let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
         let w = bytemuck::cast_slice::<u8, u32>(&raw); let mut o = [0.0; 80]; for k in 0..80.min(w.len()) { o[k] = w[k] as f64 * 0.01; } o
+    }
+    /// FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 J (lst[LST_CHEM], 64비트 0.01 J)
+    pub fn chem_j(&self) -> f64 {
+        let off = (92 + NP as u64) * 4;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("chem_rb"), size: 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.lst, off, &buf, 0, 8);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        let w = bytemuck::cast_slice::<u8, u32>(&raw); if w.len() < 2 { return 0.0; } (w[0] as f64 + w[1] as f64 * 4294967296.0) * 0.01
     }
     pub fn wall_out_j(&self) -> f64 {
         let off = (6 + NP as u64) * 4;

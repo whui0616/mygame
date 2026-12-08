@@ -385,7 +385,7 @@ pub fn probe(e: &mut Engine) {
     let a = ang.to_radians();
     let inn = [a.cos(), a.sin()];
     let mut first_hit: Option<u64> = None;
-    let mut tot0: Option<crate::engine::Totals> = None; let mut wq0 = 0.0f64; let mut ed0 = [0.0f64; 80];
+    let mut tot0: Option<crate::engine::Totals> = None; let mut wq0 = 0.0f64; let mut ch0 = 0.0f64; let mut ed0 = [0.0f64; 80];
     // 1.5 km/s 탄은 한 화면 프레임(1/60초)에 화면을 몇 번 건너간다. 기록을 보려면 슬로모션으로 본다 (실제 척도는 그대로, 프레임당 게임 시간만 줄인다)
     e.dt = env("PROBE_DT", (0.4 / v.max(1e-3)).min(1.0));
     println!("슬로모션 dt={:.4} (프레임당 {:.2} ms)", e.dt, e.dt * 1000.0 / 60.0);
@@ -419,7 +419,7 @@ pub fn probe(e: &mut Engine) {
         }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
-        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); if std::env::var("EDIAG").is_ok() && std::env::var("PROBE_ED0").is_err() { ed0 = e.ediag(); } }
+        if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); ch0 = e.chem_j(); if std::env::var("EDIAG").is_ok() && std::env::var("PROBE_ED0").is_err() { ed0 = e.ediag(); } }
         if std::env::var("PROBE_TDIFF").is_ok() {
             static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
             let mut pv = PREV.lock().unwrap();
@@ -762,6 +762,10 @@ pub fn probe(e: &mut Engine) {
     // 보존 검사: 발사 직후와 끝의 입자 수·질량·운동량·운동 에너지 (운동 에너지는 열·변형으로 줄어드는 게 맞고, 입자 수·질량은 같아야 한다)
     if let Some(a) = tot0 {
         let b = e.totals();
+        // FLASH_BURN: 금속 가루 연소 열은 운동 에너지에서 온 게 아니니 비율에서 뺀다 (따로 줄에 적음)
+        let chem = e.chem_j() - ch0; let chem_all = e.chem_j();
+        if crate::engine::flash_burn() { println!("화학: 금속 가루 연소 열 {:.1} J (발사부터 {:.1} J) · 아래 '늘어난 열'·'끝 열'은 이 몫을 뺀 값", chem, chem_all); }
+        let b = crate::engine::Totals { heat_j: b.heat_j - chem_all, ..b }; let a = crate::engine::Totals { heat_j: a.heat_j - (chem_all - chem), ..a };
         println!("보존: 입자 {}→{} · 질량 {:.2}→{:.2} ({:+.2}%) · 운동량 x {:.3}→{:.3} · 운동 에너지 {:.4}→{:.4} · 질량×온도 {:.0}→{:.0}",
             a.n, b.n, a.mass, b.mass, (b.mass / a.mass.max(1e-9) - 1.0) * 100.0, a.px, b.px, a.ke, b.ke, a.heat, b.heat);
         // 에너지: 잃은 운동 에너지를 같은 단위(질량×°C, 비열 0.5 kJ/kg·K)로 바꿔 늘어난 열과 견준다. 열이 더 많으면 에너지가 생긴 것

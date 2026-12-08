@@ -1557,6 +1557,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   if (HEAT_SPREAD) { let hin = atomicExchange(&pg[i * 4 + 3], 0); if (hin != 0) { T += f32(hin) * 0.001 / max(Ci, 0.05); } }
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); edAdd(18u, ledH); if (edN) { edAdd(59u, ledH); } }
+  // FLASH_BURN(시험, 사용자 결정 12-08 '금속 미세 가루가 타는 빛'): 맞아서 뜯겨 빠르게 튀어 나간 뜨거운 금속 조각에는 미세 가루(질량의 FLASH_FINE)가 섞여 있고,
+  // 그 가루는 공기 중에서 바로(약 1 ms) 탄다. 연소열(실제 값, MJ/kg: 텅스텐 4.6, 강철·철 7.4, 구리 2.5, 납 1.1, 알루미늄 31, 티타늄 19.7)을 그 조각 열로 한 번 받고,
+  // 화면은 불붙은 자리에 짧은 섬광을 그린다(fx.rs). 이 열은 운동 에너지에서 온 게 아니라 새 화학 에너지라 장부 lst[LST_CHEM]에 따로 적는다.
+  // (산화물이 공기에서 얻는 산소 질량은 공기를 입자로 안 세니 뺀다: 가루 1.5%에 산소 약 0.5%)
+  if (FLASH_BURN && (fl & F_FLASH) == 0 && !inBody && !pinned && !frozen && T > FLASH_TIG && length(vel) > ms2c(FLASH_V)) {
+    let bm = select(mat, ri(aux), mat == M_MOLTEN);
+    var hc = 0.0;
+    if (bm == M_TUNG) { hc = 4.6e6; } else if (bm == M_STEEL || bm == M_METAL) { hc = 7.4e6; } else if (bm == M_COPPER) { hc = 2.5e6; }
+    else if (bm == M_LEAD) { hc = 1.1e6; } else if (bm == M_ALUM) { hc = 3.1e7; } else if (bm == M_TITAN) { hc = 1.97e7; }
+    if (hc > 0.0 && kind <= 3) {
+      let q = FLASH_FINE * mass * 1e-3 * hc; T += q / max(Ci, 0.05); fl |= F_FLASH;
+      let qi = u32(min(q * 100.0 + 0.5, 4.0e9)); let old = atomicAdd(&lst[LST_CHEM], qi); if (old + qi < old) { atomicAdd(&lst[LST_CHEM + 1u], 1u); }
+    }
+  }
   T += lateQ;
   if (edM) { let k = dot(vel, vel); edSt(edB + 3u, k - edKs, mass); edKs = k; }
   if (dot(ledP, ledP) > 0.0 && !pinned) {
