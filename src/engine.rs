@@ -38,6 +38,10 @@ fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock:
 fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v == "copy").unwrap_or(false)) }
 pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0" && v != "copy").unwrap_or(true)) }
 fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+/// ADAPT_SPLIT(기본 켬, 0이면 예전): 프레임 안 묶음마다 쪼갬 다시 정하기 (ADAPT_K 묶음 수, 기본 4)
+fn adapt_split() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_SPLIT").map(|v| v != "0").unwrap_or(true)) }
+fn adapt_min() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) }
+fn adapt_k() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(4)) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 /// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
 fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -263,6 +267,8 @@ pub struct Engine {
     gmax: f32,
     vfast_frame: u64,
     touch_frame: u64,
+    /// ADAPT_SPLIT: 묶음 끝 세부 단계 하나에서 GPU가 잰 최고 속도(발사 덧값 vbump 없이)와 그 값을 잴 세부 단계 번호
+    vf_gpu: f32, vlast: usize,
     /// 지난 그리기 이후 지나간 게임 시간(프레임): 잔광 식힘에 쓴다
     glow_age: f32,
     /// 이번 프레임 실제 세부단계 간격 (슬로모션 dt ÷ 자동 분할 배수). 세부단계마다 힘을 주는 모듈은 이 값을 곱하면 된다.
@@ -558,7 +564,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, vf_gpu: f32::NAN, vlast: usize::MAX, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -692,6 +698,49 @@ impl Engine {
         let pdt = if total > base || dt0 < 1.0 { sdt } else { self.dt };
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
         let air = self.air_due;
+        // 시험 ADAPT_SPLIT=1: 한 프레임을 ADAPT_K(4) 묶음으로 나눠, 묶음 끝마다 GPU가 잰 최고 속도(마지막 세부 단계)를 기다려 읽고 다음 묶음의 쪼갬을 다시 정한다.
+        // 발사 프레임은 탄 속도로 프레임 전체를 잘게 쪼갰다(포탄 800 → 51배): 탄이 표적을 지나 화면 밖으로 사라지거나 느려지면 나머지 묶음은 덜 쪼갠다
+        if adapt_split() && need >= adapt_min() {
+            // 묶음마다 쪼갬 cur. 예산(cap = sub_budget/기본)을 넘으면 예전 규칙처럼 cap에서 멈추고 세부 단계 시간을 0.5칸/속도로 줄인다(게임 시간이 느려짐)
+            let k = adapt_k().clamp(2, base.max(2)); let bsz = base.div_ceil(k); let cap = (budget / base).max(1);
+            // 기본 세부 단계 하나가 흘리는 게임 시간 tau는 예전 식(total·sdt/base)과 같게 둔다: 켬·끔이 프레임마다 같은 게임 시간을 흘려야 한다
+            // (예전엔 예산에 걸린 첫 묶음 뒤 느려진 묶음을 dt0/쪼갬으로 돌려, 포구 프레임이 끔보다 1.5 ms 더 흘렀다)
+            let tau = total as f32 * sdt / base as f32;
+            let (mut bleft, mut cur, mut vcur) = (base, need, self.vfast.min(VCAP)); let mut cov = 0.0f32;
+            let _ = vcur;
+            while bleft > 0 {
+                let nb = bleft.min(bsz); bleft -= nb;
+                let c2 = cur.clamp(1, cap); let sd = tau / c2 as f32;
+                let pdt = if c2 > 1 || dt0 < 1.0 || (sd - self.dt).abs() > 1e-6 { sd } else { self.dt }; cov += (nb * c2) as f32 * sd;
+                self.split = c2 as u32; self.sub_dt = sd;
+                let mut left = nb * c2;
+                while left > 0 {
+                    let c = left.min(MAX_SUB); left -= c;
+                    let last = left == 0 && bleft > 0;
+                    // 묶음 끝 값을 새로 받으려면 걸려 있던 읽기를 먼저 비운다 (걸려 있으면 새 읽기를 안 건다)
+                    if last && self.awake_rb.is_some() { let _ = self.device.poll(wgpu::PollType::wait_indefinitely()); self.awake_poll(); }
+                    self.vlast = if last { c - 1 } else { usize::MAX };
+                    self.air_due = air && left == 0 && bleft == 0;
+                    self.frame_chunk(true, false, c, pdt);
+                }
+                self.vlast = usize::MAX;
+                if bleft > 0 {
+                    self.vf_gpu = f32::NAN;
+                    let _ = self.device.poll(wgpu::PollType::wait_indefinitely()); self.awake_poll();
+                    // 묶음 사이에 읽은 맞닿음(TOUCH_SPLIT, awake_poll이 touch_frame을 갱신)도 바로 반영: 맞닿은 동안은 TOUCH_CELL칸, 아니면 SPLIT_CELL칸
+                    let sc2 = if touch_split() && self.touch_frame > 0 && self.frame_no <= self.touch_frame + touch_hold() { touch_cell() } else { split_cell() };
+                    if self.vf_gpu.is_finite() { vcur = self.vf_gpu.min(VCAP); let n2 = ((vcur * tau) / sc2 - 1e-3).ceil().max(1.0) as usize;
+                        if std::env::var("SPLIT_DBG").is_ok() { eprintln!("adapt f{} 남은 {bleft} 쪼갬 {c2} → {n2}", self.frame_no); } cur = n2; }
+                }
+            }
+            // 게임 시간: 위에서 예전 식(total·sdt)으로 더해 둔 것을 실제로 돈 만큼으로 고친다
+            self.sim_t += (cov - total as f32 * sdt) as f64 * (FRAME_S as f64 / self.db.sub.max(1) as f64);
+            self.time_scale = cov / (base as f32 * dt0);
+            if std::env::var("SPLIT_DBG").is_ok() { eprintln!("adapt f{} 게임 시간 {:.5} (예전 식 {:.5})", self.frame_no, cov, total as f32 * sdt); }
+            self.air_due = air;
+            if std::env::var("AWAKE_DBG").is_ok() { let n = self.awake_count(); eprintln!("awake f{} {} idle {}", self.frame_no, n, self.idle); }
+            return;
+        }
         let mut left = total; let mut ci = 0usize;
         while left > 0 {
             let c = left.min(MAX_SUB);
@@ -719,6 +768,8 @@ impl Engine {
                 }
                 continue;
             }
+            // ADAPT_SPLIT: 묶음 마지막 세부 단계의 sleep 패스만 최고 속도를 남기게 (묶음 전체 최댓값이 아니라 끝 무렵 속도로 다음 묶음 쪼갬을 정함)
+            if s == c.vlast { enc.clear_buffer(&self.lst, (1 + NP as u64) * 4, Some(4)); }
             if c.old_clr {
                 enc.clear_buffer(&self.grid, 0, Some(self.w as u64 * self.h as u64 * 4));   // 칸 개수만 (shaders/common.wgsl GOFF)
                 enc.clear_buffer(&self.lst, 0, Some(4));
@@ -955,7 +1006,7 @@ impl Engine {
             let ncell = self.w * self.h;
             if !old_clr { self.queue.write_buffer(&self.sclr_u, 0, bytemuck::cast_slice(&[ncell, nv * 8, 3 + NP, 0u32])); }
             let air_n: Vec<u32> = (0..subs).map(|_| if air_on { self.airwave.take_n(pdt) } else { 0 }).collect();
-            let c = SubCtx { idle, air_n, old_clr, ncell, nv, wg, freeze, do_gas, do_armor, split_pass, do_fx, do_world, do_circ, do_splat, do_pg, booms: !booms.is_empty(), clear_blast, pdt };
+            let c = SubCtx { idle, air_n, old_clr, ncell, nv, wg, freeze, do_gas, do_armor, split_pass, do_fx, do_world, do_circ, do_splat, do_pg, booms: !booms.is_empty(), clear_blast, pdt, vlast: self.vlast };
             let mut prof = self.prof.take();
             // 쪼갬이 많으면(빠른 탄) 세부 단계 기록을 여러 스레드로 나눠 따로 명령 버퍼를 만들고 순서대로 제출한다 (GPU 일은 똑같다). PAR_REC=1이면 끔, =n이면 스레드 수
             let nth = par_rec_threads().min(subs / PAR_REC_MIN).max(1);
@@ -1015,7 +1066,7 @@ impl Engine {
             st.unmap(); self.awake_seen = (fr, v);
             // 세부단계 분할용 최고 속도: 묶음마다 GPU에서 바로 잰 값으로 바꾼다 (전체 읽기는 드물어서, 한 번 잡힌 빠른 입자가 다음 읽기까지 남아 세부단계를 쓸데없이 늘렸다)
             if fr > self.vbump_frame { self.vbump = 0.0; }
-            if vf.is_finite() { self.vfast = vf.max(self.vbump); self.vfast_frame = fr; }
+            if vf.is_finite() { self.vfast = vf.max(self.vbump); self.vfast_frame = fr; } self.vf_gpu = vf;
         }
     }
 
@@ -2140,7 +2191,7 @@ fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, views: &[&wgpu::TextureView], cl
 }
 
 /// 세부 단계 기록에 필요한 이 묶음의 설정 (rec_subs)
-struct SubCtx { idle: bool, air_n: Vec<u32>, old_clr: bool, ncell: u32, nv: u32, wg: u32, freeze: bool, do_gas: bool, do_armor: bool, split_pass: bool, do_fx: bool, do_world: bool, do_circ: bool, do_splat: bool, do_pg: bool, booms: bool, clear_blast: bool, pdt: f32 }
+struct SubCtx { idle: bool, air_n: Vec<u32>, old_clr: bool, ncell: u32, nv: u32, wg: u32, freeze: bool, do_gas: bool, do_armor: bool, split_pass: bool, do_fx: bool, do_world: bool, do_circ: bool, do_splat: bool, do_pg: bool, booms: bool, clear_blast: bool, pdt: f32, vlast: usize }
 impl SubCtx { fn wg2(&self, n: u32) -> (u32, u32) { if n > 65535 { (65535u32, n.div_ceil(65535)) } else { (n.max(1), 1u32) } } }
 /// 기록 스레드 하나가 맡을 최소 세부 단계 수 (적으면 스레드 띄우는 값이 더 든다)
 const PAR_REC_MIN: usize = 12;
