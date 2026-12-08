@@ -88,9 +88,13 @@ pub fn probe(e: &mut crate::engine::Engine) {
     let mut vmax = 0.0f32; let mut out_at = None; let mut v_out = 0.0f32; let (mut last_vx, mut last_x) = (0.0f32, 0.0f32);
     let (sub, rb_pos) = (e.db.sub, 0);
     let _ = rb_pos;
+    let acc = std::env::var("PHYS_SPLIT_ACC").is_ok();
+    let mut prev: Vec<[f32; 4]> = vec![];
     for f in 0..nf {
+        if acc { e.clear_xfer_dbg(); prev = e.rb.data.clone(); }
         e.frame(true, false);
         e.read_sync();
+        if acc { frame_split(e, c.ball, &prev, &format!("f{f:02}")); }
         // PROBE_PNG=폴더: 프레임마다 실제 그린 화면 (포구 불꽃·연기·반동 눈으로 보기)
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); }
         let (mut n_ex, mut n_b, mut bx, mut bvx, mut bvy, mut bfront, mut bback) = (0, 0, 0.0f32, 0.0f32, 0.0f32, -1e9f32, 1e9f32);
@@ -461,4 +465,27 @@ pub fn dance(e: &mut crate::engine::Engine) {
             let w = lz / ii.max(1e-9); println!("  회전 f{f}: ω {:.1} rad/s (가장자리 속도 {:.1} m/s), 덩어리 입자 {ng}", w as f32 * 60.0 * e.db.sub as f32, cells_to_ms((w * (ii / ng.max(1) as f64).sqrt()) as f32, e.db.sub)); }
         if f % 5 == 0 || f < 5 || std::env::var("DANCE_DV").map(|v| v == "all").unwrap_or(false) { let k = m.max(1e-9); println!("f{f:03} t {:.0} ms | 탄 재질 {nt}개(덩어리 {ng}, 풀림 {nl}) 중심 ({:.1},{:.1}) 평균 v ({:.1},{:.1}) m/s 최고 {tmax:.0}°C 둘레 최대 바람 ({:.1},{:.1}) m/s", e.sim_t * 1000.0, sx / k, sy / k, cells_to_ms((px / k) as f32, e.db.sub), cells_to_ms((py / k) as f32, e.db.sub), { let mut b = (0.0f32, 0.0f32); for ax in -4..=4 { for ay in -4..=4 { let a = e.air_at((sx / k) as f32 + ax as f32 * 4.0, (sy / k) as f32 + ay as f32 * 4.0); if a.vx * a.vx + a.vy * a.vy > b.0 * b.0 + b.1 * b.1 { b = (a.vx, a.vy); } } } cells_to_ms(b.0, e.db.sub) }, { let mut b = (0.0f32, 0.0f32); for ax in -4..=4 { for ay in -4..=4 { let a = e.air_at((sx / k) as f32 + ax as f32 * 4.0, (sy / k) as f32 + ay as f32 * 4.0); if a.vx * a.vx + a.vy * a.vy > b.0 * b.0 + b.1 * b.1 { b = (a.vx, a.vy); } } } cells_to_ms(b.1, e.db.sub) }); }
     }
+}
+
+/// PHYS_SPLIT_ACC=1 (+LED_DBG PHYS_SPLIT): 프레임 전체(모든 세부 단계) 물리 패스 힘 나눔 합과 실제 Δp(앞 프레임 끝 → 이 프레임 끝, 같은 자리 번호)를
+/// 포탄 덩어리 / 둘레 3칸 결합 남은 낱개 강철 / 둘레 나머지(고정 빼고)로 나눠 찍는다. 실제 − 물리 나눔 = 장부·충격량·마찰·형상·그 밖 패스 몫
+pub fn frame_split(e: &crate::engine::Engine, g: f32, prev: &[[f32; 4]], tag: &str) {
+    let xf = e.read_xfer(); let np = xf.len() / 6; if np == 0 { return; }
+    let d = &e.rb.data; let nn = e.rb.n.min(np).min(prev.len() / 8);
+    let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3;
+    let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
+    for s in 0..nn { if (d[s * 8 + 2][0] - g).abs() > 0.5 { continue; } let p = d[s * 8]; for dx in -3..=3 { for dy in -3..=3 { cells.insert((p[0].floor() as i32 + dx, p[1].floor() as i32 + dy)); } } }
+    // [실제 x,y, 결합 x,y, 고정·덩어리 x,y, 낱개 x,y, 줄임 x,y], 개수, 질량
+    let mut t = [[0.0f64; 12]; 3]; let mut cnt = [0u32; 3]; let mut bad = 0;
+    for s in 0..nn { let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = d[s * 8 + 2]; let p = d[s * 8];
+        let k = if (r[0] - g).abs() < 0.5 { 0 } else if !cells.contains(&(p[0].floor() as i32, p[1].floor() as i32)) || (r[1] as i32) & F_PIN != 0 { continue } else if r[0] < 0.5 && (r[1] as i32) & F_BROKEN == 0 && q[0] as usize == e.db.id("STEEL") { 1 } else { 2 };
+        if prev[s * 8 + 1][0] != q[0] { bad += 1; continue; }
+        let mm = e.db.table_mass(q[0] as usize) as f64; let v0 = prev[s * 8]; let v1 = p;
+        t[k][0] += mm * (v1[2] - v0[2]) as f64; t[k][1] += mm * (v1[3] - v0[3]) as f64;
+        let b5 = xf[5 * np + s]; let b4 = xf[4 * np + s];
+        for j in 0..4 { t[k][2 + j] += b5[j] as f64; t[k][6 + j] += b4[j] as f64; } cnt[k] += 1; }
+    let nm = ["탄 덩어리", "결합 낱개 강철", "둘레 그 밖"];
+    let s: Vec<String> = (0..3).map(|k| { let v = &t[k]; let rest = |a: usize| v[a] - v[2 + a] - v[4 + a] - v[6 + a] - v[8 + a];
+        format!("{}×{} 실제 ({:+.4},{:+.4}) 결합 ({:+.4},{:+.4}) 고정 ({:+.4},{:+.4}) 낱개 ({:+.4},{:+.4}) 덩어리 접촉+줄임 ({:+.4},{:+.4}) 나머지 ({:+.4},{:+.4})", nm[k], cnt[k], v[0] * kk, v[1] * kk, v[2] * kk, v[3] * kk, v[4] * kk, v[5] * kk, v[6] * kk, v[7] * kk, v[8] * kk, v[9] * kk, rest(0) * kk, rest(1) * kk) }).collect();
+    println!("  {tag} 프레임 합 kg·m/s{}: {}", if bad > 0 { format!(" (번호 바뀜 {bad})") } else { String::new() }, s.join(" | "));
 }
