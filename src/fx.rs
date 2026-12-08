@@ -137,6 +137,9 @@ pub struct Fx {
     burn_prev: std::collections::HashMap<u32, (u32, f32)>,
     /// FLASH_BURN: 지난 읽기 때 가루가 이미 탄 입자(F_FLASH)와, 그린 섬광 (x, y, 연소열 J, 지난 시뮬레이션 시간 s)
     flash_prev: std::collections::HashSet<u32>, dust: Vec<(f32, f32, f32, f32, u32)>,
+    /// FINE_SPARK(화면만, 기본 끔): 판 뒤로 튄 뜨거운 금속 조각(1칸 = 1 cm) 하나가 실제로는 mm 크기 파편 여럿이다. 그 잔 파편을 빛나는 줄로 그린다
+    /// (x0, y0, 방향 x, 방향 y, 처음 속도 칸/s, 공기 감속 k 1/칸, 지난 시간 s, 온도 °C). 물리 입자가 아니라 질량·운동량·에너지에 안 들어감
+    spark_prev: std::collections::HashSet<u32>, sparks: Vec<[f32; 8]>, spark_fs: f32,
     /// 검사용 누계: 탄 연료(입자 개수 단위)와 그 연료로 만든 불꽃 입자 수
     pub fuel_burned: f64, pub flames_made: u64,
     rng: u64,
@@ -228,7 +231,7 @@ impl Fx {
             p_bloom, g_bloom, p_trail, g_trail, p_copy, g_copy, p_o2v, g_o2v,
             bloom_a, bloom_b, trail, trail_cur: 0, trail_fresh: true, o2_cur: 0,
             bloom: true, laser_dir: 0, laser_nm: 650.0, flash: 0.0,
-            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), flash_prev: Default::default(), dust: Vec::new(), fuel_burned: 0.0, flames_made: 0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
+            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), flash_prev: Default::default(), dust: Vec::new(), spark_prev: Default::default(), sparks: Vec::new(), spark_fs: 0.0, fuel_burned: 0.0, flames_made: 0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
         };
         fx.reset();
         fx
@@ -251,7 +254,7 @@ impl Fx {
         self.queue.write_buffer(&self.cons, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.occ, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.energy, 0, bytemuck::cast_slice(&vec![0u32; (self.w * self.h) as usize]));
-        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear(); self.flash_prev.clear(); self.dust.clear();
+        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear(); self.flash_prev.clear(); self.dust.clear(); self.spark_prev.clear(); self.sparks.clear();
     }
 
     /// 한 프레임의 세부 단계 균일값을 미리 쓴다 (엔진 frame 안에서, 세부 단계 계산 전에)
@@ -298,7 +301,8 @@ impl Fx {
         let tau = std::env::var("FLASH_TAU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.002);
         let nbolt = self.segs.len().min(MAX_SEG);
         let ndust = self.dust.len().min(MAX_SEG - nbolt);
-        let nseg = nbolt + ndust;
+        let nspk = self.sparks.len().min(MAX_SEG - nbolt - ndust);
+        let nseg = nbolt + ndust + nspk;
         if nseg > 0 {
             let mut v: Vec<[f32; 4]> = Vec::with_capacity(nseg * 2);
             for s in &self.segs[..nbolt] { v.push(s.0); v.push([s.1, s.2, 0.0, 0.0]); }
@@ -306,6 +310,15 @@ impl Fx {
             for d in &self.dust[..ndust] {
                 let k = (0.5 * (d.2 / 1000.0).sqrt()).clamp(0.05, 1.0) * (-d.3 / tau).exp();
                 v.push([d.0, d.1, d.0, d.1]); v.push([k, 1.5 + (d.2 / 1000.0).sqrt().min(2.0), 1.0, 0.0]);
+            }
+            // 잔 파편: 지금 자리에서 이번 프레임 동안 지나온 길(최대 FINE_STREAK칸)을 줄로. 세기는 온도
+            for k in &self.sparks[..nspk] {
+                let (x, y) = spark_at(k, k[6]); let (xp, yp) = spark_at(k, (k[6] - self.spark_fs).max(0.0));
+                let (mut dx, mut dy) = (x - xp, y - yp); let l = (dx * dx + dy * dy).sqrt(); let lm = fine_streak();
+                if l > lm { dx *= lm / l; dy *= lm / l; }
+                // 긴 줄(실시간 한 프레임에 멀리 감)은 노출이 길이에 퍼지니 어둡게(바닥 0.3). 너무 길면 지난 자리에서 시작하는 앞쪽 FINE_STREAK칸만 (화면 밖으로 나간 끝 대신 보이는 쪽)
+                let b = ((k[7] - 450.0) / 1200.0).clamp(0.05, 1.0) * (8.0 / l.max(8.0)).sqrt().max(0.3);
+                v.push([xp, yp, xp + dx, yp + dy]); v.push([b * 0.8, 0.45, 2.0, k[7]]);
             }
             self.queue.write_buffer(&self.seg_buf, 0, bytemuck::cast_slice(&v));
         }
@@ -451,6 +464,7 @@ pub fn tick(e: &mut Engine) {
             }
             e.fx.flash_prev = now;
         }
+        if fine_spark() { fine_sparks(e, n, fs); }
     }
     // 레이저: 프레임마다 발사구 하나에 빛 하나 (빛은 한 프레임에 세부 단계 수만큼 나아가니 줄기가 이어진다)
     let photon = e.db.id("PHOTON");
@@ -759,4 +773,53 @@ pub fn firecheck(e: &mut Engine, more: usize) {
         // 불꽃 수는 탄 연료를 넘지 않아야 한다 (확률 반올림 여유 3σ)
         let lim = e.fx.fuel_burned * FLAMES_PER_FUEL as f64; assert!((e.fx.flames_made as f64) <= lim + 3.0 * lim.sqrt() + 3.0, "불꽃이 탄 연료보다 많다");
     }
+}
+
+pub fn fine_spark() -> bool { std::env::var("FINE_SPARK").map(|v| v != "0").unwrap_or(false) }
+fn fine_streak() -> f32 { std::env::var("FINE_STREAK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(160.0) }
+/// 잔 파편 자리: 공기 저항 ½ρC_dA v²로 느려지는 구(v = v0/(1+k·v0·t), 간 거리 ln(1+k·v0·t)/k)
+fn spark_at(k: &[f32; 8], t: f32) -> (f32, f32) { let d = (1.0 + k[5] * k[4] * t).ln() / k[5]; (k[0] + k[2] * d, k[1] + k[3] * d) }
+/// FINE_SPARK: 이번 읽기에 새로 후면 파편(F_SPALL, 덩어리 밖)이 된 뜨겁고 빠른 금속 입자마다 잔 파편 FINE_N개를 그 자리에서 낸다.
+/// 크기 0.5~2 mm 구(공기 감속 k = 0.9/(ρ_금속·d) 1/m), 방향은 입자 진행 방향 ±FINE_CONE°, 속도 0.7~1.05배, 온도는 입자 온도. 복사 냉각은 mm 쇠구슬이 수백 K/s라 무시
+fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
+    e.fx.spark_fs = fs;
+    for k in e.fx.sparks.iter_mut() { k[6] += fs; }
+    let (w, h) = (e.w as f32, e.h as f32);
+    e.fx.sparks.retain(|k| { let (x, y) = spark_at(k, k[6]); let v = k[4] / (1.0 + k[5] * k[4] * k[6]); x > -2.0 && y > -2.0 && x < w + 2.0 && y < h + 2.0 && v * crate::engine::CELL_M > 30.0 && k[6] < 2.0 });
+    let nk = std::env::var("FINE_N").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(8);
+    let cone = std::env::var("FINE_CONE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(15.0).to_radians();
+    let tmin = std::env::var("FINE_TMIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(450.0);
+    let metals: Vec<usize> = ["TUNG", "STEEL", "METAL", "COPPER", "LEAD", "ALUM", "TITAN", "DU", "IRON"].iter().filter_map(|k| e.db.ids.get(*k).copied()).collect();
+    let molten = e.db.id("MOLTEN");
+    let cs = crate::engine::CELL_M / crate::engine::sub_s(e.db.sub);   // 칸/세부단계 → m/s
+    let mut now = std::collections::HashSet::new();
+    // 덩어리·고정에 붙은 고체 칸 (잔 파편이 나온 판 뒷면을 거슬러 찾을 때). 처음 필요할 때 한 번 만든다
+    let (wi, hi) = (e.w as usize, e.h as usize); let mut body: Vec<u8> = Vec::new();
+    for s in 0..n {
+        let q = e.rb.data[s * 8 + 1]; let t = q[0].round() as usize; if t == 0 { continue; }
+        let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 512 == 0 || r[0] > 0.5 { continue; }
+        let bt = if t == molten { q[3].round() as usize } else { t }; if !metals.contains(&bt) { continue; }
+        let p = e.rb.data[s * 8]; let vms = (p[2] * p[2] + p[3] * p[3]).sqrt() * cs;
+        if q[1] < tmin || vms < 150.0 { continue; }
+        now.insert(s as u32);
+        if e.fx.spark_prev.contains(&(s as u32)) || e.fx.sparks.len() + nk > 448 { continue; }
+        let rho = e.db.table[bt * e.db.mtw * 4 + 1].max(1.0) * 1000.0; let (ux, uy) = (p[2] / (vms / cs), p[3] / (vms / cs));
+        // 읽기 사이(실시간 한 프레임 17 ms면 수십 m)에 조각이 이미 멀리 갔을 수 있다: 진행 방향 반대로 거슬러 판(덩어리·고정 고체)에 닿는 데까지가
+        // 잔 파편이 나온 자리. 거기서부터 그만큼 날아온 시간으로 시작한다 (곧게 난다고 봄, 600칸까지)
+        if body.is_empty() { body = vec![0u8; wi * hi]; for j in 0..n { let qj = e.rb.data[j * 8 + 1]; let tj = qj[0].round() as usize; if tj == 0 || e.db.mats[tj].kind != 1 { continue; }
+            let rj = e.rb.data[j * 8 + 2]; if rj[0] < 0.5 && (rj[1] as i32) & 1 == 0 { continue; } let pj = e.rb.data[j * 8]; let (x, y) = (pj[0] as usize, pj[1] as usize); if x < wi && y < hi { body[y * wi + x] = 1; } } }
+        let mut back = 0.0f32;
+        for k in 0..600 { let (x, y) = (p[0] - ux * k as f32, p[1] - uy * k as f32); if x < 0.0 || y < 0.0 || x >= wi as f32 || y >= hi as f32 { break; } if body[y as usize * wi + x as usize] != 0 { back = (k as f32 - 1.0).max(0.0); break; } }
+        let (bx, by) = (p[0] - ux * back, p[1] - uy * back);
+        for _ in 0..nk {
+            let a = (e.fx.rand() + e.fx.rand() + e.fx.rand() - 1.5) * cone * 1.4; let (ca, sa) = (a.cos(), a.sin());
+            let d_m = 0.0005 + 0.0015 * e.fx.rand();
+            let kc = 0.9 / (rho * d_m) * crate::engine::CELL_M;
+            let v0 = vms * (0.7 + 0.35 * e.fx.rand()) / crate::engine::CELL_M;
+            let (ox, oy) = (e.fx.rand() - 0.5, e.fx.rand() - 0.5);
+            let t0 = if back > 0.0 { ((kc * back).exp() - 1.0) / (kc * v0) } else { 0.0 };
+            e.fx.sparks.push([bx + ox, by + oy, ux * ca - uy * sa, ux * sa + uy * ca, v0, kc, t0, q[1]]);
+        }
+    }
+    e.fx.spark_prev = now;
 }
