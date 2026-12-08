@@ -21,6 +21,7 @@ const F_PSMOKE: i32 = 262144;
 // 화약 가스(M_PGAS) 중 무연화약(M_SPOW)에서 온 것: 연소 값을 EX(M_SPOW)에서 읽고, 다 타면 흰 화약 연기 대신 옅은 연기가 된다
 const F_SPG: i32 = 1048576;
 // 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
+const F_FLASH: i32 = 8388608;   // FLASH_BURN: 이 금속 조각에 섞인 미세 가루가 이미 불붙어 탔다 (한 번만)
 const F_SOLO: i32 = 2097152;   // 262144는 화약 연기(F_PSMOKE), 524288은 무거운 표적(F_HEAVY), 1048576은 무연화약 가스(F_SPG)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
@@ -45,6 +46,7 @@ const CELL_M: f32 = 0.0109;
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
 const LST_V: u32 = 1u + 262144u;
 const LST_WQ: u32 = 6u + 262144u;
+const LST_CHEM: u32 = 92u + 262144u;   // lst[LST_CHEM..+1]: FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 (0.01 J, 64비트)
 const LST_T: u32 = 88u + 262144u;   // TOUCH_SPLIT: 표적에 맞닿은 탄 입자의 가장 빠른 속도 (f32 비트, atomicMax, 묶음마다 비움)
 const LST_ED: u32 = 8u + 262144u;   // lst[LST_ED..+16]: EDIAG=1일 때 패스별 에너지 진단 (0.01 J, phys 잃음/얻음, shape 잃음/얻음, 맞춤이 지운 KE/그중 열, phys 속도 상한, 화면 끝 되튐)   // lst[LST_WQ..+1]: 덩어리가 벽에 서며 벽 쪽으로 빠져나간 열 누적 (shape.wgsl, 0.01 J 단위 64비트)
 const LST_A: u32 = 2u + 262144u;   // lst[LST_A..+4]: 폭풍·공기 뿌리기 간접 그리기 인자 [6, 인스턴스 수, 0, 0]. phys가 폭발(F_DET)·기화(F_VAPOR) 입자를 쓰면 인스턴스 수를 전체로, 없으면 0이라 그리지 않는다   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다

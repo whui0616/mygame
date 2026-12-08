@@ -120,13 +120,15 @@ fn h2(p: vec2<f32>) -> f32 { return fract(sin(dot(floor(p), vec2<f32>(12.9898, 7
 fn vs_seg(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   let s = segs[ii * 2u]; let p = segs[ii * 2u + 1u];
   var o = capsule(vi, s.xy, s.zw, p.y * 3.0);
-  o.col = vec4<f32>(p.x, 0.0, 0.0, 1.0);
+  o.col = vec4<f32>(p.x, p.z, 0.0, 1.0);
   return o;
 }
 @fragment fn fs_seg(i: VO) -> @location(0) vec4<f32> {
   let x = i.loc.x - clamp(i.loc.x, 0.0, i.len.x); let d = sqrt(x * x + i.loc.y * i.loc.y);
   let w = i.len.y / 3.0;
   let core = exp(-(d * d) / (w * w * 0.25)); let halo = exp(-(d * d) / (w * w * 4.0));
+  // 금속 가루 연소 섬광(segs[2k+1].z = 1, FLASH_BURN): 타는 철·텅스텐 가루(약 2500~3000 K)의 흰 노란 빛, 둘레는 주황
+  if (i.col.y > 0.5) { return vec4<f32>((vec3<f32>(1.0, 0.93, 0.78) * core + vec3<f32>(1.0, 0.55, 0.18) * halo * 0.7) * i.col.x, 0.0); }
   return vec4<f32>((vec3<f32>(1.0, 0.97, 1.0) * core + vec3<f32>(0.35, 0.3, 0.9) * halo * 0.6) * i.col.x, 0.0);
 }
 

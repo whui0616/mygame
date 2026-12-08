@@ -46,6 +46,8 @@ impl Sketch {
     pub fn cells(&self) -> usize { self.t.iter().filter(|&&t| t > 0).count() }
     /// 시험용: x0 칸부터 오른쪽을 비운다 (대포 시험에서 과녁을 빼 포구 속도를 과녁에 맞기 전에 잰다)
     pub fn clear_right(&mut self, x0: i32) { for i in 0..self.t.len() { if i as i32 % self.w >= x0 { self.t[i] = 0; } } }
+    /// 시험용: 네모 안 칸을 비운다 (끝 포함)
+    pub fn clear_box(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) { for y in y0.max(0)..=y1.min(self.h - 1) { for x in x0.max(0)..=x1.min(self.w - 1) { let i = (y * self.w + x) as usize; self.t[i] = 0; self.pin[i] = false; } } }
 }
 
 struct B<'a> {

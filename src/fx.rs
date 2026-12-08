@@ -135,6 +135,8 @@ pub struct Fx {
     last_rb: u64,
     /// 지난 읽기 때 타던 입자: 칸 → (재질, 남은 연료)
     burn_prev: std::collections::HashMap<u32, (u32, f32)>,
+    /// FLASH_BURN: 지난 읽기 때 가루가 이미 탄 입자(F_FLASH)와, 그린 섬광 (x, y, 연소열 J, 지난 시뮬레이션 시간 s)
+    flash_prev: std::collections::HashSet<u32>, dust: Vec<(f32, f32, f32, f32, u32)>,
     /// 검사용 누계: 탄 연료(입자 개수 단위)와 그 연료로 만든 불꽃 입자 수
     pub fuel_burned: f64, pub flames_made: u64,
     rng: u64,
@@ -226,7 +228,7 @@ impl Fx {
             p_bloom, g_bloom, p_trail, g_trail, p_copy, g_copy, p_o2v, g_o2v,
             bloom_a, bloom_b, trail, trail_cur: 0, trail_fresh: true, o2_cur: 0,
             bloom: true, laser_dir: 0, laser_nm: 650.0, flash: 0.0,
-            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), fuel_burned: 0.0, flames_made: 0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
+            bolt_pending: Vec::new(), segs: Vec::new(), emitters: Vec::new(), last_rb: u64::MAX, burn_prev: Default::default(), flash_prev: Default::default(), dust: Vec::new(), fuel_burned: 0.0, flames_made: 0, rng: 0x2545F4914F6CDD1D, bolt_cool: 0, nbolt_now: 0,
         };
         fx.reset();
         fx
@@ -249,7 +251,7 @@ impl Fx {
         self.queue.write_buffer(&self.cons, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.occ, 0, bytemuck::cast_slice(&z));
         self.queue.write_buffer(&self.energy, 0, bytemuck::cast_slice(&vec![0u32; (self.w * self.h) as usize]));
-        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear();
+        self.segs.clear(); self.emitters.clear(); self.bolt_pending.clear(); self.flash = 0.0; self.trail_fresh = true; self.last_rb = u64::MAX; self.burn_prev.clear(); self.flash_prev.clear(); self.dust.clear();
     }
 
     /// 한 프레임의 세부 단계 균일값을 미리 쓴다 (엔진 frame 안에서, 세부 단계 계산 전에)
@@ -293,10 +295,18 @@ impl Fx {
         // 번개 줄기는 몇 프레임에 걸쳐 사라진다
         for s in self.segs.iter_mut() { s.1 *= 0.72; }
         self.segs.retain(|s| s.1 > 0.03);
-        let nseg = self.segs.len().min(MAX_SEG);
+        let tau = std::env::var("FLASH_TAU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.002);
+        let nbolt = self.segs.len().min(MAX_SEG);
+        let ndust = self.dust.len().min(MAX_SEG - nbolt);
+        let nseg = nbolt + ndust;
         if nseg > 0 {
             let mut v: Vec<[f32; 4]> = Vec::with_capacity(nseg * 2);
-            for s in &self.segs[..nseg] { v.push(s.0); v.push([s.1, s.2, 0.0, 0.0]); }
+            for s in &self.segs[..nbolt] { v.push(s.0); v.push([s.1, s.2, 0.0, 0.0]); }
+            // 가루 섬광: 길이 0 캡슐(점), 세기·크기는 연소열(J), 시뮬레이션 시간으로 사라짐
+            for d in &self.dust[..ndust] {
+                let k = (0.5 * (d.2 / 1000.0).sqrt()).clamp(0.05, 1.0) * (-d.3 / tau).exp();
+                v.push([d.0, d.1, d.0, d.1]); v.push([k, 1.5 + (d.2 / 1000.0).sqrt().min(2.0), 1.0, 0.0]);
+            }
             self.queue.write_buffer(&self.seg_buf, 0, bytemuck::cast_slice(&v));
         }
         let pu = PostU { canvas: [self.tw as f32, self.th as f32], streak: LIGHT_C * sub, flash: self.flash, nseg: nseg as u32, aw: self.aw as i32, ah: self.ah as i32,
@@ -417,6 +427,30 @@ pub fn tick(e: &mut Engine) {
             }
         }
         e.fx.burn_prev = seen;
+        // FLASH_BURN: 이번 읽기에 새로 가루가 탄(F_FLASH) 금속 조각 자리에 섬광. 세기는 연소열, 시뮬레이션 시간 FLASH_TAU(2 ms)로 사라진다
+        // (실시간 한 프레임 17 ms면 한 장만, 슬로모션이면 여러 장에 걸쳐 보인다)
+        let fs = crate::engine::FRAME_S * e.dt.max(1e-4);
+        // 섬광은 타는 조각을 따라간다(가루 구름이 조각과 같이 날아감)
+        for d in e.fx.dust.iter_mut() { d.3 += fs; let s = d.4 as usize; if s < n { let p = e.rb.data[s * 8]; d.0 = p[0]; d.1 = p[1]; } }
+        let tau = std::env::var("FLASH_TAU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.002);
+        e.fx.dust.retain(|d| d.3 < tau * 5.0);
+        if crate::engine::flash_burn() {
+            let fine = std::env::var("FLASH_FINE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.015);
+            let molten = e.db.id("MOLTEN");
+            let ids: Vec<(usize, f32)> = [("TUNG", 4.6e6f32), ("STEEL", 7.4e6), ("METAL", 7.4e6), ("COPPER", 2.5e6), ("LEAD", 1.1e6), ("ALUM", 3.1e7), ("TITAN", 1.97e7)].iter().filter_map(|(k, v)| e.db.ids.get(*k).map(|&i| (i, *v))).collect();
+            let hc = |t: usize| -> f32 { ids.iter().find(|(i, _)| *i == t).map(|(_, v)| *v).unwrap_or(0.0) };
+            let mut now = std::collections::HashSet::new();
+            for s in 0..n {
+                let q = e.rb.data[s * 8 + 1]; let t = q[0].round() as usize; if t == 0 { continue; }
+                if (e.rb.data[s * 8 + 2][1] as i32) & 8388608 == 0 { continue; }
+                now.insert(s as u32);
+                if e.fx.flash_prev.contains(&(s as u32)) || e.fx.dust.len() >= 256 { continue; }
+                let bt = if t == molten { q[3].round() as usize } else { t };
+                let j = fine * e.db.table_mass(bt) * 1e-3 * hc(bt);
+                let p = e.rb.data[s * 8]; e.fx.dust.push((p[0], p[1], j, 0.0, s as u32));
+            }
+            e.fx.flash_prev = now;
+        }
     }
     // 레이저: 프레임마다 발사구 하나에 빛 하나 (빛은 한 프레임에 세부 단계 수만큼 나아가니 줄기가 이어진다)
     let photon = e.db.id("PHOTON");

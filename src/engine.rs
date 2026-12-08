@@ -26,6 +26,9 @@ pub const G_REAL: f32 = 9.81;
 /// dt=1 세부단계 하나의 실제 시간(초)
 pub fn sub_s(sub: u32) -> f32 { FRAME_S / sub.max(1) as f32 }
 /// m/s → 칸/(dt=1 세부단계)
+fn envf0(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+/// FLASH_BURN(기본 켬, =0 끔): 튀어 나간 뜨거운 금속 조각의 미세 가루 연소 (입구 섬광)
+pub fn flash_burn() -> bool { std::env::var("FLASH_BURN").map(|v| v != "0").unwrap_or(true) }
 pub fn ms_to_cells(ms: f32, sub: u32) -> f32 { ms * sub_s(sub) / CELL_M }
 pub fn cells_to_ms(c: f32, sub: u32) -> f32 { c * CELL_M / sub_s(sub) }
 pub const DRAW_S: u32 = 3;
@@ -332,12 +335,20 @@ impl Engine {
         // MELT_BLOCK: 탄이 녹은 금속을 멀쩡한 판 쪽으로 밀어 넣지 않게 (MELT_BLOCK_OFF=1이면 예전)
         let consts = consts + &format!("const MELT_BLOCK: bool = {};\n", std::env::var("MELT_BLOCK_OFF").is_err());
         // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음 뒤에만 세부 단계를 TOUCH_CELL칸으로 잘게 (armor가 lst[LST_T]에 맞닿은 탄 속도를 적는다, 기본 끔)
+        let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let consts = consts + &format!("const YIELD_VHIT: f32 = {:.1};\nconst YIELD_SLIDE: f32 = {:.2};\nconst YIELD_DBG: bool = {};\nconst YIELD_SURF: bool = {};\nconst ED_SPLIT: bool = {};\nconst ED_PAIR: bool = {};\nconst ED_PAIRN: bool = {};\nconst LED_PHEAT: bool = {};\nconst LED_PHEAT_FULL: bool = {};\nconst FLASH_BURN: bool = {};\nconst FLASH_FINE: f32 = {:.4};\nconst FLASH_TIG: f32 = {:.1};\nconst FLASH_V: f32 = {:.1};\n", std::env::var("YIELD_VHIT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(50.0), std::env::var("YIELD_SLIDE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("YIELD_DBG").is_ok(), std::env::var("YIELD_SURF").map(|v| v != "0").unwrap_or(false), std::env::var("ED_SPLIT").is_ok(), std::env::var("ED_PAIR").is_ok(), std::env::var("ED_PAIR").map(|v| v == "neg").unwrap_or(false), std::env::var("LED_PHEAT").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PHEAT_FULL").is_ok(), flash_burn(), envf0("FLASH_FINE", 0.015), envf0("FLASH_TIG", 700.0), envf0("FLASH_V", 100.0)) + &format!("const COLL_EX_PV: f32 = {:.3};\nconst CRATER_SPLASH: bool = {};\nconst SPLASH_F: f32 = {:.3};\nconst SPLASH_ETA: f32 = {:.3};\nconst SPLASH_DBG: bool = {};\nconst SPLASH_A: f32 = {:.4};\nconst SPLASH_LAT: f32 = {:.3};\nconst SPLASH_FRONT: bool = {};\nconst SPLASH_W: f32 = {:.3};\nconst SPLASH_AD: f32 = {:.4};\nconst SPLASH_RD: f32 = {:.3};\n", envf("COLL_EX_PV", 0.0), std::env::var("CRATER_SPLASH").map(|v| v != "0").unwrap_or(true), envf("SPLASH_F", 1.0), envf("SPLASH_ETA", 1.0), std::env::var("SPLASH_DBG").is_ok(), envf("SPLASH_A", 70.0).to_radians(), envf("SPLASH_LAT", 0.0), std::env::var("SPLASH_FRONT").map(|v| v != "0").unwrap_or(true), envf("SPLASH_W", 3.0), { let a = envf("SPLASH_AD", 0.0); if a < 0.0 { -1.0 } else { a.to_radians() } }, envf("SPLASH_RD", 3.0));
+        let consts = consts + &format!("const CRATER_W: bool = {};\nconst CRATER_L: f32 = {:.3};\nconst CRATER_V0: f32 = {:.3};\nconst CRATER_V1: f32 = {:.3};\n", std::env::var("CRATER_W").map(|v| v != "0").unwrap_or(true), envf("CRATER_L", 1.3), envf("CRATER_V0", 0.8), envf("CRATER_V1", 1.6));
         let consts = consts + &format!("const LJ_CAP: bool = {};\nconst LJ_CAPF: f32 = {:.3};\nconst LJ_CAPV: f32 = {:.3};\n", std::env::var("LJ_CAP").map(|v| v != "0").unwrap_or(true), std::env::var("LJ_CAPF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8), std::env::var("LJ_CAPV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0));
         let consts = consts + &format!("const TOUCH_SPLIT: bool = {};\nconst TOUCH_LOOK: f32 = {:.3};\n", touch_split(), std::env::var("TOUCH_LOOK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0) * db.sub.max(1) as f32);
         // LOOSE_WALL(시험, 기본 끔): 판 틈 막기를 낱개 고체·가루에도. 켜면 강철막대 400 → 양끝고정 강철 열 비율 0.82→1.13(낀 조각을 막대가 세부 단계마다 다시 쳐서 충돌 열이 겹쳐 셈)
-        let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").is_ok());
+        let consts = consts + &format!("const LOOSE_WALL: bool = {};\nconst LWALL_HEAT: bool = {};\n", std::env::var("LOOSE_WALL").is_ok(), std::env::var("LWALL_HEAT").map(|v| v != "0").unwrap_or(true));
         // SOFT_WALL(기본 켬, SOFT_WALL=0이면 예전): 판 틈 막기를 무른 금속(납·구리) 낱개 고체에도. 슬로 DT 0.1 납 350 → 3칸 판 판 뒤 탄 8→0
         let consts = consts + &format!("const SOFT_WALL: bool = {};\n", std::env::var("SOFT_WALL").map(|v| v != "0").unwrap_or(true));
+        // MW_POS(기본 켬, MW_POS_OFF=1이면 예전): 판 틈 막기가 속도만 지우고 이번 단계 이동(pos += v·dt, 막기보다 먼저)은 남겨 실시간 납이 속도 0으로 판을 기어 지나갔다. 판 쪽 이동도 되돌린다
+        let consts = consts + &format!("const MW_POS: bool = {};\n", std::env::var("MW_POS_OFF").is_err());
+        let consts = consts + &format!("const CRUSH_LL: bool = {};\n", std::env::var("CRUSH_LL").is_ok());
+        let consts = consts + &format!("const GLASS_SPLIT: bool = {};\n", std::env::var("GLASS_CRACK").is_ok());
+        let consts = consts + &format!("const MW_POSV: f32 = {:.1};\n", std::env::var("MW_POSV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0));
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
         let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
         let consts = consts + &format!("const PHYS_SPLIT_ACC: bool = {};\nconst FRIC_LED: bool = {};\nconst FRIC_LED_V: f32 = {:.3};\n", std::env::var("PHYS_SPLIT_ACC").is_ok(), std::env::var("FRIC_LED_OFF").is_err(), std::env::var("FRIC_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0)) + &format!("const PHYS_SPLIT: bool = {};\nconst PAIR_CAP_OLD: bool = {};\nconst REL_LED: bool = {};\nconst KDT_BODY: bool = {};\n", std::env::var("PHYS_SPLIT").is_ok(), std::env::var("PAIR_CAP_OLD").is_ok(), std::env::var("REL_LED_OFF").is_err(), std::env::var("KDT_BODY_OLD").is_err());
@@ -384,10 +395,10 @@ impl Engine {
         let draw_u = buf("draw_u", std::mem::size_of::<DU>() as u64, uu);
         let imp = buf("imp", NP as u64 * 4, su);
         // 관통 운동량 장부 (armor.wgsl → phys.wgsl): 입자마다 (받을 입자 번호+1, 이번 단계에 내가 얻은 운동량 xy, _)
-        let xfer = buf("xfer", 6 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
+        let xfer = buf("xfer", 7 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64) * 4, su);
-        let lst = buf("awake", (92 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let lst = buf("awake", (96 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
@@ -679,7 +690,9 @@ impl Engine {
         // TOUCH_SPLIT: 빠른 탄이 표적에 맞닿은 묶음(읽기가 1~2묶음 늦다) 뒤 TOUCH_HOLD 묶음 동안만 TOUCH_CELL칸으로 잘게
         let touch = touch_split() && self.touch_frame > 0 && self.frame_no <= self.touch_frame + touch_hold();
         let sc = if touch { touch_cell() } else { split_cell() };
-        let need = ((self.vfast.min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
+        // VFAST_MIN(시험): 세부 단계 쪼갬을 이 빠르기(칸/프레임) 이상으로 강제 (다른 빠른 것 — 화약 가스 등 — 이 있는 장면 흉내)
+        let vf_min = std::env::var("VFAST_MIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        let need = ((self.vfast.max(vf_min).min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
         let budget = (self.sub_budget as usize).max(base);
@@ -1171,6 +1184,18 @@ impl Engine {
         let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
         let w = bytemuck::cast_slice::<u8, u32>(&raw); let mut o = [0.0; 80]; for k in 0..80.min(w.len()) { o[k] = w[k] as f64 * 0.01; } o
     }
+    /// FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 J (lst[LST_CHEM], 64비트 0.01 J)
+    pub fn chem_j(&self) -> f64 {
+        let off = (92 + NP as u64) * 4;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("chem_rb"), size: 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.lst, off, &buf, 0, 8);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        let w = bytemuck::cast_slice::<u8, u32>(&raw); if w.len() < 2 { return 0.0; } (w[0] as f64 + w[1] as f64 * 4294967296.0) * 0.01
+    }
     pub fn wall_out_j(&self) -> f64 {
         let off = (6 + NP as u64) * 4;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("wq_rb"), size: 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -1201,7 +1226,7 @@ impl Engine {
         if ci == 0 { self.trace_out.push(format!("  trace #{ti} 엔진프레임 {fno}: 세부 단계 {total}개 ({}묶음)", total.div_ceil(MAX_SUB))); }
         for s in 0..n { let mut line = format!("  trace #{ti} 엔진프레임 {fno} 묶음{ci} 세부{}/{total}:", s0 + s); let mut last: Option<[f32; 4]> = None; let mut lq = [0.0f32; 4];
             for k in 0..5 { let b = (s * 5 + k) * 8; if b + 2 >= v.len() { break; } let p = v[b]; let q = v[b + 1]; let r = v[b + 2];
-                let ch = last.map(|l| { let ex = [p[0] - l[0] - if k == 2 { p[2] * sdt } else { 0.0 }, p[1] - l[1] - if k == 2 { p[3] * sdt } else { 0.0 }]; ex[0].abs() + ex[1].abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0 || (q[0] - lq[0]).abs() > 0.5 || (q[1] - lq[1]).abs() > 50.0 }).unwrap_or(k == 0);
+                let ch = std::env::var("TRACE_ALL").is_ok() || last.map(|l| { let ex = [p[0] - l[0] - if k == 2 { p[2] * sdt } else { 0.0 }, p[1] - l[1] - if k == 2 { p[3] * sdt } else { 0.0 }]; ex[0].abs() + ex[1].abs() > 0.3 || ((p[2] - l[2]).powi(2) + (p[3] - l[3]).powi(2)).sqrt() * cs > 20.0 || (q[0] - lq[0]).abs() > 0.5 || (q[1] - lq[1]).abs() > 50.0 }).unwrap_or(k == 0);
                 if ch { line += &format!(" {} ({:.2},{:.2}) v({:.0},{:.0}) m{} T{:.0} g{:.0} fl{}", names[k], p[0], p[1], p[2] * cs, p[3] * cs, q[0] as i32, q[1], r[0], r[1] as i32); }
                 last = Some(p); lq = q; }
             self.trace_out.push(line); }
@@ -1230,7 +1255,7 @@ impl Engine {
         let f: &[f32] = bytemuck::cast_slice(&raw[..16]); [f[0], f[1], f[2], f[3]]
     }
     /// 시험용(LED_DBG): xfer 버퍼의 장부 기록 칸(4NP..6NP)을 지운다
-    pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 6; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
+    pub fn clear_xfer_dbg(&self) { let np = self.xfer_buf.size() / 16 / 7; self.queue.write_buffer(&self.xfer_buf, 4 * np * 16, &vec![0u8; (2 * np * 16) as usize]); }
     /// 공기 격자(속도 xy, 압력 z)를 읽어 온다 (시험용, 기다림). 칸 (aw, ah) 순서.
     /// 시험용: 공기 온도 열 E 합(J), 수증기 pool 합(µg), 산소 평균 (되돌리기 시험 PROBE_SCENE=undoair)
     pub fn air_sums(&self) -> (f64, i64, f64) {
@@ -1388,6 +1413,7 @@ impl Engine {
         }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
+        for c in crate::armor::take_cracks(self) { self.glass_crack(&c, lim); }
         self.auto_cluster(lim);
         self.auto_aim(lim);
         self.mpm_detach(lim);
@@ -1941,6 +1967,53 @@ impl Engine {
         self.relab_put(&rel);
     }
 
+    /// 유리(취성 재질)에 탄이 처음 맞은 자리: 실제 유리판은 구멍에서 방사형 금(맞은 자리에서 사방으로)과 동심 금이 퍼지고,
+    /// 뒷면은 원뿔(헤르츠 원뿔, 축에서 약 60°) 모양으로 넓게 떨어져 나간다. 그 금을 덩어리 나누기로 낸다:
+    /// 맞은 자리에서 GLASS_CR칸 안을 무작위 방향 GLASS_NR개 금(부채꼴)과 반지름 절반의 동심 금으로 잘라 조각마다 새 덩어리(강체)로,
+    /// 원뿔 안(뒤쪽, 축과 GLASS_CONE° 안, 시선 두께+2칸 안)은 낱개 파편으로. 조각 사이 결합은 다음 단계에 늘어나며 끊긴다(유리 결합 변형 한계).
+    /// 에너지: 금 표면 에너지(유리 약 8 J/m²)는 1 cm² 금에 1 mJ라 무시. 조각이 얻는 운동은 탄이 접촉으로 준다(여기서 속도를 주지 않음)
+    fn glass_crack(&mut self, c: &crate::armor::Crack, lim: usize) {
+        let d = &self.rb.data;
+        // 맞은 자리 가장 가까운 그 재질 덩어리
+        let mut best = (f32::MAX, 0.0f32);
+        for s in 0..lim { let q = d[s * 8 + 1]; let r = d[s * 8 + 2]; if q[0] as usize != c.mat || r[0] < 0.5 || (r[1] as i32 & (F_BROKEN | F_PIN)) == F_BROKEN { continue; }
+            let p = d[s * 8]; let e2 = (p[0] - c.at[0]).powi(2) + (p[1] - c.at[1]).powi(2); if e2 < best.0 { best = (e2, r[0]); } }
+        if best.0 > 16.0 { return; }
+        let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|x| x.parse::<f32>().ok()).unwrap_or(v);
+        let (rmax, nr, cone) = (env("GLASS_CR", 24.0), env("GLASS_NR", 6.0).max(2.0) as usize, env("GLASS_CONE", 60.0).to_radians());
+        // 금 방향: 무작위 시작각 + 고르게 나눈 각에 흔들림
+        let a0 = self.rand() * std::f32::consts::TAU;
+        let mut ang: Vec<f32> = (0..nr).map(|k| a0 + (k as f32 + (self.rand() - 0.5) * 0.6) * std::f32::consts::TAU / nr as f32).map(|a| a.rem_euclid(std::f32::consts::TAU)).collect();
+        ang.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ring = rmax * (0.4 + 0.2 * self.rand());
+        let d = &self.rb.data;
+        // 조각 번호: 부채꼴 k, 안쪽 고리면 + nr. 원뿔 안은 낱개(-1)
+        let mut piece: Vec<i32> = vec![-2; lim];
+        let mut cnt: std::collections::HashMap<i32, usize> = Default::default();
+        for s in 0..lim {
+            let r = d[s * 8 + 2]; if r[0] < 0.5 || d[s * 8 + 1][0] as usize != c.mat || (r[1] as i32 & F_BROKEN) != 0 { continue; }
+            let p = d[s * 8]; let (rx, ry) = (p[0] - c.at[0], p[1] - c.at[1]); let dist = (rx * rx + ry * ry).sqrt();
+            if dist > rmax { continue; }
+            if r[1] as i32 & F_PIN != 0 { continue; }   // 고정(틀에 끼운) 자리는 그대로
+            // 뒷면 원뿔: 겉면 안쪽(법선 반대)으로, 법선 축과 cone 안
+            let inw = -(rx * c.nrm[0] + ry * c.nrm[1]); let lat = (rx * c.nrm[1] - ry * c.nrm[0]).abs();
+            let k = if inw > -0.5 && inw < c.los + 1.0 && lat < env("GLASS_R0", 1.5) + inw.max(0.0) * cone.tan() { -1 } else {
+                let a = ry.atan2(rx).rem_euclid(std::f32::consts::TAU); let sec = ang.iter().rposition(|&x| x <= a).unwrap_or(nr - 1) as i32;
+                sec + if dist < ring { nr as i32 } else { 0 } };
+            // 덩어리마다 따로 센다 (구멍으로 이미 갈라진 판 위·아래가 다른 덩어리일 수 있음)
+            let k = if k < 0 { k } else { k + 1000 * (r[0].round() as i32 % 1000) }; piece[s] = k; *cnt.entry(k).or_default() += 1;
+        }
+        // 조각마다 새 덩어리 (가장 큰 바깥 조각 하나는 원래 번호 그대로 둬도 되지만, 고정된 바깥과 이어지게 남은 부분은 원래 덩어리)
+        let mut gid: std::collections::HashMap<i32, f32> = Default::default();
+        for (&k, &n) in &cnt { if k >= 0 && n > 1 { self.group_seq += 1.0; gid.insert(k, self.group_seq); } }
+        let mut rel = vec![[0.0f32; 4]; lim]; let mut nl = 0;
+        for s in 0..lim { let k = piece[s]; if k == -2 { continue; }
+            let ng = gid.get(&k).copied().unwrap_or(0.25); if ng < 0.5 { nl += 1; }
+            rel[s] = [d[s * 8 + 2][0], ng, if ng < 0.5 { F_BROKEN as f32 } else { 0.0 }, 0.0]; }
+        if std::env::var("GLASS_DBG").is_ok() { eprintln!("유리 금: 덩어리 {:.0} 맞은 자리 ({:.1},{:.1}) 조각 {} 낱개 {nl} 고리 {ring:.1}", best.1, c.at[0], c.at[1], gid.len()); }
+        self.relab_put(&rel);
+    }
+
     /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
     fn relab_put(&mut self, rel: &[[f32; 4]]) {
         if !self.relab_on { self.relab_cpu.clear(); }
@@ -2158,7 +2231,8 @@ struct ShareEng<'a>(&'a Engine);
 unsafe impl Sync for ShareEng<'_> {}
 
 /// 빠른 입자가 한 세부 단계에 움직이는 칸 상한 (기본 0.5칸). 시험 SPLIT_CELL=0.25 등
+/// TOUCH_CELL 기본 0.4칸: 0.25칸은 맞는 프레임 +24~38%(노트북)·포탄 800 30° 양끝고정 8칸이 박힘. 0.4칸이면 실시간 강철막대 400 열 비율 1.10→1.01, pen_suite 14/14
 fn touch_split() -> bool { std::env::var("TOUCH_SPLIT").map(|v| v != "0").unwrap_or(false) }
-fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.25) }
+fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.4) }
 fn touch_hold() -> u64 { std::env::var("TOUCH_HOLD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2) }
 fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.5) }
