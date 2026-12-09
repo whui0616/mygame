@@ -87,7 +87,7 @@ fn penergy(v: vec2<f32>, F: vec4<f32>, T: f32, mat: i32) -> f32 {
 // 소성 되돌림: 새 F와 늘어난 등가 소성 변형률
 struct PR { F: vec4<f32>, dg: f32 };
 // MPM_BAND: 판 소성 열(입자 평균 온도에 이미 더함)을 얇은 전단 띠 표시 몫 R.w(음수, 칠하지 않은 입자만)에도 적는다. 에너지는 안 바뀐다(표시만)
-fn bandAdd(o: u32, dT: f32) { if (MPM_BAND && dT > 0.0) { let R = st[o + 2u]; if (R.w <= 0.0) { st[o + 2u] = vec4<f32>(R.xyz, R.w - dT); } } }
+fn bandAdd(o: u32, dT: f32) { if (MPM_BAND && dT > 0.0) { let R = st[o + 2u]; if (R.w <= 0.0) { var nw = R.w - dT; if (BAND_TAIL) { nw = btAdd(R.w, dT, f32(pcg(o ^ (u.stamp * 2654435761u))) / 4294967296.0); } st[o + 2u] = vec4<f32>(R.xyz, nw); } } }
 fn plastic(F: vec4<f32>, ysl: f32) -> PR {
   let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
   let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);

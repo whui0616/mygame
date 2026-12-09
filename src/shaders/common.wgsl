@@ -34,6 +34,21 @@ fn gE(cell: i32, L: u32) -> i32 { return GOFF + cell * 7 + i32(L); }
 fn ri(x: f32) -> i32 { return i32(floor(x + 0.5)); }
 fn fmod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
 fn pcg(v: u32) -> u32 { let st = v * 747796405u + 2891336453u; let w = ((st >> ((st >> 28u) + 4u)) ^ st) * 277803737u; return (w >> 22u) ^ w; }
+// BAND_TAIL(시험, 기본 끔): 얇은 전단 띠 열의 꼬리. R.w(음수)에 띠 열 Q(입자 평균 °C 몫, 0.5°C 단위)와 띠 폭 w(로그 64칸)를 함께 담는다:
+// R.w = −(1 + round(2Q)·64 + w칸). 띠 열은 이미 입자 평균 T에 들어 있고(에너지 그대로), 폭만 w = δ0 + 2√(α·t)로 넓어진다(열 확산).
+// 띠 온도 = T + Q·(칸/w − 1), 빛나는 넓이 몫 = w/칸. w가 칸에 닿으면 다 섞여 0. 폭 칸은 확률 반올림(아주 느린 슬로에서도 평균이 맞게)
+const BT_D0: f32 = 0.0005; const BT_ALPHA: f32 = 1.2e-5;
+fn btW(wc: f32) -> f32 { return BT_D0 * pow(CELL_M / BT_D0, wc / 63.0); }
+fn btQ(rw: f32) -> f32 { if (rw > -0.5) { return 0.0; } let v = -rw - 1.0; return floor(v / 64.0) * 0.5; }
+fn btWof(rw: f32) -> f32 { let v = max(-rw - 1.0, 0.0); return btW(v - floor(v / 64.0) * 64.0); }
+fn btPack(Q: f32, w: f32, r: f32) -> f32 {
+  if (Q < 0.25 || w >= CELL_M) { return 0.0; }
+  let wc = clamp(floor(63.0 * log(max(w, BT_D0) / BT_D0) / log(CELL_M / BT_D0) + r), 0.0, 63.0);
+  return -(1.0 + min(round(Q * 2.0), 250000.0) * 64.0 + wc);
+}
+// 새 띠 열 q(°C 몫)를 폭 δ0로 더한다: 합친 띠의 Q/w(빛나는 띠 온도 몫)가 두 띠의 합과 같게 폭을 정한다
+fn btAdd(rw: f32, q: f32, r: f32) -> f32 { let Q0 = btQ(rw); let w0 = btWof(rw); let Qn = Q0 + q; if (Qn < 0.25) { return 0.0; } return btPack(Qn, Qn / (Q0 / w0 + q / BT_D0), r); }
+fn btStep(rw: f32, dts: f32, r: f32) -> f32 { let Q = btQ(rw); if (Q <= 0.0) { return 0.0; } let x = btWof(rw) - BT_D0; return btPack(Q, BT_D0 + sqrt(x * x + 4.0 * BT_ALPHA * dts), r); }
 fn gIdx(g: f32) -> i32 { return ri(g) % (GSW * GSW); }
 
 // 속도 상한 (칸/dt=1 세부단계, sub=48이면 약 5,340 m/s). 한 세부단계 이동은 0.5칸까지, 엔진이 세부단계를 쪼갠다 (engine.rs VCAP과 같은 값)

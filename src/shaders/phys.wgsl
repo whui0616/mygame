@@ -1322,9 +1322,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
   if ((solid && ductM(mat) && deco <= 0.0) || (MPM_BAND && deco < 0.0)) {   // MPM_BAND: 찢겨 깨진 조각도 띠 몫이 식어 없어지게
     let dts = dt / (60.0 * u.sub);
+    if (BAND_TAIL) { deco = btStep(deco, dts, hq(i, 61)); let qa = select(0.0, dTpl * dt, solid && ductM(mat)); if (qa > 0.0) { deco = btAdd(deco, qa, hq(i, 62)); } }
+    else {
     var band = -deco * exp(-dts / BAND_TAU) + select(0.0, dTpl * dt, solid && ductM(mat));
     if (band < 0.3) { band = 0.0; }
-    deco = -band;
+    deco = -band; }
   }
   // 공기로 식기·데워지기 (복사 εσT⁴ + 대류 h·ΔT): 공기에 드러난 면에 비례 (이웃이 4개면 덩어리 속이라 안 닿음).
   // 입자 하나 = CELL_M 정육면체, 세부단계 하나 = dt/(60·sub) 초, 열용량 Ci(heatC, J/K).
