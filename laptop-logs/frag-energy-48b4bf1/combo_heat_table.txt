@@ -1,0 +1,12 @@
+장면                             off       VAP_HC=1,COLL_EX_PV=600,MW_ROUTE=1,LED_LAG=1,GLASS_CRACK=1,PLUG=1,SPLAT=1,MOLT_HEAT=1,MH_MASK=16,MPM_BAND=1,BAND_TAIL=1,PLATE_CTR=1 VAP_HC=1,COLL_EX_PV=600,MW_ROUTE=1,LED_LAG=1,GLASS_CRACK=1,PLUG=1,SPLAT=1,MOLT_HEAT=1,MH_MASK=16,MPM_BAND=1,BAND_TAIL=1,PLATE_CTR=1,TOUCH_SPLIT=1
+납350→강철3 양끝 실시간  1.59      0.97      0.93     
+납350→선 전차 슬로         1.56      0.87      0.87     
+납350→선 전차 실시간      1.57      0.93      0.86     
+납350→고정 강철8 실시간  1.04      1.01      0.92     
+납600→강철10 양끝 슬로    0.96      0.80      0.80     
+납600→강철10 양끝 실시간 1.05      0.82      0.93     
+구리600→고정 강철16 실시간 1.00      1.06      0.92     
+구리600→고정 강철16 슬로 1.05      1.12      1.12     
+권총→고정 강철30 실시간 1.29      1.06      0.96     
+강철막대400→티타늄10 실시간 1.21      1.17      0.99     
+강철막대400→고정 강철30 실시간 1.01      0.99      0.90     
