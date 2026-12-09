@@ -345,7 +345,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
       // 판 입자끼리의 결합도 힘을 주지 않는다: 모양과 소성은 lsm.wgsl이 맡는다 (결합 길이가 따로 흘러 서로 다른 모양으로 당기면
       // 둘이 끝없이 싸우며 운동 에너지를 만들어 열이 잃은 운동 에너지의 몇 배가 됐다). 찢어짐(위 DUCT_TEAR)은 그대로 본다
-      if ((fl & F_LSM) != 0 && (ri(Rj.y) & F_LSM) != 0) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
+      // MPM_COH(시험, 기본 끔 = 0): 판 입자끼리 결합이 MPM_COH 넘게 늘어나면(판 계산 격자가 1칸에 입자 하나라 급히 꺾인 경첩에서 수치로 갈라짐) 여기 결합 힘으로 잇는다.
+      // 늘어나 찢기는 건 위 DUCT_TEAR·MPM_FAIL이 그대로 정한다
+      if ((fl & F_LSM) != 0 && (ri(Rj.y) & F_LSM) != 0 && !(MPM_COH > 0.0 && s > MPM_COH)) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
       // 관절 이음매는 결합 힘을 여기서 주지 않는다 (관절이 덩어리 사이 충격량으로 푼다). 결합은 그대로 둔다
       if (seamJ) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
       let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
