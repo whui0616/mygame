@@ -576,6 +576,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
+            // CONTACT_SYM (CONTACT_SYM_OFF=1이면 예전): 덩어리 입자와 결합 남은 멀쩡한 제 조각(고체 낱개 grp 0) 쌍은 덩어리 쪽도 낱개 쪽과 같은 감쇠 식을 쓴다.
+            // 예전엔 덩어리 쪽은 cdb, 낱개 쪽은 cd·impD·빠른 쌍 0으로 달라 겹침 힘이 짝이 안 맞았고, 멈춘 탄이 제 조각과 비비며 한쪽으로 기어 갔다(노트북 무연 settle 5 20칸)
+            if (CONTACT_SYM && inBody && !jBody && !pinj && kj == 1 && (flj & F_BROKEN) == 0 && Rj.x < 0.5 && n0.z < 1e5 && MT(mj, 7).y < 0.5) {
+              cdm = select(u.cd * (1.0 - e), 0.0, REL_LED && ledPh && vn < -u.restV);
+              if (vn < -0.05) { cdm = u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0); }
+            }
             // 감쇠가 한 세부단계에 법선 상대 속도를 다 지우고도 남으면 거꾸로 밀어 에너지가 생긴다(부서진 조각끼리 서로 키워 속도 상한까지 튀었다). 양쪽이 각각 절반까지만
             cdm = min(cdm, 0.5 / max(red * dt, 1e-3));
             if (!inBody && !jBody) { delta = min(delta, 0.5); }   // 깊이 겹친 낱알이 한꺼번에 튕겨 나가지 않게
