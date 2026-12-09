@@ -1320,9 +1320,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 얇은 전단 띠 (표시만): 금속이 찢기고 크게 휠 때 소성 일은 실제로는 두께 BAND_D(약 0.5 mm)의 띠에 몰려 그 띠만 하얗게 달아오른다.
   // 입자(1.09 cm) 평균 온도 T에는 이미 다 더했다. 여기서는 최근에 받은 소성 열 몫을 R.w(칠하지 않은 입자만, 음수로)에 따로 들고 있다가
   // 띠가 주변으로 열을 빼앗기는 시간 τ = δ²/α (강철 열확산율 약 1.2e-5 m²/s → 약 0.02초)로 줄인다. 그리는 쪽(draw.wgsl)이 띠 온도 = T + 이 몫 × (칸 / δ)로 빛을 더한다
-  if (solid && ductM(mat) && deco <= 0.0) {
+  if ((solid && ductM(mat) && deco <= 0.0) || (MPM_BAND && deco < 0.0)) {   // MPM_BAND: 찢겨 깨진 조각도 띠 몫이 식어 없어지게
     let dts = dt / (60.0 * u.sub);
-    var band = -deco * exp(-dts / BAND_TAU) + dTpl * dt;
+    var band = -deco * exp(-dts / BAND_TAU) + select(0.0, dTpl * dt, solid && ductM(mat));
     if (band < 0.3) { band = 0.0; }
     deco = -band;
   }

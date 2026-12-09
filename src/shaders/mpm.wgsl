@@ -86,6 +86,8 @@ fn penergy(v: vec2<f32>, F: vec4<f32>, T: f32, mat: i32) -> f32 {
 }
 // 소성 되돌림: 새 F와 늘어난 등가 소성 변형률
 struct PR { F: vec4<f32>, dg: f32 };
+// MPM_BAND: 판 소성 열(입자 평균 온도에 이미 더함)을 얇은 전단 띠 표시 몫 R.w(음수, 칠하지 않은 입자만)에도 적는다. 에너지는 안 바뀐다(표시만)
+fn bandAdd(o: u32, dT: f32) { if (MPM_BAND && dT > 0.0) { let R = st[o + 2u]; if (R.w <= 0.0) { st[o + 2u] = vec4<f32>(R.xyz, R.w - dT); } } }
 fn plastic(F: vec4<f32>, ysl: f32) -> PR {
   let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
   let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);
@@ -236,7 +238,7 @@ fn g2p(k: u32) {
     v += w * gv; B += w * vec4<f32>(gv.x * dp.x, gv.x * dp.y, gv.y * dp.x, gv.y * dp.y);
     eP += w * bitcast<f32>(atomicLoad(&gr[g4 + 3u]));
   } }
-  if (eP > 0.0) { let Wp = eP * MT(mat, 0).y * 1e-3 * u.vol; let Qp = st[o + 1u]; st[o + 1u] = vec4<f32>(Qp.x, Qp.y + u.heat * Wp / (3.9 * pmass(mat)), Qp.zw); if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[26], u32(Wp * 1000.0 + 0.5)); } }
+  if (eP > 0.0) { let Wp = eP * MT(mat, 0).y * 1e-3 * u.vol; let Qp = st[o + 1u]; st[o + 1u] = vec4<f32>(Qp.x, Qp.y + u.heat * Wp / (3.9 * pmass(mat)), Qp.zw); bandAdd(o, u.heat * Wp / (3.9 * pmass(mat))); if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[26], u32(Wp * 1000.0 + 0.5)); } }
   let C = B * 4.0;
   var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, ms[k * 7u]);
   // 소성: 로그 변형률의 편차 성분이 항복을 넘으면 되돌린다 (von Mises, 2D 평면 변형)
@@ -256,7 +258,7 @@ fn g2p(k: u32) {
     s3.z += dg * 0.81649658;
     // 소성 일 → 열 (J): τ_y × Δγ × 부피. 강철 한 칸 열용량 3.9 J/K (질량 비례)
     let W = ysl * dg * 0.81649658 * MT(mat, 0).y * 1e-3 * u.vol;
-    let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(mat)), Q.zw);
+    let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(mat)), Q.zw); bandAdd(o, u.heat * W / (3.9 * pmass(mat)));
   }
   var sp = ms[k * 7u + 5u]; let s4 = ms[k * 7u + 4u]; var hw = s4.zw; let su = support(x, v, &sp, &hw); ms[k * 7u + 5u] = sp; ms[k * 7u + 4u] = vec4<f32>(s4.xy, hw);
   if (freeOn != 0u) { let dj = (su.xy - v) * pmass(mat) * 64.0; atomicAdd(&fsS[0], i32(round(dj.x))); atomicAdd(&fsS[1], i32(round(dj.y))); }
@@ -523,7 +525,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
       let k = t + j * NT; let i = lst[k].x; let o = i * 8u;
       ms[k * 7u] = rF[j]; ms[k * 7u + 5u] = rS[j]; let s4 = ms[k * 7u + 4u]; ms[k * 7u + 4u] = vec4<f32>(s4.xy, rW[j]); ms[k * 7u + 1u] = rC[j]; ms[k * 7u + 2u] = rX[j]; let s3 = ms[k * 7u + 3u]; ms[k * 7u + 3u] = vec4<f32>(s3.xy, rE[j], s3.w);
       if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[13], u32(rHs[j] * 1000.0 + 0.5)); atomicAdd(&ctr[14], u32((rH[j] - rHs[j]) * 1000.0 + 0.5)); }
-      if (rH[j] > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * rH[j] / (3.9 * rM[j]), Q.zw); }
+      if (rH[j] > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * rH[j] / (3.9 * rM[j]), Q.zw); bandAdd(o, u.heat * rH[j] / (3.9 * rM[j])); }
     } }
     storageBarrier(); workgroupBarrier();
     for (var k = t; k < u.n; k += NT) { finish(k, go); }
