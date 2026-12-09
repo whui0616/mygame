@@ -693,10 +693,13 @@ impl Engine {
         // VFAST_MIN(시험): 세부 단계 쪼갬을 이 빠르기(칸/프레임) 이상으로 강제 (다른 빠른 것 — 화약 가스 등 — 이 있는 장면 흉내)
         let vf_min = std::env::var("VFAST_MIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         let need = ((self.vfast.max(vf_min).min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
+        // 시험 PROBE_NEED=k: 세부 단계 쪼갬을 k로 고정 / PROBE_SUBCAP=n: 한 프레임 세부 단계를 n개까지만(단계 크기는 그대로, 게임 시간이 느려짐). 맞는 프레임 안 일을 프레임 경계로 잘게 나눠 보기
+        let need = std::env::var("PROBE_NEED").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(need);
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
         let budget = (self.sub_budget as usize).max(base);
         if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(sc / self.vfast.max(1e-6)); }
+        if let Some(c) = std::env::var("PROBE_SUBCAP").ok().and_then(|v| v.parse::<usize>().ok()) { total = total.min(c); }
         self.time_scale = (total as f32 * sdt) / (base as f32 * dt0);
         self.split = need as u32; self.sub_dt = sdt;
         // 세부 단계 dt=1 하나 = FRAME_S / db.sub 초 (물리 상수가 이 척도로 정해져 있다)
