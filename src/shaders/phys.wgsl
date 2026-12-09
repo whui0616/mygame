@@ -407,7 +407,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
-  var fricB = vec2<f32>(0.0); var fbM = 0.0; var fbJ = -1; var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
+  var fricB = vec2<f32>(0.0); var fbM = 0.0; var fbJ = -1; var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var k3c = 0u; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
   var swapA = vec2<f32>(0.0); var swapN = 0.0;   // 밀도 자리 바꿈: 닿은 이웃 수만큼 커지지 않게 평균
   if (!frozen) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -582,6 +582,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 멈춘 포탄·탄이 결합 남은 제 조각들과 맞닿은 채 반작용 없이 밀려 혼자 떠오르고 춤췄다 (REL_LED_OFF=1이면 예전)
             let relL = REL_LED && ledPh && kind == 1 && !broken && grp < 0.5 && jBody && !infinite && vn < -u.restV;
             let fastHit = !inBody && ((((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2) || (molI && kj <= 2) || (kind <= 2 && molJ)) && vn < -0.3) || relL) && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
+            // MOLT_HEAT: 녹은 금속 낱개, 그리고 깨져 풀린(solid 아님) 금속 조각이 고정 입자·벽에 빠르게 부딪힌 쌍은 아래 빠른 충돌에서 실제 충격량으로 센다(mhP).
+            // 예전엔 깨진 조각은 ductI가 아니라 비연성 갈래의 입자 둘 환산 질량 몫(share)만 열이 됐다: 고정 벽은 무한 질량이라 실제 잃는 ½mv²(1−e²)의 일부뿐
+            let mhP = MOLT_HEAT && fastHit && !inBody && !pinned && ((molI && (((MH_MASK & 1u) != 0u && jBody && !pinj) || ((MH_MASK & 2u) != 0u && pinj) || ((MH_MASK & 4u) != 0u && !jBody && !pinj))) || ((MH_MASK & 8u) != 0u && molJ && kind <= 2 && !jBody) || ((MH_MASK & 16u) != 0u && pinj && kind <= 2 && !solid && metalLike2(mat, aux)) || ((MH_MASK & 32u) != 0u && jBody && !pinj && kind <= 2 && !solid && metalLike2(mat, aux) && ductM(mj)));
+            let mhB = MOLT_HEAT && (MH_MASK & 32u) != 0u && inBody && !jBody && !pinj && kj == 1 && (flj & F_BROKEN) != 0 && metalLike2(mj, ld(j, 1).w) && ductM(mat);
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
             if (!inBody && vn < -0.05) { cdm = max(cdm, u.impD * (1.0 - e) * clamp(min(HD, n0.z) / 120.0, 0.1, 1.0)); }
@@ -712,7 +716,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // COLL_EX_SOFT: 풀린 금속 조각이 무른 조직(금속 아님, 단단하지 않음)을 칠 때도 실제 충격량으로 (조직 쪽은 이 쌍에 열을 안 센다). 뭉개진 납 조각이 뇌를 지날 때 잃는 운동 에너지가 열 없이 사라졌다
                   let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && ((MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x) || (COLL_EX_HARD && !ductJ && (jBody || COLL_EX_HARDL))) && (u32(u.pad2) & 4u) == 0u;
                   pairEx = exP || exS; if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }
-                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u && !ledPair) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
+                  else if (kind <= 2 && kj <= 2 && m5.w >= 0.69 && MT(mj, 5).w >= 0.69 && vm * vm > 25.0 && (u32(u.pad2) & 4u) == 0u && !ledPair && !mhP && !mhB) { let hq = 0.25 * muK * vm * vm * (1.0 - eE * eE) / max(Ci, 0.1); let oneS = COLL_DTE || (COLL_FDTE && fastHit); if (oneS) { dTe += hq; } else { dT += hq; } edAdd(select(27u, 25u, inBody || jBody), hq * Ci * select(dt, 1.0, oneS)); }
                     // COLL_FDTE: 빠른 충돌(fastHit)은 속도 충격량으로 한 세부 단계에 서므로 그 열은 한 번 생기는 열(dTe)이다. dT로 두면 T += dT·dt에서
                   // 슬로(dt 0.1)일 때 열이 10분의 1로 줄었다(실시간은 dt=1이라 같음). 느리게 맞닿아 여러 단계 이어지는 용수철 접촉은 그대로 dT. 시험 스위치 COLL_FDTE=1(기본 끔): 쪼갠 세부 단계마다 fastHit이 이어져 겹쳐 세면 실시간 400 강철막대가 1.38로 에너지가 생겼다
                   // 덩어리 밖 연성 금속 낱개가 벽·고정 입자(비연성)에 부딪힌 쌍: 벽은 안 데워지니 지운 ½μv²(1−e²)를 내가 다 받는다 (예전엔 열 없이 사라짐, WALL_KE=0이면 끔)
@@ -727,7 +731,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // 덩어리끼리(또는 덩어리와 벽) 맞닿은 쌍은 실제로 덩어리에 걸린 충격량으로 아래에서 센다(ebH): 입자 둘의 ½μv²를 세부단계·쌍마다 세면
                   // 덩어리가 천천히 서는 동안 계속 쌓여 열이 잃은 운동 에너지의 2~3배가 됐다
                   let bodyPair = inBody && (jBody || pinj) && !ductM(mat) && !ductM(mj) && (u32(u.pad2) & 8192u) == 0u;
-                  if ((crushJ < 0.0 || (u32(u.pad2) & 8192u) != 0u) && !bodyPair) { dTe += Eph * share / max(Ci, 0.1); edAdd(53u, Eph * share); if (EDIAG && ED_SHP) { edAdd(83u, Eph * share); } }
+                  if ((crushJ < 0.0 || (u32(u.pad2) & 8192u) != 0u) && !bodyPair && !mhP) { dTe += Eph * share / max(Ci, 0.1); edAdd(53u, Eph * share); if (EDIAG && ED_SHP) { edAdd(83u, Eph * share); } }
                 } else if (kind <= 2 && kj <= 2) { dT += Eu * u.heatK * share / max(mass, 0.05); if (EDIAG && ED_SHP) { edAdd(83u, Eu * u.heatK * share / max(mass, 0.05) * Ci * dt); } }   // 액체·기체는 부딪혀서 데워지지 않게
               }
               // 깨뜨리며 지나가도 깨진 입자를 제 속도까지는 밀어야 한다(완전 비탄성 이상, 깨진 질량이 사라지지 않으니 운동량을 나눠야 한다).
@@ -742,7 +746,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 gImp += -n * dvn * mu / max(mass, 1e-4); gImpN += 1.0;
                 // COLL_EX: 이 쌍이 지운 운동 에너지를 실제로 준 충격량으로 센다. 상대가 낱개면 상대도 같은 쌍을 제 쪽에서 세니 상대 속도 몫은 반씩,
                 // 덩어리(장부로 받음)·고정이면 내가 다 센다, 장부를 못 받는 빠른 덩어리면 상대 쪽 일은 없다 (아래에서 평균·상한 뒤 −½|Δv|² 빼고 열로)
-                if (EDIAG && !exPair && !inBody && metalLike2(mat, aux)) { let g = -n * dvn * mu / max(mass, 1e-4); let cS = CELL_M * 60.0 * u.sub; let bh = dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw); edAdd(select(select(79u, 78u, jBody), select(77u, 76u, !ductM(mj)), jBody && !bh || !edDB), -dot(g, P.zw) * mass * 1e-3 * cS * cS); }
+                if (ED_K3 && dvn > 0.0) { k3c = select(select(select(select(5u, 1u, molJ), 2u, kj <= 2 && ductM(mj) && !jBody && !pinj), 3u, jBody), select(6u, 4u, ductM(mj)), pinj); }
+                if (EDIAG && !ED_K3 && !exPair && !inBody && metalLike2(mat, aux)) { let g = -n * dvn * mu / max(mass, 1e-4); let cS = CELL_M * 60.0 * u.sub; let bh = dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw); edAdd(select(select(79u, 78u, jBody), select(77u, 76u, !ductM(mj)), jBody && !bh || !edDB), -dot(g, P.zw) * mass * 1e-3 * cS * cS); }
+                // MOLT_HEAT: 녹은 금속이 고체에 빠르게 부딪힌 쌍(MOLTEN_HIT)도 COLL_EX처럼 실제 충격량으로 센다. 벽·덩어리 상대면 녹은 쪽이 다, 낱개 고체 상대면 양쪽이 반씩(고체 쪽도 이 쌍은 다른 갈래에서 열을 안 센다)
+                if (mhP && !exPair) { let g = -n * dvn * mu / max(mass, 1e-4); gD += g; if (pinj) { gW += dot(g, -P.zw); } else if (jBody) { gW += dot(g, Pj.zw - P.zw); } else { gW += 0.5 * dot(g, Pj.zw - P.zw); } }
                 if (exPair) { let g = -n * dvn * mu / max(mass, 1e-4); gD += g;
                   let ledg = jBody && !pinj && (!(ductM(mat) && ductM(mj)) || (DUCT_LED && -vn * CELL_M * 60.0 * u.sub < DUCT_LED_V) || ((flj & F_LSM) != 0 && PLATE_MPM && (u32(u.pad2) & 1048576u) == 0u));
                   if (exSoft) { gW += dot(g, Pj.zw - P.zw); if (!jBody) { gM += dot(g, g) / max(mjm, 1e-4); } } else if (!jBody && !pinj) { gW += 0.5 * dot(g, Pj.zw - P.zw); } else if (ledg || pinj) { gW += dot(g, select(Pj.zw, vec2<f32>(0.0), pinj) - P.zw); } else { gW += dot(g, -P.zw); } }
@@ -1241,6 +1248,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (kind == 3) { edAdd(68u, q * (dot(vel, vel) - dot(v1 + (acc - accC) * dt, v1 + (acc - accC) * dt))); } }
     vel += dvc + (acc - accC) * dt;
     if (edM) { let k = dot(vel, vel); let kg = dot(vel - (acc - accC) * dt, vel - (acc - accC) * dt); edSt(edB + 1u, kg - edKs, mass); edSt(edB + 2u, k - kg, mass); edKs = k; if (edM0) { edSt(select(select(75u, 74u, gImpN > 0.0), 73u, dot(gD, gD) > 0.0), kg - edK1, mass); } }
+    if (ED_K3 && edM0 && k3c != 0u) { let cS = CELL_M * 60.0 * u.sub; let un = 0.5 * mass * 1e-3 * cS * cS * (edK0 - dot(vel, vel)) - (dTe + dT * dt) * Ci; var sl = 81u; if (k3c == 1u) { sl = 76u; } else if (k3c == 2u) { sl = 77u; } else if (k3c == 3u) { sl = 78u; } else if (k3c == 4u) { sl = 79u; } else if (k3c == 5u) { sl = 82u; } else if (k3c == 6u) { sl = 83u; } edAdd(sl, un); }
     vel += tearDv;
     // 고정된 판·벽 쪽으로 남은 법선 속도는 지운다 (조각 무더기가 뒤에서 밀어도, 깨지지 않은 고정 장갑 속으로 스며들지 않는다)
     // 고체·낱알 조각만: 기체·액체는 원래대로 (고체 벽 기체 막기는 airwall이 따로 맡는다)

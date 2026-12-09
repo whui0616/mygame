@@ -574,10 +574,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let v0 = vel;
         // 깎인 탄 머리는 구멍 바닥을 따라 옆으로 흘러나가는데, 그 일 대부분이 소성 변형열이 된다: 옆 속도는 깎이는 속도의 0.15~0.35배 (예전 0.3~0.7배면 납 조각이 탄보다 빨리 사방으로 튀어 조직을 뚫었다)
         vel = vt + wd * uc * 0.7 + side * sgn * ec * (0.15 + 0.2 * hq(i, 13));
+        // SPLAT(시험, 기본 끔): 무른 연성 탄(납·구리)이 자기보다 훨씬 단단한 판에 거의 못 들어가면(U < ¼V) 깎인 머리는 판 면을 따라 옆·조금 뒤로
+        // 거의 처음 빠르기로 흩어진다(유체처럼 흐름, 납 강도 일 Yp/ρ는 ½V²의 몇 %뿐). 예전엔 옆 0.15~0.35배라 납이 판 앞에 덩어리로 서서
+        // 운동 에너지 거의 다가 그 자리 열이 됐다(납 600 → 강철 10칸, 납 최고 3000°C). 남은 운동 에너지는 그대로 조각에 남고 열(lj)은 잃은 몫만
+        var spl = false;
+        if (SPLAT && ductile(mat) && Rt > 4.0 * st.x && U < 0.25 * V && !isJet) { spl = true;
+          let kf = sqrt(max(1.0 - 2.0 * (st.x / max(rho, 0.05)) / max(ec * ec * k2v * k2v, 1e-6), 0.0));
+          let dir = normalize(side * sgn * (1.0 - 0.3 * hq(i, 13)) - wd * SPLAT_BACK * (0.5 + hq(i, 15)));
+          vel = vt + wd * uc + dir * ec * SPLAT_K * kf;
+        }
         // 깎인 탄 머리의 충격 가열: 이 입자가 잃은 운동 에너지의 일부만 열이 된다 (잃은 것보다 많이 데우지 않는다)
         // 깎인 탄 머리가 받는 충격열: 탄 쪽 충격 압축 ½(V−U)²와 소성 일 Yp/ρp (MJ/kg). 잃은 운동 에너지의 나머지는 조각의 움직임과 표적 쪽으로 간다
         let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;    // MJ/kg
-        let eh = min(0.5 * (V - U) * (V - U) + st.x / rho, max(dke, 0.0));
+        let eh = select(min(0.5 * (V - U) * (V - U) + st.x / rho, max(dke, 0.0)), max(dke, 0.0), spl);   // SPLAT: 흩어진 조각이 표적에 남기는 몫은 없다(판에 막힘): 잃은 운동 다 열
         T += min(6000.0, HEAT_ETA * eh * 1000.0 / max(st.w, 0.1));
         // 깎인 탄 머리도 지우지 않고 일부는 녹은·증기 입자로 바꿔 속도를 유지한 채 날려 보낸다
         if (hq(i, 14) < u.vanish) { shockMelt(o, pos, vel, T, Q, R); return; }
