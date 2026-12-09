@@ -590,7 +590,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 운동 에너지 거의 다가 그 자리 열이 됐다(납 600 → 강철 10칸, 납 최고 3000°C). 남은 운동 에너지는 그대로 조각에 남고 열(lj)은 잃은 몫만
         var spl = false;
         if ((SPLAT && ductile(mat) && Rt > 4.0 * st.x && U < 0.25 * V && !isJet) || shat) { spl = true;
-          if (shat) { sgn = select(-1.0, 1.0, hq(i, 12) < 0.5); }   // 멈출 탄은 구멍 바닥 가운데에서 양옆으로 고르게 (몸 쪽 판정은 거의 뒤라 한쪽으로만 쏠렸다)
+          if (shat) { sgn = select(-1.0, 1.0, hq(i, 12) < 0.5); fl |= F_MUSH; }   // F_MUSH: 부서진 탄 부스러기 표시(phys MOLT_HEAT 고정 판 쌍 열에서 뺌)   // 멈출 탄은 구멍 바닥 가운데에서 양옆으로 고르게 (몸 쪽 판정은 거의 뒤라 한쪽으로만 쏠렸다)
           let kf = sqrt(max(1.0 - 2.0 * (st.x / max(rho, 0.05)) / max(ec * ec * k2v * k2v, 1e-6), 0.0));
           let dir = normalize(side * sgn * (1.0 - 0.3 * hq(i, 13)) - wd * SPLAT_BACK * (0.5 + hq(i, 15)));
           vel = vt + wd * uc + dir * ec * SPLAT_K * kf;

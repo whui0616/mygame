@@ -584,7 +584,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let fastHit = !inBody && ((((kind <= 2 && kj <= 2) || (pinj && kind <= 4 && kj <= 2) || (molI && kj <= 2) || (kind <= 2 && molJ)) && vn < -0.3) || relL) && !sameGrp(grp, Rj.x) && !pinned && !fixedMat;   // 고정 벽에는 녹은 물질·증기도 막힌다
             // MOLT_HEAT: 녹은 금속 낱개, 그리고 깨져 풀린(solid 아님) 금속 조각이 고정 입자·벽에 빠르게 부딪힌 쌍은 아래 빠른 충돌에서 실제 충격량으로 센다(mhP).
             // 예전엔 깨진 조각은 ductI가 아니라 비연성 갈래의 입자 둘 환산 질량 몫(share)만 열이 됐다: 고정 벽은 무한 질량이라 실제 잃는 ½mv²(1−e²)의 일부뿐
-            let mhP = MOLT_HEAT && fastHit && !inBody && !pinned && ((molI && (((MH_MASK & 1u) != 0u && jBody && !pinj) || ((MH_MASK & 2u) != 0u && pinj) || ((MH_MASK & 4u) != 0u && !jBody && !pinj))) || ((MH_MASK & 8u) != 0u && molJ && kind <= 2 && !jBody) || ((MH_MASK & 16u) != 0u && pinj && kind <= 2 && !solid && metalLike2(mat, aux)) || ((MH_MASK & 32u) != 0u && jBody && !pinj && kind <= 2 && !solid && metalLike2(mat, aux) && ductM(mj)));
+            let mhP = MOLT_HEAT && fastHit && !inBody && !pinned && ((molI && (((MH_MASK & 1u) != 0u && jBody && !pinj) || ((MH_MASK & 2u) != 0u && pinj) || ((MH_MASK & 4u) != 0u && !jBody && !pinj))) || ((MH_MASK & 8u) != 0u && molJ && kind <= 2 && !jBody) || ((MH_MASK & 16u) != 0u && pinj && kind <= 2 && !solid && metalLike2(mat, aux) && (fl & F_MUSH) == 0) || ((MH_MASK & 32u) != 0u && jBody && !pinj && kind <= 2 && !solid && metalLike2(mat, aux) && ductM(mj)));
             let mhB = MOLT_HEAT && (MH_MASK & 32u) != 0u && inBody && !jBody && !pinj && kj == 1 && (flj & F_BROKEN) != 0 && metalLike2(mj, ld(j, 1).w) && ductM(mat);
             var cdm = select(u.cd, u.cdb, inBody) * (1.0 - e);
             if (fastHit) { cdm = 0.0; }
