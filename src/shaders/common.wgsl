@@ -46,6 +46,7 @@ const CELL_M: f32 = 0.0109;
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
 const LST_V: u32 = 1u + 262144u;
 const LST_WQ: u32 = 6u + 262144u;
+const LST_HNEG: u32 = 96u + 2u * 262144u;   // lst[LST_HNEG + i]: LED_LAG 장부 열 중 덩어리가 실제로 덜 잃어 되돌릴 몫 (0.01 J, 받는 덩어리 입자가 더하고 보낸 낱개가 다음 단계에 뺌)
 const LST_HACC: u32 = 96u + 262144u;   // lst[LST_HACC + i]: HEAT_RING 입자 i가 받을 열 (0.01 J, armor가 더하고 phys가 비움)
 const LST_CHEM: u32 = 92u + 262144u;   // lst[LST_CHEM..+1]: FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 (0.01 J, 64비트)
 const LST_T: u32 = 88u + 262144u;   // TOUCH_SPLIT: 표적에 맞닿은 탄 입자의 가장 빠른 속도 (f32 비트, atomicMax, 묶음마다 비움)
