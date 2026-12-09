@@ -949,6 +949,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   // 기체 압력: 더 넓게(반지름 3칸) 보고, 주변 공기보다 빽빽하면 온도에 비례해 밀어낸다 → 기화하면 부푼다
+  var accG = vec2<f32>(0.0);
   if (kind == 4 && !frozen && mat != M_PGAS) {
     let Pg = K_GAS * max(rhoPrev - RHO_GAS, 0.0) * (T + 273.15) / 373.0;
     for (var dy = -3; dy <= 3; dy++) {
@@ -963,10 +964,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let w = 1.0 - r / H_GAS; rhoNew += w * w;
           let Qj = ld(j, 1);
           let Pgj = K_GAS * max(ld(j, 6).x - RHO_GAS, 0.0) * (Qj.y + 273.15) / 373.0;
-          acc -= (d / r) * (Pg + Pgj) * 0.5 * w;
+          accG -= (d / r) * (Pg + Pgj) * 0.5 * w;
         }
       }
     }
+    acc += accG;
+    // GAS_WORK(시험, 기본 끔): 기체 압력이 해 준 일만큼 그 기체가 식는다(압축되면 데워짐). 예전엔 온도에 비례한 압력이 공짜로 밀어
+    // 갇힌 금속 증기·플라스마(VAP_HC로 더 뜨거움)가 밀고·부딪혀 데워지고 다시 밀어 큰 포탄 → 그린 전차에서 끝 열·운동 에너지가 처음 KE의 4~6배가 됐다
+    if (GAS_WORK) { let vs = CELL_M * 60.0 * u.sub; let dv = accG * dt; dTe -= max(mass, 0.01) * 1e-3 * vs * vs * (dot(vel, dv) + 0.5 * dot(dv, dv)) / max(Ci, 0.1); }
   }
   if (solid) {
     for (var k = 0; k < 8; k++) {
