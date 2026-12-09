@@ -1438,15 +1438,19 @@ impl Engine {
         for (k, it) in self.mpm.items.iter().enumerate() { let s = it.0 as usize; let a = anc(k);
             if (a && s < lim && d[s * 8 + 1][0] > 0.5) || (!a && on(s)) { let p = d[s * 8]; cell.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default().push(k); if a { ancs.push(k); } else { idx.push(k); } } }
         if idx.is_empty() { return; }
+        // MPM_DET_R(시험, 기본 1.6칸): 이 거리 안 이웃으로 핀·닻까지 이어지면 판에 붙은 것으로 본다. 판 계산(2차 B-스플라인, 3칸 받침)은 2칸 넘게 벌어져도
+        // 서로 당기는데 1.6칸이면 늘어나는 꽃잎·입술이 '뜯겨 나간 조각'으로 강체가 돼 회색 덩어리로 떨어져 나갔다 (큰 포탄 뾰족 머리)
+        let dr = std::env::var("MPM_DET_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.6);
+        let rr = dr.ceil() as i32 + 1;
         let mut seen = vec![false; self.mpm.items.len()];
         let mut q: Vec<usize> = idx.iter().copied().filter(|&k| { let s = self.mpm.items[k].0 as usize; (d[s * 8 + 2][1] as i32) & F_PIN != 0 }).collect();
         q.extend(ancs);
         for &k in &q { seen[k] = true; }
         while let Some(k) = q.pop() {
             let s = self.mpm.items[k].0 as usize; let p = d[s * 8]; let (cx, cy) = (p[0].floor() as i32, p[1].floor() as i32);
-            for dy in -2..=2 { for dx in -2..=2 { if let Some(v) = cell.get(&(cx + dx, cy + dy)) { for &j in v { if !seen[j] {
+            for dy in -rr..=rr { for dx in -rr..=rr { if let Some(v) = cell.get(&(cx + dx, cy + dy)) { for &j in v { if !seen[j] {
                 let pj = d[self.mpm.items[j].0 as usize * 8]; let (ex, ey) = (pj[0] - p[0], pj[1] - p[1]);
-                if ex * ex + ey * ey < 1.6 * 1.6 { seen[j] = true; q.push(j); }
+                if ex * ex + ey * ey < dr * dr { seen[j] = true; q.push(j); }
             } } } } }
         }
         let off: Vec<usize> = idx.into_iter().filter(|&k| !seen[k]).collect();
