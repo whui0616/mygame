@@ -83,6 +83,11 @@ impl Mpm {
         self.sup = [kf * cc * cc * t * t / (4.0 * l.powi(4)), wf * 2.0 * self.ystr as f32 * l * l / t];
     }
     pub fn live(&self) -> bool { !self.items.is_empty() }
+    /// MPM_SLIT(시험): 목록 자리 ks의 판 입자를 처음부터 찢긴 것으로 (쌓인 소성 변형률을 크게): 첫 세부 단계 끝에 판에서 떨어져 낱개가 된다
+    pub fn prefail(&self, q: &wgpu::Queue, ks: &[usize]) {
+        for &k in ks { q.write_buffer(&self.ms, k as u64 * 112 + 3 * 16 + 8, bytemuck::cast_slice(&[1.0e6f32])); }
+    }
+    pub fn count(&self) -> usize { self.items.len() }
     /// 장면을 지울 때
     pub fn reset(&mut self) { self.items.clear(); }
     /// 판 하나(입자 번호들, 덩어리 번호)를 판 입자로. 자리가 없으면 false

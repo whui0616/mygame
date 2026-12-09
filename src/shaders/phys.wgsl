@@ -223,6 +223,18 @@ fn shockV(m: i32) -> f32 {
 fn metalLike2(m: i32, ax: f32) -> bool { if (m == M_MOLTEN) { let o = ri(ax); return o > 0 && o < NM && ductM(o); } return ductM(m); }
 fn metalLike(m: i32, ax: f32) -> bool { if (m == M_MOLTEN) { let o = ri(ax); return o > 0 && o < NM && ductM(o) && MT(o, 1).x < ERODE_Y; } return ductM(m) && MT(m, 1).x < ERODE_Y; }   // 무른 금속(납·구리)과 그 녹은 것
 fn sameGrp(a: f32, b: f32) -> bool { return a > 0.5 && abs(a - b) < 0.5; }
+// MPM_SURFN용: 덩어리 입자 s의 겉면 바깥 법선(같은 덩어리로 결합된 이웃 쪽의 반대, 크기 = 빈 쪽 몫). 속 입자는 거의 0
+fn surfOut(s: i32, g: f32) -> vec2<f32> {
+  // 둘레 2칸 안 같은 덩어리(안 깨짐) 입자 쪽의 반대. 결합이 없는 강체 덩어리도 되게 격자로 본다
+  var sa = vec2<f32>(0.0); let ps = ld(s, 0).xy; let c = vec2<i32>(floor(ps));
+  for (var dy = -2; dy <= 2; dy++) { for (var dx = -2; dx <= 2; dx++) {
+    let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+    let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+    for (var L = 0u; L < cnt; L++) { let jo = i32(grid[gE(cell, L)]) - 1; if (jo < 0 || jo == s) { continue; }
+      let d = ld(jo, 0).xy - ps; let r = length(d); if (r > 2.0) { continue; }
+      let Ro = ld(jo, 2); if (abs(Ro.x - g) < 0.5 && (ri(Ro.y) & F_BROKEN) == 0) { sa += d / max(r, 0.5); } } } }
+  return -sa;
+}
 // m/s → 칸/(dt=1 세부단계): 칸 CELL_M, 세부단계 1/(60·sub) 초
 fn ms2c(ms: f32) -> f32 { return ms / (CELL_M * 60.0 * u.sub); }
 
@@ -491,6 +503,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if (!bonded && r < 1.0 && !penI) {
             var n: vec2<f32>;
             if (r > 1e-4) { n = d / r; } else { n = normalize(vec2<f32>(h1(fi + 3.1) - 0.5, h1(fi + 7.7) - 0.5) + 1e-3); }
+            // MPM_SURFN(시험, 기본 끔): 판 입자(F_LSM)와 강체 덩어리(탄) 입자의 쌍은 중심을 잇는 방향 대신 덩어리 입자의 겉면 법선으로 민다.
+            // 입자 줄로 된 탄 머리는 계단이라 쌍 법선이 거의 탄 축 방향이어서, 머리 앞 판이 옆으로 비켜나지 못하고 탄 머리에 씌워진 채 실려 갔다(큰 포탄 뚜껑).
+            // 겉면 법선이면 뾰족한 머리 빗면이 판을 옆으로 밀어 꽃잎처럼 벌린다. 양쪽이 같은 덩어리 입자의 법선을 쓰니 주고받는 힘은 맞다
+            if (MPM_SURFN && PLATE_MPM && !sameGrp(grp, Rj.x) && r > 1e-4) {
+              let lI = (fl0 & F_LSM) != 0; let lJ = (flj & F_LSM) != 0;
+              let bI = grp > 0.5 && !broken && !pinned && !lI; let bJ = kj == 1 && (flj & F_BROKEN) == 0 && Rj.x > 0.5 && (flj & F_PIN) == 0 && !lJ;
+              if ((lI && bJ) || (lJ && bI)) {
+                let so = select(surfOut(i32(i), grp), -surfOut(j, Rj.x), lI);   // i에서 j 쪽 방향으로 맞춤
+                let sl = length(so); if (sl > 1.5) { let ns = so / sl; if (dot(ns, n) > 0.2) { n = ns; } }
+              }
+            }
             var delta = 1.0 - r; let mjm = pmass(mj, Qj.w); let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
             let jBody = kj == 1 && (flj & F_BROKEN) == 0 && !pinj && Rj.x > 0.5; var exPair = false; var exSoft = false; var edDB = false;
             let Mj = select(mjm, bodyM(Rj.x, mjm), jBody); let Mi = select(mass, Mme, inBody);
@@ -612,7 +635,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (PHYS_SPLIT) { if (PHYS_SPLIT_ACC && jBody && !pinj) { accDE -= n * fn_ * red; } else if (pinj || jBody) { accDW -= n * fn_ * red; } else { accDL -= n * fn_ * red; } }
             accS -= n * kc * delta * red; accSC -= n * kc * delta * red; kSum += kc * red;
             let vt = rv - vn * n; let vtl = length(vt);
-            let muf = sqrt(m1.w * n1.w);
+            var muf = sqrt(m1.w * n1.w); if (MPM_MU >= 0.0 && ((fl | flj) & F_LSM) != 0) { muf = MPM_MU; }
             if (!inBody && vtl > 1e-6) { acc += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); if (FRIC_LED && jBody && !pinj && ledPh && kind == 1 && !broken && grp < 0.5 && vtl * CELL_M * 60.0 * u.sub < FRIC_LED_V) { let fa = vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); fricB += fa; if (dot(fa, fa) > fbM) { fbM = dot(fa, fa); fbJ = j; } } if (EDIAG) { edAF += vt / vtl * min(muf * max(fn_, 0.0) * red, vtl * 0.45); } }
             // DAMP_HEAT: 접촉 감쇠(법선)·마찰(접선)이 지운 상대 운동 에너지를 열로: 쌍마다 힘 × 상대 속도 × dt, 둘이 반씩 (양쪽이 각자 센다)
             if (DAMP_HEAT && kind <= 2 && kj <= 2 && !fixedMat) { let fdp = select(max(fn_ - kc * delta, 0.0), max(fn_, 0.0), DAMP_SPR && !inBody && jBody && !fastHit) * red; var w = fdp * max(-vn, 0.0); if (!inBody && vtl > 1e-6) { w += min(muf * max(fn_, 0.0) * red, vtl * 0.45 / max(dt, 1e-4)) * vtl; }

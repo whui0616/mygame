@@ -530,6 +530,17 @@ pub fn probe(e: &mut Engine) {
         if std::env::var("PROBE_PPROF").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) { let pm = e.db.id(&plate_mat);
             let mut v: Vec<(f32, f32, i32, f32)> = vec![]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != pm { continue; } let p = e.rb.data[s * 8]; if (p[1] - py).abs() < 7.0 && p[0] > 190.0 && p[0] < 215.0 { v.push((p[1], p[0], e.rb.data[s * 8 + 2][1] as i32, q[1])); } }
             v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()); for (y, x, fl, t) in v { println!("  판 y={y:.2} x={x:.2} fl={fl} T={t:.0}"); } }
+        // PROBE_NOSE=f: 탄 머리 둘레(탄 앞끝에서 뒤로 14칸·옆 탄 폭+3칸) 탄 아닌 입자를 재질·깃발별로 센다 (탄 머리에 씌워져 실려 가는 판 보기)
+        if std::env::var("PROBE_NOSE").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
+            let ss: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && ins(s, e.rb.data[s * 8 + 2][0])).collect();
+            let fx = ss.iter().map(|&s| e.rb.data[s * 8][0]).fold(-1e9f32, f32::max); let (y0, y1) = ss.iter().fold((1e9f32, -1e9f32), |a, &s| (a.0.min(e.rb.data[s * 8][1]), a.1.max(e.rb.data[s * 8][1])));
+            let vb = ss.iter().map(|&s| e.rb.data[s * 8][2]).sum::<f32>() / ss.len().max(1) as f32;
+            let mut h: std::collections::BTreeMap<(usize, i32), (usize, f32)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || ins(s, e.rb.data[s * 8 + 2][0]) { continue; } let p = e.rb.data[s * 8];
+                if p[0] > fx - 14.0 && p[0] < fx + 2.0 && p[1] > y0 - 3.0 && p[1] < y1 + 3.0 { let fl = e.rb.data[s * 8 + 2][1] as i32; let en = h.entry((q[0] as usize, fl & (32 | 32768 | 1))).or_default(); en.0 += 1; en.1 += p[2] / vb.max(1e-3); } }
+            println!("  nose f{f}: 앞끝 x {fx:.1}, y {y0:.1}~{y1:.1}");
+            for ((m, fl), (n, vr)) in h { println!("    재질 {} 깃발 {}{}{} : {n}개, 탄 속도 대비 vx {:.2}", e.db.mats[m].name, if fl & 32768 != 0 { "판" } else { "" }, if fl & 32 != 0 { "깨짐" } else { "" }, if fl & 1 != 0 { "고정" } else { "" }, vr / n as f32); }
+        }
         if std::env::var("PROBE_DUMP").ok().and_then(|v| v.parse::<i32>().ok()) == Some(f) {
             for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
                 if p[0] > 194.0 && p[0] < 212.0 && (p[1] - py).abs() < 3.0 { let b: Vec<i32> = (3..5).flat_map(|k| e.rb.data[s * 8 + k]).map(|x| x as i32).filter(|&x| x > 0).collect();

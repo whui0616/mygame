@@ -88,6 +88,20 @@ fn penergy(v: vec2<f32>, F: vec4<f32>, T: f32, mat: i32) -> f32 {
 struct PR { F: vec4<f32>, dg: f32 };
 // MPM_BAND: 판 소성 열(입자 평균 온도에 이미 더함)을 얇은 전단 띠 표시 몫 R.w(음수, 칠하지 않은 입자만)에도 적는다. 에너지는 안 바뀐다(표시만)
 fn bandAdd(o: u32, dT: f32) { if (MPM_BAND && dT > 0.0) { let R = st[o + 2u]; if (R.w <= 0.0) { var nw = R.w - dT; if (BAND_TAIL) { nw = btAdd(R.w, dT, f32(pcg(o ^ (u.stamp * 2654435761u))) / 4294967296.0); } st[o + 2u] = vec4<f32>(R.xyz, nw); } } }
+// MPM_TRIAX(시험, 기본 끔): 찢김을 쌓인 소성 변형률 그대로가 아니라 응력 삼축도 η = σm/σvm에 따른 손상으로 센다 (Johnson–Cook 꼴 ε_f ∝ D1 + D2·exp(D3·η), 강철 0.05·3.44·−2.12).
+// 단축 인장(η = 1/3)에서 예전 MPM_FAIL과 같고, 탄 머리에 눌리는 압축 쪽은 훨씬 늦게(η ≤ −1/3이면 안) 찢기고 늘어나는 쪽은 먼저 찢긴다.
+// 예전엔 탄 머리 앞에서 짓눌린 판이 모두 0.35에서 찢겨 뚜껑처럼 탄에 실려 갔다 (꽃잎이 될 판이 남지 않음). 반환 값은 소성 변형률 증가분에 곱할 배수
+fn txw(F: vec4<f32>) -> f32 {
+  if (!MPM_TRIAX) { return 1.0; }
+  let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
+  let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);
+  let e1 = log(max(Qq + Rr, 1e-3)); let e2 = log(max(Qq - Rr, 1e-3)); let tr = e1 + e2;
+  let t1 = 2.0 * u.mu * e1 + u.la * tr; let t2 = 2.0 * u.mu * e2 + u.la * tr; let t3 = u.la * tr;
+  let sm = (t1 + t2 + t3) / 3.0; let vm = sqrt(max(0.5 * ((t1 - t2) * (t1 - t2) + (t2 - t3) * (t2 - t3) + (t3 - t1) * (t3 - t1)), 1e-12));
+  let eta = sm / vm;
+  if (eta <= -0.3333) { return 0.0; }
+  return (0.05 + 3.44 * exp(-2.12 / 3.0)) / (0.05 + 3.44 * exp(-2.12 * eta));
+}
 fn plastic(F: vec4<f32>, ysl: f32) -> PR {
   let E = (F.x + F.w) * 0.5; let Fm = (F.x - F.w) * 0.5; let G = (F.z + F.y) * 0.5; let Hh = (F.z - F.y) * 0.5;
   let Qq = sqrt(E * E + Hh * Hh); let Rr = sqrt(Fm * Fm + G * G);
@@ -135,7 +149,8 @@ fn begin(k: u32) {
     if ((e.y & AB) == 0u) { var f = ri(R.y) | F_LSM; if ((e.y & UB) != 0u) { f &= ~F_PIN; } st[o + 2u] = vec4<f32>(R.x, f32(f), R.zw); }
     ms[k * 7u] = vec4<f32>(1.0, 0.0, 0.0, 1.0); ms[k * 7u + 1u] = vec4<f32>(0.0);
     ms[k * 7u + 2u] = vec4<f32>(P.xy, P.zw * u.vs);
-    ms[k * 7u + 3u] = vec4<f32>(P.zw, 0.0, 1.0); ms[k * 7u + 4u] = vec4<f32>(P.xy, ms[k * 7u + 4u].zw);
+    ms[k * 7u + 3u] = vec4<f32>(P.zw, s3.z, 1.0);   // s3.z: 새 자리는 0, MPM_SLIT 시험이면 미리 찢김
+    ms[k * 7u + 4u] = vec4<f32>(P.xy, ms[k * 7u + 4u].zw);
     let sp = ms[k * 7u + 5u]; ms[k * 7u + 5u] = vec4<f32>(P.xy, sp.zw); ms[k * 7u + 6u] = vec4<f32>(P.xy, 0.0, 0.0); strongW = 2u;
     if ((e.y & AB) == 0u && ((ri(R.y) & F_PIN) == 0 || (e.y & UB) != 0u)) { jadd(MT(ri(Q.x), 0).y * P.zw); }
     return;
@@ -255,7 +270,7 @@ fn g2p(k: u32) {
     let dg = dn - lim; let k2 = lim / dn; let mean = (l1 + l2) * 0.5;
     l1 = mean + hm * k2; l2 = mean - hm * k2;
     F = mm(mm(rotm(ph), vec4<f32>(exp(l1), 0.0, 0.0, exp(l2))), rotm(th));
-    s3.z += dg * 0.81649658;
+    s3.z += dg * 0.81649658 * txw(F);
     // 소성 일 → 열 (J): τ_y × Δγ × 부피. 강철 한 칸 열용량 3.9 J/K (질량 비례)
     let W = ysl * dg * 0.81649658 * MT(mat, 0).y * 1e-3 * u.vol;
     let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(mat)), Q.zw); bandAdd(o, u.heat * W / (3.9 * pmass(mat)));
@@ -300,7 +315,8 @@ fn finish(k: u32, go: u32) {
   if (s3.z > u.fail && !pin) {
     // 찢어짐: 끝 속도로 떨어져 나간다 (결합은 phys가 그대로 본다)
     let R = st[o + 2u];
-    st[o + 2u] = vec4<f32>(0.0, f32(ri(R.y) & ~F_LSM), R.zw); st[o + 7u] = vec4<f32>(P.xy, 0.0, 0.0);
+    // MPM_SLIT 시험(s3.z ≥ 1e5로 미리 찢김)은 깨짐 표시도 세워 결합까지 끊는다: 안 끊으면 떨어진 축 위 입자가 결합으로 양쪽 반을 그대로 붙들었다
+    st[o + 2u] = vec4<f32>(0.0, f32((ri(R.y) & ~F_LSM) | select(0, F_BROKEN, s3.z >= 1.0e5)), R.zw); st[o + 7u] = vec4<f32>(P.xy, 0.0, 0.0);
     st[o] = vec4<f32>(P.xy, xv.zw / u.vs);
     jadd(-MT(ri(st[o + 1u].x), 0).y * xv.zw / u.vs);
     ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return;
@@ -506,7 +522,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
         let C = B * 4.0;
         var F = mm(vec4<f32>(1.0, 0.0, 0.0, 1.0) + C * u.dti, rF[j]);
         let pf = plastic(F, rY[j]);
-        if (pf.dg > 0.0) { rE[j] += pf.dg; rH[j] += rY[j] * pf.dg * rM[j] * 7.85e-3 * u.vol; F = pf.F; }
+        if (pf.dg > 0.0) { rE[j] += pf.dg * txw(pf.F); rH[j] += rY[j] * pf.dg * rM[j] * 7.85e-3 * u.vol; F = pf.F; }
         var sp = rS[j]; var hw = rW[j]; let su = support(x, v, &sp, &hw); rS[j] = sp; rW[j] = hw;
         if (freeOn != 0u) { let dj = (su.xy - v) * rM[j] * 64.0; atomicAdd(&fsS[0], i32(round(dj.x))); atomicAdd(&fsS[1], i32(round(dj.y))); }
         v = su.xy; rH[j] += su.z * rM[j] * 7.85e-3 * u.vol; rHs[j] += su.z * rM[j] * 7.85e-3 * u.vol;
