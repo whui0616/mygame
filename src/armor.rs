@@ -258,13 +258,17 @@ pub fn probe(e: &mut Engine) {
         eprintln!("그린 차체: {}칸, 고정 {np}칸", cells.len());
         gh
     } else if let Some(hp) = hull.as_deref() {
-        let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + 130, py as i32 - 25, py as i32 + 25);
+        // PROBE_HULL=big: 탄보다 훨씬 큰 차체(기본 폭 170 × 높이 100, PROBE_HULLW·PROBE_HULLH), 앞벽은 곧게(PROBE_HULLSLOPE=1이면 경사), 바닥 양 끝 고정
+        let big = hp == "big";
+        let (hw, hh) = if big { (env("PROBE_HULLW", 170.0) as i32, env("PROBE_HULLH", 100.0) as i32 / 2) } else { (130, 25) };
+        let sloped = !big || std::env::var("PROBE_HULLSLOPE").is_ok();
+        let m = e.db.id(&plate_mat); let gh = e.new_group(); let t = th as i32; let (x0, x1, y0h, y1h) = (px as i32, px as i32 + hw, py as i32 - hh, py as i32 + hh);
         for y in y0h..=y1h { for x in x0..=x1 {
-            let slope = y < py as i32 - 5;   // 앞 위 경사판: 위로 갈수록 뒤로
+            let slope = sloped && y < py as i32 - 5;   // 앞 위 경사판: 위로 갈수록 뒤로
             let xs = if slope { x0 + (py as i32 - 5 - y) } else { x0 };
             let wall = (x >= xs && x < xs + t) || x > x1 - t || y < y0h + t || y > y1h - t;
             if !wall || x < xs { continue; }
-            let pin = match hp { "all" => true, "bottom" => y > y1h - t && (x < x0 + 6 || x > x1 - 6), _ => false };
+            let pin = match hp { "all" => true, "bottom" | "big" => y > y1h - t && (x < x0 + 6 || x > x1 - 6), _ => false };
             cv.put(x, y, m, gh, pin);
         } }
         gh

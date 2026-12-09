@@ -1529,6 +1529,12 @@ impl Engine {
         if !duct(d[hs * 8 + 1][0] as usize) || (d[hs * 8 + 2][1] as i32) & F_LSM != 0 { return Err(format!("맞을 입자 #{hs}가 연성 금속 아님 또는 이미 판")); }
         let g = d[hs * 8 + 2][0].round() as i64; if self.joint_never.contains(&g) { return Err(format!("덩어리 {g}는 바꾸지 않기로 한 것")); }
         let hp = [d[hs * 8][0], d[hs * 8][1]];
+        // PLATE_CTR(시험, 기본 끔): 원판 가운데를 탄 길에서 처음 닿은 칸(탄 폭의 한쪽 끝) 대신 탄 축이 그 덩어리에 닿는 칸으로.
+        // 큰 포탄(지름 24칸)은 끝 칸이 축에서 12칸 떨어져 원판이 구멍 한쪽(위)에만 걸려 위쪽만 꽃잎처럼 말리고 아래는 곧게 뚫렸다
+        let hp = if std::env::var("PLATE_CTR").is_ok() { let bc = 0.5 * (lo + hi); let mut k = 0.0f32; let mut c = hp;
+            while k < 2000.0 { let x = org[0] + dir[0] * k - dir[1] * bc; let y = org[1] + dir[1] * k + dir[0] * bc;
+                if let Some(&s) = cell.get(&(x.floor() as i32, y.floor() as i32)) { if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 { c = [d[s * 8][0], d[s * 8][1]]; break; } } k += 0.5; }
+            c } else { hp };
         let mem: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).collect();
         let mut mid: Option<[f32; 4]> = None;
         // PLATE_RW(시험, 기본 0=끔): 탄 폭이 판 휨 원판보다 크면 원판이 탄 앞에서 통째로 뜯겨 날아간다(지름 26 cm 큰 포탄 → 선 전차 앞판이 사라짐).
