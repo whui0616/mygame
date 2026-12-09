@@ -51,6 +51,8 @@ fn decide(i: i32) -> bool {
     let Ta = airTC[ac.y * (W / 4) + ac.x].x;
     if (abs(Ta - Q.y) <= 0.05 && dot(bf, bf) < 1e-12 && nu.x + nu.y + nu.w < 1e-6 && length(ai.xy) < 0.002 && abs(ai.z) < 0.05 && areaQuiet(P.xy)) { awake = false; }
   }
+  // HEAT_RING: 장갑이 둘레 열을 맡겨 둔 입자는 깨워야 phys가 받는다 (잠든 채면 그 열이 사라짐)
+  if (HEAT_RING && !awake && atomicLoad(&lst[LST_HACC + u32(i)]) != 0u) { awake = true; mark(P.xy); }
   // 닻(고정 입자)은 자기 덩어리가 깨어 있으면 같이 깬다: 닻 하중(덩어리가 받은 운동량)은 닻 입자의 phys가 세는데, 맞은 자리에서 먼
   // 판 끝의 닻이 잠들어 있으면 하중을 한 번도 세지 않아 아무리 세게 쳐도 핀이 풀리지 않았다 (지난 단계 표시를 본다: 이번 단계 표시는 순서가 정해지지 않음)
   if (!awake && (fl & F_PIN) != 0 && kind == 1 && R.x > 0.5 && u32(u.step) - slp[SLP_G0 + gIdx(R.x)] <= 1u) { awake = true; mark(P.xy); }

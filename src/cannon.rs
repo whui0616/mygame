@@ -100,7 +100,7 @@ pub fn probe(e: &mut crate::engine::Engine) {
         e.read_sync();
         if acc { frame_split(e, c.ball, &prev, &format!("f{f:02}")); }
         // YIELD_DBG=1: 이번 프레임에 항복 판정(덩어리 풀림)한 포탄 입자와 그 상대·맞닿는 속도 (xfer [6NP,7NP))
-        if std::env::var("YIELD_DBG").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 7; for s in 0..np.min(e.rb.n) { let v = xf[6 * np + s]; if v[0] > 0.5 { let j = v[0] as usize - 1; let pj = e.rb.data[j * 8]; println!("   yield f{f} #{s} p({:.2},{:.2}) <- #{j} p({:.2},{:.2}) vn {:.0} vt {:.0} m/s mj {}", e.rb.data[s * 8][0], e.rb.data[s * 8][1], pj[0], pj[1], v[1], v[2], v[3]); } } }
+        if std::env::var("YIELD_DBG").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 9; for s in 0..np.min(e.rb.n) { let v = xf[6 * np + s]; if v[0] > 0.5 { let j = v[0] as usize - 1; let pj = e.rb.data[j * 8]; println!("   yield f{f} #{s} p({:.2},{:.2}) <- #{j} p({:.2},{:.2}) vn {:.0} vt {:.0} m/s mj {}", e.rb.data[s * 8][0], e.rb.data[s * 8][1], pj[0], pj[1], v[1], v[2], v[3]); } } }
         // PROBE_PNG=폴더: 프레임마다 실제 그린 화면 (포구 불꽃·연기·반동 눈으로 보기)
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); }
         let (mut n_ex, mut n_b, mut bx, mut bvx, mut bvy, mut bfront, mut bback) = (0, 0, 0.0f32, 0.0f32, 0.0f32, -1e9f32, 1e9f32);
@@ -233,7 +233,7 @@ pub fn pass_split(e: &crate::engine::Engine, g: f32, tag: &str) {
     let nn = e.rb.n.min(a[0].len() / 8);
     let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3;
     let mut d = [[0.0f64; 2]; 4]; let mut mg = 0.0f64; let mut c = [0.0f64; 8];
-    let xf = if std::env::var("PHYS_SPLIT").is_ok() { e.read_xfer() } else { vec![] }; let np = xf.len() / 6;
+    let xf = if std::env::var("PHYS_SPLIT").is_ok() { e.read_xfer() } else { vec![] }; let np = xf.len() / 9;
     for s2 in 0..nn { if (a[1][s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } let q = a[1][s2 * 8 + 1]; if q[0] < 0.5 { continue; } let mm = e.db.table_mass(q[0] as usize) as f64; mg += mm;
         let st = [&a[0], &a[1], &a[2], &a[3]]; let end = &e.rb.data;
         for k in 0..4 { let (x0, x1) = if k < 3 { (st[k][s2 * 8], st[k + 1][s2 * 8]) } else { (st[3][s2 * 8], end[s2 * 8]) }; d[k][0] += mm * (x1[2] - x0[2]) as f64; d[k][1] += mm * (x1[3] - x0[3]) as f64; }
@@ -252,7 +252,7 @@ pub fn pass_split(e: &crate::engine::Engine, g: f32, tag: &str) {
             let key = format!("{}{}", e.db.mats[q[0] as usize].name, if (r[0] - g).abs() < 0.5 { "(탄)" } else if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else if r[0] > 0.5 { "(덩어리)" } else { "" });
             let en = by.entry(key).or_default(); en.0 += mm * (a[2][s2 * 8][2] - a[1][s2 * 8][2]) as f64; en.1 += mm * (a[2][s2 * 8][3] - a[1][s2 * 8][3]) as f64; en.2 += 1; }
         let gc = mc * 1e-3 * 9.8 / (60.0 * e.db.sub as f64);
-        let xf = if std::env::var("PHYS_SPLIT").is_ok() { e.read_xfer() } else { vec![] }; let np = xf.len() / 6;
+        let xf = if std::env::var("PHYS_SPLIT").is_ok() { e.read_xfer() } else { vec![] }; let np = xf.len() / 9;
         if np > 0 { let mut cc = [0.0f64; 8]; let mut ccb = [0.0f64; 8]; let mut rem: std::collections::BTreeMap<String, (f64, f64, u32)> = Default::default();
             for s2 in 0..nn.min(np) { let q = a[1][s2 * 8 + 1]; if q[0] < 0.5 { continue; } let p = a[1][s2 * 8]; if !cells.contains(&(p[0].floor() as i32, p[1].floor() as i32)) { continue; } let r = a[1][s2 * 8 + 2]; if (r[1] as i32) & F_PIN != 0 { continue; }
                 let b5 = xf[5 * np + s2]; let b4 = xf[4 * np + s2]; let isb = r[0] > 0.5 && (r[1] as i32) & F_BROKEN == 0; let mm = e.db.table_mass(q[0] as usize) as f64;
@@ -404,7 +404,7 @@ pub fn dance(e: &mut crate::engine::Engine) {
                     let key = format!("{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else if r[0] > 0.5 { "(덩어리)" } else { "" }); let en = by.entry(key).or_default(); en.0 += dx; en.1 += dy; }
                 let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3; let gy = mg * 1e-3 * 9.8 / (60.0 * e.db.sub as f64);
                 let t2: Vec<String> = by.iter().map(|(k, v)| format!("{k} ({:+.4},{:+.4})", v.0 * kk, v.1 * kk)).collect();
-                if std::env::var("PHYS_SPLIT").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 6; let mut c = [0.0f64; 10];
+                if std::env::var("PHYS_SPLIT").is_ok() { let xf = e.read_xfer(); let np = xf.len() / 9; let mut c = [0.0f64; 10];
                     for s2 in 0..nn.min(np) { if (a[1][s2 * 8 + 2][0] - g).abs() > 0.5 { continue; } let b5 = xf[5 * np + s2]; let b4 = xf[4 * np + s2]; let mm = e.db.table_mass(a[1][s2 * 8 + 1][0] as usize) as f64;
                         c[0] += b5[0] as f64; c[1] += b5[1] as f64; c[2] += b5[2] as f64; c[3] += b5[3] as f64; c[4] += b4[0] as f64; c[5] += b4[1] as f64; c[6] += b4[2] as f64; c[7] += b4[3] as f64;
                         c[8] += mm * (a[2][s2 * 8][2] - a[1][s2 * 8][2]) as f64; c[9] += mm * (a[2][s2 * 8][3] - a[1][s2 * 8][3]) as f64; }
@@ -480,7 +480,7 @@ pub fn dance(e: &mut crate::engine::Engine) {
 /// PHYS_SPLIT_ACC=1 (+LED_DBG PHYS_SPLIT): 프레임 전체(모든 세부 단계) 물리 패스 힘 나눔 합과 실제 Δp(앞 프레임 끝 → 이 프레임 끝, 같은 자리 번호)를
 /// 포탄 덩어리 / 둘레 3칸 결합 남은 낱개 강철 / 둘레 나머지(고정 빼고)로 나눠 찍는다. 실제 − 물리 나눔 = 장부·충격량·마찰·형상·그 밖 패스 몫
 pub fn frame_split(e: &crate::engine::Engine, g: f32, prev: &[[f32; 4]], tag: &str) {
-    let xf = e.read_xfer(); let np = xf.len() / 6; if np == 0 { return; }
+    let xf = e.read_xfer(); let np = xf.len() / 9; if np == 0 { return; }
     let d = &e.rb.data; let nn = e.rb.n.min(np).min(prev.len() / 8);
     let kk = cells_to_ms(1.0, e.db.sub) as f64 * 1e-3;
     let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
