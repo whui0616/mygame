@@ -911,7 +911,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
     if sh.hit.is_none() {
         let passed = sh.aim.is_some_and(|a| (f[0] - a.at[0]) * a.dir[0] + (f[1] - a.at[1]) * a.dir[1] > -0.5);
         if slowed || passed { sh.hit = sh.aim;
-            if let Some(h) = sh.hit { if !sh.cracked && std::env::var("GLASS_CRACK").is_ok() && brittle_mat(e, h.mat) { sh.cracked = true; crk = Some(Crack { at: h.at, dir: h.dir, nrm: h.nrm, los: h.los, mat: h.mat, v: sh.v0 }); } } }
+            if let Some(h) = sh.hit { if !sh.cracked && std::env::var("GLASS_CRACK").map(|v| v != "0").unwrap_or(true) && brittle_mat(e, h.mat) { sh.cracked = true; crk = Some(Crack { at: h.at, dir: h.dir, nrm: h.nrm, los: h.los, mat: h.mat, v: sh.v0 }); } } }
         else {
             // 이미 바짝 다가갔으면(겉면이 3칸 안) 앞서 잰 값을 그대로 둔다: 닿는 순간엔 구멍 속을 재게 된다
             let g = solid_grid(e, group);
@@ -919,7 +919,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
                 let d = ((a.at[0] - f[0]).powi(2) + (a.at[1] - f[1]).powi(2)).sqrt();
                 if d > 3.0 || sh.aim.is_none() { sh.aim = Some(a); }
                 // 유리 금: 탄이 곧(다음 두 읽기 안에) 닿을 만큼 다가오면 미리 낸다. 맞은 뒤에 내면 탄이 이미 지나가 원뿔 파편을 밀지 못한다
-                if !sh.cracked && d < 2.0 + 2.5 * sp && std::env::var("GLASS_CRACK").is_ok() && brittle_mat(e, a.mat) { sh.cracked = true; crk = Some(Crack { at: a.at, dir: a.dir, nrm: a.nrm, los: a.los, mat: a.mat, v: sp }); }
+                if !sh.cracked && d < 2.0 + 2.5 * sp && std::env::var("GLASS_CRACK").map(|v| v != "0").unwrap_or(true) && brittle_mat(e, a.mat) { sh.cracked = true; crk = Some(Crack { at: a.at, dir: a.dir, nrm: a.nrm, los: a.los, mat: a.mat, v: sp }); }
             } else { sh.aim = None; }
         }
         if let Some(h) = sh.hit {
