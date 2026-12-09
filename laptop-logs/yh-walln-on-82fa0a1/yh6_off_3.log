@@ -1,0 +1,5 @@
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU (Vulkan, DiscreteGpu)
+GPU 단계 시간: 켬
+49: GPU 15.65 ms/프레임: phys 5.63, gsum 2.24, armor+gas_save 1.10, world 0.75, bin 0.74, airwave 0.73, circuit 0.69, shape 0.66, sleep 0.63, splat_blast 0.63, splat_air 0.58, fx 0.54, gas_block 0.54, air 0.09, grid_clear 0.08, pre 0.02, fx_end 0.01, spawns 0.00
+99: GPU 15.00 ms/프레임: phys 5.40, gsum 2.08, armor+gas_save 1.05, world 0.75, bin 0.71, airwave 0.71, circuit 0.65, shape 0.61, splat_blast 0.61, sleep 0.61, splat_air 0.58, gas_block 0.52, fx 0.52, air 0.08, grid_clear 0.08, pre 0.02, fx_end 0.01, spawns 0.00
+== frame 99 (3s)

@@ -1,0 +1,320 @@
+   Compiling shardlab v0.1.0 (C:\Users\USER\shardlab-test\wt-yh)
+warning: unused doc comment
+    --> src\armor.rs:1050:1
+     |
+1050 | /// 장면을 그대로 돌리며 재질별 최고 온도를 본다: PROBE=1 PROBE_SCENE=hot:range PROBE_N=60
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocations
+     |
+     = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+     = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary parentheses around block return value
+   --> src\armor.rs:246:117
+    |
+246 | ...d << 13; seed ^= seed >> 17; seed ^= seed << 5; (seed as f32 / u32::MAX as f32) };
+    |                                                    ^                             ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+246 -         let mut seed = 12345u32; let mut rnd = move || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; (seed as f32 / u32::MAX as f32) };
+246 +         let mut seed = 12345u32; let mut rnd = move || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed as f32 / u32::MAX as f32 };
+    |
+
+warning: unnecessary braces around block return value
+   --> src\bounce.rs:190:13
+    |
+190 | ...   { { worst[r] = worst[r].max(-cells_to_ms(p[2])); fin[r] = format!("{} T{:.0} x{:.1} vx{:.0}", e.db.mats[(q[0] as usize).min(e.db.mats.len() - 1)].name, q[1], p[0], cells_to_ms(p[2])); } } } }
+    |       ^^                                                                                                                                                                                       ^^
+    |
+    = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+    |
+190 -             { { worst[r] = worst[r].max(-cells_to_ms(p[2])); fin[r] = format!("{} T{:.0} x{:.1} vx{:.0}", e.db.mats[(q[0] as usize).min(e.db.mats.len() - 1)].name, q[1], p[0], cells_to_ms(p[2])); } } } }
+190 +             { worst[r] = worst[r].max(-cells_to_ms(p[2])); fin[r] = format!("{} T{:.0} x{:.1} vx{:.0}", e.db.mats[(q[0] as usize).min(e.db.mats.len() - 1)].name, q[1], p[0], cells_to_ms(p[2])); } } }
+    |
+
+warning: unused import: `air_read::AirAt`
+  --> src\engine.rs:12:9
+   |
+12 | pub use air_read::AirAt;
+   |         ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Launch`
+ --> src\tools.rs:4:41
+  |
+4 | use crate::engine::{self, Boom, Engine, Launch, Op, SpawnOpt};
+  |                                         ^^^^^^
+
+warning: use of deprecated associated function `eframe::egui::Id::new`: Use `Id::unique` (for a globally unique id) or `IdSalt::new` (for a locally unique salt) instead
+   --> src\tools.rs:856:99
+    |
+856 |             let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("mag")));
+    |                                                                                                   ^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated associated function `eframe::egui::Id::new`: Use `Id::unique` (for a globally unique id) or `IdSalt::new` (for a locally unique salt) instead
+   --> src\snapshot.rs:419:43
+    |
+419 | ...   egui::Area::new(egui::Id::new("save_msg")).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0)).show(ctx, |ui| {
+    |                                 ^^^
+
+warning: use of deprecated associated function `eframe::egui::Id::new`: Use `Id::unique` (for a globally unique id) or `IdSalt::new` (for a locally unique salt) instead
+  --> src\scene_ui.rs:40:35
+   |
+40 | ...   egui::Area::new(egui::Id::new("scene_hint")).fixed_pos(canvas.left_bottom() + egui::vec2(10.0, -40.0)).pivot(egui::Align2::LEF...
+   |                                 ^^^
+
+warning: use of deprecated associated function `eframe::egui::Id::new`: Use `Id::unique` (for a globally unique id) or `IdSalt::new` (for a locally unique salt) instead
+   --> src\main.rs:378:43
+    |
+378 | ...   egui::Area::new(egui::Id::new("shootmsg")).fixed_pos(cv.rect.left_bottom() + egui::vec2(8.0, -30.0)).show(&ctx, |ui| { ui.lab...
+    |                                 ^^^
+
+warning: use of deprecated associated function `eframe::egui::Id::new`: Use `Id::unique` (for a globally unique id) or `IdSalt::new` (for a locally unique salt) instead
+   --> src\main.rs:414:43
+    |
+414 | ...   egui::Area::new(egui::Id::new("hover")).order(egui::Order::Foreground).fixed_pos(at).interactable(false).show(&ctx, |ui| {
+    |                                 ^^^
+
+warning: variable `nfree` is assigned to, but never used
+   --> src\armor.rs:544:34
+    |
+544 |             let (mut pp, mut pr, mut nfree, mut vmax) = (0.0f32, 0.0f32, 0, 0.0f32);
+    |                                  ^^^^^^^^^
+    |
+    = note: consider using `_nfree` instead
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `depth`
+   --> src\armor.rs:558:13
+    |
+558 |         let depth = (front[0] - px) * inn[0] + (front[1] - py) * inn[1];
+    |             ^^^^^ help: if this is intentional, prefix it with an underscore: `_depth`
+
+warning: value assigned to `nfree` is never read
+   --> src\armor.rs:546:156
+    |
+546 | ...&plate_mat) { pp += m * pv[2]; if (r[1] as i32) & 1 == 0 { nfree += 1; vmax = vmax.max(pv[2].abs()); } } }
+    |                                                               ^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+  --> src\du.rs:58:9
+   |
+58 |     let mut push = |db: &mut MatDb, key: &str, name: &str, desc: &str, kind: u32, c: [u8; 3], hp: f32, r: Vec<f32>| {
+   |         ----^^^^
+   |         |
+   |         help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src\shoot.rs:1071:13
+     |
+1071 | ...   let mut chk = |name: &str, pass: bool, ok: &mut bool| { println!("{} {name}", if pass { "통과" } else { "실패" }); *ok &= pa...
+     |           ----^^^
+     |           |
+     |           help: remove this `mut`
+
+warning: unused variable: `slots`
+    --> src\shoot.rs:1293:21
+     |
+1293 |             for (g, slots) in gl.iter().take(4) {
+     |                     ^^^^^ help: if this is intentional, prefix it with an underscore: `_slots`
+
+warning: variable does not need to be mutable
+  --> src\weldtest.rs:73:9
+   |
+73 |     let mut gstep = |e: &mut Engine, gr: &mut Grabber, at: [f32; 2], down: bool| { gr.pointer(e, Some((at[0], at[1])), down, true); ...
+   |         ----^^^^^
+   |         |
+   |         help: remove this `mut`
+
+warning: type `engine::Tex` is more private than the item `engine::Engine::target`
+   --> src\engine.rs:176:5
+    |
+176 |     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgp...
+    |     ^^^^^^^^^^^^^^^ field `engine::Engine::target` is reachable at visibility `pub(crate)`
+    |
+note: but type `engine::Tex` is only usable at visibility `pub(self)`
+   --> src\engine.rs:142:1
+    |
+142 | struct Tex { tex: wgpu::Texture, view: wgpu::TextureView }
+    | ^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: field `cur` is never read
+  --> src\airvap.rs:18:5
+   |
+13 | pub struct AirVap {
+   |            ------ field in this struct
+...
+18 |     cur: wgpu::Buffer,
+   |     ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `w` is never read
+  --> src\lsm.rs:17:25
+   |
+11 | pub struct Lsm {
+   |            --- field in this struct
+...
+17 |     pub iters: u32, pub w: i32, pub alpha: f32, pub beta: f32, pub heat: f32, pub tear: f32, pub yld: f32, pub velk: f32, pub amax: ...
+   |                         ^
+
+warning: fields `dir` and `v` are never read
+   --> src\armor.rs:817:42
+    |
+817 | pub struct Crack { pub at: [f32; 2], pub dir: [f32; 2], pub nrm: [f32; 2], pub los: f32, pub mat: usize, pub v: f32 }
+    |            ----- fields in this struct   ^^^                                                                 ^
+    |
+    = note: `Crack` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: fields `len`, `pow`, and `shot` are never read
+  --> src\cannon.rs:13:66
+   |
+13 | pub struct Cannon { pub x0: i32, pub yc: i32, pub bore: i32, pub len: i32, pub pow: i32, pub shot: i32, pub barrel: f32, pub ball: f...
+   |            ------ fields in this struct                          ^^^           ^^^           ^^^^
+
+warning: fields `canvas_u` and `p_splat_air` are never read
+   --> src\engine.rs:174:150
+    |
+163 | ...ct Engine {
+    |       ------ fields in this struct
+...
+174 | ..._u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
+    |                                                                                                                                                 ^^^^^^^^
+...
+180 | ...um0: wgpu::RenderPipeline, p_gsum1: wgpu::RenderPipeline, p_gsum1b: wgpu::RenderPipeline, g_gsum1b: wgpu::BindGroup, p_gclr: [wgpu::RenderPipeline; 2], p_splat_blast: wgpu::RenderPipeline, p_splat_air: w...
+    |                                                                                                                                                                                                 ^^^^^^^^^^^
+
+warning: field `pdt` is never read
+    --> src\engine.rs:2216:258
+     |
+2216 | ...ct SubCtx { idle: bool, air_n: Vec<u32>, old_clr: bool, ncell: u32, nv: u32, wg: u32, freeze: bool, do_gas: bool, do_armor: bool, split_pass: bool, do_fx: bool, do_world: bool, do_circ: bool, do_splat: bool, do_pg: bool, booms: bool, clear_blast: bool, pdt: f...
+     |       ------ field in this struct                                                                                                                                                                                                                               ^^^
+
+warning: method `is_open` is never used
+   --> src\snapshot.rs:293:12
+    |
+291 | impl SaveLab {
+    | ------------ method in this implementation
+292 |     pub fn flash(&mut self, s: impl Into<String>) { self.msg = Some((s.into(), std::time::Instant::now())); }
+293 |     pub fn is_open(&self) -> bool { self.open }
+    |            ^^^^^^^
+
+warning: associated function `per_sec` is never used
+   --> src\shoot.rs:252:12
+    |
+248 | impl Shooter {
+    | ------------ associated function in this implementation
+...
+252 |     pub fn per_sec(e: &Engine, v: f32) -> f32 { v * e.sub_steps as f32 * 60.0 }
+    |            ^^^^^^^
+
+warning: method `holding` is never used
+  --> src\grab.rs:42:12
+   |
+39 | impl Grabber {
+   | ------------ method in this implementation
+...
+42 |     pub fn holding(&self) -> bool { self.held.is_some() }
+   |            ^^^^^^^
+
+warning: variable `X` should have a snake case name
+   --> src\armor.rs:840:45
+    |
+840 |     let at = |x: f32, y: f32| -> u16 { let (X, Y) = (x.floor() as i32, y.floor() as i32); if X < 0 || Y < 0 || X >= w || Y >= h { 0...
+    |                                             ^ help: convert the identifier to snake case (notice the capitalization): `x`
+    |
+    = note: `#[warn(non_snake_case)]` (part of `#[warn(nonstandard_style)]`) on by default
+
+warning: variable `Y` should have a snake case name
+   --> src\armor.rs:840:48
+    |
+840 |     let at = |x: f32, y: f32| -> u16 { let (X, Y) = (x.floor() as i32, y.floor() as i32); if X < 0 || Y < 0 || X >= w || Y >= h { 0...
+    |                                                ^ help: convert the identifier to snake case (notice the capitalization): `y`
+
+warning: variable `npSlow` should have a snake case name
+    --> src\armor.rs:1105:39
+     |
+1105 | ...   { let mut np = 0; let mut npSlow = 0; for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] < 0.5 { continue; } let fl = e.rb.data...
+     |                                 ^^^^^^ help: convert the identifier to snake case: `np_slow`
+
+warning: variable `X` should have a snake case name
+  --> src\bounce.rs:51:167
+   |
+51 | ...c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32); for d...
+   |                              ^ help: convert the identifier to snake case (notice the capitalization): `x`
+
+warning: variable `Y` should have a snake case name
+  --> src\bounce.rs:51:170
+   |
+51 | ... - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32); for dy i...
+   |                              ^ help: convert the identifier to snake case (notice the capitalization): `y`
+
+warning: variable `X` should have a snake case name
+  --> src\bounce.rs:54:69
+   |
+54 | ...c.0 - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32);
+   |                              ^ help: convert the identifier to snake case (notice the capitalization): `x`
+
+warning: variable `Y` should have a snake case name
+  --> src\bounce.rs:54:72
+   |
+54 | ... - cx, c.1 - cy); let (X, Y) = ((at[0] + cs * fx - sn * fy).floor() as i32, (at[1] + sn * fx + cs * fy).floor() as i32);
+   |                              ^ help: convert the identifier to snake case (notice the capitalization): `y`
+
+warning: variable `X` should have a snake case name
+   --> src\shoot.rs:571:18
+    |
+571 |             let (X, Y) = (cx as i32 + ox, cy as i32 + oy);
+    |                  ^ help: convert the identifier to snake case (notice the capitalization): `x`
+
+warning: variable `Y` should have a snake case name
+   --> src\shoot.rs:571:21
+    |
+571 |             let (X, Y) = (cx as i32 + ox, cy as i32 + oy);
+    |                     ^ help: convert the identifier to snake case (notice the capitalization): `y`
+
+warning: variable `X` should have a snake case name
+   --> src\shoot.rs:628:30
+    |
+628 |                         let (X, Y) = ((f[0] + ux * d as f32) as i32, (f[1] + uy * d as f32) as i32);
+    |                              ^ help: convert the identifier to snake case (notice the capitalization): `x`
+
+warning: variable `Y` should have a snake case name
+   --> src\shoot.rs:628:33
+    |
+628 |                         let (X, Y) = ((f[0] + ux * d as f32) as i32, (f[1] + uy * d as f32) as i32);
+    |                                 ^ help: convert the identifier to snake case (notice the capitalization): `y`
+
+warning: `shardlab` (bin "shardlab" test) generated 38 warnings (run `cargo fix --bin "shardlab" -p shardlab --tests` to apply 9 suggestions)
+    Finished `release` profile [optimized] target(s) in 14.94s
+     Running unittests src\main.rs (../tgt-yh\release\build\shardlab/975435b7b2848c11\out\shardlab-975435b7b2848c11.exe)
+
+running 14 tests
+test explosives::tests::numbers ... ok
+test world::tests::world_shader_validates ... ok
+test scenes::tests::all_scenes_build ... ok
+test shader_check::tests::shaders_validate ... ok
+test circuit::tests::circuit_all ... ok
+test circuit::tests::circuit_mech ... ok
+test circuit::tests::no_current_without_source ... ok
+test world::tests::world_gpu ... ok
+test airvap::tests::airvap_all ... ok
+test airtemp::tests::airtemp_all ... ok
+test airwall::tests::airwall_box ... ok
+test sleep_check::tests::sleep_stroke_same ... ok
+test phase::tests::phase_lava_water ... ok
+test airwall::tests::airwall_smoke ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.64s
+
