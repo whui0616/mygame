@@ -285,6 +285,8 @@ pub fn probe(e: &mut Engine) {
         "ball" => { let r = env("PROBE_BALLR", 20.0) as i32; let m = e.db.id("STEEL"); let gb = e.new_group(); for dy in -r..=r { for dx in -r..=r { if dx * dx + dy * dy <= r * r { cv.put(env("PROBE_BALLX", 166.0) as i32 - r + dx, y0 + dy, m, gb, false); } } } gb }
         // 큰 포탄: 굵은 강철 몸통 + 뾰족한 머리 (느리고 무거운 탄이 판을 휘고 찢는지 본다)
         "shell" => { let g = cv.rect(e, 130, y0 - 6, 160, y0 + 5, "STEEL", true, None); for k in 0..6 { cv.rect(e, 161 + k, y0 - 5 + k, 161 + k, y0 + 4 - k, "STEEL", true, Some(g)); } g }
+        // 큰 포탄(시험 PROBE_CASE=bigshell): 지름 24칸(약 26 cm), 몸 56칸 + 뾰족한 머리 12칸. 기준 영상의 함포탄급처럼 판을 판째로 휘고 찢는지 보기
+        "bigshell" => { let g = cv.rect(e, 100, y0 - 12, 155, y0 + 11, "STEEL", true, None); for k in 0..12 { cv.rect(e, 156 + k, y0 - 11 + k, 156 + k, y0 + 10 - k, "STEEL", true, Some(g)); } g }
         // 복합 탄: 따로 그린 강철 피갑과 텅스텐 심 (덩어리가 둘). 발사 도구로 누른 물체를 쏘면 하나로 묶여야 한다
         "combo" => { cv.rect(e, 150, y0 - 3, 165, y0 + 2, "STEEL", false, None); cv.rect(e, 152, y0 - 1, 167, y0, "TUNG", false, None) }
         "heat" => { let g = cv.rect(e, 150, y0 - 2, 163, y0 + 2, "STEEL", true, None); cv.rect(e, 164, y0 - 2, 166, y0 + 2, "HEATC", true, Some(g)); g }

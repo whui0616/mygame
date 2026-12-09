@@ -1531,7 +1531,9 @@ impl Engine {
         let hp = [d[hs * 8][0], d[hs * 8][1]];
         let mem: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).collect();
         let mut mid: Option<[f32; 4]> = None;
-        let rad = self.plate_r;
+        // PLATE_RW(시험, 기본 0=끔): 탄 폭이 판 휨 원판보다 크면 원판이 탄 앞에서 통째로 뜯겨 날아간다(지름 26 cm 큰 포탄 → 선 전차 앞판이 사라짐).
+        // 켜면 반지름을 탄 폭의 절반 + PLATE_RW칸 이상으로 키운다(큰 포탄에서 앞판이 꽃잎처럼 접혀 들어감)
+        let rad = { let rw = std::env::var("PLATE_RW").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0); if rw > 0.0 { self.plate_r.max(0.5 * (hi - lo + 1.0) + rw) } else { self.plate_r } };
         let dist = |s: usize| { let p = d[s * 8]; ((p[0] - hp[0]).powi(2) + (p[1] - hp[1]).powi(2)).sqrt() };
         let reg: Vec<u32> = mem.iter().copied().filter(|&s| dist(s) <= rad && duct(d[s * 8 + 1][0] as usize)).map(|s| s as u32).collect();
         if reg.len() < 12 { return Err(format!("덩어리 {g} 둘레 입자 {}개 (12 미만)", reg.len())); }
