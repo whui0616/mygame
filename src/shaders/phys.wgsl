@@ -150,6 +150,25 @@ const DUCT_HEAT: f32 = 256.0;
 // 얇은 전단 띠가 주변으로 식는 시간 (초): δ²/α, δ = 0.5 mm, 강철 α ≈ 1.2e-5 m²/s
 const BAND_TAU: f32 = 0.021;
 // 연성 금속인가: 항복이 있고 단단한(soft 0.7 이상) 고체. 근육·피부·젤·플라스틱처럼 무른 재질은 항복이 있어도 금속처럼 휘지 않는다
+// YH_WALLN: 덩어리가 고정 벽 입자를 세게 쳤을 때만(드묾) 이웃을 다시 훑어 벽 면 법선(고정 이웃 배치)과 YH_DMG(이웃에 깨진·풀린 고체, 녹은 것, 300°C 넘는 것)를 잰다.
+// 예전엔 모든 고정 입자가 세부 단계마다 이웃 고리 안에서 셌다(노트북 phys +0.85 ms). 돌려주는 값 (법선 합 x, y, 손상 1/0)
+fn yhWall(i: i32, pos: vec2<f32>) -> vec3<f32> {
+  var ws = vec2<f32>(0.0); var bad = 0.0; let c = vec2<i32>(floor(pos));
+  for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+    let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+    for (var L = 0u; L < cnt; L++) {
+      let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; }
+      let j = i32(gf) - 1; if (j == i) { continue; }
+      let d = ld(j, 0).xy - pos; let r = length(d); if (r >= 1.6 || r <= 1e-4) { continue; }
+      let Qj = ld(j, 1); let mj = ri(Qj.x); if (mj == 0) { continue; }
+      let n0 = MT(mj, 0); let kj = ri(n0.x); let Rj = ld(j, 2); let flj = ri(Rj.y);
+      let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
+      if (pinj0) { ws -= d / r; }
+      if (YH_DMG && ((kj == 1 && ((flj & F_BROKEN) != 0 || (!pinj0 && Rj.x < 0.5))) || mj == M_MOLTEN || Qj.y > 300.0)) { bad = 1.0; }
+    } } }
+  return vec3<f32>(ws, bad);
+}
 // 장부 나머지 받을 이웃 찾기(넘길 게 있을 때만): 고체(kind 1)이고 1.5칸 안, 깨지지 않은 덩어리 입자나 고정 안 된 낱개 중
 // 나머지 방향으로 나보다 느린 것(sv2 ≤ 0) 가운데 가장 느린 것. 돌려주는 값 (번호, sv2), 없으면 (-1, 1)
 fn fwdFind(i: i32, pos: vec2<f32>, v: vec2<f32>, rem: vec2<f32>) -> vec2<f32> {
@@ -403,7 +422,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
   var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var pairEx = false; var gImpBn = vec2<f32>(0.0); var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0); var accDE = vec2<f32>(0.0);
   // YH_WALLN: 덩어리가 고정 입자(벽)를 칠 때 벽 쪽 닻 하중의 다가옴 속도를 구슬 하나의 법선이 아니라 맞닿은 고정 입자(또는 덩어리 입자)들 법선 합(벽 면 법선)으로 잰다
-  var awN = vec2<f32>(0.0); var awV = vec2<f32>(0.0); var awC = 0.0; var awJ = 0.0; var awHit = false; var awOld = vec2<f32>(0.0); var wsBad = false; var wsN = vec2<f32>(0.0);
+  var awN = vec2<f32>(0.0); var awV = vec2<f32>(0.0); var awC = 0.0; var awJ = 0.0; var awHit = false; var awOld = vec2<f32>(0.0);
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
@@ -449,9 +468,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
           let pinj0 = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5;
           let bonded = any(B0 == vec4<f32>(jj)) || any(B1 == vec4<f32>(jj));
-          if (YH_WALLN && pinned && pinj0 && r < 1.6 && r > 1e-4) { wsN -= d / r; }
-          // YH_DMG: 이웃에 깨진·풀린 고체, 녹은 것, 300°C 넘는 것이 있으면 탄 구멍 옆면으로 보고 예전 쌍 법선 (멀쩡한 매끈한 벽만 벽 면 법선)
-          if (YH_WALLN && YH_DMG && pinned && r < 1.6 && ((kj == 1 && ((flj & F_BROKEN) != 0 || (!pinj0 && Rj.x < 0.5))) || mj == M_MOLTEN || Qj.y > 300.0)) { wsBad = true; }   // YH_WALLN: 고정된 이웃 배치로 본 내 벽 면 법선 (벽 안쪽에서 트인 쪽으로)
           // PSEP: 풀린 금속·녹은 금속끼리 깊이 겹치면(반 칸 안) 자리만 서로 밀어 부피를 지킨다 (속도는 안 바꿔 운동 에너지가 안 생긴다). 짓눌린 납이 판 앞에서 한 칸에 여럿 겹쳐 쌓이지 않고 옆으로 퍼진다
           if (psepI && r < PSEP_R && r > 1e-4 && kj <= 3 && (flj & F_PIN) == 0 && !(kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0) && metalLike(mj, Qj.w)) { sepD -= d / r * (PSEP_R - r) * 0.5; }
           // PSEP_BLOCK: 자리 밀기가 무른 금속이 아닌 고체(강철 판·벽·고정 입자) 쪽으로는 안 가게 그 방향을 모은다. 예전엔 짓눌린 녹은 납이 자리 밀기로 멀쩡한 판 입자 사이를 넘어가 판 뒤에서 겹침 용수철에 튕겨 탄보다 빠르게 나갔다
@@ -1062,7 +1078,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (distance(pos, gp) < 3.5) { var pull = (u.grabT - gp) * 0.004; let pl = length(pull); if (pl > 0.03) { pull *= 0.03 / pl; } acc += pull - vel * 0.02; }
   }
   // YH_WALLN: 모은 법선 합(벽 면)으로 다가옴 속도를 다시 재서 탄도 속도(DUCT_VHIT)를 넘을 때만 항복·닻 하중. 구슬 벽 줄 위를 빠르게 미끄러지는 덩어리는 구슬마다 법선이 기울어 정면 충돌로 잡혔다
-  if (awHit) { let ls = length(wsN); let l = select(length(awN), 1.0, ls > 0.5); var nn = vec2<f32>(0.0); var ok = l < 1e-3; let vb = awV / max(awC, 1.0); var par = false;
+  if (awHit) { let wsq = yhWall(i, pos); let wsN = wsq.xy; let wsBad = wsq.z > 0.5; let ls = length(wsN); let l = select(length(awN), 1.0, ls > 0.5); var nn = vec2<f32>(0.0); var ok = l < 1e-3; let vb = awV / max(awC, 1.0); var par = false;
     if (!ok) { nn = select(awN / max(length(awN), 1e-6), wsN / ls, ls > 0.5); ok = -dot(vb, nn) * CELL_M * 60.0 * u.sub > DUCT_VHIT; par = abs(dot(vb, nn)) < YH_PAR * length(vb); }
     // 벽과 거의 나란히 미끄러지는 덩어리만 벽 면 법선으로 잰다. 비스듬히 파고드는 덩어리(판을 30°로 치는 포탄)는 예전처럼 쌍 법선
     if (!par || wsBad) { if (length(awOld) > length(ancJ)) { ancJ = awOld; } }
