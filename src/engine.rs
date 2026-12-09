@@ -688,6 +688,7 @@ impl Engine {
         // 금속판 휨: 쏘는 순간 탄 길에 있는 연성 금속을 찾아 맞을 자리를 판 계산으로 바꿔 둔다 (기다리지 않고, 큰 구조는 그 둘레만)
         // 실험 "무거운 표적": 쏘는 순간 탄 길에서 처음 맞는 고체 덩어리에 숨은 깊이 무게를 단다 (판 휨과 따로)
         if self.heavy_target && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { self.heavy_aim(&l); } }
+        if !self.launch_hold { if let Some(l) = self.launch.clone() { self.shatter_aim(&l); } }
         if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold && launch_aim() { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
         else if self.launch.is_some() && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준 안 함: auto {} mpm {} rigid {} hold {}", self.joint_auto, self.plate_mpm, self.rigid, self.launch_hold); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
@@ -1614,6 +1615,39 @@ impl Engine {
             a > -1.0 && a < look && b > lo - 1.0 && b < hi + 1.0 })
     }
     /// 실험 "무거운 표적": 탄 길에서 처음 만나는 고체 덩어리(쏘는 탄 제외)를 무겁게 표시한다. 덩어리 입자에 F_HEAVY가 붙어 갈라져도 무겁다
+    /// SHATTER(시험, 기본 끔): 쏘는 단단한 탄(강도 ≥ 0.5 GPa)이 탄 축 앞 첫 표적에서 멈출지 포슬레 식으로 어림한다.
+    /// 통째로 파고드는 깊이 P = (ρp·L/ρt)·ln(1 + ρt·V²/(2Rt)) 가 탄 축으로 본 표적 두께보다 작고, 맞는 압력 Rt + ½ρtV² 가 탄 강도의 SHATTER_K배(기본 3)를 넘으면
+    /// 그 덩어리를 armor에 '부서질 탄'으로 알린다(armor.wgsl shat). 기준 영상에서 못 뚫은 철갑탄(85 mm·88 mm)이 부서지며 불꽃이 앞으로 튀는 것.
+    /// 예전엔 강철탄 900 m/s → 강철 20칸이 통째로 박혀 빛나기만 했다. 통째 박힘 문턱 krig를 낮추면 뚫는 탄(포탄 800 30° → 8칸)까지 깎여 못 뚫어 쓸 수 없었다
+    fn shatter_aim(&mut self, l: &Launch) {
+        self.armor.k.shg = 0.0;
+        if std::env::var("SHATTER").map(|v| v == "0").unwrap_or(true) || l.kind != 1 { return; }
+        let lim = self.rb.n.min(self.rb.data.len() / 8); if lim == 0 { return; }
+        let vl = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); if vl < 1e-4 { return; }
+        let dir = [l.vel[0] / vl, l.vel[1] / vl];
+        let d = &self.rb.data; let tab = crate::armor::strength_table(&self.db);
+        let (mut fr, mut bk, mut sm, mut sy, mut n, mut sb) = (f32::MIN, f32::MAX, 0.0f64, 0.0f64, 0usize, 0.0f64);
+        let mut cell: std::collections::HashMap<(i32, i32), usize> = Default::default();
+        for s in 0..lim { let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = q[0] as usize; let p = d[s * 8]; let r = d[s * 8 + 2];
+            if (r[0] - l.group).abs() < 0.5 { let a = p[0] * dir[0] + p[1] * dir[1]; fr = fr.max(a); bk = bk.min(a); let w = self.db.table_mass(m) as f64; sm += w; sy += w * tab.get(m).map(|t| t[0]).unwrap_or(0.0) as f64; n += 1; sb += (-p[0] * dir[1] + p[1] * dir[0]) as f64; }
+            else if self.db.table_kind(m) == 1 && (r[1] as i32) & 32 == 0 { cell.insert((p[0].floor() as i32, p[1].floor() as i32), s); } }
+        if n == 0 { return; }
+        let (rho_p, yp) = ((sm / n as f64) as f32, (sy / sm.max(1e-9)) as f32);
+        if yp < 0.5 { return; }   // 무른 탄(납·구리)은 MUSH·SPLAT 몫
+        let bc = (sb / n as f64) as f32; let len = fr - bk + 1.0;
+        // 탄 축: 앞끝에서 앞으로 0.5칸씩. 첫 고체에서 재질, 이어진 고체(1칸 빈틈까지) 두께
+        let at = |t: f32| { let x = dir[0] * (fr + t) - dir[1] * bc; let y = dir[1] * (fr + t) + dir[0] * bc; cell.get(&(x.floor() as i32, y.floor() as i32)).copied() };
+        let mut t = 0.0f32; let mut first = None; while t < 400.0 { if let Some(s) = at(t) { first = Some((s, t)); break; } t += 0.5; }
+        let Some((s0, t0)) = first else { return };
+        let mt = d[s0 * 8 + 1][0] as usize; let (rt, rho_t) = (tab.get(mt).map(|x| x[1]).unwrap_or(1.0), self.db.table_mass(mt).max(0.05));
+        let mut tk = 0.0f32; let mut gap = 0.0f32; let mut k = t0; while k < t0 + 400.0 { if at(k).is_some() { tk += 0.5 + gap; gap = 0.0; } else { gap += 0.5; if gap > 1.0 { break; } } k += 0.5; }
+        let v = cells_to_ms(vl, self.db.sub) / 1000.0;
+        let pen = rho_p * len / rho_t * (1.0 + rho_t * v * v / (2.0 * rt.max(1e-3))).ln();
+        let sig = rt + 0.5 * rho_t * v * v; let kk = std::env::var("SHATTER_K").ok().and_then(|x| x.parse::<f32>().ok()).unwrap_or(3.0);
+        let go = pen < tk && sig > kk * yp;
+        eprintln!("부서짐 어림: {} {:.0} m/s → {} 두께 {tk:.1}칸, 통째 파고듦 {pen:.1}칸, 압력/탄 강도 {:.1} → {}", n, v * 1000.0, self.db.mats[mt].name, sig / yp, if go { "부서짐" } else { "그대로" });
+        if go { self.armor.k.shg = l.group; }
+    }
     fn heavy_aim(&mut self, l: &Launch) {
         let Some(h) = self.heavy.as_mut() else { return; };
         let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8); if lim == 0 { return; }

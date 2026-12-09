@@ -79,15 +79,17 @@ pub fn strength_table(db: &MatDb) -> Vec<[f32; 4]> {
 fn e(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
-struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32, dt: f32, p0: f32, p1: f32, p2: f32 }
+struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32, dt: f32, p0: f32, p1: f32, p2: f32, shg: f32, shk: f32, sh0: f32, sh1: f32 }
 const AU_STRIDE: u64 = 256;
 
 /// 계수. vreal은 vmax(칸/세부단계)를 실제 km/s로 본 값
 pub struct ArmorK { pub on: bool, /// 화면 표시(처음 맞은 자리 노란 원, 후면 파편 빨간 원). 기본은 끔
     pub marks: bool, pub vreal: f32, pub kric: f32, pub kdec: f32, pub jet: f32, pub vmin_kms: f32, pub jetlen: f32, pub vanish: f32, pub krig: f32,
     /// 표적이 물러날 확률 U/V에 곱하는 보정 (격자 만남이 탄 머리를 실제보다 자주 깎는 만큼)
-    pub kbal: f32 }
-impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0 } } }
+    pub kbal: f32,
+    /// SHATTER(시험, 기본 끔): 쏠 때 멈출 것으로 어림된 단단한 탄의 덩어리 번호(0 = 없음). 이 탄은 통째로 박히지 않고 머리가 부서져 판 면을 따라 튄다
+    pub shg: f32 }
+impl Default for ArmorK { fn default() -> Self { ArmorK { on: true, marks: false, vreal: VREAL_KMS, kric: 10.5, kdec: KDEC, jet: 4.0, vmin_kms: 0.3, jetlen: 2.0, vanish: 0.0, krig: 6.0, kbal: 1.0, shg: 0.0 } } }
 
 pub struct ArmorGpu { p: wgpu::ComputePipeline, g: Vec<wgpu::BindGroup>, pa: wgpu::ComputePipeline, ga: wgpu::BindGroup, _aflag: wgpu::Buffer, ub: wgpu::Buffer, pub k: ArmorK, step: i32, notes: RefCell<Notes>, pub snap: wgpu::Buffer }
 impl ArmorGpu {
@@ -126,7 +128,7 @@ impl ArmorGpu {
         let mut bytes = vec![0u8; AU_STRIDE as usize * subs];
         for s in 0..subs {
             self.step = self.step.wrapping_add(1);
-            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, p1: std::env::var("ARM_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), p2: std::env::var("ARM_LAT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), ..Default::default() };
+            let u = AU { count: nv, step: self.step, seed: seed + s as f32 * 0.137, vmax, vreal: k.vreal, kric: k.kric, kdec: k.kdec, jet: k.jet, vmin: k.vmin_kms / k.vreal * vmax, jetlen: k.jetlen, vanish: k.vanish, krig: k.krig, dt, p0: k.kbal, p1: std::env::var("ARM_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), p2: std::env::var("ARM_LAT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), shg: k.shg, ..Default::default() };
             let o = s * AU_STRIDE as usize; bytes[o..o + std::mem::size_of::<AU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.ub, 0, &bytes);

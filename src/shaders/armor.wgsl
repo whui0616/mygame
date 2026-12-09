@@ -6,7 +6,7 @@
 //   - 아직 깎이지 않은 탄 입자는 자기 강도만큼 느려진다 (Yp/ρp: 테이트의 꼬리 감속)
 //   - 입사각이 임계각보다 크면 튕긴다: tan³θc = K ρp V² / Rt
 // 실제 단위: 속도 km/s (vmax = u.vreal), 밀도 g/cm³ (재질 표 질량), 강도 GPa → 압력이 GPa로 맞는다.
-struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32, dt: f32, p0: f32, p1: f32, p2: f32 };
+struct AU { count: u32, step: i32, seed: f32, vmax: f32, vreal: f32, kric: f32, kdec: f32, jet: f32, vmin: f32, jetlen: f32, vanish: f32, krig: f32, dt: f32, p0: f32, p1: f32, p2: f32, shg: f32, shk: f32, sh0: f32, sh1: f32 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> grid: array<u32>;
@@ -510,7 +510,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (vn > 0.0) { vel -= n * vn * 1.15; vel -= (w - n * vn) * 0.02; }
       T += min(200.0, 20.0 * 0.5 * rho * V * V * cosI);
     } else {
-      let rig = !isJet && rigidP(st.x, rt, Rt, V, u.krig);
+      // SHATTER(시험, 기본 끔): 쏠 때 엔진이 '멈출 탄'으로 어림한 덩어리(u.shg)는 통째로 박히지 않고 머리가 깎이며 부서진다(아래 판 면 따라 튐)
+      let shat = u.shg > 0.5 && abs(grp - u.shg) < 0.5 && !isJet;
+      let rig = !isJet && rigidP(st.x, rt, Rt, V, u.krig) && !shat;
       if (rig && tDuct > 0.5 * tgtW) {
         // 연성 금속 판을 미는 느린 탄: 보통 접촉으로 민다 (파고듦 표시 없음). 판이 휘고 탄도 뭉개진다.
         // 그래도 금속을 밀어 헤치는 저항은 받는다: 표적 저항 Rt × 머리 넓이 (풀려난 판 입자가 가볍게 비켜나도 탄은 그만큼 느려진다. 이게 없으면 느린 탄이 두꺼운 강철을 뚫었다)
@@ -584,7 +586,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 거의 처음 빠르기로 흩어진다(유체처럼 흐름, 납 강도 일 Yp/ρ는 ½V²의 몇 %뿐). 예전엔 옆 0.15~0.35배라 납이 판 앞에 덩어리로 서서
         // 운동 에너지 거의 다가 그 자리 열이 됐다(납 600 → 강철 10칸, 납 최고 3000°C). 남은 운동 에너지는 그대로 조각에 남고 열(lj)은 잃은 몫만
         var spl = false;
-        if (SPLAT && ductile(mat) && Rt > 4.0 * st.x && U < 0.25 * V && !isJet) { spl = true;
+        if ((SPLAT && ductile(mat) && Rt > 4.0 * st.x && U < 0.25 * V && !isJet) || shat) { spl = true;
           let kf = sqrt(max(1.0 - 2.0 * (st.x / max(rho, 0.05)) / max(ec * ec * k2v * k2v, 1e-6), 0.0));
           let dir = normalize(side * sgn * (1.0 - 0.3 * hq(i, 13)) - wd * SPLAT_BACK * (0.5 + hq(i, 15)));
           vel = vt + wd * uc + dir * ec * SPLAT_K * kf;
