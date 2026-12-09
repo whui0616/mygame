@@ -712,7 +712,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // 덩어리끼리 부딪쳐도 한 입자가 받는 열은 맞닿은 두 입자의 환산 질량으로만 센다 (덩어리 질량으로 세면 맞닿은 입자 수만큼 겹쳐 세어 가만히 놓인 강철이 달아올랐다).
                   // 덩어리 전체가 잃는 몫은 shape.wgsl이 강체 맞춤에서 센다
                   let vm = vn * CELL_M * 60.0 * u.sub; let muK = mass * mjm / max(mass + mjm, 1e-4) * 1e-3;
-                  let exP = COLL_EX && fastHit && ((jBody && (COLL_EX_ANY || (COLL_EX_OWN && mj == mat) || dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw))) || (pinj && (COLL_EX_PIN || (COLL_EX_PV > 0.0 && -vm > COLL_EX_PV))) || (!jBody && !pinj && COLL_EX_LL)) && kind <= 2 && kj <= 2 && ((m5.w >= 0.69 && MT(mj, 5).w >= 0.69) || (ductI && !ductJ && pinj)) && (u32(u.pad2) & 4u) == 0u;
+                  // MUSH_DUCT: 버섯처럼 퍼져 덩어리에서 빠진 무른 탄 입자(F_MUSH)가 고정 판에 눌리거나 퍼진 것끼리 부딪힐 때도 쌍 열을 정확히 (없으면 슬로 열/처음 KE 납 350 0.63, 구리 600 0.69)
+                  let exP = COLL_EX && fastHit && ((jBody && (COLL_EX_ANY || (COLL_EX_OWN && mj == mat) || dot(Pj.zw, Pj.zw - P.zw) > 0.5 * dot(Pj.zw - P.zw, Pj.zw - P.zw))) || (pinj && (COLL_EX_PIN || (COLL_EX_PV > 0.0 && -vm > COLL_EX_PV) || (MUSH_DUCT && ductI && !inBody && ((fl & F_MUSH) != 0 || 1.5 * MT(mat, 1).x < MT(mj, 1).x)))) || (!jBody && !pinj && (COLL_EX_LL || (MUSH_DUCT && ((fl & F_MUSH) != 0 || (flj & F_MUSH) != 0))))) && kind <= 2 && kj <= 2 && ((m5.w >= 0.69 && MT(mj, 5).w >= 0.69) || (ductI && !ductJ && pinj)) && (u32(u.pad2) & 4u) == 0u;
                   // COLL_EX_SOFT: 풀린 금속 조각이 무른 조직(금속 아님, 단단하지 않음)을 칠 때도 실제 충격량으로 (조직 쪽은 이 쌍에 열을 안 센다). 뭉개진 납 조각이 뇌를 지날 때 잃는 운동 에너지가 열 없이 사라졌다
                   let exS = COLL_EX_SOFT && fastHit && ductI && !inBody && !pinj && kind <= 2 && kj <= 2 && ((MT(mj, 5).w < 0.69 && MT(mj, 5).x < 0.19 * MT(mat, 5).x) || (COLL_EX_HARD && !ductJ && (jBody || COLL_EX_HARDL))) && (u32(u.pad2) & 4u) == 0u;
                   pairEx = exP || exS; if (exP) { exPair = true; } else if (exS) { exPair = true; exSoft = true; }

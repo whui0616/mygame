@@ -539,7 +539,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var erode = false;
       // 탄 머리도 닿아 있는 동안 (V−U)·dt 만큼 체력이 깎이고 다 깎이면 떨어져 나간다.
       // 서로 다가간 거리를 표적 U/V, 탄 (V−U)/V 몫으로 나누는 셈이라 깎인 길이 대비 구멍 깊이가 테이트 식 U/(V−U)가 된다 (1.5는 닿는 거리 보정)
-      let mushOK = ductile(mat) && grp > 0.5 && !isJet && !rig && tDuct < 0.5 * tgtW && Rt > 0.5 * st.x && V < 1.0 && (u32(u.p1) & 1048576u) == 0u;
+      // MUSH_DUCT(시험, 기본 끔): 연성 금속 판이라도 탄보다 훨씬 단단하면(Rt > 4·탄 강도, 납·구리 → 강철) MUSH_V(km/s) 아래에서는 머리가 떨어져 나가지 않고 퍼진다(버섯).
+      // 예전엔 비금속 표적만이라 납 350 → 강철판이 머리부터 낱알로 깎여 판 앞에 빛나는 덩어리로 쌓이고 몸은 곧은 토막으로 남았다
+      let mushT = tDuct < 0.5 * tgtW || (MUSH_DUCT && Rt > 4.0 * st.x && V < MUSH_V);
+      let mushOK = ductile(mat) && grp > 0.5 && !isJet && !rig && mushT && Rt > 0.5 * st.x && V < 1.0 && (u32(u.p1) & 1048576u) == 0u;
       var hpP = Q.z;
       if (!ahead && !rig && tJ >= 0) {
         hpP = Q.z - max(m0.z, 1e-3) * ec * u.dt * 1.5 / select(1.0, max(u.jetlen, 0.1), isJet);
@@ -562,7 +565,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let v0 = vel;
         vel = vt + wd * uc + side * sgn * ec * (0.25 + 0.15 * hq(i, 13));
         let dke = 0.5 * (dot(v0, v0) - dot(vel, vel)) * k2v * k2v;
-        T += min(600.0, HEAT_ETA * max(dke, 0.0) * 1000.0 / max(st.w, 0.1));
+        // MUSH_DUCT로 단단한 금속판에 퍼질 때는 판이 거의 안 움직여 잃은 운동 에너지가 다 탄의 소성 열이 된다(η 몫만 주면 장부 0.44)
+        let mhd = MUSH_DUCT && tDuct >= 0.5 * tgtW;
+        if (mhd) { fl |= F_MUSH; }
+        T += min(600.0, select(HEAT_ETA, MUSH_ETA, mhd) * max(dke, 0.0) * 1000.0 / max(st.w, 0.1));
         hpOut = max(m0.z, 1e-3);
       } else if (erode) {
         // 탄 머리가 깎여 나간다: 대부분 녹아 흩어지고, 남은 조각은 구멍 벽을 따라 옆·뒤로

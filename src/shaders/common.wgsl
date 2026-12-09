@@ -22,6 +22,7 @@ const F_PSMOKE: i32 = 262144;
 const F_SPG: i32 = 1048576;
 // 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
 const F_FLASH: i32 = 8388608;   // FLASH_BURN: 이 금속 조각에 섞인 미세 가루가 이미 불붙어 탔다 (한 번만)
+const F_MUSH: i32 = 4194304;   // MUSH_DUCT: 단단한 금속판에 버섯처럼 퍼져 덩어리에서 빠진 무른 탄 입자 (SPLASH_DBG 표시와 같은 비트, 시험 스위치끼리라 같이 안 씀)
 const F_SOLO: i32 = 2097152;   // 262144는 화약 연기(F_PSMOKE), 524288은 무거운 표적(F_HEAVY), 1048576은 무연화약 가스(F_SPG)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
