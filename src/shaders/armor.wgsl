@@ -275,6 +275,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 스쳐 지나가는 쌍: 진행 선이 상대 입자 중심에서 0.8칸 넘게 비켜 가면(벽에 나란히 미끄러지는 포탄 가장자리) 파고들지 않는다.
         // 이게 없으면 포신 벽 입자 줄 옆을 300 m/s 넘게 지나가는 포탄을 벽을 뚫는 탄으로 보고 테이트 감속을 걸어, 포탄이 300 m/s에서 더 빨라지지 않았다 (ARM_DBG 4194304로 끔)
         let grzOn = (u32(u.p1) & 4194304u) == 0u;
+        // SHATTER: 멈출 탄으로 어림한 덩어리는 구멍 바닥에 깔린 제 머리 부스러기(판에 받쳐 있음)를 표적처럼 깎으며 들어간다(머물며 깎임, dwell).
+        // 예전엔 부스러기를 밀기만 해서(dvDeb·물리 접촉) 몸이 두 겹만 깎이고 통째로 섰다(강철 공 900: 104개 중 16개)
+        let shatD = u.shg > 0.5 && u.sh0 < 0.5 && abs(grp - u.shg) < 0.5 && !broken && (flj & F_BROKEN) != 0 && (flj & F_JET) == 0;
         // 탄 역할: 내가 빠르고 j가 깨지지 않은 고체이며 내 앞에 있다
         let hard = n0.z > 1e5 || MT(mj, 7).y > 0.5 || MT(mj, 3).y > 0.0;
         if (hard && r < 1.2) { wall = true; }
@@ -288,7 +291,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         // 구멍 속 조각을 탄 몸이 밀고 나갈 때: 물리 접촉(한 점 충격량이 몸 전체를 비틀어 튕겨 낸다) 대신 여기서 진행 방향으로만 운동량을 낸다.
         // 조각은 아래 조각 역할에서 탄 속도로 끌려간다. 탄이 잃는 운동량 = 조각 질량 × 다가간 속도 (비탄성: 에너지는 잃는 쪽)
-        if (grp > 0.5 && !broken && !pinned && !hard && sp > u.vmin && (flj & F_BROKEN) != 0 && (flj & F_JET) == 0 && r < 1.0) {
+        if (grp > 0.5 && !broken && !pinned && !hard && sp > u.vmin && (flj & F_BROKEN) != 0 && (flj & F_JET) == 0 && r < 1.0 && !shatD) {
           let cs = dot(w, dn);
           // 탄이 잃는 운동량 = 조각이 실제로 받는 운동량(아래 조각 역할의 끌기와 같은 식: 진행 방향 속도를 탄 속도 0.95배까지). 예전 고정 몫(다가간 속도 × 0.05)은 조각이 받는 것과 안 맞아 운동량이 샜다
           if (cs > 0.0) { sideT = true; if ((u32(u.p1) & 512u) == 0u) { dvDeb += n0.y / rho * cs * 0.05; } else { let ah = vel / sp; dvDeb += n0.y / rho * max(0.95 * sp - dot(Pj.zw, ah), 0.0); } }
@@ -300,7 +303,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // EOV_SWEEP: 일 = 저항 × 이번 세부 단계에 쓸고 간 부피(지나간 거리 sp·dt ÷ 겹침 창 EOV_W칸). 예전엔 겹친 표적 하나에 세부 단계마다 한 입자 부피를 통째로 매겨
         // 겹친 동안(2~3단계) 여러 번 셌다: 374 g 포탄이 6.5 cm 나무판에서 36 kJ(기대 약 13 kJ)를 잃고 720→520 m/s. EOV_OLD=1이면 예전
         if (!pinned && (flj & F_BROKEN) == 0 && !hard && r < 0.75 && sp > u.vmin) { let vk = length(vel - Pj.zw) * k2v; eOv += (strT[mj].y + select(0.6 * n0.y * vk * vk, 0.0, ledOn)) * select(1.0, min(sp * max(u.dt, 1e-3) / EOV_W, 1.0), EOV_SWEEP); nOv += 1.0; }
-        if (!pinned && !hard && sp > u.vmin && (flj & F_BROKEN) == 0 && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
+        if (!pinned && !hard && sp > u.vmin && ((flj & F_BROKEN) == 0 || shatD) && dot(w, dn) > 0.0 && dot(dn, vel / sp) > 0.35) {
           let wt = dot(dn, vel / sp);
           // 진행 선에서 비켜난 표적(0.8칸 넘게)은 따로 모아, 진행 선 위 표적이 하나라도 있을 때만 더한다 (아래 tGot 뒤).
           // 옆으로만 표적이 있으면 벽을 따라 스치는 것이라 파고들지 않는다 (포신 벽을 스치는 포탄). 비스듬히 판을 칠 때는 진행 선 위 표적이 있어 그대로
@@ -548,7 +551,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var hpP = Q.z;
       if (!ahead && !rig && tJ >= 0) {
         hpP = Q.z - max(m0.z, 1e-3) * ec * u.dt * 1.5 / select(1.0, max(u.jetlen, 0.1), isJet);
-        erode = hpP <= select(0.0, 0.6 * max(m0.z, 1e-3), mushOK);   // 뭉개지는 탄은 체력 4할만 깎여도 퍼진다 (납은 금방 흐른다)
+        erode = hpP <= select(select(0.0, 0.6 * max(m0.z, 1e-3), mushOK), u.shk * max(m0.z, 1e-3), shat && u.shk > 0.0);   // SHATTER_HP: 멈출 탄은 체력 이만큼 남아도 깎여 나간다(1이면 닿자마자)   // 뭉개지는 탄은 체력 4할만 깎여도 퍼진다 (납은 금방 흐른다)
         hpOut = max(hpP, 0.0);
       }
       // 분류: 입자 하나가 실제 분류의 긴 토막이라, 만날 때마다 표적은 물러나고 분류는 (V−U)/U ÷ jetlen 확률로 닳는다.
@@ -587,6 +590,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 운동 에너지 거의 다가 그 자리 열이 됐다(납 600 → 강철 10칸, 납 최고 3000°C). 남은 운동 에너지는 그대로 조각에 남고 열(lj)은 잃은 몫만
         var spl = false;
         if ((SPLAT && ductile(mat) && Rt > 4.0 * st.x && U < 0.25 * V && !isJet) || shat) { spl = true;
+          if (shat) { sgn = select(-1.0, 1.0, hq(i, 12) < 0.5); }   // 멈출 탄은 구멍 바닥 가운데에서 양옆으로 고르게 (몸 쪽 판정은 거의 뒤라 한쪽으로만 쏠렸다)
           let kf = sqrt(max(1.0 - 2.0 * (st.x / max(rho, 0.05)) / max(ec * ec * k2v * k2v, 1e-6), 0.0));
           let dir = normalize(side * sgn * (1.0 - 0.3 * hq(i, 13)) - wd * SPLAT_BACK * (0.5 + hq(i, 15)));
           vel = vt + wd * uc + dir * ec * SPLAT_K * kf;
