@@ -291,7 +291,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 연성 금속이 크게 눌리거나 늘어나 항복한 자리: 고정과 덩어리에서 풀려 결합으로만 이어진 소성 영역이 된다 (아래 이동 직전에 적용)
   var dTe = 0.0;   // 한 번에 생기는 열(단계 길이 dt와 상관없이 그 단계에 실제로 잃은 운동 에너지만큼)
   var dTpl = 0.0;
-  var bqW = 0.0; var bqG = 0.0; var bqS = 0.0; var bqD = vec2<f32>(0.0);   // BOND_QX: 항복 결합 흐름 열을 결합마다가 아니라 합친 속도 변화로
+  var plW = 0.0; var plD = vec2<f32>(0.0);   // PLAS_SUM: 항복한 결합 소성 흐름의 Σ½d·rv(고정 상대면 d·rv)와 Σd
   var ancJ = vec2<f32>(0.0); var ancA = vec2<f32>(0.0); var ancB = vec2<f32>(0.0);   // 이번 단계에 닻이 대신 받아낸 충격량 (고정된 입자만, g·칸/세부단계)   // 이번 단계 연성 금속 소성 일 열 (얇은 전단 띠 표시용, 아래)
   // ---- 이미 있는 본드
   if (solid && !frozen) {
@@ -368,10 +368,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let vsc = CELL_M * 60.0 * u.sub;
         let pinJ = (ri(Rj.y) & F_PIN) != 0;
         if (yd && !pinned && grp < 0.5 && length(rv) * vsc > DUCT_QV && (u32(u.pad2) & 16u) == 0u) {
+          // PLAS_SUM (PLAS_SUM_OFF=1이면 예전): 결합마다 ½·(d·rv − |d|²)로 따로 세면 한 입자가 결합 여럿으로 같은 단계에 끌릴 때 Σd가 서로 겹치는 몫(|Σd|² ≠ Σ|d|²)을 빼지 못해,
+          // 판에 막혀 짓눌린 탄 앞줄처럼 이웃끼리 엇갈려 떠는 입자에서 실제로 잃은 운동보다 몇 배의 열을 셌다 (실시간 400 강철막대 → 고정 강철 열 1.17). 그래서 Σ½d·rv − ½|Σd|²로 결합 루프 뒤에 한 번
+          if (PLAS_SUM) { plW += select(0.5, 1.0, pinJ) * dot(dv, rv); plD += dv; } else {
           let w = select(0.5 * max(dot(dv, rv) - dot(dv, dv), 0.0), max(dot(dv, rv) - 0.5 * dot(dv, dv), 0.0), pinJ);
-          let qd = select(w * max(mass, 0.05) * 1e-3 * vsc * vsc / max(Ci, 0.1), 0.0, BOND_QX);
-          if (BOND_QX) { bqW += select(0.5, 1.0, pinJ) * dot(dv, rv); bqG += select(1.0, 0.5, pinJ) * dot(dv, dv); bqS += dot(dv, dv); bqD += dv; }
-          dTe += qd; dTpl += qd / dt; if (EDIAG && ED_SHP) { edAdd(81u, qd * max(Ci, 0.1)); } 
+          let qd = w * max(mass, 0.05) * 1e-3 * vsc * vsc / max(Ci, 0.1);
+          dTe += qd; if (EDIAG && metalLike2(mat, aux)) { edAdd(50u, qd * Ci); } dTpl += qd / dt; }
         }
       }
       acc += (rv - vn * n) * 0.06 * red; if (EDIAG) { edAB += (rv - vn * n) * 0.06 * red; }
@@ -387,10 +389,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; }
       _ = jf;
     }
-    // BOND_QX(시험, 기본 끔): 풀린 입자 하나가 여러 항복 결합에 같은 쪽(멈춘 탄 몸 등)으로 끌리면 결합마다 dv가 더해져 상대 속도를 넘어 뒤집히는데,
-    // 결합마다 따로 센 열은 그래도 다 양수라 떨 때마다 열이 생겼다(막대 400 → 고정 티타늄 10칸 실시간 열 1.25배). 합친 변화 Σdv로 지운 몫만: Σf·dv·rv − ḡ·|Σdv|²
-    // (결합 하나면 예전 식과 같다: 상대가 낱개면 f ½·g 1, 고정이면 f 1·g ½)
-    if (BOND_QX && bqS > 0.0) { let vsc = CELL_M * 60.0 * u.sub; let w = max(bqW - bqG * dot(bqD, bqD) / bqS, 0.0); let qd = w * max(mass, 0.05) * 1e-3 * vsc * vsc / max(Ci, 0.1); dTe += qd; dTpl += qd / dt; if (EDIAG && ED_SHP) { edAdd(81u, qd * max(Ci, 0.1)); } }
+    if (PLAS_SUM && plW > 0.0) { let vsc = CELL_M * 60.0 * u.sub; let qd = max(plW - 0.5 * dot(plD, plD), 0.0) * max(mass, 0.05) * 1e-3 * vsc * vsc / max(Ci, 0.1);
+      dTe += qd; if (EDIAG && metalLike2(mat, aux)) { edAdd(50u, qd * Ci); } if (EDIAG && ED_SHP) { edAdd(81u, qd * max(Ci, 0.1)); } dTpl += qd / dt; }
   } else if (solid) { nB0 = B0; nB1 = B1; nL0 = L0; nL1 = L1; }
   // ---- 칸에서 찾은 이웃
   var cand = array<f32, 8>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
