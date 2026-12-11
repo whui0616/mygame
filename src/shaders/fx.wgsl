@@ -244,7 +244,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     setMat(i, &Q, &R, M_PLASMA); mat = M_PLASMA;
   }
   if (mat == M_PLASMA) {
-    T = u.amb + (T - u.amb) * (1.0 - 0.15 / u.sub);
+    // VAP_HC: 금속 플라스마는 원래 재질 열용량으로 흑체 복사(ε 0.5, 겉넓이 약 3.5 cm²)만큼 식는다 (실제 시간 u.dt/(60·sub) 초). 예전엔 단계마다 15%씩 열을 지워
+    // 슬로모션일수록 아주 빨리 식으며 에너지가 사라졌다(텅스텐 1700 → 8칸 슬로 잃은 운동 에너지의 1/3쯤)
+    let po = ri(aux);
+    if (VAP_HC && aux > 0.5 && po > 0 && po < NM && po != M_PLASMA && po != M_VAPOR && ri(MT(po, 0).x) <= 3) {
+      var C = clamp(MT(po, 0).y * 0.8, 0.5, 3.8);
+      if (po == M_STEEL || po == M_METAL) { C = 3.9; } else if (po == M_COPPER) { C = 3.45; } else if (po == M_LEAD) { C = 1.45; } else if (po == M_ALUM) { C = 2.4; }
+      let tk = T + 273.15; let ta = u.amb + 273.15;
+      T = max(T - 0.5 * 5.67e-8 * 3.5e-4 * (tk * tk * tk * tk - ta * ta * ta * ta) * u.dt / (60.0 * u.sub) / C, u.amb);
+    } else { T = u.amb + (T - u.amb) * (1.0 - 0.15 / u.sub); }
     vel += curl(pos * 1.3) * 0.0012;
     // 플라스마는 전도체일 뿐 전원이 아니다: 스스로 전기를 만들지 않는다 (전류는 전지·번개·전기 도구에서만)
     if (T < 3000.0) {
