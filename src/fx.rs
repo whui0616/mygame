@@ -775,7 +775,7 @@ pub fn firecheck(e: &mut Engine, more: usize) {
     }
 }
 
-pub fn fine_spark() -> bool { std::env::var("FINE_SPARK").map(|v| v != "0").unwrap_or(false) }
+pub fn fine_spark() -> bool { std::env::var("FINE_SPARK").map(|v| v != "0").unwrap_or(true) }
 fn fine_streak() -> f32 { std::env::var("FINE_STREAK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(160.0) }
 /// 잔 파편 자리: 공기 저항 ½ρC_dA v²로 느려지는 구(v = v0/(1+k·v0·t), 간 거리 ln(1+k·v0·t)/k)
 fn spark_at(k: &[f32; 8], t: f32) -> (f32, f32) { let d = (1.0 + k[5] * k[4] * t).ln() / k[5]; (k[0] + k[2] * d, k[1] + k[3] * d) }
