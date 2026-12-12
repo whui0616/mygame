@@ -360,3 +360,33 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
             e.sim_t * 1e3, ug / 1e3, kg / 1e3, ks / 1e3, vs, t0.elapsed().as_secs_f32());
     }
 }
+
+/// 폭약 하나에 장면 전체 고정이 풀리던 신고 재현: PROBE=1 PROBE_SCENE=hemelt:mbt [HM_EX=PETN HM_AT=x,y HM_N=한 변 칸 HM_PNG=폴더 PROBE_N]
+/// 장면을 깔고 장약(정사각)을 놓아 한 프레임 둔 뒤 한쪽 모서리에 3000 °C를 붙인다. 프레임마다 고정(F_PIN)·깨짐 입자 수와 거리대별 깨짐을 찍는다
+pub fn melt_probe(e: &mut crate::engine::Engine, key: &str) {
+    use crate::engine::SpawnOpt;
+    let s = crate::scenes::build(&e.db, key).expect("장면");
+    crate::scenes::commit(e, &s);
+    // HM_FLOOR=x0,x1,y0,y1: 고정 강철 판을 깐다 (사용자 장면처럼 큰 고정 구조)
+    if let Some(f) = std::env::var("HM_FLOOR").ok().map(|v| v.split(',').filter_map(|x| x.parse::<i32>().ok()).collect::<Vec<_>>()) { let st = e.db.id("STEEL"); let g = e.new_group(); for y in f[2]..f[3] { for x in f[0]..f[1] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: g, flags: crate::engine::F_PIN, ..Default::default() }); } } }
+    let exk = std::env::var("HM_EX").unwrap_or("PETN".into()); let m = e.db.id(&exk);
+    let at: Vec<f32> = std::env::var("HM_AT").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or(vec![200.0, 190.0]);
+    let n: i32 = std::env::var("HM_N").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    for y in 0..n { for x in 0..n { e.spawn(at[0] + x as f32 + 0.5, at[1] - y as f32 - 0.5, m, SpawnOpt::default()); } }
+    for _ in 0..4 { e.frame(true, false); }
+    let count = |e: &mut crate::engine::Engine| { e.read_sync(); let (mut pin, mut brk, mut alive, mut far_brk, mut far_unpin) = (0, 0, 0, 0, 0);
+        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } alive += 1; let fl = e.rb.data[i * 8 + 2][1] as i32; let p = e.rb.data[i * 8];
+            let far = (p[0] - at[0]).hypot(p[1] - at[1]) > 40.0;
+            if fl & 1 != 0 { pin += 1; } if fl & 32 != 0 { brk += 1; if far { far_brk += 1; } } if far && fl & 1 == 0 && e.db.mats[q[0] as usize].kind == crate::mats::K_SOLID && p[1] < 199.0 { far_unpin += 1; } }
+        (alive, pin, brk, far_brk, far_unpin) };
+    println!("기폭 전 (입자, 고정, 깨짐, 40칸 밖 깨짐, 40칸 밖 안 고정 고체) {:?}", count(e));
+    e.spawn(at[0] - 0.5, at[1] - 0.5, m, SpawnOpt { temp: Some(3000.0), ..Default::default() });
+    let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    for k in 0..nf {
+        let t = std::time::Instant::now(); e.frame(true, false); let c = count(e);
+        println!("{exk} f{k:02} (입자, 고정, 깨짐, 40칸 밖 깨짐, 40칸 밖 안 고정 고체) {c:?} 쪼갬 {} ({:.0} ms)", e.split, t.elapsed().as_secs_f64() * 1e3);
+        // HM_RT=k: k 프레임 뒤 장치 끊김 복구처럼 마지막 읽기 상태(rb)로 저장하고 다시 불러온다 (PR 120 경로)
+        if std::env::var("HM_RT").ok().and_then(|v| v.parse::<usize>().ok()) == Some(k) { let b = crate::snapshot::encode_cpu(e, 1.0); e.reset(); let r = crate::snapshot::decode(e, &b); for _ in 0..2 { e.frame(false, false); } println!("   복구 왕복 {:?} → {:?}", r.as_ref().map(|x| x.1.clone()), count(e)); }
+        if let Ok(dir) = std::env::var("HM_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{k:02}.png")), k as f32 / 60.0); }
+    }
+}
