@@ -43,7 +43,7 @@ impl Mpm {
         let gr = sb("mpm_gr", nodes * 16, wgpu::BufferUsages::empty());
         let stp = sb("mpm_stp", nodes * 4, wgpu::BufferUsages::empty());
         let nl = sb("mpm_nl", MAXP as u64 * 9 * 4, wgpu::BufferUsages::empty());
-        let ctr = sb("mpm_ctr", 128, wgpu::BufferUsages::COPY_SRC);
+        let ctr = sb("mpm_ctr", 256, wgpu::BufferUsages::COPY_SRC);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("mpm_u"), size: std::mem::size_of::<MU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("mpm"), layout: None, module: &m, entry_point: Some("step"), compilation_options: Default::default(), cache: None });
         let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mpm"), layout: &p.get_bind_group_layout(0), entries: &[
@@ -144,7 +144,7 @@ impl Mpm {
         let c2 = 1.0 / (CELL_M * CELL_M);   // (m/s)² → (칸/초)²
         self.last_iters.set(k);
         let u = MU { n: self.items.len() as u32, iters: if self.prof == 2 { 0 } else { k }, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
-            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
+            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 } | if std::env::var("ANC_JB_ONLY").is_ok() { 0 } else { 8192 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
         self.stamp = self.stamp.wrapping_add(k + 1).max(1);
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&u));
     }

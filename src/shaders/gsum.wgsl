@@ -60,7 +60,7 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
   o.pos = place(pp); let uu = pp.x - pp.r;
   let s0 = textureLoad(tGS0, pp.gt, 0); let s1 = textureLoad(tGS1, pp.gt, 0);
   let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let p = (pp.r - rb) + (uu - ub);
-  let xe = xfer[3 * i32(arrayLength(&xfer) / 7u) + pp.i]; let de = xe.xy; let dw = xe.zw;
+  let xe = xfer[3 * i32(arrayLength(&xfer) / 7u) + pp.i]; let de = xe.xy; let dw = select(xe.zw, vec2<f32>(0.0), xe.z > 1e29 && !GS_DW1E30);   // z = 1e30은 판 계산(mpm)이 닻에 남긴 표시: phys가 안 지나가고(잠든 입자) 남으면 벽 충격량 1e30으로 읽혀 폭주했다
   o.v0 = vec4<f32>(de, p.x * de.y - p.y * de.x, select(0.0, 1.0, dot(de, de) > 0.0)); o.v1 = vec4<f32>(dw, p.x * dw.y - p.y * dw.x, select(0.0, 1.0, dot(dw, dw) > 0.0));
   return o;
 }
