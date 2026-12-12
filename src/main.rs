@@ -545,6 +545,19 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         let vine = e.db.id("VINE"); let g = e.new_group();
         for x in 150..170 { for y in h - 60..h - 30 { if y >= h - 40 { continue; } e.spawn(x as f32 + 0.5, y as f32 + 0.5, vine, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "tesla" {
+        // 테슬라 코일 불꽃: 코일 기둥(x 120..124, 높이 30칸) 오른쪽 PROBE_GAP칸(기본 40) 떨어진 곳에 강철 기둥. 불꽃 수·닿은 수·평균 길이·도달 거리를 찍는다
+        let tesla = e.db.id("TESLA"); let steel = e.db.id("STEEL");
+        let gap = std::env::var("PROBE_GAP").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(40);
+        for x in 120..124 { for y in h - 34..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tesla, SpawnOpt::default()); } }
+        if gap > 0 { let tx = 124 + gap; for x in tx..tx + 4 { for y in h - 34..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { flags: 1, ..Default::default() }); } } }
+        let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+        for k in 0..nf { e.frame(true, false); if k % 4 == 0 { e.read_sync(); } }
+        e.read_sync();
+        let (mut tmax, mut pl) = (f32::MIN, 0); let plasma = e.db.id("PLASMA");
+        for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0] as usize; if m == steel { tmax = tmax.max(e.rb.data[q * 8 + 1][1]); } if m == plasma { pl += 1; } }
+        println!("테슬라: 불꽃 {} · 물체에 닿음 {} · 닿은 불꽃 평균 길이 {:.1}칸 · 도달 거리 {:.1}칸 · 강철 최고 {:.0}°C · 플라스마 {pl}", e.fx.arcs, e.fx.arc_hits, e.fx.arc_len_sum / e.fx.arc_hits.max(1) as f64, e.fx.arc_reach, tmax);
+        return;
     } else if sc == "drop" {
         let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
         for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
