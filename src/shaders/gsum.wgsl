@@ -56,7 +56,7 @@ fn place(p: Pre) -> vec4<f32> { let at = (vec2<f32>(p.gt) + 0.5) / f32(GSW); ret
   o.pos = place(pp); let uu = pp.x - pp.r;
   let s0 = textureLoad(tGS0, pp.gt, 0); let s1 = textureLoad(tGS1, pp.gt, 0);
   let ub = s0.yz / s0.x; let rb = s1.xy / s0.x; let p = (pp.r - rb) + (uu - ub);
-  let xe = xfer[3 * i32(arrayLength(&xfer) / 7u) + pp.i]; let de = xe.xy; let dw = xe.zw;
+  let xe = xfer[3 * i32(arrayLength(&xfer) / 9u) + pp.i]; let de = xe.xy; let dw = xe.zw;
   o.v0 = vec4<f32>(de, p.x * de.y - p.y * de.x, select(0.0, 1.0, dot(de, de) > 0.0)); o.v1 = vec4<f32>(dw, p.x * dw.y - p.y * dw.x, select(0.0, 1.0, dot(dw, dw) > 0.0));
   return o;
 }
