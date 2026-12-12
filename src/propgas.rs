@@ -53,14 +53,14 @@ impl PropGas {
         PropGas { p_args, p_unmask, ps, g, ga, u, args, _pown: pown, pix, pg, wall, np, off: std::env::var("PG_OFF").is_ok() }
     }
     /// 시험용 장부: 지난 읽기 뒤로 [풀린 고체, 가스, 고정된 것]이 받은 x 충격량 N·s (읽으면 0으로)
-    pub fn ledger(&self, d: &wgpu::Device, q: &wgpu::Queue) -> [f64; 3] {
+    pub fn ledger(&self, d: &wgpu::Device, q: &wgpu::Queue) -> [f64; 4] {
         let off = (self.np as u64 * 4 + 2) * 4;
         let rb = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut enc = d.create_command_encoder(&Default::default()); enc.copy_buffer_to_buffer(&self.pg, off, &rb, 0, 16); enc.clear_buffer(&self.pg, off, Some(16)); q.submit([enc.finish()]);
         let sl = rb.slice(..); sl.map_async(wgpu::MapMode::Read, |_| {}); let _ = d.poll(wgpu::PollType::wait_indefinitely());
         let v: [i32; 4] = { let mr = sl.get_mapped_range().unwrap(); let x: &[i32] = bytemuck::cast_slice(&mr); [x[0], x[1], x[2], x[3]] };
         rb.unmap();
-        [v[0] as f64 * 1e-4, v[1] as f64 * 1e-4, v[2] as f64 * 1e-4]
+        [v[0] as f64 * 1e-4, v[1] as f64 * 1e-4, v[2] as f64 * 1e-4, v[3] as f64 * 1e-4]
     }
     /// 묶음마다: 입자 수, 이 묶음의 세부 단계 시간 간격, 세부 단계 수
     pub fn prepare(&self, q: &wgpu::Queue, count: u32, dt: f32, sub: u32) {

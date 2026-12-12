@@ -54,6 +54,7 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (all(c == vec2<i32>(floor(P.xy)))) { return; }
   let n = i32(ceil(len * 3.0)) + 1;
   var last = a; var hitX = false; var hitY = false; var hit = false; var qcHit = vec2<i32>(-1);
+  var qcX = vec2<i32>(-1); var qcY = vec2<i32>(-1);   // x·y 성분을 막은 화소 (대각선 걸음이면 옆 화소가 각각 막는다)
   let salt0 = gid.x * 2654435761u ^ bitcast<u32>(P.x * 977.0 + P.y);
   for (var k = 1; k <= n; k++) {
     let q = a + d * (f32(k) / f32(n)); let qc = vec2<i32>(floor(q));
@@ -64,11 +65,15 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 대각선 걸음: 옆의 두 화소가 모두 막혀 있으면 그 사이로 빠질 수 없다
     if (!b && mx && my) { b = shut(vec2<i32>(qc.x, c.y), s + 1u) && shut(vec2<i32>(c.x, qc.y), s + 2u); }
     if (b) {
-      hit = true; qcHit = qc;
+      hit = true; qcHit = qc; qcX = qc; qcY = qc;
       if (mx && my) {
         // 어느 쪽 면에 부딪혔나: 옆 화소로 보아 막힌 쪽
-        hitX = shut(vec2<i32>(qc.x, c.y), s + 3u) || !shut(vec2<i32>(c.x, qc.y), s + 4u);
+        let sx = shut(vec2<i32>(qc.x, c.y), s + 3u); let sy = shut(vec2<i32>(c.x, qc.y), s + 4u);
+        hitX = sx || !sy;
         hitY = shut(vec2<i32>(c.x, qc.y), s + 5u) || !hitX;
+        // 운동량 받는 쪽: x 성분은 옆(x) 화소가 막았으면 그 화소, y 성분은 옆(y) 화소가 막았으면 그 화소 (기본 PGW_DIAG=예전: 둘 다 대각선 화소, PGW_SPLIT=1이면 나눠 받음).
+        // 예전엔 포탄 뒷면 모서리에서 아래 벽(대각선)에 막힌 가스의 x 운동량까지 벽에, 포탄 화소에 y 운동량이 몰려 포탄이 포신 속에서 아래로 밀리다 튀었다
+        if (!PGW_DIAG) { if (sx) { qcX = vec2<i32>(qc.x, c.y); } if (sy) { qcY = vec2<i32>(c.x, qc.y); } }
       } else { hitX = mx; hitY = my; }
       break;
     }
@@ -86,9 +91,10 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (hitX) { v.x = rb * v.x; }
   if (hitY) { v.y = rb * v.y; }
   // 화약 가스가 잃은 운동량은 막은 화소의 고체가 받는다 (작용·반작용)
-  if (pgMode && all(qcHit >= vec2<i32>(0)) && qcHit.x < W && qcHit.y < H) {
-    let dp = (P.zw - v) * MT(M_PGAS, 0).y * PGW_S; let b = (qcHit.y * W + qcHit.x) * 2;
-    atomicAdd(&pgw[b], i32(round(dp.x))); atomicAdd(&pgw[b + 1], i32(round(dp.y)));
+  if (pgMode) {
+    let dp = (P.zw - v) * MT(M_PGAS, 0).y * PGW_S;
+    if (all(qcX >= vec2<i32>(0)) && qcX.x < W && qcX.y < H && dp.x != 0.0) { atomicAdd(&pgw[(qcX.y * W + qcX.x) * 2], i32(round(dp.x))); }
+    if (all(qcY >= vec2<i32>(0)) && qcY.x < W && qcY.y < H && dp.y != 0.0) { atomicAdd(&pgw[(qcY.y * W + qcY.x) * 2 + 1], i32(round(dp.y))); }
   }
   // 막히기 직전 자리 (화소 경계에서 살짝 안쪽)
   let cf = vec2<f32>(c);

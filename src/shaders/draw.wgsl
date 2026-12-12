@@ -22,6 +22,7 @@ fn logPlanck(lam: f32, tk: f32) -> f32 { let c = 14388.0 / (lam * tk); return -5
 const BAND_D: f32 = 0.0005;
 fn bandGlow(mat: i32, T: f32, rw: f32, eps: f32) -> vec3<f32> {
   if (rw > -0.3) { return vec3<f32>(0.0); }
+  if (BAND_TAIL) { let Q = btQ(rw); let w = btWof(rw); let melt = MT(mat, 2).x; let tb = min(T + Q * (CELL_M / w - 1.0), select(1500.0, melt, melt > 0.0)); return glowCol(tb, eps * w / CELL_M); }
   let melt = MT(mat, 2).x; let tb = min(T + (-rw) * (CELL_M / BAND_D), select(1500.0, melt, melt > 0.0));
   return glowCol(tb, eps * BAND_D / CELL_M);
 }

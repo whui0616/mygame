@@ -22,6 +22,7 @@ const F_PSMOKE: i32 = 262144;
 const F_SPG: i32 = 1048576;
 // 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
 const F_FLASH: i32 = 8388608;   // FLASH_BURN: 이 금속 조각에 섞인 미세 가루가 이미 불붙어 탔다 (한 번만)
+const F_MUSH: i32 = 4194304;   // MUSH_DUCT: 단단한 금속판에 버섯처럼 퍼져 덩어리에서 빠진 무른 탄 입자 (SPLASH_DBG 표시와 같은 비트, 시험 스위치끼리라 같이 안 씀)
 const F_SOLO: i32 = 2097152;   // 262144는 화약 연기(F_PSMOKE), 524288은 무거운 표적(F_HEAVY), 1048576은 무연화약 가스(F_SPG)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
@@ -34,6 +35,21 @@ fn gE(cell: i32, L: u32) -> i32 { return GOFF + cell * 7 + i32(L); }
 fn ri(x: f32) -> i32 { return i32(floor(x + 0.5)); }
 fn fmod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
 fn pcg(v: u32) -> u32 { let st = v * 747796405u + 2891336453u; let w = ((st >> ((st >> 28u) + 4u)) ^ st) * 277803737u; return (w >> 22u) ^ w; }
+// BAND_TAIL(시험, 기본 끔): 얇은 전단 띠 열의 꼬리. R.w(음수)에 띠 열 Q(입자 평균 °C 몫, 0.5°C 단위)와 띠 폭 w(로그 64칸)를 함께 담는다:
+// R.w = −(1 + round(2Q)·64 + w칸). 띠 열은 이미 입자 평균 T에 들어 있고(에너지 그대로), 폭만 w = δ0 + 2√(α·t)로 넓어진다(열 확산).
+// 띠 온도 = T + Q·(칸/w − 1), 빛나는 넓이 몫 = w/칸. w가 칸에 닿으면 다 섞여 0. 폭 칸은 확률 반올림(아주 느린 슬로에서도 평균이 맞게)
+const BT_D0: f32 = 0.0005; const BT_ALPHA: f32 = 1.2e-5;
+fn btW(wc: f32) -> f32 { return BT_D0 * pow(CELL_M / BT_D0, wc / 63.0); }
+fn btQ(rw: f32) -> f32 { if (rw > -0.5) { return 0.0; } let v = -rw - 1.0; return floor(v / 64.0) * 0.5; }
+fn btWof(rw: f32) -> f32 { let v = max(-rw - 1.0, 0.0); return btW(v - floor(v / 64.0) * 64.0); }
+fn btPack(Q: f32, w: f32, r: f32) -> f32 {
+  if (Q < 0.25 || w >= CELL_M) { return 0.0; }
+  let wc = clamp(floor(63.0 * log(max(w, BT_D0) / BT_D0) / log(CELL_M / BT_D0) + r), 0.0, 63.0);
+  return -(1.0 + min(round(Q * 2.0), 250000.0) * 64.0 + wc);
+}
+// 새 띠 열 q(°C 몫)를 폭 δ0로 더한다: 합친 띠의 Q/w(빛나는 띠 온도 몫)가 두 띠의 합과 같게 폭을 정한다
+fn btAdd(rw: f32, q: f32, r: f32) -> f32 { let Q0 = btQ(rw); let w0 = btWof(rw); let Qn = Q0 + q; if (Qn < 0.25) { return 0.0; } return btPack(Qn, Qn / (Q0 / w0 + q / BT_D0), r); }
+fn btStep(rw: f32, dts: f32, r: f32) -> f32 { let Q = btQ(rw); if (Q <= 0.0) { return 0.0; } let x = btWof(rw) - BT_D0; return btPack(Q, BT_D0 + sqrt(x * x + 4.0 * BT_ALPHA * dts), r); }
 fn gIdx(g: f32) -> i32 { return ri(g) % (GSW * GSW); }
 
 // 속도 상한 (칸/dt=1 세부단계, sub=48이면 약 5,340 m/s). 한 세부단계 이동은 0.5칸까지, 엔진이 세부단계를 쪼갠다 (engine.rs VCAP과 같은 값)
@@ -46,6 +62,8 @@ const CELL_M: f32 = 0.0109;
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
 const LST_V: u32 = 1u + 262144u;
 const LST_WQ: u32 = 6u + 262144u;
+const LST_HNEG: u32 = 96u + 2u * 262144u;   // lst[LST_HNEG + i]: LED_LAG 장부 열 중 덩어리가 실제로 덜 잃어 되돌릴 몫 (0.01 J, 받는 덩어리 입자가 더하고 보낸 낱개가 다음 단계에 뺌)
+const LST_HACC: u32 = 96u + 262144u;   // lst[LST_HACC + i]: HEAT_RING 입자 i가 받을 열 (0.01 J, armor가 더하고 phys가 비움)
 const LST_CHEM: u32 = 92u + 262144u;   // lst[LST_CHEM..+1]: FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 (0.01 J, 64비트)
 const LST_T: u32 = 88u + 262144u;   // TOUCH_SPLIT: 표적에 맞닿은 탄 입자의 가장 빠른 속도 (f32 비트, atomicMax, 묶음마다 비움)
 const LST_ED: u32 = 8u + 262144u;   // lst[LST_ED..+16]: EDIAG=1일 때 패스별 에너지 진단 (0.01 J, phys 잃음/얻음, shape 잃음/얻음, 맞춤이 지운 KE/그중 열, phys 속도 상한, 화면 끝 되튐)   // lst[LST_WQ..+1]: 덩어리가 벽에 서며 벽 쪽으로 빠져나간 열 누적 (shape.wgsl, 0.01 J 단위 64비트)
