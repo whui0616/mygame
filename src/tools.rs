@@ -231,6 +231,20 @@ impl Tools {
         let n = (len / step).ceil().max(1.0) as i32;
         (0..=n).map(|k| { let f = k as f32 / n as f32; [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f] }).collect()
     }
+    /// 미리보기에 쓸 붓: 누르는 중이면 그 버튼의 것. 안 누를 때 왼쪽이 붓 없는 도구(발사·잡기·번개 등)면 오른쪽 버튼 붓을 흐리게 (dim)
+    fn preview_sel(&self, ctx: &egui::Context, eng: &Engine) -> (&Sel, bool) {
+        if let Some(p) = self.press { return (if p.right { &self.sel_r } else { &self.sel }, false); }
+        let (pd, sd) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
+        if sd && !pd { return (&self.sel_r, false); }
+        if pd || self.has_brush(eng, &self.sel) { (&self.sel, false) } else { (&self.sel_r, true) }
+    }
+    fn has_brush(&self, eng: &Engine, sel: &Sel) -> bool {
+        match sel {
+            Sel::Mat(_) => true,
+            Sel::Tool(n) => n == "boom" || ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str())
+                || (eng.db.tools.get(n).map(|t| t.brush).unwrap_or(n == T_PROP) && ![crate::world::T_BLACK, crate::world::T_WHITE, crate::world::T_PORTAL].contains(&n.as_str())),
+        }
+    }
     /// 붓 미리보기 칸: (칸 목록, 칸 한 변). 칠하기·지우기·붓 도구가 실제로 건드릴 칸과 같다. 선 긋기 중이면 선 전체
     fn preview_cells(&self, eng: &Engine, sel: &Sel, c: [f32; 2]) -> Option<(Vec<(i32, i32)>, f32)> {
         if let Sel::Tool(n) = sel {
@@ -901,7 +915,8 @@ impl Tools {
                 painter.rect_stroke(egui::Rect::from_min_max(to_scr([ax as f32, ay as f32]), to_scr([bx as f32 + 1.0, by as f32 + 1.0])), 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
             }
             if pm.is_none() {
-                let sel = if self.press.is_some_and(|p| p.right) { &self.sel_r } else { &self.sel };
+                let (sel, dim) = self.preview_sel(ctx, eng);
+                let st = if dim { egui::Stroke::new(1.0, egui::Color32::from_white_alpha(130)) } else { st };
                 let area = matches!(sel, Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()));
                 let boom = matches!(sel, Sel::Tool(n) if n == "boom");
                 if area || boom {
@@ -936,12 +951,12 @@ impl Tools {
                     fg.rect_stroke(egui::Rect::from_min_size(pos + egui::vec2((cx - sx) * k, (cy - sy) * k), egui::vec2(k, k)), 0.0, egui::Stroke::new(1.0, white), egui::StrokeKind::Outside);
                     // 붓 크기: 범위 도구는 둥근 테, 나머지는 평소 화면과 같이 실제 칠해지는 칸 모양 그대로
                     if self.stamp_mode.is_none() {
-                        let sel = if self.press.is_some_and(|p| p.right) { &self.sel_r } else { &self.sel };
+                        let (sel, dim) = self.preview_sel(ctx, eng);
                         let fgc = fg.with_clip_rect(r);
                         let round = match sel { Sel::Tool(n) if n == "boom" => Some(self.boom), Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()) => Some(self.area_r()), _ => None };
                         if let Some(rr) = round { fgc.circle_stroke(g.to_scr([cx + 0.5, cy + 0.5]), rr * k, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(140))); }
                         else if let Some((cells, cs)) = self.preview_cells(eng, sel, c) {
-                            draw_cells(&fgc, &cells, cs, &|q| g.to_scr(q), egui::Stroke::new(1.5, egui::Color32::from_white_alpha(if self.shape == 6 { 120 } else { 200 })));
+                            draw_cells(&fgc, &cells, cs, &|q| g.to_scr(q), egui::Stroke::new(1.5, egui::Color32::from_white_alpha(if self.shape == 6 || dim { 120 } else { 200 })));
                         }
                     }
                 }
