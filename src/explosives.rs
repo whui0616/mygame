@@ -47,6 +47,21 @@ pub const TABLE: &[Ex] = &[
     Ex { key: "NITRO", rho: 1.59, vod: 7700.0, re: 1.50, gas: 715.0, t_det: 4250.0, deflag: 0.0, case_ratio: 0.0, gurney: 2900.0, q: 6.3 },
     // 고성능 폭약(RDX급): 1.80 g/cm³, 8750 m/s, 903 L/kg, 약 3600 °C, TNT 당량 1.6
     Ex { key: "HEX", rho: 1.80, vod: 8750.0, re: 1.60, gas: 903.0, t_det: 3600.0, deflag: 0.0, case_ratio: 0.0, gurney: 2930.0, q: 5.9 },
+    // ── 실제 군용 폭약 (2026-12-12): LLNL Explosives Handbook(Dobratz 1981)·Meyer "Explosives" 편람의 공개 값. 폭발열은 생성 물을 기체로 센 값,
+    // TNT 당량은 질량 기준. 고성능 폭약(HEX)이 RDX 값이다
+    // C-4: RDX 91% + 가소제 9%. 밀도 1.59~1.60, 폭속 8,040 m/s, TNT 1.34배
+    Ex { key: "C4", rho: 1.60, vod: 8040.0, re: 1.34, gas: 900.0, t_det: 3300.0, deflag: 0.0, case_ratio: 0.0, gurney: 2750.0, q: 5.6 },
+    // 콤포지션 B: RDX 59.5% + TNT 39.5% + 왁스 1%. 밀도 1.72, 폭속 7,980 m/s, 폭발열은 RDX·TNT 질량 평균 약 5.2 MJ/kg
+    Ex { key: "COMPB", rho: 1.72, vod: 7980.0, re: 1.33, gas: 840.0, t_det: 3200.0, deflag: 0.0, case_ratio: 0.0, gurney: 2700.0, q: 5.2 },
+    // HMX: 밀도 1.90, 폭속 9,100 m/s(군용 단일 폭약 중 가장 빠름), 가스 782 L/kg
+    Ex { key: "HMX", rho: 1.90, vod: 9100.0, re: 1.70, gas: 782.0, t_det: 3800.0, deflag: 0.0, case_ratio: 0.0, gurney: 2970.0, q: 5.7 },
+    // PETN: 밀도 1.76, 폭속 8,400 m/s, 가스 780 L/kg, 폭발 온도 4,230 °C (산소 수지 −10%로 거의 다 탐)
+    Ex { key: "PETN", rho: 1.76, vod: 8400.0, re: 1.66, gas: 780.0, t_det: 4230.0, deflag: 0.0, case_ratio: 0.0, gurney: 2930.0, q: 5.8 },
+    // 셈텍스(H): PETN·RDX 약 85% + 스티렌-부타디엔 고무 결합제. 밀도 1.55, 폭속 약 7,400 m/s, TNT 1.35배
+    Ex { key: "SEMTEX", rho: 1.55, vod: 7400.0, re: 1.35, gas: 830.0, t_det: 3500.0, deflag: 0.0, case_ratio: 0.0, gurney: 2600.0, q: 5.3 },
+    // 도폭선: PETN 심지를 플라스틱 피복으로 싼 줄. 값은 '줄 1 kg당': 게임 한 칸(굵기 1.1 cm, 1.2 g/cm³)에 PETN 심지가 질량의 40%(약 40 g/m, 굵은 도폭선)라
+    // PETN 값 × 0.4 (가스·폭발열·당량). 줄 속 폭속은 약 7,000 m/s (가는 심지라 PETN 덩어리보다 느림)
+    Ex { key: "DETCORD", rho: 1.20, vod: 7000.0, re: 0.66, gas: 312.0, t_det: 4230.0, deflag: 0.0, case_ratio: 0.0, gurney: 0.0, q: 2.3 },
     // 파편 폭약: Comp B 충전 + 강철 케이스 (M/C ≈ 2)
     Ex { key: "FRAG", rho: 1.72, vod: 7900.0, re: 1.33, gas: 840.0, t_det: 3000.0, deflag: 0.0, case_ratio: 2.0, gurney: 2700.0, q: 5.0 },
     // 성형 작약: 옥톨 충전 + 구리 라이너. 분류 끝 속도는 8 km/s 안팎
@@ -266,9 +281,12 @@ mod tests {
         for x in TABLE { let d = x.derive(3.0, 18.0); println!("{:7} {:?}", x.key, d); }
         let tnt = TABLE[0].derive(5.0, 55.0);
         assert!((tnt.r - 5.0).abs() < 0.01 && (tnt.p - 55.0).abs() < 0.1 && (tnt.air - 4.4).abs() < 0.01);
-        let hex = TABLE[2].derive(9.0, 110.0);
+        let by = |k: &str| TABLE.iter().find(|x| x.key == k).unwrap();
+        let hex = by("HEX").derive(9.0, 110.0);
         assert!(hex.p > 80.0 && hex.r > tnt.r);
-        let frag = &TABLE[3];
+        let frag = by("FRAG");
+        // 군용 폭약: 파쇄력(CJ 압력) 순서 HMX > HEX(RDX) > PETN > 콤포 B > C-4 > TNT (실제 CJ 압력 39 > 34 > 31 > 29 > 26 > 19 GPa)
+        assert!(by("HMX").pcj() > hex.pcj && hex.pcj > by("PETN").pcj() && by("PETN").pcj() > by("COMPB").pcj() && by("COMPB").pcj() > by("C4").pcj() && by("C4").pcj() > TABLE[0].pcj());
         assert!(frag.frag_v() > 1300.0 && frag.frag_v() < 2000.0, "{}", frag.frag_v());
     }
 }
