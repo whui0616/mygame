@@ -18,6 +18,7 @@ mod circuit;
 mod detspread;
 mod du;
 mod engine;
+mod gpu_guard;
 mod explosives;
 mod fx;
 mod labtest;
@@ -75,6 +76,8 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         let rs = cc.wgpu_render_state.as_ref().expect("wgpu 렌더러가 필요해요");
+        // 장치 끊김·wgpu 오류를 panic 대신 crash 파일에 남기고, 끊기면 마지막 상태로 다시 켠다 (gpu_guard.rs)
+        gpu_guard::install(&rs.device, Some(&rs.adapter.get_info()));
         let mut eng = Engine::new(&rs.device, &rs.queue);
         // 게임 창의 가장자리 기본값: 벽 너머는 사라짐 (사용자 요청). 시험 도구(PROBE·pen_suite)는 Env 기본값(벽) 그대로
         eng.world.env.edge = 1;
@@ -87,6 +90,9 @@ impl App {
         let scene = scene_ui::SceneUi::new(&eng.db);
         let mut save = snapshot::SaveLab::default();
         save.scenes = scene.choices();
+        // 그래픽 장치가 끊겨 다시 켜진 것이면: 끊기기 직전에 읽어 둔 상태를 불러온다 (불러온 뒤 일시정지)
+        if let Some(p) = std::env::var_os("SHARDLAB_RECOVER").map(std::path::PathBuf::from).filter(|p| p.exists()) { save.load_path(p); save.recovered = true; }
+        else if std::env::var("SHARDLAB_RELAUNCH_N").is_ok() { save.flash("그래픽카드가 끊겨서 게임을 다시 켰어요. 끊기기 전 상태는 못 읽었어요."); }
         Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false }
     }
 }
@@ -284,6 +290,7 @@ fn install_fonts(ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.gpu_lost_check();
         let ctx = ui.ctx().clone();
         let now = std::time::Instant::now();
         let dt = (now - self.last_frame).as_secs_f32();
@@ -450,7 +457,26 @@ impl eframe::App for App {
         self.read_every += 1;
         if self.eng.read_poll() { self.tools.rebuild_occ(&self.eng); self.shooter.after_read(&mut self.eng); }
         if self.read_every % 4 == 0 { self.eng.read_start(); }
+        // 이번 프레임에 장치가 끊겼으면 egui가 그리기 전에(그리다 panic) 복구 파일을 쓰고 다시 켠다
+        self.gpu_lost_check();
+        // GPU 메모리를 몇 초에 한 번 재 둔다 (끊길 때 crash 파일에 같이 남김). MEM_DBG=1이면 터미널에도
+        if self.read_every % 240 == 1 { if let Some((a, r)) = gpu_guard::sample_mem(&self.eng.device) { if std::env::var("MEM_DBG").is_ok() { eprintln!("GPU 메모리 할당 {a:.0} MB / 예약 {r:.0} MB"); } } }
+        // 시험: SIM_LOST=n 이면 n번째 화면 프레임에 장치를 일부러 없애 끊김 → 복구 → 다시 켜기 흐름을 본다
+        if std::env::var("SIM_LOST").ok().and_then(|v| v.parse::<u32>().ok()) == Some(self.read_every) && std::env::var("SHARDLAB_RELAUNCH_N").is_err() { eprintln!("SIM_LOST: 장치 없앰"); self.eng.device.destroy(); gpu_guard::mark_lost(); self.gpu_lost_check(); }
         ctx.request_repaint();
+    }
+}
+
+impl App {
+    /// 그래픽 장치가 끊겼으면: 마지막으로 읽어 둔 입자 상태를 복구 파일로 쓰고, 게임을 새로 띄운 뒤 이 프로세스는 끝낸다
+    fn gpu_lost_check(&mut self) {
+        if !gpu_guard::lost() { return; }
+        let path = snapshot::save_dir().join(format!("그래픽카드-끊김-복구.{}", snapshot::EXT));
+        let ok = self.eng.rb.n > 0 && std::fs::write(&path, snapshot::encode_cpu(&self.eng, self.save.time.speed)).is_ok();
+        if ok { gpu_guard::set_recover_file(path.clone()); }
+        gpu_guard::log(&format!("복구: 입자 {}개(프레임 {} 읽기)를 {}에 {} → 게임 다시 켜기", self.eng.rb.alive, self.eng.rb.frame, path.display(), if ok { "저장" } else { "저장 못 함" }));
+        gpu_guard::relaunch(ok.then_some(path));
+        std::process::exit(3);
     }
 }
 
@@ -773,12 +799,13 @@ fn main() -> eframe::Result {
     // 꺼질 때 원인을 남긴다: exe 옆 shardlab-crash.txt (그래픽 장치 끊김 등도 여기 찍힘)
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let path = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("shardlab-crash.txt"))).unwrap_or_else(|| "shardlab-crash.txt".into());
-        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let bt = std::backtrace::Backtrace::force_capture();
-        let text = format!("[unix {when}] 빌드 {}\n{info}\n{bt}\n\n", env!("SHARDLAB_BUILD"));
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = f.write_all(text.as_bytes()); }
+        gpu_guard::log(&format!("{info}\n{bt}"));
+        // 장치가 끊긴 뒤의 panic(egui 그리기 등)이면 게임을 다시 켠다 (복구 파일을 이미 썼으면 그것도 넘긴다)
+        // 끊김 콜백보다 egui 그리기가 먼저 터진 경우도 끊김으로 본다 (그리기용 임시 버퍼를 못 만듦 = 장치 없음)
+        let m = info.to_string();
+        if m.contains("Failed to create staging buffer") || m.contains("is invalid") || m.contains("has been destroyed") || m.contains("Device lost") || m.contains("device lost") { gpu_guard::mark_lost(); }
+        if gpu_guard::lost() && gpu_guard::relaunch(None) { gpu_guard::log("panic 뒤 게임 다시 켬"); }
         prev(info);
     }));
     if std::env::var("PROBE_SCENES").is_ok() { scene_ui::probe(); return Ok(()); }
