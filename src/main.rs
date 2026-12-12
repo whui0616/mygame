@@ -591,6 +591,23 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             if k == f + 20 { e.read_sync(); let wt = e.db.id("TUNG") as f32; let moved = SHOT0.with(|s0| { let s0 = s0.borrow(); (0..s0.len().min(e.rb.n)).filter(|&s| { let q = e.rb.data[s * 8 + 1]; q[0] > 0.5 && (q[0] - wt).abs() > 0.5 && { let p = e.rb.data[s * 8]; (p[0] - s0[s][0]).hypot(p[1] - s0[s][1]) > 1.0 } }).count() });
                 println!("발사 20프레임 뒤 1칸 넘게 움직인 표적 입자 {moved}"); }
         }
+        // PROBE_BOMB=프레임: 사용자 영상(12-12) 재현. 왼쪽에서 복합 탄(뇌관 앞 1줄 + 파편 폭약 + 강철 뒤)을 PROBE_BOMB_MS(350) m/s로 몸통 높이(PROBE_BOMB_Y 150)에 쏜다.
+        // 뒤로 프레임마다 인체 조직 입자의 질량 가중 평균 속도·최고 속도·운동 에너지와 탄 쪽 운동량을 찍는다
+        if let Some(f) = std::env::var("PROBE_BOMB").ok().and_then(|v| v.parse::<usize>().ok()) {
+            let bms: f32 = std::env::var("PROBE_BOMB_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(350.0);
+            if k == f { let (pr, fr, st) = (e.db.id("PRIMER"), e.db.id("FRAG"), e.db.id("STEEL")); let g = e.new_group(); let v = engine::ms_to_cells(bms, e.db.sub as u32);
+                let y0: f32 = std::env::var("PROBE_BOMB_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(150.0); let x0: f32 = std::env::var("PROBE_BOMB_X").ok().and_then(|v| v.parse().ok()).unwrap_or(250.0);
+                for y in 0..5 { e.spawn(x0 + 8.5, y0 + y as f32 + 0.5, pr, SpawnOpt { vx: v, group: g, ..Default::default() });
+                    for x in 2..8 { e.spawn(x0 + x as f32 + 0.5, y0 + y as f32 + 0.5, fr, SpawnOpt { vx: v, group: g, ..Default::default() }); }
+                    for x in 0..2 { e.spawn(x0 + x as f32 + 0.5, y0 + y as f32 + 0.5, st, SpawnOpt { vx: v, group: g, ..Default::default() }); } }
+                println!("복합 탄 발사: 41입자 {bms} m/s 덩어리 {g}"); }
+            if k >= f && (k - f) % 3 == 0 && k <= f + 60 { e.read_sync(); let (mut m, mut px, mut py, mut ke, mut vmax, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f32, 0);
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let mi = q[0] as usize; let base = if e.db.mats[mi].kind >= 3 && q[3] > 0.5 { q[3] as usize } else { mi };
+                    if !["SKIN","FAT","BONE","BRAIN","MUSCLE","CART","ORGAN","TENDON","SCLERA","CORNEA","LENS","VITREOUS","ENAMEL","DENTIN","VESSEL","CORD","CSF","MARROW","TONGUE","MUCOSA","LUNG","HAIR","BLOOD"].iter().any(|k| e.db.ids.get(*k) == Some(&base)) { continue; }
+                    let p = e.rb.data[s * 8]; let ms = e.db.table_mass(mi) as f64 * 1e-3; let vx = engine::cells_to_ms(p[2], e.db.sub) as f64; let vy = engine::cells_to_ms(p[3], e.db.sub) as f64;
+                    m += ms; px += ms * vx; py += ms * vy; ke += 0.5 * ms * (vx * vx + vy * vy); vmax = vmax.max((vx * vx + vy * vy).sqrt() as f32); n += 1; }
+                println!("bomb f{}: 조직 {n}개 {:.2} kg · 평균 v ({:+.2},{:+.2}) m/s · 최고 {:.0} m/s · KE {:.0} J", k - f, m, px / m.max(1e-9), py / m.max(1e-9), vmax, ke); }
+        }
         let tf = std::time::Instant::now();
         e.frame(true, false);
         if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
