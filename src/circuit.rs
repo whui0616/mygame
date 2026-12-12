@@ -257,19 +257,26 @@ impl Circuit {
     /// 벽 도구면 칠하고 true
     pub fn paint_tool(&mut self, name: &str, at: [f32; 2], r: f32) -> bool {
         let Some(w) = WALLS.iter().find(|w| w.0 == name) else { return false };
+        for (cx, cy) in Self::tool_cells(at, r) { self.set_wall(cx as u32, cy as u32, w.1); }
+        true
+    }
+    /// 벽 붓이 칠할 벽 칸들 (벽 칸 단위, 한 칸 = WC 격자칸). 그리기 미리보기도 이것을 그린다
+    pub fn is_wall_tool(name: &str) -> bool { WALLS.iter().any(|w| w.0 == name) }
+    pub fn tool_cells(at: [f32; 2], r: f32) -> Vec<(i32, i32)> {
         let wc = WC as f32;
         let rr = r.max(wc * 0.5);
         let (x0, x1) = (((at[0] - rr) / wc).floor().max(0.0) as u32, ((at[0] + rr) / wc).floor() as u32);
         let (y0, y1) = (((at[1] - rr) / wc).floor().max(0.0) as u32, ((at[1] + rr) / wc).floor() as u32);
+        let mut out = Vec::new();
         for cy in y0..=y1 {
             for cx in x0..=x1 {
                 let (mx, my) = ((cx as f32 + 0.5) * wc, (cy as f32 + 0.5) * wc);
                 let (nx, ny) = (at[0].clamp(mx - wc * 0.5, mx + wc * 0.5), at[1].clamp(my - wc * 0.5, my + wc * 0.5));
                 if (nx - at[0]).powi(2) + (ny - at[1]).powi(2) > r * r && r >= wc * 0.5 { continue; }
-                self.set_wall(cx, cy, w.1);
+                out.push((cx as i32, cy as i32));
             }
         }
-        true
+        out
     }
 
     /// 오른쪽 패널: 새로 그릴 부품의 설정
