@@ -44,7 +44,7 @@ fn decide(i: i32) -> bool {
   if (q < select(QUIET_N, QUIET_LIQ, kind == 3)) { }
   else if (sleepableMat(mat, kind, MT(nucMat(mat, Q.w), 9), MT(mat, 10).y) && u.freeze < 0.5 && u.nosleep < 0.5 && (fl & ~(F_PIN | F_BROKEN)) == 0
       && length(P.zw) < VSLP && abs(Q.y - AMB) < 0.5 && abs(R.z) < 1e-4
-      && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && u.trectOn == 0) {
+      && u.launch == 0 && u.grabIdx < 0 && u.nrel == 0 && (u.tool == 0 || distance(P.xy, u.tp) > u.tr + 3.0) && (u.trectOn == 0 || u.trectOn >= 2)) {
     let uv = P.xy / vec2<f32>(f32(W), f32(H));
     let bf = smp(tBlast, uv); let nu = smp(tNuc, uv); let ai = smp(tAir, uv);
     let ac = clamp(vec2<i32>(floor(P.xy / 4.0)), vec2<i32>(0), vec2<i32>(W / 4 - 1, H / 4 - 1));

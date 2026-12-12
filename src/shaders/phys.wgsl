@@ -17,6 +17,17 @@ struct PU {
   actK: f32, count: u32, dt: f32, vcap: f32,   // vcap: 속도 상한(세부단계 자동 분할에 맞춰 엔진이 정함, 0이면 vmax). dt: 슬로모션 시간 간격(0 또는 1 = 보통). 속도 단위는 dt=1 세부단계당 칸
   nosleep: f32, pad1: f32, pad2: f32, pad3: f32,
 };
+// 붓 모양 안인지 (tools.rs brush_in과 같은 식: 미리보기·칠하기·셰이더 도구가 같은 칸)
+fn brushIn(s: i32, dx: i32, dy: i32, rx: i32, ry: i32) -> bool {
+  if (abs(dx) > rx || abs(dy) > ry) { return false; }
+  if (s == 1) { return true; }
+  if (s == 2) { return ry == 0 || (dy >= -ry && abs(dx) * 2 * ry <= (dy + ry + 1) * rx); }
+  if (s == 3) { return rx == 0 || ry == 0 || abs(dx) * ry + abs(dy) * rx <= rx * ry; }
+  if (s == 4) { return abs(dy) <= ry / 6; }
+  if (s == 5) { return abs(dx) <= rx / 6; }
+  let ex = f32(rx) * f32(rx) + 0.8 * f32(rx); let ey = f32(ry) * f32(ry) + 0.8 * f32(ry);
+  return f32(dx * dx) * ey + f32(dy * dy) * ex <= ex * ey;
+}
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> nxt: array<vec4<f32>>;
@@ -1024,6 +1035,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let tdv = pos - u.tp; let td = length(tdv);
   var inT = td <= u.tr;
   if (u.trectOn == 1) { inT = pos.x >= u.trect.x && pos.x < u.trect.z && pos.y >= u.trect.y && pos.y < u.trect.w; }
+  if (u.trectOn >= 2) { inT = brushIn(u.trectOn - 2, i32(floor(pos.x)) - i32(u.trect.z), i32(floor(pos.y)) - i32(u.trect.w), i32(u.trect.x), i32(u.trect.y)); }
   if (u.tool != 0 && inT) {
     let f = u.tf;
     if (u.tool == T_HEAT) { dT += 5.0 * f / u.sub * 3.0; }
