@@ -702,7 +702,7 @@ impl Engine {
         let need = ((self.vfast.max(vf_min).min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
-        // 고폭약이 터지는 동안(폭굉 대기·생성 가스가 있을 때)은 세부 단계 예산을 HE_BUDGET배(기본 16)로: 폭발 첫 몇 프레임이 예산(32배)을 꽉 채워
+        // 고폭약이 터지는 동안(폭굉 대기·생성 가스가 있을 때)은 세부 단계 예산을 HE_BUDGET배(기본 8)로: 폭발 첫 몇 프레임이 예산(32배)을 꽉 채워
         // 실제 GPU에서 0.8초씩 멈췄다. 넘는 만큼은 게임 시간이 느려진다(물리는 같은 세부 단계 dt로 돈다)
         let budget = if self.need.he_live { (self.sub_budget as usize).min(he_budget() * base) } else { self.sub_budget as usize }.max(base);
         if total > budget { total = budget; sdt = (dt0 * base as f32 / budget as f32).min(sc / self.vfast.max(1e-6)); }
@@ -2268,5 +2268,5 @@ fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::
 pub fn he_gasv() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("HE_GASV").map(|v| v != "0").unwrap_or(true)) }
 /// PSMOKE_SPLIT=1: 화약·폭약 연기(F_PSMOKE) 빠르기로도 세부 단계를 쪼갬 (예전)
 pub fn psmoke_nosplit() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PSMOKE_SPLIT").is_err()) }
-/// HE_BUDGET: 고폭약이 터지는 동안 한 프레임 세부 단계 예산(기본 세부 단계의 배수, 기본 16. 32면 예전과 같음)
-pub fn he_budget() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("HE_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(16)) }
+/// HE_BUDGET: 고폭약이 터지는 동안 한 프레임 세부 단계 예산(기본 세부 단계의 배수, 기본 8. 32면 예전과 같음)
+pub fn he_budget() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("HE_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) }
