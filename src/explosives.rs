@@ -35,26 +35,28 @@ pub struct Ex {
     pub case_ratio: f32,
     /// 거니 상수 √(2E) m/s
     pub gurney: f32,
+    /// 폭발열 MJ/kg (생성 물은 기체로 센 값). 폭굉 생성 가스(HE_GAS)의 내부 에너지가 정확히 이만큼이다
+    pub q: f32,
 }
 
 /// 기준 자료 (대표값. 군사·산업 폭약 편람의 흔한 수치)
 pub const TABLE: &[Ex] = &[
     // TNT: 1.60 g/cm³, 6900 m/s, 740 L/kg, 약 2800 °C
-    Ex { key: "TNT", rho: 1.60, vod: 6900.0, re: 1.00, gas: 740.0, t_det: 2800.0, deflag: 0.0, case_ratio: 0.0, gurney: 2440.0 },
+    Ex { key: "TNT", rho: 1.60, vod: 6900.0, re: 1.00, gas: 740.0, t_det: 2800.0, deflag: 0.0, case_ratio: 0.0, gurney: 2440.0, q: 4.2 },
     // 니트로글리세린: 1.59 g/cm³, 7700 m/s, 715 L/kg, 약 4250 °C, TNT 당량 1.5
-    Ex { key: "NITRO", rho: 1.59, vod: 7700.0, re: 1.50, gas: 715.0, t_det: 4250.0, deflag: 0.0, case_ratio: 0.0, gurney: 2900.0 },
+    Ex { key: "NITRO", rho: 1.59, vod: 7700.0, re: 1.50, gas: 715.0, t_det: 4250.0, deflag: 0.0, case_ratio: 0.0, gurney: 2900.0, q: 6.3 },
     // 고성능 폭약(RDX급): 1.80 g/cm³, 8750 m/s, 903 L/kg, 약 3600 °C, TNT 당량 1.6
-    Ex { key: "HEX", rho: 1.80, vod: 8750.0, re: 1.60, gas: 903.0, t_det: 3600.0, deflag: 0.0, case_ratio: 0.0, gurney: 2930.0 },
+    Ex { key: "HEX", rho: 1.80, vod: 8750.0, re: 1.60, gas: 903.0, t_det: 3600.0, deflag: 0.0, case_ratio: 0.0, gurney: 2930.0, q: 5.9 },
     // 파편 폭약: Comp B 충전 + 강철 케이스 (M/C ≈ 2)
-    Ex { key: "FRAG", rho: 1.72, vod: 7900.0, re: 1.33, gas: 840.0, t_det: 3000.0, deflag: 0.0, case_ratio: 2.0, gurney: 2700.0 },
+    Ex { key: "FRAG", rho: 1.72, vod: 7900.0, re: 1.33, gas: 840.0, t_det: 3000.0, deflag: 0.0, case_ratio: 2.0, gurney: 2700.0, q: 5.0 },
     // 성형 작약: 옥톨 충전 + 구리 라이너. 분류 끝 속도는 8 km/s 안팎
-    Ex { key: "HEATC", rho: 1.82, vod: 8480.0, re: 1.70, gas: 830.0, t_det: 3300.0, deflag: 0.0, case_ratio: 0.6, gurney: 2900.0 },
+    Ex { key: "HEATC", rho: 1.82, vod: 8480.0, re: 1.70, gas: 830.0, t_det: 3300.0, deflag: 0.0, case_ratio: 0.6, gurney: 2900.0, q: 5.6 },
     // 흑색 화약: 느슨하게 쌓인 가루, 폭연. 280 L/kg, 약 2100 °C, TNT 당량 0.55
-    Ex { key: "GUNPOW", rho: 1.00, vod: 0.0, re: 0.55, gas: 280.0, t_det: 2100.0, deflag: 0.06, case_ratio: 0.0, gurney: 0.0 },
+    Ex { key: "GUNPOW", rho: 1.00, vod: 0.0, re: 0.55, gas: 280.0, t_det: 2100.0, deflag: 0.06, case_ratio: 0.0, gurney: 0.0, q: 3.0 },
     // 가연 가스(메탄-공기): 화염 온도 약 1950 °C, 연소로 부피 약 7.5배. 화염이 느리게 번진다
-    Ex { key: "FGAS", rho: 0.0, vod: 0.0, re: 0.0, gas: 0.0, t_det: 1950.0, deflag: 0.01, case_ratio: 0.0, gurney: 0.0 },
+    Ex { key: "FGAS", rho: 0.0, vod: 0.0, re: 0.0, gas: 0.0, t_det: 1950.0, deflag: 0.01, case_ratio: 0.0, gurney: 0.0, q: 0.0 },
     // 수소-공기: 화염 온도 약 2100 °C, 불꽃 속도가 메탄의 6~8배
-    Ex { key: "H", rho: 0.0, vod: 0.0, re: 0.0, gas: 0.0, t_det: 2100.0, deflag: 0.002, case_ratio: 0.0, gurney: 0.0 },
+    Ex { key: "H", rho: 0.0, vod: 0.0, re: 0.0, gas: 0.0, t_det: 2100.0, deflag: 0.002, case_ratio: 0.0, gurney: 0.0, q: 0.0 },
 ];
 
 /// 흑색 화약 연소 생성물: 질량의 약 44%가 가스(CO₂·N₂·CO 등), 나머지는 고체 찌꺼기(탄산칼륨·황산칼륨 등, 연기)
@@ -147,13 +149,17 @@ impl Ex {
     }
 }
 
+/// HE_GAS=0이면 고폭약이 예전처럼 폭풍 마당(반지름·위력)으로만 민다
+pub fn he_gas() -> bool { std::env::var("HE_GAS").map(|v| v != "0").unwrap_or(true) }
+
 /// 재질 표에 반영한다. 재질을 더 붙이는 단계(circuit::add_mats 등)가 다 끝난 뒤 마지막에 한 번
 pub fn apply(db: &mut MatDb) {
     if std::env::var("EX_OFF").is_ok() { return; }
     let nm = db.mats.len();
     let base = nm * db.mtw * 4;
     db.table.truncate(base);
-    db.table.resize(base + nm * 2 * 4, 0.0);
+    // 재질마다 vec4 두 개(EX) + 하나(EXG: 폭굉 생성 가스)
+    db.table.resize(base + nm * 3 * 4, 0.0);
     for x in TABLE {
         let id = if x.key == "H" { db.el.get("H").copied() } else { db.ids.get(x.key).copied() };
         let Some(m) = id else { continue };
@@ -163,6 +169,21 @@ pub fn apply(db: &mut MatDb) {
         db.table[o3 + 1] = d.p;
         let o = base + m * 8;
         db.table[o..o + 8].copy_from_slice(&[d.t_prod, d.air, d.heat, d.delay, d.frag_v, d.e, d.pcj, x.vod]);
+        // EXG(m) = (생성 가스 mol, 열용량 J/K, 폭발열 J, 0) — 입자 하나 기준. 맨 고폭약(케이스·라이너 없는 폭굉)만:
+        // 터지는 순간 입자가 그 자리에서 '폭굉 생성 가스'(화약 가스 PGAS와 같은 압력 계산, 질량은 폭약 그대로)가 된다.
+        // 열용량 C = 폭발열 / (폭발 온도 − 상온)이라 가스 내부 에너지가 실제 폭발열과 같고, 압력 nRT/V로 둘레를 밀며 단열 팽창으로 식는다.
+        // γ − 1 = nR/C: TNT 0.18, RDX 0.21 (실제 생성 가스 1.2 안팎). 1 cm³에 갇힌 처음 압력은 2~3 GPa
+        if he_gas() && x.vod > 0.0 && x.case_ratio <= 0.0 && x.q > 0.0 {
+            let m_g = db.table_mass(m);
+            let n = x.gas * 1e-3 * (m_g * 1e-3) / 0.022414;
+            let qj = x.q * 1e3 * m_g;                        // MJ/kg × g = kJ → J
+            let c = qj / (x.t_det - 22.0);
+            let og = base + nm * 8 + m * 4;
+            // w: 산소 수지가 음수(TNT −74 %, RDX −22 %)라 생성 가스에 CO·H₂·그을음이 남아 둘레 공기와 다시 타는(후연소) 폭약이면 1.
+            // 그 불덩이가 화구다(TNT는 후연소 열이 폭발열보다 크다). 니트로글리세린(+3.5 %)은 남는 연료가 없어 0
+            let ab = if x.key == "NITRO" { 0.0 } else { 1.0 };
+            db.table[og..og + 4].copy_from_slice(&[n, c, qj, ab]);
+        }
     }
     // 화약 연소 가스(PGAS, src/propgas.rs): 흑색 화약 한 입자(1 cm³)가 다 타면 내는 가스와 그 성질
     if let (Some(&pg), Some(&gp)) = (db.ids.get("PGAS"), db.ids.get("GUNPOW")) {
@@ -249,5 +270,67 @@ mod tests {
         assert!(hex.p > 80.0 && hex.r > tnt.r);
         let frag = &TABLE[3];
         assert!(frag.frag_v() > 1300.0 && frag.frag_v() < 2000.0, "{}", frag.frag_v());
+    }
+}
+
+/// 헤드리스 에너지 시험: PROBE=1 PROBE_EXE=HEX [EXE_N=8 장약 한 변 칸, EXE_GAP=6 강철 덩어리까지 칸, PROBE_N=20]
+/// 공중에 정사각 장약, 오른쪽에 고정 안 한 강철 덩어리(12×6). 프레임마다 화학 에너지·가스 내부 에너지·운동 에너지 장부와 강철 덩어리 속도
+pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
+    use crate::engine::SpawnOpt;
+    let envu = |k: &str, d: i32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (w, h) = (e.w as i32, e.h as i32);
+    let wall = e.db.id("WALL"); let steel = e.db.id("STEEL");
+    let m = e.db.id(key);
+    let pgas = e.db.id("PGAS");
+    let ns = envu("EXE_N", 8); let gap = envu("EXE_GAP", 6);
+    for x in 0..w { for y in h - 3..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+    let (cx, cy) = (w / 2 - 20, h - 3 - 40);
+    let mut nex = 0;
+    for x in cx - ns / 2..cx + ns / 2 { for y in cy - ns / 2..cy + ns / 2 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt::default()); nex += 1; } }
+    let g = e.new_group();
+    let sx0 = cx + ns / 2 + gap;
+    // EXE_TGT: 표적 재질(기본 STEEL), EXE_TW·EXE_TH: 두께·높이 칸, EXE_PIN=1: 고정
+    let steel = std::env::var("EXE_TGT").ok().map(|k| e.db.id(&k)).unwrap_or(steel);
+    let (tw, th) = (envu("EXE_TW", 6), envu("EXE_TH", 12));
+    let pin = std::env::var("EXE_PIN").is_ok();
+    for x in sx0..sx0 + tw { for y in cy - th / 2..cy + th / 2 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { group: g, flags: if pin { 1 } else { 0 }, ..Default::default() }); } }
+    e.frame(false, false);
+    let nm = e.db.mats.len(); let base = nm * e.db.mtw * 4;
+    let exg = |db: &crate::mats::MatDb, mm: usize| -> [f32; 4] { let o = base + nm * 8 + mm * 4; [db.table[o], db.table[o + 1], db.table[o + 2], db.table[o + 3]] };
+    let x = TABLE.iter().find(|x| x.key == key);
+    let q_each = x.map(|x| x.q * 1e3 * e.db.table_mass(m)).unwrap_or(0.0);
+    println!("{key}: 장약 {nex}칸 {:.0} g, 폭발열 {:.1} kJ (입자당 {:.0} J), EXG {:?}", nex as f32 * e.db.table_mass(m), nex as f32 * q_each / 1e3, q_each, exg(&e.db, m));
+    // 기폭: 왼쪽 가장자리에 3000 °C 하나
+    e.spawn((cx - ns / 2) as f32 - 0.5, cy as f32 + 0.5, m, SpawnOpt { temp: Some(3000.0), ..Default::default() });
+    let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+    if let Some(dt) = std::env::var("EXE_DT").ok().and_then(|v| v.parse::<f32>().ok()) { e.dt = dt; }
+    let cs = crate::engine::cells_to_ms(1.0, e.db.sub);
+    let t0 = std::time::Instant::now();
+    for k in 0..nf {
+        // 프레임 벽시계 시간(GPU 끝날 때까지): 폭발 순간 세부 단계 쪼개기 비용을 main 예전 모델(HE_GAS=0)과 비교
+        let tf = std::time::Instant::now();
+        e.frame(true, false);
+        e.read_sync();
+        let fms = tf.elapsed().as_secs_f64() * 1e3;
+        let (mut ug, mut kg, mut ks, mut left, mut ngas, mut pmax, mut vg, mut gx) = (0.0f64, 0.0f64, 0.0f64, 0, 0, 0.0f32, 0.0f32, 0.0f32);
+        let (mut sp, mut sm, mut sn) = ([0.0f64; 2], 0.0f64, 0);
+        for s in 0..e.rb.n {
+            let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let mm = q[0].round() as usize; if mm == 0 || mm == wall { continue; }
+            let v2 = ((p[2] * cs).powi(2) + (p[3] * cs).powi(2)) as f64;
+            if mm == m { left += 1; }
+            if mm == pgas && q[3] > 1000.5 {
+                let src = q[3].round() as usize - 1000; let g4 = exg(&e.db, src); let mg = e.db.table_mass(src) as f64;
+                ug += g4[1] as f64 * (q[1] as f64 - 22.0); kg += 0.5 * mg * 1e-3 * v2; ngas += 1; pmax = pmax.max(e.rb.data[s * 8 + 5][3]); vg = vg.max(v2.sqrt() as f32); gx = gx.max((p[0] - cx as f32).abs().max((p[1] - cy as f32).abs()));
+            } else {
+                let mg = e.db.table_mass(mm) as f64; ks += 0.5 * mg * 1e-3 * v2;
+                if mm == steel { sp[0] += mg * (p[2] * cs) as f64; sp[1] += mg * (p[3] * cs) as f64; sm += mg; sn += 1; }
+            }
+        }
+        let nbr = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0].round() as usize == steel && (e.rb.data[s * 8 + 2][1] as i32) & 32 != 0).count();
+        if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("{key}_f{k:02}.png")), k as f32 / 60.0); }
+        if std::env::var("EXE_DBG").is_ok() { let mut hm: std::collections::BTreeMap<(usize, i32, i32), usize> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let mm = q[0].round() as usize; if mm == 0 || mm == wall || mm == steel { continue; } *hm.entry((mm, q[3].round() as i32 / 1000, (e.rb.data[s * 8 + 2][1] as i32) & (16 | 16384))).or_default() += 1; } println!("   재질(번호, aux/1000, 깃발 DET|DETGO): {hm:?}"); let fire = e.db.id("FIRE"); let (mut c, mut st, mut x0, mut x1, mut y0, mut y1, mut vs) = (0usize, 0f32, 1e9f32, -1e9f32, 1e9f32, -1e9f32, 0f32); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize != fire { continue; } let p = e.rb.data[s * 8]; c += 1; st += q[1]; x0 = x0.min(p[0]); x1 = x1.max(p[0]); y0 = y0.min(p[1]); y1 = y1.max(p[1]); vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } if c > 0 { println!("   불 {c}개 평균 {:.0}°C x {x0:.0}~{x1:.0} y {y0:.0}~{y1:.0} 평균 속도(칸/단계) {:.3}", st / c as f32, vs / c as f32); } }
+        let vs = if sm > 0.0 { ((sp[0] / sm).powi(2) + (sp[1] / sm).powi(2)).sqrt() } else { 0.0 };
+        println!("{key} f{k:02} t={:.2}ms: 남은 장약 {left} 가스 {ngas} 최고 {pmax:.0} bar 빠르기 {vg:.0} m/s 퍼짐 {gx:.0}칸 | 가스 내부 {:.2} kJ 가스 운동 {:.2} kJ 고체·기타 운동 {:.2} kJ | 표적 {sn}칸(깨짐 {nbr}) {:.0} m/s ({:.0}s, 프레임 {fms:.1} ms)",
+            e.sim_t * 1e3, ug / 1e3, kg / 1e3, ks / 1e3, vs, t0.elapsed().as_secs_f32());
     }
 }
