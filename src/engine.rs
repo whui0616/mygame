@@ -231,6 +231,8 @@ pub struct Engine {
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
+    /// 무거운 프레임을 GPU 시간 기준으로 나눠 내기 (gpu_guard.rs, TDR·장치 끊김 대비)
+    pub pace: crate::gpu_guard::Pace,
     awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, ev_all: u64, devs_live: bool, blast_dirty: bool,
     /// 잠자기 끄기 (비교 시험용; 환경 변수 NO_SLEEP로도)
     pub nosleep: bool,
@@ -586,7 +588,7 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
             heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
@@ -729,12 +731,20 @@ impl Engine {
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
         let air = self.air_due;
         let mut left = total; let mut ci = 0usize;
+        // 한 번에 GPU에 내는 일을 pace.chunk_ms(기본 250 ms) 안쪽으로: 무거운 장면에서만 MAX_SUB보다 잘게 나누고, 그때는 앞 묶음이 끝난 뒤 다음 묶음을 낸다
+        // (몇 초짜리 일을 한 번에 몰아 내면 GPU가 오래 붙잡혀 장치가 끊겼다: 데스크탑 shardlab-crash.txt 21건)
+        self.pace.update();
+        let cap = self.pace.chunk(MAX_SUB);
+        let paced = cap < MAX_SUB && total > cap;
+        if paced { self.pace.split_frames += 1; if std::env::var("PACE_DBG").is_ok() { eprintln!("pace f{} {total}단계를 {cap}씩 (세부 단계당 {:.2} ms)", self.frame_no, self.pace.ms_sub); } }
         while left > 0 {
-            let c = left.min(MAX_SUB);
+            let c = left.min(cap);
+            if paced && ci > 0 { self.pace.wait(&self.device); }
             let s0 = total - left;
             left -= c;
             self.air_due = air && left == 0;
             self.frame_chunk(true, false, c, pdt);
+            self.pace.submitted(&self.queue, c as u32);
             if self.trace_on && self.trace.is_some() { self.trace_read(c, s0, ci, total); }
             ci += 1;
         }
