@@ -454,8 +454,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           if ((flj & F_XFER) != 0 && (u32(u.pad2) & 268435456u) == 0u) { let x = xfer[j]; if (i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; ledH += x.w; }
             if (CRATER_SPLASH) { let x6 = xfer[6 * XNP() + j]; if (i32(x6.x + 0.5) - 1 == i) { ledP -= x6.yz; if (LED_DBG) { ledA -= x6.yz; } } }   // CRATER_SPLASH 둘째 장부 칸: 입구 분출 조각의 운동 에너지 몫을 탄 머리가 앞쪽 운동량으로 낸다
             if (i32(x.x + 0.5) - 1 == i) { if (LED_DBG) { ledA -= x.yz; } if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let w = dot(x.yz, vel) * 1e-3 * cS * cS; edAdd(select(select(select(28u, 27u, Rj.x < 0.5), 26u, (flj & F_PIN) != 0), 25u, sameGrp(grp, Rj.x)), w); edAdd(30u, x.w); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } }
-          if (MW_ROUTE && (flj & F_XFER2) != 0 && ledPh) { let x = xfer[(7 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } } }
-          if ((flj & F_XFER2) != 0 && ledPh) { let x = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (LED_LAG && grp > 0.5) { let x4 = xfer[(4 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x4.w) == u.step - 1 && i32(x4.z + 0.5) - 1 == i && x4.y > 0.0) { let cS = CELL_M * 60.0 * u.sub; let over = clamp(x4.x - dot(x.yz, P.zw) * 1e-3 * cS * cS, 0.0, x4.y); if (over > 0.0) { atomicAdd(&lst[LST_HNEG + u32(j)], u32(min(over * 100.0 + 0.5, 4.0e9))); } } } if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let tg = fract(x.w); edAdd(select(select(29u, 31u, tg > 0.2), 26u, tg > 0.4), dot(x.yz, vel) * 1e-3 * cS * cS); } if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
+          // MW_ROUTE: 보낸 쪽이 둘째 칸(판 틈 막기 반작용)도 썼으면 첫 칸 받는 번호를 음수로 적는다 → 그때만 둘째 칸을 읽는다(예전엔 F_XFER2 이웃마다 늘 읽어 맞는 프레임 +17%)
+          if ((flj & F_XFER2) != 0 && ledPh) { let x0 = xfer[(1 + ((u.step - 1) & 1)) * XNP() + j]; let x = vec4<f32>(abs(x0.x), x0.yzw);
+            if (MW_ROUTE && x0.x < 0.0 && i32(x0.w) == u.step - 1) { let xm = xfer[(7 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(xm.w) == u.step - 1 && i32(xm.x + 0.5) - 1 == i) { ledP -= xm.yz; if (LED_DBG) { accDB -= xm.yz / max(dt * mass, 1e-9); } } }
+            if (i32(x.w) == u.step - 1 && i32(x.x + 0.5) - 1 == i) { ledP -= x.yz; if (LED_LAG && grp > 0.5) { let x4 = xfer[(4 + ((u.step - 1) & 1)) * XNP() + j]; if (i32(x4.w) == u.step - 1 && i32(x4.z + 0.5) - 1 == i && x4.y > 0.0) { let cS = CELL_M * 60.0 * u.sub; let over = clamp(x4.x - dot(x.yz, P.zw) * 1e-3 * cS * cS, 0.0, x4.y); if (over > 0.0) { atomicAdd(&lst[LST_HNEG + u32(j)], u32(min(over * 100.0 + 0.5, 4.0e9))); } } } if (EDIAG && grp > 0.5) { let cS = CELL_M * 60.0 * u.sub; let tg = fract(x.w); edAdd(select(select(29u, 31u, tg > 0.2), 26u, tg > 0.4), dot(x.yz, vel) * 1e-3 * cS * cS); } if (LED_DBG) { accDB -= x.yz / max(dt * mass, 1e-9); } if (length(x.yz) > srcM) { srcM = length(x.yz); srcG = Rj.x; } } } }
           let jj = f32(j + 1);
           // 바로 옆이 막 폭굉한 폭약이면 폭굉 충격파(수 km/s)를 받는다: 폭약 덩어리 안에서 폭굉이 번진다 (본드로 붙은 이웃도)
           if ((flj & F_DET) != 0 && r < 1.5) { let om = ri(Qj.w) - 1000; if (om > 0 && om < NM && MT(om, 3).y > 0.0 && EX(om, 0).w <= 0.0) { vImp = max(vImp, ms2c(6000.0)); } }
@@ -1703,8 +1705,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (LED_LAG) { var c = 0.0; var hcap = 0.0; var tg = -1.0; if (xferTo >= 0 && !die && xTag < 0.1 && ld(xferTo, 2).x > 0.5) { let cS = CELL_M * 60.0 * u.sub; c = dot(xferOut, ld(xferTo, 0).zw) * 1e-3 * cS * cS; hcap = max(dTe, 0.0) * max(Ci, 0.05); tg = f32(xferTo); }
     xfer[(4 + (u.step & 1)) * XNP() + i] = vec4<f32>(c, hcap, tg + 1.0, f32(u.step)); }
   if (ED_SEND && EDIAG && xferTo >= 0 && !die && xTag < 0.1) { let cS = CELL_M * 60.0 * u.sub; edAdd(6u, select(0.0, dot(xferOut, ld(xferTo, 0).zw) * 1e-3 * cS * cS, ld(xferTo, 2).x > 0.5)); }
-  if (MW_ROUTE && mwTo >= 0 && xferTo >= 0 && !die) { xfer[(7 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(mwTo + 1), mwOut, f32(u.step)); }
-  if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(xferTo + 1), xferOut, f32(u.step) + select(0.0, xTag, EDIAG)); fl |= F_XFER2; }
+  let mwW = MW_ROUTE && mwTo >= 0 && xferTo >= 0 && !die;
+  if (mwW) { xfer[(7 + (u.step & 1)) * XNP() + i] = vec4<f32>(f32(mwTo + 1), mwOut, f32(u.step)); }
+  if (xferTo >= 0 && !die) { xfer[(1 + (u.step & 1)) * XNP() + i] = vec4<f32>(select(1.0, -1.0, mwW) * f32(xferTo + 1), xferOut, f32(u.step) + select(0.0, xTag, EDIAG)); fl |= F_XFER2; }
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpW = vec2<f32>(0.0); if (dpNW > 0.0) { dpW = dpSumW / dpNW; }

@@ -9,7 +9,7 @@ B=${1:-./target/release/shardlab}; shift
 SETS=${*:-off def combo_ts}
 COMBO="VAP_HC=1 COLL_EX_PV=600 MW_ROUTE=1 LED_LAG=1 GLASS_CRACK=1 PLUG=1 SPLAT=1 MOLT_HEAT=1 MPM_BAND=1 BAND_TAIL=1 PLATE_CTR=1 MUSH_DUCT=1"
 envof() { case $1 in
-  off) echo "VAP_HC=0 COLL_EX_PV=0 MW_ROUTE=0 LED_LAG=0 GLASS_CRACK=0 PLUG=0 SPLAT=0 MOLT_HEAT=0 MH_MASK=62 PLATE_CTR=0" ;;   # frag-energy-main 전 기본(모두 끔)
+  off) echo "VAP_HC=0 COLL_EX_PV=0 LED_LAG=0 GLASS_CRACK=0 PLUG=0 SPLAT=0 MOLT_HEAT=0 MH_MASK=62 PLATE_CTR=0" ;;   # frag-energy-main 전 기본(모두 끔)
   def) echo "" ;;   # 지금 기본(frag-energy-main: C4 묶음 켬)
   combo) echo "$COMBO" ;;
   combo_ts) echo "$COMBO TOUCH_SPLIT=1" ;;
