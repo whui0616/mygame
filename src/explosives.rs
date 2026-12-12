@@ -300,8 +300,13 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
     let x = TABLE.iter().find(|x| x.key == key);
     let q_each = x.map(|x| x.q * 1e3 * e.db.table_mass(m)).unwrap_or(0.0);
     println!("{key}: 장약 {nex}칸 {:.0} g, 폭발열 {:.1} kJ (입자당 {:.0} J), EXG {:?}", nex as f32 * e.db.table_mass(m), nex as f32 * q_each / 1e3, q_each, exg(&e.db, m));
-    // 기폭: 왼쪽 가장자리에 3000 °C 하나
-    e.spawn((cx - ns / 2) as f32 - 0.5, cy as f32 + 0.5, m, SpawnOpt { temp: Some(3000.0), ..Default::default() });
+    // EXE_SETTLE(기본 8): 기폭 전에 물리를 돌리는 프레임 수. 장약 크기(가장자리까지 거리)가 이웃끼리 풀려 맞춰지는 데 장약 반두께만큼 풀기가 든다(shock.rs가 프레임마다 앞 4 세부 단계에 푼다)
+    for _ in 0..envu("EXE_SETTLE", 8) { e.frame(true, false); }
+    // 기폭: 왼쪽 가장자리에 3000 °C 하나. 기다리는 동안 장약이 떨어져 움직였을 수 있으니 지금 자리에서 가운데 줄의 가장 왼쪽 장약 옆에
+    e.read_sync();
+    let (mut ix, mut iy) = ((cx - ns / 2) as f32 - 0.5, cy as f32 + 0.5);
+    { let mut best = f32::MAX; let mut yc = 0.0f32; let mut nn = 0.0f32; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize == m { yc += e.rb.data[s * 8][1]; nn += 1.0; } } if nn > 0.0 { yc /= nn; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if q[0].round() as usize == m && (p[1] - yc).abs() < 0.6 && p[0] < best { best = p[0]; ix = p[0] - 1.0; iy = p[1]; } } } }
+    e.spawn(ix, iy, m, SpawnOpt { temp: Some(3000.0), ..Default::default() });
     let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     if let Some(dt) = std::env::var("EXE_DT").ok().and_then(|v| v.parse::<f32>().ok()) { e.dt = dt; }
     let cs = crate::engine::cells_to_ms(1.0, e.db.sub);
@@ -329,7 +334,7 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
         let nbr = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0].round() as usize == steel && (e.rb.data[s * 8 + 2][1] as i32) & 32 != 0).count();
         // 표적 처음 칸(sx0..)마다 깨진 수: 두께 방향으로 어디까지 깨졌는지 (EXE_DBG)
         if std::env::var("EXE_DBG").is_ok() { let mut col = vec![0usize; tw as usize]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize != steel || (e.rb.data[s * 8 + 2][1] as i32) & 32 == 0 { continue; } let x0 = e.rb.data[s * 8][0]; let c = (x0 - sx0 as f32).floor() as i64; if c >= 0 && (c as usize) < tw as usize { col[c as usize] += 1; } } println!("   표적 칸별(앞→뒤) 깨짐 {col:?}"); }
-        if std::env::var("EXE_DBG").is_ok() { let mut rows = vec![0usize; th as usize]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if q[0].round() as usize != steel || p[0] < sx0 as f32 || p[0] >= (sx0 + tw) as f32 { continue; } let r = (p[1] - (cy - th / 2) as f32).floor() as i64; if r >= 0 && (r as usize) < th as usize { rows[r as usize] += 1; } } let open = rows.iter().filter(|&&c| c == 0).count(); let thin = rows.iter().map(|&c| c).min().unwrap_or(0); println!("   뚫린 줄 {open} / {th}, 가장 얇은 줄 {thin}칸"); }
+        if std::env::var("EXE_DBG").is_ok() { let mut rows = vec![0usize; th as usize]; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if q[0].round() as usize != steel || (e.rb.data[s * 8 + 2][1] as i32) & 32 != 0 || p[0] < sx0 as f32 - 1.0 || p[0] >= (sx0 + tw) as f32 + 1.0 { continue; } let r = (p[1] - (cy - th / 2) as f32).floor() as i64; if r >= 0 && (r as usize) < th as usize { rows[r as usize] += 1; } } let open = rows.iter().filter(|&&c| c == 0).count(); let thin = rows.iter().map(|&c| c).min().unwrap_or(0); println!("   뚫린 줄 {open} / {th}, 가장 얇은 줄 {thin}칸 (안 깨진 칸만)"); if std::env::var("EXE_ROWS").is_ok() { println!("   줄별 {rows:?}"); } }
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("{key}_f{k:02}.png")), k as f32 / 60.0); }
         if std::env::var("EXE_DBG").is_ok() { let mut hm: std::collections::BTreeMap<(usize, i32, i32), usize> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let mm = q[0].round() as usize; if mm == 0 || mm == wall || mm == steel { continue; } *hm.entry((mm, q[3].round() as i32 / 1000, (e.rb.data[s * 8 + 2][1] as i32) & (16 | 16384))).or_default() += 1; } println!("   재질(번호, aux/1000, 깃발 DET|DETGO): {hm:?}"); let fire = e.db.id("FIRE"); let (mut c, mut st, mut x0, mut x1, mut y0, mut y1, mut vs) = (0usize, 0f32, 1e9f32, -1e9f32, 1e9f32, -1e9f32, 0f32); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize != fire { continue; } let p = e.rb.data[s * 8]; c += 1; st += q[1]; x0 = x0.min(p[0]); x1 = x1.max(p[0]); y0 = y0.min(p[1]); y1 = y1.max(p[1]); vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } if c > 0 { println!("   불 {c}개 평균 {:.0}°C x {x0:.0}~{x1:.0} y {y0:.0}~{y1:.0} 평균 속도(칸/단계) {:.3}", st / c as f32, vs / c as f32); } }
         let vs = if sm > 0.0 { ((sp[0] / sm).powi(2) + (sp[1] / sm).powi(2)).sqrt() } else { 0.0 };

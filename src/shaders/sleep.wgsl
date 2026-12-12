@@ -70,8 +70,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   workgroupBarrier();
   var awake = false;
   if (gid.x < u.count) { awake = decide(i32(gid.x)); }
-  // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다
-  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON && (!SOLO_MARCH || (ri(cur[o + 2].y) & F_SOLO) == 0)) { var v = length(cur[o].zw);
+  // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다. 화약·폭약 연기(F_PSMOKE)도 뺀다: 고체는 gas_block이 막아 주고 부딪쳐 줄 일이 없다
+  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON && (!SOLO_MARCH || (ri(cur[o + 2].y) & F_SOLO) == 0) && !(PSMOKE_NOSPLIT && m == M_SMOKE && (ri(cur[o + 2].y) & F_PSMOKE) != 0)) { var v = length(cur[o].zw);
     // 화약 가스: 압력이 큰 가스가 한 단계에 0.3칸 넘게 밀리지 않을 만큼 세부 단계를 쪼개게 '가상 속도'를 낸다 (propgas.wgsl 상한과 같은 식)
     if (m == M_PGAS) { v = select(0.0, v, (u32(u.pad3) & 2u) != 0u || cur[o + 1].w > 1000.5);   // 고폭약 생성 가스는 제 빠르기(수 km/s)로도 쪼갠다
       let pb = cur[o + 5].w * 1e5; if (pb > 0.0) { let s = 1.0 / (60.0 * u.sub); let a1 = 3.0 * PG_A * pb / (pgMassA(cur[o + 1].w) * 1e-3) * s * s / CELL_M; v = max(v, 0.5 * sqrt(a1 / 0.3)); } } if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
