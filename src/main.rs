@@ -16,6 +16,7 @@ mod capture;
 mod propgas;
 mod circuit;
 mod detspread;
+mod shock;
 mod du;
 mod engine;
 mod explosives;

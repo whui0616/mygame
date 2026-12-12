@@ -56,9 +56,9 @@ fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 // 폭굉 생성 가스 (src/explosives.rs EXG): (입자 하나가 내는 가스 mol, 열용량 J/K, 폭발열 J, 0). x가 0이면 예전 폭풍 마당 방식
 fn EXG(m: i32) -> vec4<f32> { return matT[NM * MTW + NM * 2 + m]; }
 // 고폭약에서 온 화약 가스(aux = 1000 + 폭약 재질): 질량·열용량은 그 폭약 것
-const BRIS_N: f32 = 2.0; const BRIS_K: f32 = 0.3;
+// BRIS_N·BRIS_K는 common.wgsl (shock.wgsl도 씀)
 // 고폭약 생성 가스의 빠르기(어림, 폭발열에서 √(2Q)·1.5 안팎)와 그때 한 세부 단계에 가도 되는 칸 수
-const HE_VREQ: f32 = 6000.0; const HE_CELLS: f32 = 2.0;
+const HE_VREQ: f32 = 6000.0;   // HE_CELLS는 engine.rs가 넣는다
 fn pgSrc(aux: f32) -> i32 { let o = ri(aux) - 1000; if (o > 0 && o < NM) { return o; } return 0; }
 fn ld(i: i32, k: i32) -> vec4<f32> { return cur[i * 8 + k]; }
 fn gTex(g: f32) -> vec2<i32> { let gi = gIdx(g); return vec2<i32>(gi % GSW, gi / GSW); }
@@ -288,7 +288,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let Ci = heatC(mat, kind, mass, Q.w);
   let edK0 = dot(P.zw, P.zw); let edT0 = Q.y; var edKs = edK0;   // EDIAG: 이 패스 앞 운동·열
   var condT = 0.0; var condK = 0.0;
-  var pgNb = 0.0; var pgInit = false; var briS = false;   // 맞닿은 화약 가스의 압력 (bar): 뜨거운 가스가 화약 알갱이 사이로 밀려 들어가 불이 더 빨리 번진다
+  var pgNb = 0.0; var pgInit = false; var briS = false;
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
   var newMat = -1;
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
@@ -450,7 +450,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 그래서 붙인 장약은 강철에 한두 칸, 콘크리트·돌은 몇 칸 파이고, 흑색 화약(폭연, 충격 없음)은 이 몫이 없다
             if (mj == M_PGAS && r < 1.5 && kind == 1 && !infinite && m3.y <= 0.0) {
               let hs = pgSrc(Qj.w);
-              if (hs > 0) { let Lj = ld(j, 5); let Vj = max(Lj.y / (1.0 + 2.0 * HE_DEPTH * max(-Lj.z, 0.0)), 1.0); if (EX(hs, 1).z * pow(Vj, -BRIS_N) > MT(mat, 5).x * BRIS_K) { briS = true; } }
+              if (hs > 0) { let Lj = ld(j, 5); let Vj = max(select(Lj.y / (1.0 + 2.0 * HE_DEPTH * max(-Lj.z, 0.0)), Lj.y, HE_SHOCK && BRIS_REAL), 1.0); let sg = EX(hs, 1).z * pow(Vj, -BRIS_N);
+              if (sg > MT(mat, 5).x * BRIS_K) { briS = true; } }
             }
             continue;
           }
@@ -1183,6 +1184,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let e0 = select(EX(M_PGAS, 0), EX(M_SPOW, 0), spg); let e1 = select(EX(M_PGAS, 1), EX(M_SPOW, 1), spg);
     // 고폭약 생성 가스: 이미 다 반응했다(ub = 0). 열용량은 그 폭약 것(EXG)
     let heSrc = pgSrc(aux); let heG = heSrc > 0;
+    if (HE_SHOCK && heG && !frozen && atomicLoad(&pg[PG_CTL + 7]) < 32) { atomicMax(&pg[PG_CTL + 7], 64); }
     var n = L0.x; let Vp = L0.y; var ub = L0.z;
     var V = max(Vp, 1.0);
     if (pgOn) {
@@ -1286,8 +1288,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 한 세부단계에 0.5칸 넘게 움직이지 않는다 (칸 건너뛰기 방지). 속도는 그대로 두고 엔진이 다음 프레임부터 단계를 쪼갠다
     var mv = vel * dt; let ml = length(mv);
     // 홀로 날 수 있는 빠른 낱개 조각 후보(덩어리 아님, 고정 아님, 기본 세부 단계에 0.45칸 넘게): 번호만 solo 목록에 넣는다.
+    // 덩어리 번호가 남은 깨진 조각(F_BROKEN, 강체 맞춤에서 빠진 낱개)도 넣는다 (SOLO_BROKEN): 폭약이 판 겉면을 2 km/s로 떼어 내면 그 조각 하나 때문에 두세 프레임을 100배 넘게 쪼갰다
     // 이웃 보기와 칸 격자 행진은 solo.wgsl이 phys 뒤에 후보만 따로 한다 (여기 이웃 고리에 넣으면 낱개가 없는 평소 장면도 phys가 느려졌다)
-    let cand = SOLO_MARCH && (u32(u.pad3) & 32u) != 0u && length(vel) > 0.45 && !inBody && grp < 0.5 && kind >= 1 && kind <= 3 && !pinned && !fixedMat && u.edge != 2;
+    let cand = SOLO_MARCH && (u32(u.pad3) & 32u) != 0u && length(vel) > 0.45 && !inBody && (grp < 0.5 || (SOLO_BROKEN && broken)) && kind >= 1 && kind <= 3 && !pinned && !fixedMat && u.edge != 2;
     let dClamp = solid && !broken && grp < 0.5 && ductM(mat) && (u32(u.pad2) & 65536u) == 0u;
     if (cand) { let k = atomicAdd(&sol[0], 1u); if (k == 0u) { atomicAdd(&sol[4], 1u); } if (k + 5u < arrayLength(&sol)) { if (k % 64u == 0u) { atomicAdd(&sol[1], 1u); } atomicStore(&sol[k + 5u], u32(i) | select(0u, 0x80000000u, dClamp)); } }
     if (ml > 0.5) { mv *= 0.5 / ml;
@@ -1510,9 +1513,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (m3.y > 0.0 && shockOk && !infinite) { detonate = true; }
     // 폭굉 면이 이 세부 단계에 여기까지 왔다 (detspread.wgsl: 폭속 × 시간만큼 번짐)
     if ((fl0 & F_DETGO) != 0 && m3.y > 0.0 && !infinite && !frozen) { detonate = true; }
+    // 판 속 충격 패스(shock.wgsl)를 깨운다: 고폭약이 터지거나 그 생성 가스가 있는 동안 + 64 세부 단계(충격이 판 속을 다 지나갈 때까지)
+    if (HE_SHOCK && detonate && EXG(mat).x > 0.0) { atomicMax(&pg[PG_CTL + 7], 64); }
     // 손상
     if (!infinite) {
       if (briS) { hp = 0.0; }
+      // 판 속 충격(HE_SHOCK) 손상은 shock.wgsl이 체력(hp)에 넣는다
       hp -= dmg * dt;
       if (hp <= 0.0) {
         // 폭약: 충격으로 부서질 만큼 맞았어도 감도 속도를 넘는 충돌이어야 터진다. 아니면 금만 가고 그대로 남는다
