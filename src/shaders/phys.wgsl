@@ -222,7 +222,10 @@ fn writeAll(i: i32, P: vec4<f32>, Q: vec4<f32>, R: vec4<f32>, B0: vec4<f32>, B1:
 fn shockV(m: i32) -> f32 {
   if (m == M_NITRO) { return 3.0; } if (m == M_GUNPOW) { return 60.0; } if (m == M_HEX) { return 700.0; }
   if (m == M_SPOW) { return 150.0; }   // 무연화약(니트로셀룰로스)은 흑색 화약보다 충격에 둔하다
-  if (m == M_PRIMER) { return 8.0; }   // 뇌관(뇌홍): 공이로 때리는 정도에 터진다
+  if (m == M_PRIMER) { return 8.0; }
+  // 군용 폭약 충격 감도(맞는 속도 m/s): 낙추 감도 PETN 3 J < RDX·HMX 7 J < 콤포지션 B < TNT 15 J. C-4·셈텍스는 결합제 덕에 총알에도 잘 안 터진다
+  if (m == M_PETN) { return 350.0; } if (m == M_DETCORD) { return 500.0; } if (m == M_HMX) { return 700.0; } if (m == M_COMPB) { return 850.0; }
+  if (m == M_C4) { return 1300.0; } if (m == M_SEMTEX) { return 1200.0; }   // 뇌관(뇌홍): 공이로 때리는 정도에 터진다
   if (m == M_ERA) { return 1200.0; } if (m == M_FGAS) { return 1e9; }
   return 1000.0;
 }
