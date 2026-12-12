@@ -5,7 +5,7 @@ mod airvap;
 mod airwall;
 mod bondfix;
 mod joint;
-mod heavy;
+mod heavy; mod gsplit;
 mod lsm;
 mod mpm;
 mod airwave;
