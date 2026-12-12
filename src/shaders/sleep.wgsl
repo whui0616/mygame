@@ -17,6 +17,8 @@
 // 잠든(계산하지 않는) 입자는 여기서 A→B로 옮긴다. 깨어 있는 입자는 phys가 B에 쓴다
 @group(0) @binding(10) var<storage, read_write> nxt: array<vec4<f32>>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+// 화약 가스 입자 질량 g: 고폭약 생성 가스(aux = 1000 + 폭약 재질)는 그 폭약 질량, 아니면 흑색 화약 가스
+fn pgMassA(aux: f32) -> f32 { let o = ri(aux) - 1000; if (o > 0 && o < NM) { return MT(o, 0).y; } return MT(M_PGAS, 0).y; }
 fn smp(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSampleLevel(t, sLin, uv, 0.0); }
 fn nucMat(m: i32, aux: f32) -> i32 { if ((m == M_MOLTEN || m == M_VAPOR) && aux > 0.5 && aux < 999.0) { return ri(aux); } return m; }
 fn mark(p: vec2<f32>) { slp[blk(p)] = u32(u.step); }
@@ -55,9 +57,13 @@ fn decide(i: i32) -> bool {
   if (HEAT_RING && !awake && atomicLoad(&lst[LST_HACC + u32(i)]) != 0u) { awake = true; mark(P.xy); }
   // 닻(고정 입자)은 자기 덩어리가 깨어 있으면 같이 깬다: 닻 하중(덩어리가 받은 운동량)은 닻 입자의 phys가 세는데, 맞은 자리에서 먼
   // 판 끝의 닻이 잠들어 있으면 하중을 한 번도 세지 않아 아무리 세게 쳐도 핀이 풀리지 않았다 (지난 단계 표시를 본다: 이번 단계 표시는 순서가 정해지지 않음)
-  if (!awake && (fl & F_PIN) != 0 && kind == 1 && R.x > 0.5 && u32(u.step) - slp[SLP_G0 + gIdx(R.x)] <= 1u) { awake = true; mark(P.xy); }
+  // 강체 덩어리는 통째로 깨어 있는다(GROUP_WAKE): 일부만 잠들면 형상 맞춤이 어긋나 쌓인 더미가 안 잠들 때보다 2~3배 떨려 영영 잠들지 못했다.
+  // 닻 깨움·덩어리 깨움만으로 깬 입자는 둘레 구역 표시와 덩어리 표시(아래)를 새로 하지 않는다: 하면 "덩어리 깸 → 닻 깸·구역 표시 → 둘레가 다 깸 →
+  // 덩어리 깸" 고리가 되어 멈춘 고정 블록·고정 판이 영영 잠들지 못했다 (s:range 깨어 있는 입자 7.6천 → 2.3천). PIN_WAKE_LOOP=1이면 예전처럼
+  var pinOnly = false;
+  if (!awake && ((fl & F_PIN) != 0 || (GROUP_WAKE && (fl & F_BROKEN) == 0)) && kind == 1 && R.x > 0.5 && u32(u.step) - slp[SLP_G0 + gIdx(R.x)] <= 1u) { awake = true; pinOnly = !PIN_WAKE_LOOP; if (PIN_WAKE_LOOP) { mark(P.xy); } }
   // 깨어 있는 고체가 있는 덩어리만 이번 단계에 덩어리 합(gsum)을 낸다
-  if (awake && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); }
+  if (awake && !pinOnly && kind == 1 && R.x > 0.5 && (fl & F_BROKEN) == 0) { slp[SLP_G0 + gIdx(R.x)] = u32(u.step); }
   return awake;
 }
 var<workgroup> wn: atomic<u32>;
@@ -70,10 +76,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
   workgroupBarrier();
   var awake = false;
   if (gid.x < u.count) { awake = decide(i32(gid.x)); }
-  // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다
-  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON && (!SOLO_MARCH || (ri(cur[o + 2].y) & F_SOLO) == 0)) { var v = length(cur[o].zw);
+  // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다. 화약·폭약 연기(F_PSMOKE)도 뺀다: 고체는 gas_block이 막아 주고 부딪쳐 줄 일이 없다
+  if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON && (!SOLO_MARCH || (ri(cur[o + 2].y) & F_SOLO) == 0) && !(PSMOKE_NOSPLIT && m == M_SMOKE && (ri(cur[o + 2].y) & F_PSMOKE) != 0)) { var v = length(cur[o].zw);
     // 화약 가스: 압력이 큰 가스가 한 단계에 0.3칸 넘게 밀리지 않을 만큼 세부 단계를 쪼개게 '가상 속도'를 낸다 (propgas.wgsl 상한과 같은 식)
-    if (m == M_PGAS) { v = select(0.0, v, (u32(u.pad3) & 2u) != 0u); let pb = cur[o + 5].w * 1e5; if (pb > 0.0) { let s = 1.0 / (60.0 * u.sub); let a1 = 3.0 * PG_A * pb / (MT(M_PGAS, 0).y * 1e-3) * s * s / CELL_M; v = max(v, 0.5 * sqrt(a1 / 0.3)); } } if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
+    if (m == M_PGAS) { v = select(0.0, v, (u32(u.pad3) & 2u) != 0u || cur[o + 1].w > 1000.5);   // 고폭약 생성 가스는 제 빠르기(수 km/s)로도 쪼갠다
+      let pb = cur[o + 5].w * 1e5; if (pb > 0.0) { let s = 1.0 / (60.0 * u.sub); let a1 = 3.0 * PG_A * pb / (pgMassA(cur[o + 1].w) * 1e-3) * s * s / CELL_M; v = max(v, 0.5 * sqrt(a1 / 0.3)); } } if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
   wk[li] = select(0u, 1u, awake || gid.x >= u.count);
   var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }

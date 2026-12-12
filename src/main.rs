@@ -5,7 +5,7 @@ mod airvap;
 mod airwall;
 mod bondfix;
 mod joint;
-mod heavy;
+mod heavy; mod gsplit;
 mod lsm;
 mod mpm;
 mod airwave;
@@ -16,6 +16,7 @@ mod capture;
 mod propgas;
 mod circuit;
 mod detspread;
+mod shock;
 mod du;
 mod engine;
 mod explosives;
@@ -545,9 +546,48 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         let vine = e.db.id("VINE"); let g = e.new_group();
         for x in 150..170 { for y in h - 60..h - 30 { if y >= h - 40 { continue; } e.spawn(x as f32 + 0.5, y as f32 + 0.5, vine, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "tesla" {
+        // 테슬라 코일 불꽃: 코일 기둥(x 120..124, 높이 30칸) 오른쪽 PROBE_GAP칸(기본 40) 떨어진 곳에 강철 기둥. 불꽃 수·닿은 수·평균 길이·도달 거리를 찍는다
+        let tesla = e.db.id("TESLA"); let steel = e.db.id("STEEL");
+        let gap = std::env::var("PROBE_GAP").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(40);
+        for x in 120..124 { for y in h - 34..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, tesla, SpawnOpt::default()); } }
+        if gap > 0 { let tx = 124 + gap; for x in tx..tx + 4 { for y in h - 34..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, steel, SpawnOpt { flags: 1, ..Default::default() }); } } }
+        let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+        for k in 0..nf { e.frame(true, false); if k % 4 == 0 { e.read_sync(); } }
+        e.read_sync();
+        let (mut tmax, mut pl) = (f32::MIN, 0); let plasma = e.db.id("PLASMA");
+        for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0] as usize; if m == steel { tmax = tmax.max(e.rb.data[q * 8 + 1][1]); } if m == plasma { pl += 1; } }
+        println!("테슬라: 불꽃 {} · 물체에 닿음 {} · 닿은 불꽃 평균 길이 {:.1}칸 · 도달 거리 {:.1}칸 · 강철 최고 {:.0}°C · 플라스마 {pl}", e.fx.arcs, e.fx.arc_hits, e.fx.arc_len_sum / e.fx.arc_hits.max(1) as f64, e.fx.arc_reach, tmax);
+        return;
     } else if sc == "drop" {
         let conc = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("CONCRETE".into())); let g = e.new_group();
         for dy in -7i32..=7 { for dx in -7i32..=7 { if dx * dx + dy * dy > 49 { continue; } e.spawn(240.5 + dx as f32, 60.5 + dy as f32, conc, SpawnOpt { group: g, ..Default::default() }); } }
+    } else if sc == "utube" {
+        // U자관 수면 평형: 그릇(벽 100·220) 가운데 칸막이(x 159..161, 바닥 위 PROBE_GAP(12)칸은 뚫림)로 나누고 왼쪽에만 물을 채운다.
+        // 프레임마다 왼쪽·오른쪽 물 높이(물 입자 수 ÷ 폭, 칸)를 찍는다. 실제는 양쪽 수면이 같아진다
+        let gap = std::env::var("PROBE_GAP").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(12);
+        let liq = e.db.id(&std::env::var("PROBE_LIQ").unwrap_or("WATER".into()));
+        for y in h - 80..h - 4 - gap { for x in 159..162 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let top = std::env::var("PROBE_FILL").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(50);
+        for x in 102..159 { for y in h - 4 - top..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, liq, SpawnOpt::default()); } }
+        for x in 159..162 { for y in h - 4 - gap..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, liq, SpawnOpt::default()); } }
+        let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+        for k in 0..nf {
+            e.frame(true, false);
+            if k % 30 == 29 || k == nf - 1 { e.read_sync(); let (mut l, mut r, mut n) = (0usize, 0usize, 0usize); let mut vmax = 0.0f32;
+                for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0]; if m < 0.5 || (m as usize != liq && e.db.mats[m as usize].kind != 3) { continue; } let p = e.rb.data[q * 8]; n += 1;
+                    if p[1] < (h - 4 - gap) as f32 { if p[0] < 159.0 { l += 1; } else if p[0] >= 162.0 { r += 1; } }
+                    vmax = vmax.max((p[2] * p[2] + p[3] * p[3]).sqrt()); }
+                // 실제 수면: 열마다 가장 위 액체 입자 y의 가운데 값 (바닥 h-4에서 잰 높이)
+                let mut cols = vec![f32::MAX; 240];
+                for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0]; if m < 0.5 || (m as usize != liq && e.db.mats[m as usize].kind != 3) { continue; } let p = e.rb.data[q * 8]; let c = p[0].floor() as usize; if c < 240 { cols[c] = cols[c].min(p[1]); } }
+                let med = |a: usize, b: usize| { let mut v: Vec<f32> = cols[a..b].iter().cloned().filter(|y| *y < f32::MAX).collect(); v.sort_by(|x, y| x.partial_cmp(y).unwrap()); if v.is_empty() { 0.0 } else { (h - 4) as f32 - v[v.len() / 2] } };
+                if k == nf - 1 && std::env::var("PROBE_MAP").is_ok() { let mut g = vec![vec![b' '; 130]; 45]; for q in 0..e.rb.n { let m = e.rb.data[q * 8 + 1][0]; if m < 0.5 { continue; } let p = e.rb.data[q * 8]; let (cx, cy) = (p[0] as i32 - 96, p[1] as i32 - (h - 44)); if cx >= 0 && cx < 130 && cy >= 0 && cy < 45 { let c = &mut g[cy as usize][cx as usize]; let ch = if m as usize == liq { b'~' } else { b'#' }; if *c == b' ' || ch == b'#' { *c = ch; } else if *c == b'~' { *c = b'o'; } } } for row in g { println!("|{}", String::from_utf8_lossy(&row)); } }
+                println!("{k}: 표면 왼쪽 {:.1}칸 · 오른쪽 {:.1}칸 · 차이 {:.1}칸 · 움직임 {}", med(105, 156), med(165, 217), med(105, 156) - med(165, 217), e.rb.moving);
+                // 칸막이 아래 틈 위 높이 = gap + (입자 수 / 폭)
+                println!("{k}: 왼쪽 수면 {:.1}칸 · 오른쪽 수면 {:.1}칸 · 차이 {:.1}칸 · 액체 {n} · 최고 속도 {:.3}", gap as f32 + l as f32 / 57.0, gap as f32 + r as f32 / 58.0, (l as f32 / 57.0) - (r as f32 / 58.0), vmax); }
+        }
+        return;
     } else if sc == "pour" {
         for x in 102..220 { for y in h - 40..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
         let sand = e.db.id("SAND");
@@ -565,6 +605,17 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         demo(e);
     } else if let Some(key) = sc.strip_prefix("s:") {
         match scenes::build(&e.db, key) { Some(s) => { scenes::commit(e, &s); } None => println!("장면 없음: {key}") }
+    } else if sc == "creep" {
+        // 잠들기 문턱(DEPS) 시험: 느리게 움직이는 것들이 잠들어 얼지 않는지. 비탈 위 돌 덩어리, 살짝 기운 나무 기둥, 가파른 모래 더미, 물 붓기
+        let (stone, wood, sand) = (e.db.id("STONE"), e.db.id("WOOD"), e.db.id("SAND"));
+        let sl: f32 = std::env::var("PROBE_SLOPE").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
+        for x in 240..400 { let top = h - 5 - ((400 - x) as f32 / sl) as i32; for y in top..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }
+        let g = e.new_group(); let bx = 250;
+        for x in bx..bx + 8 { let top = h - 5 - ((400 - x) as f32 / sl) as i32; for y in 1..=4 { e.spawn(x as f32 + 0.5, (top - y) as f32 + 0.5, stone, SpawnOpt { group: g, ..Default::default() }); } }
+        let gp = e.new_group(); let lean: f32 = std::env::var("PROBE_LEAN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.08);
+        for y in 0..30 { for x in 0..2 { e.spawn(120.5 + x as f32 + y as f32 * lean, (h - 5 - y) as f32 + 0.5, wood, SpawnOpt { group: gp, ..Default::default() }); } }
+        for y in 0..24 { for x in (170 - (24 - y))..(170 + (24 - y)) { e.spawn(x as f32 + 0.5, (h - 5 - y) as f32 + 0.5, sand, SpawnOpt::default()); } }
+        for x in 30..60 { for y in h - 60..h - 30 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "edge" {
         for x in 440..480 { for y in h - 60..h - 4 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, water, SpawnOpt::default()); } }
     } else if sc == "sink" {
@@ -591,8 +642,31 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             if k == f + 20 { e.read_sync(); let wt = e.db.id("TUNG") as f32; let moved = SHOT0.with(|s0| { let s0 = s0.borrow(); (0..s0.len().min(e.rb.n)).filter(|&s| { let q = e.rb.data[s * 8 + 1]; q[0] > 0.5 && (q[0] - wt).abs() > 0.5 && { let p = e.rb.data[s * 8]; (p[0] - s0[s][0]).hypot(p[1] - s0[s][1]) > 1.0 } }).count() });
                 println!("발사 20프레임 뒤 1칸 넘게 움직인 표적 입자 {moved}"); }
         }
+        // PROBE_BOMB=프레임: 사용자 영상(12-12) 재현. 왼쪽에서 복합 탄(뇌관 앞 1줄 + 파편 폭약 + 강철 뒤)을 PROBE_BOMB_MS(350) m/s로 몸통 높이(PROBE_BOMB_Y 150)에 쏜다.
+        // 뒤로 프레임마다 인체 조직 입자의 질량 가중 평균 속도·최고 속도·운동 에너지와 탄 쪽 운동량을 찍는다
+        if let Some(f) = std::env::var("PROBE_BOMB").ok().and_then(|v| v.parse::<usize>().ok()) {
+            let bms: f32 = std::env::var("PROBE_BOMB_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(350.0);
+            if k == f { let (pr, fr, st) = (e.db.id("PRIMER"), e.db.id("FRAG"), e.db.id("STEEL")); let g = e.new_group(); let v = engine::ms_to_cells(bms, e.db.sub as u32);
+                let y0: f32 = std::env::var("PROBE_BOMB_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(150.0); let x0: f32 = std::env::var("PROBE_BOMB_X").ok().and_then(|v| v.parse().ok()).unwrap_or(250.0);
+                for y in 0..5 { e.spawn(x0 + 8.5, y0 + y as f32 + 0.5, pr, SpawnOpt { vx: v, group: g, ..Default::default() });
+                    for x in 2..8 { e.spawn(x0 + x as f32 + 0.5, y0 + y as f32 + 0.5, fr, SpawnOpt { vx: v, group: g, ..Default::default() }); }
+                    for x in 0..2 { e.spawn(x0 + x as f32 + 0.5, y0 + y as f32 + 0.5, st, SpawnOpt { vx: v, group: g, ..Default::default() }); } }
+                println!("복합 탄 발사: 41입자 {bms} m/s 덩어리 {g}"); }
+            if k >= f && (k - f) % 3 == 0 && k <= f + 60 { e.read_sync(); let (mut m, mut px, mut py, mut ke, mut vmax, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f32, 0);
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let mi = q[0] as usize; let base = if e.db.mats[mi].kind >= 3 && q[3] > 0.5 { q[3] as usize } else { mi };
+                    if !["SKIN","FAT","BONE","BRAIN","MUSCLE","CART","ORGAN","TENDON","SCLERA","CORNEA","LENS","VITREOUS","ENAMEL","DENTIN","VESSEL","CORD","CSF","MARROW","TONGUE","MUCOSA","LUNG","HAIR","BLOOD"].iter().any(|k| e.db.ids.get(*k) == Some(&base)) { continue; }
+                    let p = e.rb.data[s * 8]; let ms = e.db.table_mass(mi) as f64 * 1e-3; let vx = engine::cells_to_ms(p[2], e.db.sub) as f64; let vy = engine::cells_to_ms(p[3], e.db.sub) as f64;
+                    m += ms; px += ms * vx; py += ms * vy; ke += 0.5 * ms * (vx * vx + vy * vy); vmax = vmax.max((vx * vx + vy * vy).sqrt() as f32); n += 1; }
+                println!("bomb f{}: 조직 {n}개 {:.2} kg · 평균 v ({:+.2},{:+.2}) m/s · 최고 {:.0} m/s · KE {:.0} J", k - f, m, px / m.max(1e-9), py / m.max(1e-9), vmax, ke); }
+        }
         let tf = std::time::Instant::now();
         e.frame(true, false);
+        if sc == "creep" && k % 100 == 99 { e.read_sync(); let (stone, wood, sand) = (e.db.id("STONE") as f32, e.db.id("WOOD") as f32, e.db.id("SAND") as f32);
+            let (mut sx, mut sn, mut wtop, mut wty, mut s0, mut s1, mut sy, mut wa0, mut wa1) = (0f64, 0, 0f32, 1e9f32, 1e9f32, -1e9f32, 1e9f32, 1e9f32, -1e9f32);
+            for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1][0]; let p = e.rb.data[i * 8];
+                if q == stone { sx += p[0] as f64; sn += 1; } if q == wood && p[1] < wty { wty = p[1]; wtop = p[0]; }
+                if q == sand { s0 = s0.min(p[0]); s1 = s1.max(p[0]); sy = sy.min(p[1]); } if (q - e.db.id("WATER") as f32).abs() < 0.1 { wa0 = wa0.min(p[0]); wa1 = wa1.max(p[0]); } }
+            println!("creep f{k}: 비탈 돌 x {:.3} · 기둥 꼭대기 ({wtop:.2}, {wty:.2}) · 모래 폭 {s0:.1}..{s1:.1} 꼭대기 {sy:.2} · 물 폭 {wa0:.1}..{wa1:.1} · 깨어 있음 {}", sx / sn.max(1) as f64, e.awake_count()); }
         if let Some(p) = e.prof.as_mut() { p.frames += 1; if k % 50 == 49 { println!("{k}: {}", p.report()); } }
         if let Some(ti) = std::env::var("PROBE_TRACE").ok().and_then(|v| v.parse::<usize>().ok()) { if (25..34).contains(&k) { e.read_sync(); let d = &e.rb.data[ti * 8..ti * 8 + 8]; println!("추적 f{k}: P{:?} Q{:?} R{:?} S{:?}", d[0], d[1], d[2], d[7]);
             if k == 25 || k == 29 { let mut cols: std::collections::BTreeMap<i32, String> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - 334.0).abs() < 0.5 && p[1] > 160.0 && p[1] < 210.0 { cols.entry(p[1] as i32).or_default().push_str(&format!("{}({}) ", e.db.mats[q[0] as usize].name, e.rb.data[s * 8 + 2][1])); } } println!("  열 334: {:?}", cols); } } }
@@ -694,6 +768,7 @@ fn probe() {
         if sc == "primer" { cannon::primer(&mut e); return; }
         if sc == "percussion" { cannon::percussion(&mut e); return; } if let Some(k) = sc.strip_prefix("bounce:") { bounce::probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
+    if let Ok(m) = std::env::var("PROBE_EXE") { explosives::probe_energy(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));
     let (w, h) = (e.w as i32, e.h as i32);
     for x in 0..w { for y in h - 6..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, wall, SpawnOpt::default()); } }

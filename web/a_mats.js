@@ -367,6 +367,17 @@ MECH_X[PRIMER] = { st: .1 };
 const SPOW = 183;
 def(SPOW, { name: '무연화약', kind: K_POWDER, dens: 1.2, c: [96, 104, 84], v: 10, drag: .03, slip: .75, flam: .9, ign: 170, cond: .05, blast: { r: 4, P: 30 }, d: '현대 대포·총에 쓰는 화약. 흑색 화약보다 같은 무게로 3배 넘는 가스를 내고 연기가 거의 없어요. 열린 곳에서는 천천히 타고, 갇혀서 압력이 오를수록 빨리 타요.' });
 MECH_X[SPOW] = { fr: .7 };
+// ── 184~189: 실제 군용 폭약 (2026-12-12, 설치형 전용). 공개된 편람 값(밀도, 폭속, 폭발열, 가스량, 폭발 온도: LLNL Explosives Handbook, Meyer "Explosives")을
+// src/explosives.rs 표에 넣어 같은 폭굉 생성 가스 계산(HE_GAS)으로 터진다. 고성능 폭약(HEX)은 RDX 값이다
+const C4 = 184, COMPB = 185, HMX = 186, PETN = 187, SEMTEX = 188, DETCORD = 189;
+def(C4,      { name: 'C-4', kind: K_SOLID, dens: 1.6, hp: 20, c: [226, 220, 204], v: 4, blast: { r: 8, P: 100 }, ign: 230, cond: .03, d: 'RDX 91%에 가소제를 섞은 반죽 같은 플라스틱 폭약. 말랑해서 판에 붙이기 좋고, 불이나 총알 정도로는 안 터지고 폭발·전기·230°C 열로 터져요. 폭속 8,040 m/s.' });
+def(COMPB,   { name: '콤포지션 B', kind: K_SOLID, dens: 1.72, hp: 25, c: [196, 170, 112], v: 6, blast: { r: 8, P: 95 }, ign: 220, cond: .04, d: 'RDX 60%와 TNT 40%를 녹여 부어 굳힌 폭약. 포탄·폭탄 속에 많이 들어가요. 폭속 7,980 m/s, TNT보다 약 1.35배 세요.' });
+def(HMX,     { name: 'HMX', kind: K_SOLID, dens: 1.9, hp: 30, c: [244, 244, 236], v: 5, blast: { r: 9, P: 125 }, ign: 280, cond: .03, d: '흔히 쓰는 군용 폭약 중 가장 센 것. 무겁고 단단하며 폭속 9,100 m/s로 파쇄력이 아주 커요. 열에도 가장 잘 버텨요(280°C).' });
+def(PETN,    { name: 'PETN', kind: K_SOLID, dens: 1.76, hp: 12, c: [250, 250, 250], v: 4, blast: { r: 9, P: 110 }, ign: 200, cond: .03, d: '도폭선과 기폭관 속에 쓰는 예민한 폭약. 폭발 온도가 가장 높고(4,200°C) 폭속 8,400 m/s. 다른 군용 폭약보다 충격과 열(200°C)에 잘 터져요.' });
+def(SEMTEX,  { name: '셈텍스', kind: K_SOLID, dens: 1.55, hp: 20, c: [214, 104, 70], v: 5, blast: { r: 8, P: 85 }, ign: 210, cond: .03, d: 'PETN과 RDX를 고무에 섞은 주황색 플라스틱 폭약. C-4처럼 말랑하고 둔감하며 폭속 약 7,400 m/s로 조금 약해요.' });
+def(DETCORD, { name: '도폭선', kind: K_SOLID, dens: 1.2, hp: 15, c: [226, 196, 40], v: 3, blast: { r: 4, P: 60 }, ign: 200, cond: .03, d: 'PETN 심지를 플라스틱으로 싼 줄. 한쪽 끝을 터뜨리면 약 7,000 m/s로 줄을 따라 번져 다른 폭약을 한꺼번에 터뜨려요. 한 칸 굵기라 실제보다 굵은 줄(심지 약 40 g/m)이에요.' });
+MECH_X[C4] = { st: .35, y: .06, soft: .6 }; MECH_X[SEMTEX] = { st: .35, y: .06, soft: .6 };
+MECH_X[COMPB] = { st: .1 }; MECH_X[HMX] = { st: .1 }; MECH_X[PETN] = { st: .1 }; MECH_X[DETCORD] = { st: .4, y: .1, soft: .5 };
 const NM = MATS.length;
 const KIND = new Uint8Array(NM); for (let t = 0; t < NM; t++) KIND[t] = MATS[t].kind;
 const ALWAYS_PIN = t => t === WALL || t === CLONE || t === VOID || t === CELL || !!MATS[t].fixed;
