@@ -10,8 +10,10 @@ impl Heavy {
     pub fn new(d: &wgpu::Device, consts: &str, gs: [&wgpu::TextureView; 6], jd: &wgpu::Buffer, st: [&wgpu::Buffer; 2], gsw: u32) -> Option<Self> {
         // HEAVY_G가 없으면 꺼진 채(active false, 돌지 않음)로 만들어 두고, 게임 안 "무거운 표적"이 덩어리를 고르면 켠다
         let env_g = std::env::var("HEAVY_G").ok().and_then(|v| v.parse::<f32>().ok());
+        // HEAVY_TISSUE=1: 인체 조직 입자를 늘 무겁게(배수 HEAVY_TK, 기본 25 = 몸 깊이 약 25 cm / 2D 한 장 1 cm)
+        let tissue = tissue_on();
         let hg = env_g.unwrap_or(0.0);
-        let k = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).max(1.0);
+        let k = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if tissue && env_g.is_none() { std::env::var("HEAVY_TK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(25.0) } else { 100.0 }).max(1.0);
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("heavy"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/heavy.wgsl")).into()) });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let pm = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy_mark"), layout: None, module: &m, entry_point: Some("mark"), compilation_options: Default::default(), cache: None });
@@ -25,10 +27,10 @@ impl Heavy {
         let gm = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("heavy_mark"), layout: &pm.get_bind_group_layout(0), entries: &[
             be(8, ub.as_entire_binding()), be(9, st[1].as_entire_binding()), be(10, st[0].as_entire_binding()), be(11, hflag.as_entire_binding()) ] });
         if env_g.is_some() { eprintln!("무거운 덩어리 시험: 덩어리 {hg} ×{k}"); }
-        Some(Self { p, pm, gm, g, ub, hv, k, hg, active: env_g.is_some() })
+        Some(Self { p, pm, gm, g, ub, hv, k, hg, active: env_g.is_some() || tissue })
     }
     pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32) {
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, ..Default::default() }));
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, p2: if tissue_on() { 1.0 } else { 0.0 }, ..Default::default() }));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         cp.set_pipeline(&self.pm); cp.set_bind_group(0, &self.gm, &[]); cp.dispatch_workgroups(wg.max(1), 1, 1);
@@ -36,5 +38,7 @@ impl Heavy {
     }
     #[allow(dead_code)] pub fn hv(&self) -> &wgpu::Buffer { &self.hv }
 }
+
+pub fn tissue_on() -> bool { std::env::var("HEAVY_TISSUE").map(|v| v != "0").unwrap_or(true) }
 
 fn be(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
