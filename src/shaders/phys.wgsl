@@ -56,7 +56,7 @@ fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 // 폭굉 생성 가스 (src/explosives.rs EXG): (입자 하나가 내는 가스 mol, 열용량 J/K, 폭발열 J, 0). x가 0이면 예전 폭풍 마당 방식
 fn EXG(m: i32) -> vec4<f32> { return matT[NM * MTW + NM * 2 + m]; }
 // 고폭약에서 온 화약 가스(aux = 1000 + 폭약 재질): 질량·열용량은 그 폭약 것
-const BRIS_N: f32 = 3.0; const BRIS_K: f32 = 1.0;
+const BRIS_N: f32 = 3.0; const BRIS_K: f32 = 0.3;
 // 고폭약 생성 가스의 빠르기(어림, 폭발열에서 √(2Q)·1.5 안팎)와 그때 한 세부 단계에 가도 되는 칸 수
 const HE_VREQ: f32 = 6000.0; const HE_CELLS: f32 = 2.0;
 fn pgSrc(aux: f32) -> i32 { let o = ri(aux) - 1000; if (o > 0 && o < NM) { return o; } return 0; }
