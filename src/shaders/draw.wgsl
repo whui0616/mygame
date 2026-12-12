@@ -168,8 +168,10 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     g = max(glowCol(Q.y + 150.0 * fl_, 0.5) * 0.35, vec3<f32>(1.0, 0.55, 0.2) * 0.7 * hk) * (0.85 + 0.3 * fl_); rad = 8.0;
   } else if (mat == M_PGAS) {
     // 포구 화염: 포신을 빠져나와 몇 bar로 풀린 뜨거운 화약 가스(그을음·칼륨염 알갱이)의 빛. 포신 속 고압 가스는 벽에 가려 안 보이니 압력이 높으면 빛을 줄인다
-    let pb = cur[b + 5].w; let op = 1.0 - smoothstep(4.0, 40.0, pb);
-    g = glowCol(Q.y + 150.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.3 * op; rad = 3.0;
+    // 고폭약 생성 가스(aux > 1000)는 열린 곳에서 터지니 압력과 상관없이 밝게 (폭발 섬광)
+    let he = Q.w > 1000.5;
+    let pb = cur[b + 5].w; let op = select(1.0 - smoothstep(4.0, 40.0, pb), 1.6, he);
+    g = glowCol(Q.y + 150.0 * fl_, 0.5) * (0.85 + 0.3 * fl_) * 0.3 * op; rad = select(3.0, 5.0, he);
   } else if ((fl & F_BURN) != 0) {
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {

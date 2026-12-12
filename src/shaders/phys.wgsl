@@ -56,7 +56,7 @@ fn EX(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
 // 폭굉 생성 가스 (src/explosives.rs EXG): (입자 하나가 내는 가스 mol, 열용량 J/K, 폭발열 J, 0). x가 0이면 예전 폭풍 마당 방식
 fn EXG(m: i32) -> vec4<f32> { return matT[NM * MTW + NM * 2 + m]; }
 // 고폭약에서 온 화약 가스(aux = 1000 + 폭약 재질): 질량·열용량은 그 폭약 것
-const BRIS_N: f32 = 3.0; const BRIS_K: f32 = 0.3;
+const BRIS_N: f32 = 2.0; const BRIS_K: f32 = 0.3;
 // 고폭약 생성 가스의 빠르기(어림, 폭발열에서 √(2Q)·1.5 안팎)와 그때 한 세부 단계에 가도 되는 칸 수
 const HE_VREQ: f32 = 6000.0; const HE_CELLS: f32 = 2.0;
 fn pgSrc(aux: f32) -> i32 { let o = ri(aux) - 1000; if (o > 0 && o < NM) { return o; } return 0; }
@@ -450,7 +450,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 그래서 붙인 장약은 강철에 한두 칸, 콘크리트·돌은 몇 칸 파이고, 흑색 화약(폭연, 충격 없음)은 이 몫이 없다
             if (mj == M_PGAS && r < 1.5 && kind == 1 && !infinite && m3.y <= 0.0) {
               let hs = pgSrc(Qj.w);
-              if (hs > 0) { let Vj = max(ld(j, 5).y, 1.0); if (EX(hs, 1).z * pow(Vj, -BRIS_N) > MT(mat, 5).x * BRIS_K) { briS = true; } }
+              if (hs > 0) { let Lj = ld(j, 5); let Vj = max(Lj.y / (1.0 + 2.0 * HE_DEPTH * max(-Lj.z, 0.0)), 1.0); if (EX(hs, 1).z * pow(Vj, -BRIS_N) > MT(mat, 5).x * BRIS_K) { briS = true; } }
             }
             continue;
           }
@@ -1189,6 +1189,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let fx = atomicExchange(&pg[i * 4], 0); let fy = atomicExchange(&pg[i * 4 + 1], 0);
       let vc = atomicExchange(&pg[i * 4 + 2], 0);
       if (vc > 0) { V = f32(vc); }   // 막힌 칸에 끼어 칸을 못 가졌으면 지난 부피 그대로
+      // 고폭약 생성 가스: 그린 장약은 한 칸 두께 판이라 실제로는 생성 가스가 판 밖(앞뒤)으로도 판 안과 같은 빠르기로 퍼진다.
+      // 그래서 가스 덩이 두께는 1 + 2·(지나온 거리 s칸). s는 ub 자리에 −s로 둔다(고폭약 가스는 이미 다 반응해 ub를 안 쓴다).
+      // 이게 없으면 2D 판에서 1기압까지 풀리는 데 화면 수십 배 넓이가 들어, 가스가 화면 전체를 수십 bar로 채운다
+      if (heG && HE_DEPTH > 0.0 && vc > 0) { V *= 1.0 + 2.0 * HE_DEPTH * max(-ub, 0.0); }
       // 바깥 공기 1기압까지만 팽창한다: 그보다 넓은 칸을 차지해도 가스 부피는 nRT/p_atm (열린 곳에서 끝없이 퍼지며 진공으로 팽창하듯 식지 않게)
       if (n > 0.0) { V = min(V, max(n * 8.314 * (max(T, -200.0) + 273.15) / 101325.0 * 1e6, 1.0)); }
       if (!frozen) { acc += vec2<f32>(f32(fx), f32(fy)) / PG_FS / (mass * 1e-3) * pgConv; atomicAdd(&pg[PG_CTL + 3], i32(round(f32(fx) / PG_FS * dt * pgS * 1e4))); }
@@ -1211,12 +1215,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       T = Tk - 273.15;
     }
     let pb = pgPress(n, T, V) / 1e5;
+    if (heG && !frozen) { ub = -(max(-ub, 0.0) + length(vel) * dt); }
+    // 폭굉 깃발(F_DET)은 옆 장약에 폭굉을 옮기고 공기 폭풍을 한 번 뿌리는 데만 쓴다: 3칸 넘게 떠난 가스는 내린다
+    // (안 내리면 splat이 프레임마다 공기 압력을 또 뿌려 폭풍 에너지가 몇 배로 불고 불덩이를 날려 버린다)
+    if (heG && -ub > 3.0) { fl &= ~F_DET; }
     pgL0 = vec4<f32>(n, V, ub, pb);
     // 풀린(3 bar 아래) 가스 제트는 둘레 공기와 섞여 몇 ms 안에 멈춘다 (포구 폭풍: 운동량은 공기로). 예전엔 가스 알갱이가 600 m/s로 수 m를 날아가 과녁 앞에서 연기가 됐다
     if (!frozen && pb < 3.0 && (u32(u.pad3) & 16u) == 0u) { vel *= exp(-dt / (60.0 * u.sub * 0.004)); }
+    // 고폭약 생성 가스는 앞 공기를 쓸어 밀며 멈춘다(눈쟁기, 항력 ρ_air·v²·A, A = 가스 덩이 부피^(2/3)): 그 운동량·에너지는 공기 폭풍파로 간다.
+    // 2D 판(깊이 한 칸)에서는 1기압까지 풀리는 데 화면 전체 넓이가 들어, 이게 없으면 생성 가스가 km/s로 화면 끝까지 날아가 화구가 안 생긴다.
+    // 압축된(작은 V) 가스와 둘러싸인 가스는 거의 안 받으니 폭약 가까이의 미는 힘은 그대로
+    if (!frozen && heG && HE_DRAG) {
+      let rv = vel - smp(tAir, uv).xy; let rs = length(rv);
+      let k = 1.2 * pow(V, 2.0 / 3.0) * 1e-4 / (mass * 1e-3) * clamp(1.0 - nNb / 4.0, 0.0, 1.0);   // 1/m
+      if (rs > 1e-6) { vel -= rv * (1.0 - 1.0 / (1.0 + k * rs * CELL_M * dt)); }
+    }
     // 다 타고 대기압 가까이(1.2 bar 아래)까지 퍼졌으면 연기(찌꺼기)로: 그 뒤 식고 흩어지는 건 연기·공기가 맡는다.
     // (예전 0.3 bar는 열린 곳에서 1기압 부피 상한 때문에 닿지 않아, 가스가 벽 입자와 부딪혀 식지 않으면 2000°C로 계속 남아 돌을 밀었다)
-    if (!frozen && ub <= 0.0 && ((!heG && n < 0.02 * e0.y) || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; if ((u32(u.pad3) & 16u) == 0u && !spg) { aux = 8.0 + h1(fi) * 4.0; fl |= F_PSMOKE; } fl &= ~F_SPG; }   // 무연화약은 찌꺼기가 거의 없어 흰 연기 대신 금방 흩어지는 옅은 연기
+    // 고폭약 생성 가스가 멈추고 대기압까지 풀리면 화구(빛나는 생성 가스·그을음 구름)로: 생성 가스(CO·H₂·그을음)가 둘레 공기와 섞여 타며 빛난다
+    // (아직 공기를 쓸며 빠르게 나는 동안은 가스로 두어 위 항력이 멈추게 한다: 화구는 생성 가스가 멈춘 자리에 선다)
+    let heSlow = !heG || !HE_DRAG || length(vel) * CELL_M / pgS < 100.0;
+    // 후연소하는 폭약(EXG.w > 0)은 식었어도 공기와 섞여 타며 CO·H₂ 공기 불꽃 온도(약 1900 °C)로 달아오른다(후연소 열은 폭발열과 따로, TNT 약 10 MJ/kg)
+    if (!frozen && heG && heSlow && pb < 1.2) { newMat = M_SMOKE; T = max(T, select(T, 1900.0, EXG(heSrc).w > 0.0)); aux = 8.0 + h1(fi) * 4.0; fl |= F_PSMOKE; }   // 화구: 화약 포구 화염과 같은 빛나는 구름(fx가 식힘·멈춤)
+    else if (!frozen && ub <= 0.0 && heSlow && ((!heG && n < 0.02 * e0.y) || pb < 1.2)) { newMat = M_SMOKE; aux = (40.0 + h1(fi) * 80.0) * u.sub; if ((u32(u.pad3) & 16u) == 0u && !spg) { aux = 8.0 + h1(fi) * 4.0; fl |= F_PSMOKE; } fl &= ~F_SPG; }   // 무연화약은 찌꺼기가 거의 없어 흰 연기 대신 금방 흩어지는 옅은 연기
   }
   if (mat == M_PGAS || newMat == M_PGAS) { atomicAdd(&pg[PG_CTL + 1], 1); }
   // ---- 이동
