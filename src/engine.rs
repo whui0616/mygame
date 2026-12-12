@@ -1393,7 +1393,7 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
-                if m == pgas || m == gpow || m == spow || self.db.table.get((self.db.mats.len() * (self.db.mtw + 2) + m) * 4).copied().unwrap_or(0.0) > 0.0 { need.pgas = true; }   // 고폭약(폭굉 생성 가스 EXG)도   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
+                if m == pgas || m == gpow || m == spow || (fl & 16384 != 0 && self.db.table.get((self.db.mats.len() * (self.db.mtw + 2) + m) * 4).copied().unwrap_or(0.0) > 0.0) { need.pgas = true; }   // 고폭약(폭굉 생성 가스 EXG)은 폭굉 대기(F_DETGO)일 때만: 놓여만 있으면 안 돈다   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }

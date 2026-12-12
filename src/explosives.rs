@@ -307,8 +307,11 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
     let cs = crate::engine::cells_to_ms(1.0, e.db.sub);
     let t0 = std::time::Instant::now();
     for k in 0..nf {
+        // 프레임 벽시계 시간(GPU 끝날 때까지): 폭발 순간 세부 단계 쪼개기 비용을 main 예전 모델(HE_GAS=0)과 비교
+        let tf = std::time::Instant::now();
         e.frame(true, false);
         e.read_sync();
+        let fms = tf.elapsed().as_secs_f64() * 1e3;
         let (mut ug, mut kg, mut ks, mut left, mut ngas, mut pmax, mut vg, mut gx) = (0.0f64, 0.0f64, 0.0f64, 0, 0, 0.0f32, 0.0f32, 0.0f32);
         let (mut sp, mut sm, mut sn) = ([0.0f64; 2], 0.0f64, 0);
         for s in 0..e.rb.n {
@@ -327,7 +330,7 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
         if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("{key}_f{k:02}.png")), k as f32 / 60.0); }
         if std::env::var("EXE_DBG").is_ok() { let mut hm: std::collections::BTreeMap<(usize, i32, i32), usize> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let mm = q[0].round() as usize; if mm == 0 || mm == wall || mm == steel { continue; } *hm.entry((mm, q[3].round() as i32 / 1000, (e.rb.data[s * 8 + 2][1] as i32) & (16 | 16384))).or_default() += 1; } println!("   재질(번호, aux/1000, 깃발 DET|DETGO): {hm:?}"); let fire = e.db.id("FIRE"); let (mut c, mut st, mut x0, mut x1, mut y0, mut y1, mut vs) = (0usize, 0f32, 1e9f32, -1e9f32, 1e9f32, -1e9f32, 0f32); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize != fire { continue; } let p = e.rb.data[s * 8]; c += 1; st += q[1]; x0 = x0.min(p[0]); x1 = x1.max(p[0]); y0 = y0.min(p[1]); y1 = y1.max(p[1]); vs += (p[2] * p[2] + p[3] * p[3]).sqrt(); } if c > 0 { println!("   불 {c}개 평균 {:.0}°C x {x0:.0}~{x1:.0} y {y0:.0}~{y1:.0} 평균 속도(칸/단계) {:.3}", st / c as f32, vs / c as f32); } }
         let vs = if sm > 0.0 { ((sp[0] / sm).powi(2) + (sp[1] / sm).powi(2)).sqrt() } else { 0.0 };
-        println!("{key} f{k:02} t={:.2}ms: 남은 장약 {left} 가스 {ngas} 최고 {pmax:.0} bar 빠르기 {vg:.0} m/s 퍼짐 {gx:.0}칸 | 가스 내부 {:.2} kJ 가스 운동 {:.2} kJ 고체·기타 운동 {:.2} kJ | 표적 {sn}칸(깨짐 {nbr}) {:.0} m/s ({:.0}s)",
+        println!("{key} f{k:02} t={:.2}ms: 남은 장약 {left} 가스 {ngas} 최고 {pmax:.0} bar 빠르기 {vg:.0} m/s 퍼짐 {gx:.0}칸 | 가스 내부 {:.2} kJ 가스 운동 {:.2} kJ 고체·기타 운동 {:.2} kJ | 표적 {sn}칸(깨짐 {nbr}) {:.0} m/s ({:.0}s, 프레임 {fms:.1} ms)",
             e.sim_t * 1e3, ug / 1e3, kg / 1e3, ks / 1e3, vs, t0.elapsed().as_secs_f32());
     }
 }

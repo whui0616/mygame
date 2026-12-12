@@ -1549,11 +1549,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     else if (k == 2) { newMat = M_SMOKE; T = -220.0; vel += -so * 0.1; }
     else if (k == 3) { newMat = M_SMOKE; T = 60.0; }
-    else if (EXG(mat).x > 0.0 && (u32(u.pad3) & 1u) == 0u && u.dt * ms2c(HE_VREQ) > HE_CELLS) {
+    else if (EXG(mat).x > 0.0 && (u32(u.pad3) & 1u) == 0u && (u.dt * ms2c(HE_VREQ) > HE_CELLS || (pgScene && !pgOn))) {
+      // (가스 압력 패스(propgas)가 아직 안 돌고 있어도 미룬다: 엔진은 폭굉 대기(F_DETGO)를 보고서야 그 패스를 켠다. 놓여만 있는 고폭약은 비용이 없게)
       // 세부 단계가 아직 커서(실시간 dt=1이면 생성 가스가 한 단계에 150칸 넘게 날아 표적을 뚫고 지나간다) 터지는 걸 미룬다:
       // 그 빠르기를 엔진에 알려(lst[LST_V]) 다음 묶음부터 세부 단계를 쪼개게 하고, 쪼개진 단계에서 터진다 (실시간에서 한두 프레임 늦음)
       fl = (fl & ~F_DET) | F_DETGO | (fl0 & F_PIN); aux = 0.0; newMat = -1;
       atomicMax(&lst[LST_V], bitcast<u32>(ms2c(HE_VREQ)));
+      if (!pgOn) { atomicAdd(&pg[PG_CTL + 1], 1); }   // 다음 단계 가스 압력 패스를 켠다 (그 패스는 지난 단계 가스 입자 수로 켜진다)
     }
     else if (EXG(mat).x > 0.0 && (u32(u.pad3) & 1u) == 0u) {
       // 고폭약: 폭굉 면이 지나간 입자는 그 자리에서 폭발 온도의 생성 가스가 된다 (질량·운동량 그대로, 내부 에너지 = 폭발열).
