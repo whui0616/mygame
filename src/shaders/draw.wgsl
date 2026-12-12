@@ -119,6 +119,9 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
     if (mat == M_BRAIN) { col = mix(col, blood, clamp(wnd * 1.2, 0.0, 1.0)); }
     else if (mat == M_BONE || mat == M_CART || mat == M_TENDON || mat == M_ENAMEL || mat == M_DENTIN || mat == M_SCLERA || mat == M_CORNEA || mat == M_LENS || mat == M_NERVE || mat == M_HAIR) { col *= 1.0 - 0.08 * wnd; }
     else { col = mix(col, blood, 0.2 * wnd); }
+    // 불에 마르고 그을린 조직 (BIO_BURN: aux = 마르며 받은 잠열). 부서진 색(위)과 달리 갈색에서 검게 탄다. 뼈·치아도 겉이 그을린다
+    let dj = bioDryJ(mat, MT(mat, 0).y);
+    if (dj > 0.0 && Q.w > 0.0 && (fl & F_BURN) == 0) { let ch = clamp(Q.w / dj, 0.0, 1.0); col = mix(col, mix(vec3<f32>(0.45, 0.27, 0.14), vec3<f32>(0.13, 0.08, 0.05), ch), 0.85 * ch); }
   }
   if (R.w > 0.5) { let d = R.w; col = vec3<f32>(fmod(d, 256.0), fmod(floor(d / 256.0), 256.0), floor(d / 65536.0)) / 255.0; }
   if ((fl & F_BROKEN) != 0 && !bioS) { col *= 0.8; }

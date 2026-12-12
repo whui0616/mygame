@@ -348,6 +348,10 @@ MECH_X[CORD] = { st: .2, y: .1, soft: .25, re: .02 }; MECH_X[MARROW] = { st: .15
 MECH_X[TONGUE] = { st: .45, y: .15, soft: .45, re: .05, fr: .8 }; MECH_X[MUCOSA] = { st: .35, y: .12, soft: .4, re: .05, fr: .3 };
 MECH_X[LUNG] = { st: .35, y: .1, soft: .2, re: .05 }; MECH_X[HAIR] = { st: .4, y: .2, soft: .5, re: .1, fr: .5 };
 BURN_X[TONGUE] = 2; BURN_X[HAIR] = 1;
+// 인체 조직 연소 (2026-12-12 사용자: 신체에 불이 아예 안 붙음): 단백질·지방 조직은 물기가 마르면(phys.wgsl BIO_BURN) 탄다. [재질, 발화점 °C, 1 cm³가 타는 시간 s]
+// 지방은 녹은 기름처럼 오래 타며 둘레를 태우고(심지 효과), 머리카락은 순식간에 타 버린다. 뼈·치아는 무기질이라 타지 않고 그을리기만 한다
+for (const [t, ig, bt] of [[SKIN, 320, 3], [FAT, 300, 8], [MUSCLE, 340, 4], [TONGUE, 340, 4], [HAIR, 300, .6], [ORGAN, 350, 4], [BRAIN, 350, 4], [CART, 360, 4], [TENDON, 360, 4],
+  [MUCOSA, 340, 3], [LUNG, 330, 2], [VESSEL, 350, 3], [NERVE, 350, 3], [CORD, 350, 4], [MARROW, 320, 5], [SCLERA, 360, 3], [CORNEA, 360, 2], [LENS, 360, 3]]) { MATS[t].ign = ig; BURN_X[t] = bt; }
 // ── 181: 화약 연소 가스 (2026-12-05, 설치형 전용). 불붙은 흑색 화약 입자가 이것이 되어 타면서 가스를 낸다.
 // 질량은 화약 그대로(타고 남은 고체 찌꺼기 포함), 압력은 갇힌 부피에서 이상 기체식으로 셈한다 (src/propgas.rs). 공기 끌림 없음
 const PGAS = 181;

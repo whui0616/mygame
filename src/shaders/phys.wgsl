@@ -895,6 +895,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (kind <= 2 && kj <= 2 && kA > 0.0 && kB > 0.0 && wq > 0.0 && SOLID_COND) {
               let kE = 2.0 * kA * kB / (kA + kB); wq = kE * CELL_M / (60.0 * max(u.sub, 1.0)) * (Ci + Cj) / (2.0 * Ci * Cj) * clamp(1.6 - r, 0.0, 1.0);
             } }
+          // BIO_BURN: 타는 입자의 불길(복사·대류)이 맞닿은 인체 조직을 데운다. 고체 속 전도(살 0.5 W/m·K)만으로는 불이 옆 칸으로 못 번져
+          // 피부·근육은 불이 닿은 겉 몇 칸만 잠깐 타고 꺼졌다. 쌍의 열 전달 BIO_FLAME_G(W/K)는 양쪽이 같은 조건으로 보므로 주고받는 열이 같다
+          if (BIO_BURN && wq > 0.0 && !resI && kind <= 2 && kj <= 2 && mat != M_FIRE && mj != M_FIRE && (((flj & F_BURN) != 0 && bio) || ((fl0 & F_BURN) != 0 && isBio(mj)))) {
+            let Cb = heatC(mj, kj, n0.y, Qj.w);
+            wq = max(wq, BIO_FLAME_G / (60.0 * max(u.sub, 1.0)) * (Ci + Cb) / (2.0 * Ci * Cb) * clamp(1.6 - r, 0.0, 1.0));
+          }
           // 쌍마다 같은 상한(양쪽이 같은 값을 쓴다): 입자마다 따로 줄이면(아래 condK 상한) 이웃이 많은 쪽만 덜 주고받아 열이 생겼다 (끼인 탄 둘레가 계속 달아오름)
           wq = min(wq, COND_WQ / dt);
           if ((u32(u.pad2) & 128u) != 0u) { wq = 0.0; }
@@ -1434,7 +1440,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (lit && !frozen) { aux -= dt; T = max(T, max(ign + 80.0, ex0.x * 0.5)); if (aux <= 0.0) { deflGo = true; detonate = true; } }
   if (!frozen) {
     if (sparkNear && (ign > 0.0 || m3.y > 0.0) && m7.z < 0.5 && mat != M_EL_H) { if (m3.y > 0.0) { detonate = true; } else if (burnT > 0.0 || mat == M_FGAS) { T = max(T, ign + 20.0); } }
-    if (ign > 0.0 && T > ign && !burning) {
+    // BIO_BURN: 젖은 인체 조직은 100°C에서 물기부터 마른다. 그 위 열은 온도 대신 aux에 모은다(잠열). 다 마르면(aux = 마를 열) 온도가 다시 오르고
+    // 그 뒤에야 불이 붙는다. 마른 물기는 증기로 빠져나간 몫인데, 입자 질량은 표 값으로 정해져 있어 다 탈 때 그 몫만큼(확률) 김 입자가 된다(아래)
+    let bioDry = select(0.0, bioDryJ(mat, mass), BIO_BURN && bio && kind == 1);
+    if (bioDry > 0.0 && !burning && aux >= 0.0 && aux < bioDry && T > 100.0) {
+      aux += (T - 100.0) * Ci; T = 100.0;
+      if (aux > bioDry) { T = 100.0 + (aux - bioDry) / Ci; aux = bioDry; }
+    }
+    if (ign > 0.0 && T > ign && !burning && (bioDry <= 0.0 || aux >= bioDry - 0.01)) {
       if (m3.y > 0.0) { detonate = true; }
       else if (mat == M_THERMITE) { newMat = M_MOLTEN; aux = f32(M_STEEL); T = 2800.0; }
       else if (burnT > 0.0) { burning = true; fl |= F_BURN; aux = burnT * 60.0 * u.sub * (0.6 + h1(fi + 31.0) * 0.8); }
@@ -1444,11 +1457,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 연료 전체(burnT초 분량)에 걸쳐 내고, 대부분은 복사·대류·전도로 빠져나간다. 온도는 불꽃 온도(+산소 많으면 300°C)를 넘지 않는다. 연료가 다 타면 열도 끝난다.
       let tfl = select(750.0, m10.z, m10.z > 0.0) + select(0.0, 300.0, oxNear);
       let df = select(1.0, 3.0, oxNear) * dt;
-      T = max(T, min(T + 8800.0 * df / max(burnT * 60.0 * u.sub, 1.0), tfl)); aux -= df;
+      let bK = select(8800.0, burnK(mat), BIO_BURN);
+      T = max(T, min(T + bK * df / max(burnT * 60.0 * u.sub, 1.0), tfl)); aux -= df;
       if (kind == 1 && h1(fi + f32(u.step) * 0.37) < 0.002) { fl |= F_BROKEN; }
       if (aux <= 0.0) {
         newMat = select(M_SMOKE, M_FIRE, burnT < 1.0 || h1(fi + 41.0) < 0.6);
         if (mat == M_DUFRAG) { newMat = M_DUOX; } // 다 탄 열화 우라늄 조각은 산화 우라늄 가루로 남는다
+        // 다 탄 인체 조직: 마를 때 빠져나간 물기(입자 질량 중 물 g 몫)는 김으로 (김 입자 하나 = 물 1 g. 잠열은 김이 들고 있다가 맺힐 때 돌려준다)
+        if (BIO_BURN && bio && h1(fi + 53.0) < bioWaterF(mat) * mass) { newMat = M_STEAM; T = max(T, 100.0); }
         aux = select((40.0 + h1(fi) * 80.0) * u.sub, (8.0 + h1(fi) * 16.0) * u.sub, newMat == M_FIRE); fl &= ~F_BURN;
       }
     }
