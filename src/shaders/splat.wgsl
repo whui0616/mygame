@@ -23,6 +23,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
     if (u.mode == 1 && (fl & F_VAPOR) != 0) { rad = 2.5; pw = vec4<f32>(0.0, 0.0, 0.1, 0.0); }
     else if (u.mode <= 1) {
       if ((fl & F_DET) == 0) { return o; }
+      // 고폭약 생성 가스(HE_GAS)는 압력으로 직접 민다(propgas): 폭풍 마당의 미는 몫은 0. 열과 공기 압력(폭풍파)은 그대로 뿌린다
       let om = ri(Q.w - 1000.0); if (om < 1 || om > NM - 1) { return o; }
       var m3 = MT(om, 3);
       if (m3.y <= 0.0) { let w = MT(om, 10).y; if (MT(om, 9).w > 0.0) { m3 = vec4<f32>(3.0, 22.0, 0.0, 0.0); } else { m3 = vec4<f32>(2.0 + w * 2.0, w * 25.0, 0.0, 0.0); } }
@@ -32,6 +33,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
       let ex = EX(om, 0);
       let heat = select(P * 0.55, ex.z * select(1.0, 0.5, k == 4), ex.x > 0.0);
       if (u.mode == 0) { pw = vec4<f32>(P, select(select(heat, 0.0, k == 3), -P * 0.9, k == 2), select(0.0, 1.0, k == 3), 0.0); }
+      // 고폭약 생성 가스는 미는 몫(x)만 뺀다: 폭발 열(불덩이·달궈진 면)은 예전처럼 뿌린다
+      if (u.mode == 0 && mat == M_PGAS) { pw.x = 0.0; }
       else { pw = vec4<f32>(0.0, 0.0, select(P * 0.08, ex.y * select(1.0, 0.5, k == 4), ex.x > 0.0), 0.0); rad *= 1.4; }
     } else {
       if (mat == M_PUMP || mat == M_SUCK) { rad = 3.0; pw = vec4<f32>(0.0, 0.0, select(-0.06, 0.06, mat == M_PUMP) * Q.w, 0.0); vm = 1.0; }
