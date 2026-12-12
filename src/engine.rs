@@ -110,6 +110,8 @@ struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: [f32; 2], fire: 
 pub struct Op {
     pub tool: i32, pub tp: [f32; 2], pub tr: f32, pub tf: f32, pub tset: f32, pub tcol: f32, pub tmat: i32,
     pub rect: Option<[f32; 4]>,
+    /// 0이 아니면 2 + 붓 모양: rect = [가로 반지름, 세로 반지름, 가운데 칸 x, y]로 칠하기 붓과 같은 칸을 고른다 (phys.wgsl brushIn)
+    pub brush_shape: i32,
     pub grab_idx: i32, pub grab_t: [f32; 2], pub grab_group: f32,
 }
 /// 판 휨이 탄 하나에 바꿀 것 (plate_plan): 덩어리 g를 통째로(whole) 또는 맞을 자리 hit 둘레 반지름 rad칸(reg)만
@@ -909,7 +911,7 @@ impl Engine {
                 let mut u = PU {
                     grav: p.g0 * self.grav_dir, vmax: p.vmax, sub: self.db.sub as f32, seed: 0.0,
                     freeze: if freeze { 1.0 } else { 0.0 }, edge: self.edge_mode, step: self.step_count, tool: o.tool,
-                    trect: o.rect.unwrap_or([0.0; 4]), trect_on: o.rect.is_some() as i32, tr: o.tr, tp: o.tp,
+                    trect: o.rect.unwrap_or([0.0; 4]), trect_on: if o.brush_shape >= 2 { o.brush_shape } else { o.rect.is_some() as i32 }, tr: o.tr, tp: o.tp,
                     tf: o.tf, tset: o.tset, tcol: o.tcol, tmat: o.tmat,
                     fs: if s == 0 && self.fiss_clear { 1 } else { 0 },
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,

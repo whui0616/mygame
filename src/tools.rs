@@ -14,6 +14,49 @@ pub const T_PROP: &str = "prop";
 
 pub const SHAPES: [&str; 7] = ["원", "네모", "세모", "마름모", "가로줄", "세로줄", "흩뿌리기"];
 
+/// 붓 모양 안인지: 가운데 칸에서 (dx, dy), 가로·세로 반지름 rx, ry. 셰이더 phys.wgsl의 brushIn과 같은 식이어야 한다
+pub fn brush_in(shape: usize, dx: i32, dy: i32, rx: i32, ry: i32) -> bool {
+    if dx.abs() > rx || dy.abs() > ry { return false; }
+    match shape {
+        1 => true,
+        2 => ry == 0 || (dy >= -ry && dx.abs() * 2 * ry <= (dy + ry + 1) * rx),
+        3 => rx == 0 || ry == 0 || dx.abs() * ry + dy.abs() * rx <= rx * ry,
+        4 => dy.abs() <= ry / 6,
+        5 => dx.abs() <= rx / 6,
+        _ => {
+            let (ex, ey) = (rx as f32 * rx as f32 + 0.8 * rx as f32, ry as f32 * ry as f32 + 0.8 * ry as f32);
+            (dx * dx) as f32 * ey + (dy * dy) as f32 * ex <= ex * ey
+        }
+    }
+}
+
+/// 칸 묶음의 바깥 테두리만 칸 경계를 따라 그린다 (브러쉬 미리보기: 실제 칠해지는 칸 모양 그대로). cs는 칸 한 변(격자 단위)
+fn draw_cells(p: &egui::Painter, cells: &[(i32, i32)], cs: f32, to_scr: &dyn Fn([f32; 2]) -> egui::Pos2, st: egui::Stroke) {
+    if cells.is_empty() { return; }
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for &(x, y) in cells { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+    let (bw, bh) = ((x1 - x0 + 3) as usize, (y1 - y0 + 3) as usize);
+    let mut m = vec![false; bw * bh];
+    let id = |x: i32, y: i32| (y - y0 + 1) as usize * bw + (x - x0 + 1) as usize;
+    for &(x, y) in cells { m[id(x, y)] = true; }
+    let pt = |x: i32, y: i32| to_scr([x as f32 * cs, y as f32 * cs]);
+    // 가로 경계: 위·아래 칸이 다르면 경계. 같은 줄에서 이어지는 것은 한 선으로
+    for y in y0..=y1 + 1 {
+        let mut run: Option<i32> = None;
+        for x in x0..=x1 + 1 {
+            let e = x <= x1 && m[id(x, y)] != m[id(x, y - 1)];
+            match (e, run) { (true, None) => run = Some(x), (false, Some(s)) => { p.line_segment([pt(s, y), pt(x, y)], st); run = None; } _ => {} }
+        }
+    }
+    for x in x0..=x1 + 1 {
+        let mut run: Option<i32> = None;
+        for y in y0..=y1 + 1 {
+            let e = y <= y1 && m[id(x, y)] != m[id(x - 1, y)];
+            match (e, run) { (true, None) => run = Some(y), (false, Some(s)) => { p.line_segment([pt(x, s), pt(x, y)], st); run = None; } _ => {} }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode { Free, Line, Rect, Fill }
 
@@ -45,7 +88,10 @@ struct Press { right: bool, mode: Mode, s: [f32; 2], last: [f32; 2] }
 pub struct Tools {
     pub sel: Sel,
     pub sel_r: Sel,
+    /// 붓 가로 크기 (칸 수 = 2×크기−1)
     pub brush: f32,
+    /// 붓 세로 크기 (가로와 따로: Alt+휠)
+    pub brush_h: f32,
     pub shape: usize,
     pub mode: Mode,
     pub force: f32,
@@ -119,7 +165,7 @@ impl Tools {
     pub fn new(eng: &Engine, mag_tex: egui::TextureId) -> Self {
         let (w, h) = (eng.w as usize, eng.h as usize);
         Tools {
-            sel: Sel::Mat(eng.db.id("SAND")), sel_r: Sel::Mat(0), brush: 4.0, shape: 0, mode: Mode::Free,
+            sel: Sel::Mat(eng.db.id("SAND")), sel_r: Sel::Mat(0), brush: 4.0, brush_h: 4.0, shape: 0, mode: Mode::Free,
             force: 5.0, set_t: 1000.0, color: [240, 140, 60], boom: 10.0, replace: false, pin_mode: false, erase_only: false, fan_dir: 0,
             prop_k: 0, prop_v: PROPS.map(|p| p.3), prop_add: false, prop_done: false,
             stroke: None, release: 0.0, press: None, cv: CanvasInfo::default(), pan: None, erase_mat: -1, dv: [0.0; 2],
@@ -163,28 +209,61 @@ impl Tools {
     }
 
     // ───────────── 붓
-    fn r(&self) -> i32 { (self.brush.round() as i32 - 1).max(0) }
-    fn in_brush(&self, dx: i32, dy: i32, r: i32) -> bool {
-        let rf = r as f32;
-        match self.shape {
-            1 => true,
-            2 => dy >= -r && dx.abs() * 2 <= dy + r + 1,
-            3 => dx.abs() + dy.abs() <= r,
-            4 => dy.abs() <= (r / 6),
-            5 => dx.abs() <= (r / 6),
-            _ => (dx * dx + dy * dy) as f32 <= rf * rf + rf * 0.8,
-        }
-    }
+    /// 붓의 가로·세로 반지름 (칸)
+    fn rxy(&self) -> (i32, i32) { ((self.brush.round() as i32 - 1).max(0), (self.brush_h.round() as i32 - 1).max(0)) }
+    fn r(&self) -> i32 { let (a, b) = self.rxy(); a.max(b) }
+    /// 붓 모양 안인지 (가운데 칸에서 dx, dy). 물리 셰이더 도구(phys.wgsl brushIn)와 같은 식이라 칠해지는 칸과 셰이더 도구 칸이 같다
+    fn in_brush(&self, dx: i32, dy: i32, rx: i32, ry: i32) -> bool { brush_in(self.shape, dx, dy, rx, ry) }
     fn brush_cells(&self, cx: i32, cy: i32, mut f: impl FnMut(i32, i32)) {
-        let r = self.r();
-        for dy in -r..=r { for dx in -r..=r {
-            if !self.in_brush(dx, dy, r) { continue; }
+        let (rx, ry) = self.rxy();
+        for dy in -ry..=ry { for dx in -rx..=rx {
+            if !self.in_brush(dx, dy, rx, ry) { continue; }
             let (x, y) = (cx + dx, cy + dy);
             if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h { continue; }
             f(x, y);
         } }
     }
-    fn area_r(&self) -> f32 { self.brush + 4.0 }
+    /// 선 긋기(paint_line)가 붓을 찍는 자리들
+    fn line_points(&self, a: [f32; 2], b: [f32; 2]) -> Vec<[f32; 2]> {
+        let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        let (rx, ry) = self.rxy();
+        let step = (rx.min(ry) as f32 * 0.5).max(1.0);
+        let n = (len / step).ceil().max(1.0) as i32;
+        (0..=n).map(|k| { let f = k as f32 / n as f32; [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f] }).collect()
+    }
+    /// 붓 미리보기 칸: (칸 목록, 칸 한 변). 칠하기·지우기·붓 도구가 실제로 건드릴 칸과 같다. 선 긋기 중이면 선 전체
+    fn preview_cells(&self, eng: &Engine, sel: &Sel, c: [f32; 2]) -> Option<(Vec<(i32, i32)>, f32)> {
+        if let Sel::Tool(n) = sel {
+            if crate::circuit::Circuit::is_wall_tool(n) {
+                let r = self.r() as f32 + 0.5;
+                let mut v: Vec<(i32, i32)> = match self.press.filter(|p| p.mode == Mode::Line) {
+                    Some(p) => self.line_points(p.s, c).into_iter().flat_map(|q| crate::circuit::Circuit::tool_cells(q, r)).collect(),
+                    None => crate::circuit::Circuit::tool_cells(c, r),
+                };
+                v.sort_unstable(); v.dedup();
+                return Some((v, crate::circuit::WC as f32));
+            }
+            let brush_tool = eng.db.tools.get(n).map(|t| t.brush).unwrap_or(n == T_PROP);
+            if !brush_tool || [crate::world::T_BLACK, crate::world::T_WHITE, crate::world::T_PORTAL].contains(&n.as_str()) { return None; }
+        }
+        let mut v = Vec::new();
+        match self.press.map(|p| p.mode) {
+            Some(Mode::Rect) | Some(Mode::Fill) => return None,
+            Some(Mode::Line) => {
+                let p = self.press.unwrap();
+                for q in self.line_points(p.s, c) { self.brush_cells(q[0].floor() as i32, q[1].floor() as i32, |x, y| v.push((x, y))); }
+                v.sort_unstable(); v.dedup();
+            }
+            _ => self.brush_cells(c[0].floor() as i32, c[1].floor() as i32, |x, y| v.push((x, y))),
+        }
+        Some((v, 1.0))
+    }
+    /// 붓 크기 한 단계 (가로 w, 세로 h 중 고른 쪽만)
+    fn brush_step(&mut self, d: f32, w: bool, h: bool) {
+        if w { self.brush = (self.brush + d).clamp(1.0, 40.0); }
+        if h { self.brush_h = (self.brush_h + d).clamp(1.0, 40.0); }
+    }
+    fn area_r(&self) -> f32 { self.brush.max(self.brush_h) + 4.0 }
 
     fn spawn_mat(&mut self, eng: &mut Engine, x: i32, y: i32, t: usize, jitter: bool, one_shot: bool) {
         let (kind, mpin) = (eng.db.mats[t].kind, eng.db.mats[t].pin);
@@ -242,11 +321,17 @@ impl Tools {
             "attract" => 11, "repel" => 12, "vortex" => 13, "mix" => 14, "weld" => 15, "replace" => 16, _ => return None,
         };
         let area = matches!(name, "attract" | "repel" | "vortex" | "mix");
-        let r = if area { self.area_r() } else { self.brush - 0.5 };
-        let rect = rect.or_else(|| if self.shape == 1 && !area { Some([at[0].floor() - r + 0.5, at[1].floor() - r + 0.5, at[0].floor() + r + 0.5, at[1].floor() + r + 0.5]) } else { None });
+        let r = if area { self.area_r() } else { self.r() as f32 + 0.5 };
+        // 붓 도구는 칠하기 붓과 같은 칸 모양으로 (셰이더가 brushIn으로 같은 칸을 고른다): rect = [가로 반지름, 세로 반지름, 가운데 칸 x, y]
+        let (rx, ry) = self.rxy();
+        let (rect, brush_shape) = match rect {
+            Some(rc) => (Some(rc), 0),
+            None if !area => (Some([rx as f32, ry as f32, at[0].floor(), at[1].floor()]), 2 + self.shape as i32),
+            None => (None, 0),
+        };
         let c = self.color;
         let _ = eng;
-        Some(Op { tool: code, tp: at, tr: r, tf: self.force, tset: self.set_t, tcol: (c[0] as f32 + c[1] as f32 * 256.0 + c[2] as f32 * 65536.0).max(1.0), tmat: t_for_replace as i32, rect, grab_idx: -1, ..Default::default() })
+        Some(Op { tool: code, tp: at, tr: r, tf: self.force, tset: self.set_t, tcol: (c[0] as f32 + c[1] as f32 * 256.0 + c[2] as f32 * 65536.0).max(1.0), tmat: t_for_replace as i32, rect, brush_shape, grab_idx: -1, ..Default::default() })
     }
 
     /// 자유 그리기 중 한 점 (선분의 끝점마다 부름)
@@ -256,7 +341,7 @@ impl Tools {
             Sel::Mat(0) => self.erase_at(cx, cy),
             Sel::Mat(t) => self.paint_mat(eng, cx, cy, *t, free),
             Sel::Tool(name) if eng.world.paint_tool(name, at) => {}
-            Sel::Tool(name) if eng.circuit.paint_tool(name, at, (self.brush - 0.5).max(0.5)) => {}
+            Sel::Tool(name) if eng.circuit.paint_tool(name, at, self.r() as f32 + 0.5) => {}
             Sel::Tool(name) => match name.as_str() {
                 "wind" => {
                     let l = (self.dv[0] * self.dv[0] + self.dv[1] * self.dv[1]).sqrt();
@@ -291,13 +376,9 @@ impl Tools {
         }
     }
     fn paint_line(&mut self, eng: &mut Engine, a: [f32; 2], b: [f32; 2], sel: &Sel, free: bool, running: bool, queue_tools: bool) {
-        let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        let step = (self.r() as f32 * 0.5).max(1.0);
-        let n = (len / step).ceil().max(1.0) as i32;
-        let tstep = (self.brush as i32 / 2).max(1);
-        for k in 0..=n {
-            let f = k as f32 / n as f32;
-            let p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+        let tstep = (self.brush.min(self.brush_h) as i32 / 2).max(1);
+        for (k, p) in self.line_points(a, b).into_iter().enumerate() {
+            let k = k as i32;
             self.paint_at(eng, p, sel, free, running);
             if queue_tools && k % tstep == 0 { if let Some(o) = self.sel_op(eng, sel, p, None) { eng.tool_q.push_back(o); } }
         }
@@ -508,8 +589,8 @@ impl Tools {
         for k in pressed {
             match k {
                 Key::Tab => self.shape = (self.shape + 1) % SHAPES.len(),
-                Key::OpenBracket => self.brush = (self.brush - 1.0).max(1.0),
-                Key::CloseBracket => self.brush = (self.brush + 1.0).min(40.0),
+                Key::OpenBracket => self.brush_step(-1.0, true, true),
+                Key::CloseBracket => self.brush_step(1.0, true, true),
                 Key::Q => { self.pin_mode = !self.pin_mode; self.flash(if self.pin_mode { "고정 그리기 켬: 새로 그린 고체가 그 자리에 고정돼요." } else { "고정 그리기 끔" }); }
                 Key::S => { self.stamp_mode = Some(StampMode::Select); self.clip_hold = false; self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
                 Key::X => { self.stamp_mode = Some(StampMode::Cut); self.clip_hold = false; self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
@@ -555,7 +636,8 @@ impl Tools {
             ui.label("붓 모양");
             for (k, n) in SHAPES.iter().enumerate() { ui.selectable_value(&mut self.shape, k, *n).on_hover_text("Tab으로 바꾸기"); }
         });
-        ui.add(egui::Slider::new(&mut self.brush, 1.0..=40.0).step_by(1.0).text("붓 크기")).on_hover_text("휠 또는 [ ]");
+        ui.add(egui::Slider::new(&mut self.brush, 1.0..=40.0).step_by(1.0).text("붓 가로")).on_hover_text("휠: 가로·세로 같이 · Shift+휠: 가로만 · [ ]: 같이");
+        ui.add(egui::Slider::new(&mut self.brush_h, 1.0..=40.0).step_by(1.0).text("붓 세로")).on_hover_text("휠: 가로·세로 같이 · Alt+휠: 세로만 · [ ]: 같이");
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.pin_mode, "고정 그리기 (Q)").on_hover_text("새로 그린 고체가 움직이지 않고 그 자리에 고정돼요. 이미 있는 것은 도구 칸의 핀 박기·핀 뽑기로 바꿔요.");
             ui.checkbox(&mut self.replace, "덮어 그리기").on_hover_text("다른 재질 위에 그리면 그 자리를 이 재질로 바꿔요.");
@@ -614,7 +696,7 @@ impl Tools {
             }
             match self.mag { Mag::Follow => { ui.label(format!("×{:.1}", self.mag_k)); } Mag::Lock(..) => { ui.label("고정"); } Mag::Off => {} }
         });
-        ui.label(egui::RichText::new("휠: 붓 크기 (돋보기 켜면 배율) · Ctrl+휠: 확대 · 가운데 끌기: 화면 이동 · 가운데 클릭·Alt+클릭: 재질 집기 · Z: 돋보기 (클릭으로 고정)").small().weak());
+        ui.label(egui::RichText::new("휠: 붓 크기 (돋보기 켜면 배율) · Shift+휠: 붓 가로만 · Alt+휠: 붓 세로만 · Ctrl+휠: 확대 · 가운데 끌기: 화면 이동 · 가운데 클릭·Alt+클릭: 재질 집기 · Z: 돋보기 (클릭으로 고정)").small().weak());
     }
 
     // ───────────── 그림판 영역 (입력 + 겹쳐 그리기). 커서의 칸 좌표를 돌려준다
@@ -660,19 +742,21 @@ impl Tools {
             use egui::PointerButton as B;
             (i.pointer.latest_pos(), i.pointer.button_pressed(B::Primary), i.pointer.button_pressed(B::Secondary), i.pointer.button_pressed(B::Middle),
              i.pointer.primary_down(), i.pointer.secondary_down(), i.pointer.middle_down(), i.modifiers,
-             i.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, modifiers, .. } = e { Some((delta.y, modifiers.ctrl || modifiers.command)) } else { None }).collect::<Vec<_>>())
+             i.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, modifiers, .. } = e { Some((delta.y + if modifiers.shift { delta.x } else { 0.0 }, *modifiers)) } else { None }).collect::<Vec<_>>())
         });
         let hovered = resp.hovered();
         let cur = ptr.map(to_sim);
         if let (Some(c), Some(p)) = (cur, self.press) { self.dv = [self.dv[0] * 0.6 + (c[0] - p.last[0]) * 0.4, self.dv[1] * 0.6 + (c[1] - p.last[1]) * 0.4]; }
 
-        // 휠: 붓 크기 (따라다니는 돋보기가 켜져 있으면 돋보기 배율, 고정하면 다시 붓 크기), Ctrl+휠: 화면 확대
+        // 휠: 붓 크기 가로·세로 같이 (따라다니는 돋보기가 켜져 있으면 돋보기 배율, 고정하면 다시 붓 크기), Shift+휠: 가로만, Alt+휠: 세로만, Ctrl+휠: 화면 확대
         if hovered {
-            for (d, ctrl) in wheel {
+            for (d, m) in wheel {
                 if d == 0.0 { continue; }
-                if ctrl { if let Some(c) = cur { self.zoom_at(c, self.zoom * if d > 0.0 { 1.25 } else { 0.8 }); } }
+                if m.ctrl || m.command { if let Some(c) = cur { self.zoom_at(c, self.zoom * if d > 0.0 { 1.25 } else { 0.8 }); } }
+                else if m.shift { self.brush_step(d.signum(), true, false); }
+                else if m.alt { self.brush_step(d.signum(), false, true); }
                 else if self.mag == Mag::Follow { self.mag_k = (self.mag_k * if d > 0.0 { 1.25 } else { 0.8 }).clamp(1.0, 64.0); }
-                else { self.brush = (self.brush + d.signum()).clamp(1.0, 40.0); }
+                else { self.brush_step(d.signum(), true, true); }
             }
         }
         // 가운데 버튼: 끌면 화면 이동, 그냥 누르면 재질 집기
@@ -803,7 +887,6 @@ impl Tools {
         let white = egui::Color32::from_white_alpha(200);
         let st = egui::Stroke::new(1.5, white);
         if let Some(c) = cur.filter(|_| hovered || self.press.is_some()) {
-            let (cx, cy) = (c[0].floor(), c[1].floor());
             let pm = self.stamp_mode;
             if pm == Some(StampMode::Place) {
                 if let Some((tid, [sw, sh])) = self.clip_tex(ctx, &eng.db) {
@@ -816,8 +899,6 @@ impl Tools {
                 let (ax, ay, bx, by) = self.rect_cells(p.s, c);
                 let col = if pm.is_some() { egui::Color32::from_rgb(111, 179, 224) } else { white };
                 painter.rect_stroke(egui::Rect::from_min_max(to_scr([ax as f32, ay as f32]), to_scr([bx as f32 + 1.0, by as f32 + 1.0])), 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
-            } else if let Some(p) = self.press.filter(|p| p.mode == Mode::Line) {
-                painter.line_segment([to_scr(p.s), to_scr(c)], egui::Stroke::new((self.brush * 2.0 - 1.0).max(1.0) * ppc, egui::Color32::from_white_alpha(70)));
             }
             if pm.is_none() {
                 let sel = if self.press.is_some_and(|p| p.right) { &self.sel_r } else { &self.sel };
@@ -825,19 +906,10 @@ impl Tools {
                 let boom = matches!(sel, Sel::Tool(n) if n == "boom");
                 if area || boom {
                     painter.circle_stroke(to_scr(c), if boom { self.boom } else { self.area_r() } * ppc, st);
-                } else {
-                    let r = self.r() as f32;
-                    let ctr = [cx + 0.5, cy + 0.5];
-                    let p = |dx: f32, dy: f32| to_scr([ctr[0] + dx, ctr[1] + dy]);
-                    match self.shape {
-                        1 => { painter.rect_stroke(egui::Rect::from_min_max(p(-r - 0.5, -r - 0.5), p(r + 0.5, r + 0.5)), 0.0, st, egui::StrokeKind::Middle); }
-                        2 => { painter.add(egui::Shape::closed_line(vec![p(0.0, -r - 0.5), p(r + 0.5, r + 0.5), p(-r - 0.5, r + 0.5)], st)); }
-                        3 => { painter.add(egui::Shape::closed_line(vec![p(0.0, -r - 0.5), p(r + 0.5, 0.0), p(0.0, r + 0.5), p(-r - 0.5, 0.0)], st)); }
-                        4 => { let t = (r / 6.0).floor() + 0.5; painter.rect_stroke(egui::Rect::from_min_max(p(-r - 0.5, -t), p(r + 0.5, t)), 0.0, st, egui::StrokeKind::Middle); }
-                        5 => { let t = (r / 6.0).floor() + 0.5; painter.rect_stroke(egui::Rect::from_min_max(p(-t, -r - 0.5), p(t, r + 0.5)), 0.0, st, egui::StrokeKind::Middle); }
-                        6 => { painter.circle_stroke(to_scr(ctr), (r + 0.5) * ppc, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(120))); }
-                        _ => { painter.circle_stroke(to_scr(ctr), (r + 0.5) * ppc, st); }
-                    }
+                } else if let Some((cells, cs)) = self.preview_cells(eng, sel, c) {
+                    // 실제로 칠해지는 칸 모양 그대로 (흩뿌리기는 그 칸 중 일부만 칠해져서 흐리게)
+                    let st = if self.shape == 6 { egui::Stroke::new(1.0, egui::Color32::from_white_alpha(120)) } else { st };
+                    draw_cells(&painter, &cells, cs, to_scr, st);
                 }
             }
         }
@@ -862,11 +934,15 @@ impl Tools {
                 let (cx, cy) = (c[0].floor(), c[1].floor());
                 if cx + 1.0 > sx && cx < sx + zw && cy + 1.0 > sy && cy < sy + zh {
                     fg.rect_stroke(egui::Rect::from_min_size(pos + egui::vec2((cx - sx) * k, (cy - sy) * k), egui::vec2(k, k)), 0.0, egui::Stroke::new(1.0, white), egui::StrokeKind::Outside);
-                    // 붓 크기 (고른 붓 모양과 상관없이 둥근 테로)
+                    // 붓 크기: 범위 도구는 둥근 테, 나머지는 평소 화면과 같이 실제 칠해지는 칸 모양 그대로
                     if self.stamp_mode.is_none() {
                         let sel = if self.press.is_some_and(|p| p.right) { &self.sel_r } else { &self.sel };
-                        let rr = match sel { Sel::Tool(n) if n == "boom" => self.boom, Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()) => self.area_r(), _ => self.r() as f32 + 0.5 };
-                        if self.r() > 0 || matches!(sel, Sel::Tool(_)) { fg.circle_stroke(g.to_scr([cx + 0.5, cy + 0.5]), rr * k, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(140))); }
+                        let fgc = fg.with_clip_rect(r);
+                        let round = match sel { Sel::Tool(n) if n == "boom" => Some(self.boom), Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()) => Some(self.area_r()), _ => None };
+                        if let Some(rr) = round { fgc.circle_stroke(g.to_scr([cx + 0.5, cy + 0.5]), rr * k, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(140))); }
+                        else if let Some((cells, cs)) = self.preview_cells(eng, sel, c) {
+                            draw_cells(&fgc, &cells, cs, &|q| g.to_scr(q), egui::Stroke::new(1.5, egui::Color32::from_white_alpha(if self.shape == 6 { 120 } else { 200 })));
+                        }
                     }
                 }
             }
@@ -878,8 +954,6 @@ impl Tools {
                     let (ax, ay, bx, by) = self.rect_cells(p.s, c);
                     let col = if pm.is_some() { egui::Color32::from_rgb(111, 179, 224) } else { white };
                     fgc.rect_stroke(egui::Rect::from_min_max(g.to_scr([ax as f32, ay as f32]), g.to_scr([bx as f32 + 1.0, by as f32 + 1.0])), 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
-                } else if p.mode == Mode::Line && pm.is_none() {
-                    fgc.line_segment([g.to_scr(p.s), g.to_scr(c)], egui::Stroke::new(((self.brush * 2.0 - 1.0).max(1.0) * k).min(r.width()), egui::Color32::from_white_alpha(70)));
                 }
             }
             fg.rect_stroke(r.expand(2.0), 0.0, egui::Stroke::new(2.0, orange), egui::StrokeKind::Outside);
@@ -906,5 +980,37 @@ impl Tools {
         if self.zoom > 1.01 { tags.push("확대 중 (0: 원래대로)"); }
         if !tags.is_empty() { painter.text(egui::pos2(rect.min.x + 10.0, y), egui::Align2::LEFT_BOTTOM, tags.join(" · "), egui::FontId::proportional(14.0), egui::Color32::from_white_alpha(170)); }
         cur.filter(|_| hovered).map(|c| (c[0], c[1]))
+    }
+}
+
+#[cfg(test)]
+mod brush_tests {
+    use super::brush_in;
+    /// 가로·세로가 같을 때는 예전 둥근·세모·마름모 붓과 같은 칸 (예전 식 그대로 비교)
+    #[test]
+    fn same_as_old_when_round() {
+        for r in 0..40i32 {
+            let rf = r as f32;
+            for dy in -r..=r { for dx in -r..=r {
+                let old = [
+                    (dx * dx + dy * dy) as f32 <= rf * rf + rf * 0.8,
+                    true,
+                    dy >= -r && dx.abs() * 2 <= dy + r + 1,
+                    dx.abs() + dy.abs() <= r,
+                    dy.abs() <= r / 6,
+                    dx.abs() <= r / 6,
+                ];
+                for (s, o) in old.iter().enumerate() { assert_eq!(brush_in(s, dx, dy, r, r), *o, "shape {s} r {r} ({dx},{dy})"); }
+            } }
+        }
+    }
+    /// 타원: 가로 반지름 끝 칸은 들어가고 그 바깥은 안 들어감, 좌우·상하 대칭
+    #[test]
+    fn ellipse_extent() {
+        for rx in 0..20 { for ry in 0..20 {
+            assert!(brush_in(0, rx, 0, rx, ry) && brush_in(0, 0, ry, rx, ry));
+            assert!(!brush_in(0, rx + 1, 0, rx, ry) && !brush_in(0, 0, ry + 1, rx, ry));
+            for dy in -ry..=ry { for dx in -rx..=rx { assert_eq!(brush_in(0, dx, dy, rx, ry), brush_in(0, -dx, -dy, rx, ry)); } }
+        } }
     }
 }
