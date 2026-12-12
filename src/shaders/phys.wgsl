@@ -294,9 +294,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // pg[i*4+3]에 이웃이 지난 단계에 넘겨준 충격 압력(MPa, 원자 최대)이 들어 있다. 여기서 받아 손상을 주고, 아래 이웃 고리에서 다음 칸에 넘긴다
   // 값 = (압력 MPa << 15) | (펄스 길이 0.1칸): 원자 최대는 압력이 큰 것을 남긴다. 펄스 길이는 면에 높은 압력이 머문 시간 × 강철 음속(5.9 km/s)
   // 실제 접촉 폭약 충격파는 펄스 길이(≈ 장약 두께로 정해짐)만큼 가서야 뒤따르는 팽창파에 깎여 약해진다: 칸마다 exp(−1/(SH_LK·L))·SH_A
-  var shIn = 0.0; var shL = 0.0; var shGas = 0.0;
-  if (HE_SHOCK && !HEAT_SPREAD && i < 262144) { let sv = atomicExchange(&pg[i * 4 + 3], 0); shIn = f32(sv >> 15u) * 1e-3; shL = f32(sv & 32767) * 0.1; }
-  let shFwd = shIn * SH_A * exp(-1.0 / max(SH_LK * shL, 0.3));   // 맞닿은 화약 가스의 압력 (bar): 뜨거운 가스가 화약 알갱이 사이로 밀려 들어가 불이 더 빨리 번진다
+  var shIn = 0.0; var shL = 0.0; var shGas = 0.0; var shGasP = 0.0;   // shGasP: 판 안 부피로 본 면 압력 (펄스 길이용: 장약이 클수록 오래 높다)
+  // 고폭약 입자(그리고 그 생성 가스)는 같은 칸에 장약 크기를 둔다: (가장자리까지 거리 d, 장약 안 d 최대 M), 각 0.1칸 단위. 이웃끼리 매 단계 풀어 맞춘다
+  let heP = EXG(mat).x > 0.0 || mat == M_PGAS;
+  var heD = 1e4; var heM = 0.0; var heN = 0;
+  if (HE_SHOCK && !HEAT_SPREAD && i < 262144 && !heP) { let sv = atomicExchange(&pg[i * 4 + 3], 0); shIn = f32(sv >> 15u) * 1e-3; shL = f32(sv & 32767) * 0.1; }
+  let shFwd = shIn * SH_A * exp(-1.0 / max(SH_LK * shL, 0.3));
+  var shM = 0.0;   // 맞닿은 고폭약 가스의 장약 반두께(칸)   // 맞닿은 화약 가스의 압력 (bar): 뜨거운 가스가 화약 알갱이 사이로 밀려 들어가 불이 더 빨리 번진다
   var elecHit = false; var sparkNear = false; var flameNear = false; var die = false; var detonate = false;
   var newMat = -1;
   var sameOff = vec2<f32>(0.0); var tgtOff = vec2<f32>(0.0); var bodyOff = vec2<f32>(0.0);
@@ -441,7 +445,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Rj = ld(j, 2); let n0 = MT(mj, 0); let n1 = MT(mj, 1);
           let kj = ri(n0.x); let flj = ri(Rj.y);
           // 충격 넘기기: 받은 충격(shIn)을 맞닿은 고체 이웃에 한 칸 약해진 값으로 (깨진 조각 사이로도, 고정 벽(무한 강도)으로는 안 감)
-          if (HE_SHOCK && shFwd > SH_MIN && kind == 1 && kj == 1 && r < 1.3 && MT(mj, 0).z < 1e5 && j < 262144) { atomicMax(&pg[j * 4 + 3], shEnc(shFwd, shL)); }
+          if (HE_SHOCK && SH_SIZE && EXG(mat).x > 0.0 && mj == mat && r < 1.5 && j < 262144) { let pv = atomicLoad(&pg[j * 4 + 3]); heD = min(heD, f32(pv & 32767) * 0.1 + r); heM = max(heM, f32(pv >> 15u) * 0.1); heN += 1; }
+          if (HE_SHOCK && shFwd > SH_MIN && kind == 1 && kj == 1 && r < 1.3 && MT(mj, 0).z < 1e5 && j < 262144 && EXG(mj).x <= 0.0) { atomicMax(&pg[j * 4 + 3], shEnc(shFwd, shL)); }
           // 화약 가스는 다른 재질과 입자 접촉(밀기)을 하지 않는다: 미는 힘은 propgas가 면 압력 p·A로 주고, 벽은 gaswall이 막는다(막힌 운동량은 벽이 받음).
           // 포탄과 부딪히면 가스 알갱이와 포탄이 운동량을 서로 빼앗아 포탄이 프레임마다 느려졌고(가스 충격량의 절반 넘게 사라짐),
           // 고정된 포신 벽과 부딪히면 가스가 벽 입자 줄에 부딪혀 에너지를 잃어 화약 효율이 11%에 머물렀다 (빼니 15%, 실제 포 10~20%).
@@ -460,7 +465,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 그래서 붙인 장약은 강철에 한두 칸, 콘크리트·돌은 몇 칸 파이고, 흑색 화약(폭연, 충격 없음)은 이 몫이 없다
             if (mj == M_PGAS && r < 1.5 && kind == 1 && !infinite && m3.y <= 0.0) {
               let hs = pgSrc(Qj.w);
-              if (hs > 0) { let Lj = ld(j, 5); let Vj = max(select(Lj.y / (1.0 + 2.0 * HE_DEPTH * max(-Lj.z, 0.0)), Lj.y, HE_SHOCK && BRIS_REAL), 1.0); let sg = EX(hs, 1).z * pow(Vj, -BRIS_N); shGas = max(shGas, sg); if (sg > MT(mat, 5).x * BRIS_K) { briS = true; } }
+              if (hs > 0) { let Lj = ld(j, 5); let Vj = max(select(Lj.y / (1.0 + 2.0 * HE_DEPTH * max(-Lj.z, 0.0)), Lj.y, HE_SHOCK && BRIS_REAL), 1.0); let sg = EX(hs, 1).z * pow(Vj, -BRIS_N); shGas = max(shGas, sg); if (SH_SIZE && j < 262144) { shM = max(shM, f32(atomicLoad(&pg[j * 4 + 3]) >> 15u) * 0.1); } shGasP = max(shGasP, EX(hs, 1).z * pow(max(Lj.y / (1.0 + 2.0 * HE_DEPTH * max(-Lj.z, 0.0)), 1.0), -BRIS_N)); if (sg > MT(mat, 5).x * BRIS_K) { briS = true; } }
             }
             continue;
           }
@@ -1520,9 +1525,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (m3.y > 0.0 && shockOk && !infinite) { detonate = true; }
     // 폭굉 면이 이 세부 단계에 여기까지 왔다 (detspread.wgsl: 폭속 × 시간만큼 번짐)
     if ((fl0 & F_DETGO) != 0 && m3.y > 0.0 && !infinite && !frozen) { detonate = true; }
+    // 장약 크기 풀기: 8방이 같은 폭약으로 막혀 있지 않으면 가장자리(d=0). M = 이웃 M과 내 d의 최대 (장약 안에서 가장 깊은 곳까지의 거리 ≈ 반두께)
+    if (HE_SHOCK && SH_SIZE && EXG(mat).x > 0.0 && kind == 1 && i < 262144) {
+      let d = select(min(heD, 3000.0), 0.0, heN < 8); let M = max(min(heM, 3000.0), d);
+      atomicStore(&pg[i * 4 + 3], (i32(M * 10.0) << 15u) | i32(d * 10.0));
+    }
     // 면에 닿은 고폭약 가스 충격: 다음 단계에 이 칸이 받아 넘긴다. 문턱 넘는 압력이 이어지는 동안 펄스 길이가 늘어난다 (이 단계 실제 시간 × 강철 음속)
-    if (HE_SHOCK && !HEAT_SPREAD && shGas > SH_MIN && kind == 1 && !infinite && i < 262144) {
-      let gL = select(0.0, shL, shIn > SH_ACC * MT(mat, 5).x * BRIS_K * SH_K) + 5900.0 * dt / (60.0 * u.sub) / CELL_M;
+    if (HE_SHOCK && !HEAT_SPREAD && max(shGas, select(0.0, shGasP, SH_LP)) > SH_MIN && kind == 1 && !infinite && i < 262144) {
+      var gL = select(0.0, shL, (SH_LP || shIn > SH_LC * MT(mat, 5).x * BRIS_K * SH_K) && select(shGas, shGasP, SH_LP) > SH_LC * MT(mat, 5).x * BRIS_K * SH_K) + 5900.0 * dt / (60.0 * u.sub) / CELL_M;
+      // 장약 크기로 펄스 길이: 반두께 M의 두 배(장약 두께)만큼 이어지는 충격 (SH_SIZE, 시간으로 잰 값 대신)
+      if (SH_SIZE) { gL = SH_LM * 2.0 * max(shM, 0.5); }
       atomicMax(&pg[i * 4 + 3], shEnc(shGas, gL));
     }
     // 손상
