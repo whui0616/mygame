@@ -85,8 +85,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (shIn <= 0.0) { return; }
   // 넘기기: 맞닿은 고체 이웃에 한 칸 약해진 값으로 (깨진 조각 사이로도, 고정 벽·폭약으로는 안 감)
   let shFwd = shIn * SH_A * exp(-1.0 / max(SH_LK * shL, 0.3));
-  if (shFwd > SH_MIN) {
-    let e = shEnc(shFwd, shL);
+  // 한 칸 갈 때마다 펄스 길이도 SH_LSH칸씩 줄인다: 2차원으로 퍼지며 약해지는 몫 대신 거리 상한을 둔다 (장약 두께의 약 3배 너머로는 안 감).
+  // 예전엔 고정 구조가 이어져 있으면 감쇠가 느린 큰 장약의 충격이 장면 끝까지 번질 수 있었다
+  let shL2 = shL - SH_LSH;
+  if (shFwd > SH_MIN && shL2 > 0.0) {
+    let e = shEnc(shFwd, shL2);
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
