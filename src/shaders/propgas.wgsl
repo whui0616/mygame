@@ -22,6 +22,8 @@ struct PGU { count: u32, enabled: u32, dt: f32, sub: f32 };
 @group(0) @binding(8) var<storage, read_write> pgw: array<atomic<i32>>;   // gaswall이 막은 가스 운동량 (화소마다 x, y: g·칸/세부단계 × PGW_S)   // 지난 단계 주인 지도 (넓히기용 복사본)
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn EXp(m: i32, k: i32) -> vec4<f32> { return matT[NM * MTW + m * 2 + k]; }
+// 화약 가스 입자 질량 g: 고폭약 생성 가스(aux = 1000 + 폭약 재질)는 그 폭약 질량, 아니면 흑색 화약 가스
+fn pgMassA(aux: f32) -> f32 { let o = ri(aux) - 1000; if (o > 0 && o < NM) { return MT(o, 0).y; } return MT(M_PGAS, 0).y; }
 
 const NOWN: u32 = 0xFFFFFFFFu;
 fn pidx(c: vec2<i32>) -> i32 { return (c.y * W + c.x) * 4; }
@@ -101,7 +103,7 @@ fn press(@builtin(global_invocation_id) gid: vec3<u32>) {
   let L0 = cur[i * 8 + 5];
   let V = max(f32(atomicLoad(&pg[i * 4 + 2])), 0.5);
   var p = pgPress(L0.x, Q.y, V);
-  let mkg = MT(M_PGAS, 0).y * 1e-3; let s = 1.0 / (60.0 * u.sub); let conv = s * s / CELL_M;
+  let mkg = pgMassA(Q.w) * 1e-3; let s = 1.0 / (60.0 * u.sub); let conv = s * s / CELL_M;
   let cap = 0.3 / (u.dt * u.dt * conv) * mkg / (3.0 * PG_A);
   pgp[i] = min(p, cap);
 }

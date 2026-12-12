@@ -12,6 +12,8 @@
 @group(0) @binding(3) var<storage, read_write> prev: array<vec4<f32>>;
 @group(0) @binding(4) var<uniform> cnt: vec4<u32>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
+// 화약 가스 입자 질량 g: 고폭약 생성 가스(aux = 1000 + 폭약 재질)는 그 폭약 질량, 아니면 흑색 화약 가스
+fn pgMassA(aux: f32) -> f32 { let o = ri(aux) - 1000; if (o > 0 && o < NM) { return MT(o, 0).y; } return MT(M_PGAS, 0).y; }
 
 fn gasLike(mat: i32) -> bool { return ri(MT(mat, 0).x) >= 4 || mat == M_EMBER; }
 
@@ -87,7 +89,7 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (hitY) { v.y = rb * v.y; }
   // 화약 가스가 잃은 운동량은 막은 화소의 고체가 받는다 (작용·반작용)
   if (pgMode && all(qcHit >= vec2<i32>(0)) && qcHit.x < W && qcHit.y < H) {
-    let dp = (P.zw - v) * MT(M_PGAS, 0).y * PGW_S; let b = (qcHit.y * W + qcHit.x) * 2;
+    let dp = (P.zw - v) * pgMassA(cur[o + 1].w) * PGW_S; let b = (qcHit.y * W + qcHit.x) * 2;
     atomicAdd(&pgw[b], i32(round(dp.x))); atomicAdd(&pgw[b + 1], i32(round(dp.y)));
   }
   // 막히기 직전 자리 (화소 경계에서 살짝 안쪽)

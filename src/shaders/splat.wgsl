@@ -23,6 +23,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
     if (u.mode == 1 && (fl & F_VAPOR) != 0) { rad = 2.5; pw = vec4<f32>(0.0, 0.0, 0.1, 0.0); }
     else if (u.mode <= 1) {
       if ((fl & F_DET) == 0) { return o; }
+      // 고폭약 생성 가스(HE_GAS)는 압력으로 직접 민다(propgas): 폭풍 마당으로 또 밀지 않는다. 공기 압력(폭풍파)은 그대로 뿌린다
+      if (u.mode == 0 && mat == M_PGAS) { return o; }
       let om = ri(Q.w - 1000.0); if (om < 1 || om > NM - 1) { return o; }
       var m3 = MT(om, 3);
       if (m3.y <= 0.0) { let w = MT(om, 10).y; if (MT(om, 9).w > 0.0) { m3 = vec4<f32>(3.0, 22.0, 0.0, 0.0); } else { m3 = vec4<f32>(2.0 + w * 2.0, w * 25.0, 0.0, 0.0); } }

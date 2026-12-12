@@ -1393,14 +1393,16 @@ impl Engine {
                 if fl & (16 | 256) != 0 || self.db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0 { need.splat = true; }
                 if r[2].abs() > 1e-4 { need.elec = true; }
                 if m == seed || m == plant { need.plants = true; }
-                if m == pgas || m == gpow || m == spow { need.pgas = true; }   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
+                if m == pgas || m == gpow || m == spow || self.db.table.get((self.db.mats.len() * (self.db.mtw + 2) + m) * 4).copied().unwrap_or(0.0) > 0.0 { need.pgas = true; }   // 고폭약(폭굉 생성 가스 EXG)도   // 화약·화약 가스가 있을 때만 propgas 패스를 돈다
             }
             let p = self.rb.data[s * 8];
             if p[2].abs() + p[3].abs() > 0.004 { moving += 1; }
             // 화약 가스 알갱이 자체의 속도로는 쪼개지 않는다 (PGAS_V=1이면 예전처럼): 압력이 칸마다 달라 알갱이가 수천 m/s로 떨어도 압력은 칸 지도로 정해지고,
             // 움직임은 세부 단계마다 0.5칸, 벽은 gaswall이 막는다. 압력 안정은 가상 속도(vsig)로 쪼갠다
-            if self.rb.data[s * 8 + 1][0] as usize == pgas { vf = vf.max(crate::propgas::vsig(self.rb.data[s * 8 + 5][3], self.db.table_mass(pgas), self.db.sub)); if crate::propgas::count_vel() { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } }
-            else { let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if sp > vfa { vfa = sp; vfs = s; } if (self.rb.data[s * 8 + 2][1] as i32) & 2097152 == 0 { if sp > vf { vf = sp; vfn = s; } } }   // 홀로 나는 조각(F_SOLO)은 쪼갬에서 뺀다 (sleep.wgsl과 같게)
+            if self.rb.data[s * 8 + 1][0] as usize == pgas { let he = self.rb.data[s * 8 + 1][3].round() as usize; let pm = if he > 1000 && he < 1000 + self.db.mats.len() { self.db.table_mass(he - 1000) } else { self.db.table_mass(pgas) }; vf = vf.max(crate::propgas::vsig(self.rb.data[s * 8 + 5][3], pm, self.db.sub)); if crate::propgas::count_vel() || he > 1000 { vf = vf.max((p[2] * p[2] + p[3] * p[3]).sqrt()); } }
+            else { let sp = (p[2] * p[2] + p[3] * p[3]).sqrt(); if sp > vfa { vfa = sp; vfs = s; }
+                // 터지기를 기다리는 고폭약(F_DETGO, 폭굉 생성 가스 EXG): 세부 단계를 쪼개야 터진다 (phys.wgsl HE_VREQ와 같은 6 km/s)
+                if (self.rb.data[s * 8 + 2][1] as i32) & 16384 != 0 && self.db.table.get((self.db.mats.len() * (self.db.mtw + 2) + self.rb.data[s * 8 + 1][0].round() as usize) * 4).copied().unwrap_or(0.0) > 0.0 { vf = vf.max(ms_to_cells(6000.0, self.db.sub)); } if (self.rb.data[s * 8 + 2][1] as i32) & 2097152 == 0 { if sp > vf { vf = sp; vfn = s; } } }   // 홀로 나는 조각(F_SOLO)은 쪼갬에서 뺀다 (sleep.wgsl과 같게)
         }
         if std::env::var("SPLIT_DBG").is_ok() && vfs < self.rb.n { let r = self.rb.data[vfs * 8 + 2]; let p = self.rb.data[vfs * 8]; let ns = (0..self.rb.n).filter(|&k| (self.rb.data[k * 8 + 2][1] as i32) & 2097152 != 0).count(); eprintln!("홀로 {ns} 가장 빠른 입자 #{vfs} 재질 {} 깃발 {:x} 덩어리 {} 속도 {vfa:.3} (홀로 뺀 최고 {vf:.3}) 자리 ({:.1},{:.1})", self.rb.data[vfs * 8 + 1][0], r[1] as i32, r[0], p[0], p[1]);  if vfn < self.rb.n { let r = self.rb.data[vfn * 8 + 2]; let p = self.rb.data[vfn * 8]; let q = self.rb.data[vfn * 8 + 1]; let nb = (0..self.rb.n).filter(|&k| k != vfn && self.rb.data[k * 8 + 1][0] > 0.5 && { let o = self.rb.data[k * 8]; (o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) < 1.69 }).count(); eprintln!("  홀로 아닌 가장 빠른 #{vfn} 재질 {} 깃발 {:x} 덩어리 {} v({:.2},{:.2}) 자리 ({:.1},{:.1}) 1.3칸 이웃 {nb}", q[0], r[1] as i32, r[0], p[2], p[3], p[0], p[1]); }}
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
