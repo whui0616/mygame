@@ -22,7 +22,9 @@ fn mark(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.count) { return; }
   let b = gid.x * 8u + 2u; let R = sA[b]; if (R.x < 0.5) { return; }
   var fl = ri(R.y); if ((fl & F_BROKEN) != 0) { return; }
-  if ((fl & F_HEAVY) == 0 && abs(R.x - u.hg) < 0.5) { fl |= F_HEAVY; sA[b] = vec4<f32>(R.x, f32(fl), R.zw); let Rb = sB[b]; sB[b] = vec4<f32>(Rb.x, f32(ri(Rb.y) | F_HEAVY), Rb.zw); }
+  // HEAVY_TISSUE(u.p2): 인체 조직 입자는 덩어리 번호와 상관없이 무겁다(2D 한 장 1 cm 뒤로 몸 깊이 약 25 cm가 숨어 있다)
+  let bio = u.p2 > 0.5 && isBio(ri(sA[gid.x * 8u + 1u].x));
+  if ((fl & F_HEAVY) == 0 && (abs(R.x - u.hg) < 0.5 || bio)) { fl |= F_HEAVY; sA[b] = vec4<f32>(R.x, f32(fl), R.zw); let Rb = sB[b]; sB[b] = vec4<f32>(Rb.x, f32(ri(Rb.y) | F_HEAVY), Rb.zw); }
   if ((fl & F_HEAVY) != 0) { atomicStore(&hflag[gIdx(R.x)], 1u); }
 }
 
@@ -45,8 +47,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 숨은 무게는 깊이 쪽(2D 한 장 앞뒤)에서 이어진 구조가 받친다고 본다(HEAVY_FALL=1이면 핀 없는 덩어리의 숨은 무게도 떨어짐): 구멍이 앞·뒤 벽을 다 끊어
   // 2D에선 위 차체가 떨어져 나가도 실제 전차는 옆벽으로 이어져 있다. 예전엔 위 차체가 1000배 무게로 떨어져 바퀴를 짓눌렀다
   let fall = !pinned && u.p1 > 0.5;
-  let Vp = h.xy + select(vec2<f32>(0.0), vec2<f32>(0.0, u.gdt), fall);
-  let Vn = Vp + (V - Vp) / u.k; let wn = h.z + (w - h.z) / u.k;
+  var Vp = h.xy + select(vec2<f32>(0.0), vec2<f32>(0.0, u.gdt), fall);
+  var wp = h.z;
+  // HEAVY_TISSUE: 몸은 깊이 전체가 중력을 받고 바닥·벽(고정 입자 접촉 s6)도 깊이 전체를 받친다 → 그 둘은 그대로, 나머지(탄·폭발 가스·파편·다른 덩어리와 부딪힘)만 1/K
+  if (u.p2 > 0.5) { Vp = h.xy + vec2<f32>(0.0, u.gdt) + s6.xy / nW / M; if (s4.y > 1e-4) { wp = h.z + s6.z / nW / s4.y; } }
+  let Vn = Vp + (V - Vp) / u.k; let wn = wp + (w - wp) / u.k;
   hv[g] = vec4<f32>(Vn, wn, 1.0);
   jd[g] = jb + vec4<f32>(Vn - V, wn - w, 0.0);
 }
