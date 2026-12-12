@@ -1087,7 +1087,7 @@ impl Engine {
 
     pub fn draw(&mut self, time: f32) {
         let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
-        let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32],
+        let du = DU { view: if self.view == 7 || self.view == 8 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32],
             // 잔광은 그린 횟수가 아니라 지나간 게임 시간만큼 식는다 (몇 프레임마다 한 번 그려도 지난 빛이 남지 않게)
             fade: 0.86f32.powf(self.glow_age.max(1.0)), p0: 0.0, p1: 0.0, p2: 0.0 };
         self.glow_age = 0.0;
@@ -1107,7 +1107,8 @@ impl Engine {
             let mut rp = begin(&mut enc, &[&self.target.view], true);
             rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
-            rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1);
+            // 입자만 보기(9)는 잔광(불꽃·열빛 번짐) 버퍼를 덧그리지 않는다. 느린 재생에선 잔광이 오래 남아 입자를 가렸다
+            if self.view != 9 { rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1); }
         }
         mk!("draw_main");
         self.queue.submit([enc.finish()]);

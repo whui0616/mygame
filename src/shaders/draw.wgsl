@@ -1,5 +1,5 @@
 // 그리기: 배경(기압·흐름·방사선 보기), 입자, 열복사 빛과 불꽃(잔광 버퍼), 합성.
-// 보기: 1 평소, 2 기압, 3 온도, 4 충격 강도, 5 흐름, 6 방사선
+// 보기: 1 평소, 2 기압, 3 온도, 4 충격 강도, 5 흐름, 6 방사선, 9 입자만(불·연기·빛 효과 없이 모든 입자를 제 색 점으로)
 struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire: vec2<f32>, fade: f32, p0: f32, p1: f32, p2: f32 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read> cur: array<vec4<f32>>;
@@ -135,6 +135,12 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   if (u.view == 1 && mat != M_FIRE) {
     let e = vec3<f32>(1.0) - exp(-max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 2.0); let em = max(e.x, max(e.y, e.z));
     col = col * (1.0 - clamp(em * 1.5, 0.0, 1.0)) + e; if (kind >= 4) { a = max(a, min(em, 0.8)); }
+  }
+  if (u.view == 9) {
+    // 입자만 보기: 열복사 빛·불꽃 번짐·연기 구름 없이 입자 하나하나를 점으로. 고체·액체는 불투명,
+    // 기체(불꽃·연기·증기·플라스마 포함)는 옅은 점이라 폭발 속에서도 파편이 가려지지 않는다. 빛 입자(광자)는 물질이 아니라 안 그린다
+    a = select(1.0, 0.3, kind >= 4);
+    if (mat == M_PHOTON) { a = 0.0; }
   }
   if (u.view == 3) { col = heatCol(Q.y); a = select(1.0, 0.45, kind >= 4); }
   else if (u.view == 4) { col = impCol(imp[i]); a = select(1.0, 0.3, kind >= 4); }
