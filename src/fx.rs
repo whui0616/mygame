@@ -290,7 +290,7 @@ impl Fx {
         enc.clear_buffer(&self.cons, 0, None);
     }
 
-    /// 그리기 끝에: 빛 입자·플라스마·번개를 더하고, 잔상(view 7)·빛 번짐·산소 보기(view 8)
+    /// 그리기 끝에: 빛 입자·플라스마·번개를 더하고, 잔상(view 7)·빛 번짐·산소 보기(view 8). 입자만 보기(view 9)는 아무것도 더하지 않는다
     pub fn post(&mut self, d: &wgpu::Device, target: &wgpu::TextureView, view: i32, count: u32, sub: f32, time: f32) {
         // 번개 줄기는 몇 프레임에 걸쳐 사라진다
         for s in self.segs.iter_mut() { s.1 *= 0.72; }
@@ -316,9 +316,10 @@ impl Fx {
         {
             let mut rp = pass(&mut enc, target, false);
             if count > 0 && (view == 1 || view == 7) { rp.set_pipeline(&self.p_smoke); rp.set_bind_group(0, &self.g_smoke, &[]); rp.draw(0..6, 0..count); }
-            if count > 0 && view == 1 || view >= 7 { rp.set_pipeline(&self.p_part); rp.set_bind_group(0, &self.g_part, &[]); rp.draw(0..12, 0..count); }
-            if nseg > 0 { rp.set_pipeline(&self.p_seg); rp.set_bind_group(0, &self.g_seg, &[]); rp.draw(0..6, 0..nseg as u32); }
-            if self.flash > 0.01 { rp.set_pipeline(&self.p_flash); rp.set_bind_group(0, &self.g_flash, &[]); rp.draw(0..3, 0..1); }
+            if count > 0 && matches!(view, 1 | 7 | 8) { rp.set_pipeline(&self.p_part); rp.set_bind_group(0, &self.g_part, &[]); rp.draw(0..12, 0..count); }
+            // 입자만 보기(9): 빛 입자·번개·가루 섬광·화면 번쩍임·빛 번짐을 그리지 않는다 (물리는 그대로)
+            if nseg > 0 && view != 9 { rp.set_pipeline(&self.p_seg); rp.set_bind_group(0, &self.g_seg, &[]); rp.draw(0..6, 0..nseg as u32); }
+            if self.flash > 0.01 && view != 9 { rp.set_pipeline(&self.p_flash); rp.set_bind_group(0, &self.g_flash, &[]); rp.draw(0..3, 0..1); }
         }
         self.flash *= 0.6;
         if view == 7 {

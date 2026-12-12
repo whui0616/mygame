@@ -28,6 +28,8 @@ pub fn sub_s(sub: u32) -> f32 { FRAME_S / sub.max(1) as f32 }
 /// m/s → 칸/(dt=1 세부단계)
 fn envf0(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 /// FLASH_BURN(기본 켬, =0 끔): 튀어 나간 뜨거운 금속 조각의 미세 가루 연소 (입구 섬광)
+/// 자동 조준(auto_aim)이 판 휨 표적에서 나온 덩어리(날아가는 마개·조각·맞은 차체)를 탄으로 보지 않음 (기본 켬, AIM_STRUCK=1이면 예전)
+pub fn aim_struck_off() -> bool { std::env::var("AIM_STRUCK").map(|v| v == "0").unwrap_or(true) }
 pub fn flash_burn() -> bool { std::env::var("FLASH_BURN").map(|v| v != "0").unwrap_or(true) }
 pub fn ms_to_cells(ms: f32, sub: u32) -> f32 { ms * sub_s(sub) / CELL_M }
 pub fn cells_to_ms(c: f32, sub: u32) -> f32 { c * CELL_M / sub_s(sub) }
@@ -108,6 +110,8 @@ struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: [f32; 2], fire: 
 pub struct Op {
     pub tool: i32, pub tp: [f32; 2], pub tr: f32, pub tf: f32, pub tset: f32, pub tcol: f32, pub tmat: i32,
     pub rect: Option<[f32; 4]>,
+    /// 0이 아니면 2 + 붓 모양: rect = [가로 반지름, 세로 반지름, 가운데 칸 x, y]로 칠하기 붓과 같은 칸을 고른다 (phys.wgsl brushIn)
+    pub brush_shape: i32,
     pub grab_idx: i32, pub grab_t: [f32; 2], pub grab_group: f32,
 }
 /// 판 휨이 탄 하나에 바꿀 것 (plate_plan): 덩어리 g를 통째로(whole) 또는 맞을 자리 hit 둘레 반지름 rad칸(reg)만
@@ -236,6 +240,8 @@ pub struct Engine {
     joint_never: std::collections::HashSet<i64>,
     /// 판 휨: 발사 도구 말고 빠르게 날아가는 덩어리(대포 포탄·던진 물체)도 한 번씩 조준해 둔 덩어리 번호 (auto_aim)
     aimed: std::collections::HashSet<i64>,
+    /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·마개·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
+    struck: std::collections::HashSet<i64>,
     /// 판 입자 받침을 부른 쪽이 이미 정했는지 (plate_aim → lsm_convert)
     sup_l: f32,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
@@ -569,7 +575,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), struck: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -645,7 +651,7 @@ impl Engine {
         self.airwave.reset();
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.aimed.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -905,7 +911,7 @@ impl Engine {
                 let mut u = PU {
                     grav: p.g0 * self.grav_dir, vmax: p.vmax, sub: self.db.sub as f32, seed: 0.0,
                     freeze: if freeze { 1.0 } else { 0.0 }, edge: self.edge_mode, step: self.step_count, tool: o.tool,
-                    trect: o.rect.unwrap_or([0.0; 4]), trect_on: o.rect.is_some() as i32, tr: o.tr, tp: o.tp,
+                    trect: o.rect.unwrap_or([0.0; 4]), trect_on: if o.brush_shape >= 2 { o.brush_shape } else { o.rect.is_some() as i32 }, tr: o.tr, tp: o.tp,
                     tf: o.tf, tset: o.tset, tcol: o.tcol, tmat: o.tmat,
                     fs: if s == 0 && self.fiss_clear { 1 } else { 0 },
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
@@ -1083,7 +1089,7 @@ impl Engine {
 
     pub fn draw(&mut self, time: f32) {
         let (tw, th) = (self.w * DRAW_S, self.h * DRAW_S);
-        let du = DU { view: if self.view >= 7 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32],
+        let du = DU { view: if self.view == 7 || self.view == 8 { 1 } else { self.view }, grid: self.show_grid as i32, time, half: 0.56, canvas: [tw as f32, th as f32], fire: [(tw / 2) as f32, (th / 2) as f32],
             // 잔광은 그린 횟수가 아니라 지나간 게임 시간만큼 식는다 (몇 프레임마다 한 번 그려도 지난 빛이 남지 않게)
             fade: 0.86f32.powf(self.glow_age.max(1.0)), p0: 0.0, p1: 0.0, p2: 0.0 };
         self.glow_age = 0.0;
@@ -1103,7 +1109,8 @@ impl Engine {
             let mut rp = begin(&mut enc, &[&self.target.view], true);
             rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
-            rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1);
+            // 입자만 보기(9)는 잔광(불꽃·열빛 번짐) 버퍼를 덧그리지 않는다. 느린 재생에선 잔광이 오래 남아 입자를 가렸다
+            if self.view != 9 { rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1); }
         }
         mk!("draw_main");
         self.queue.submit([enc.finish()]);
@@ -1648,6 +1655,14 @@ impl Engine {
                 eprintln!("판 휨: 마개 뚫림 두께라 판 입자 덩어리 {g}를 강체로 되돌려 구멍 모델로"); } return; }
             if std::env::var("PLATE_DBG").is_ok() || why.starts_with("탄 에너지") { eprintln!("판 휨 조준: {why}"); } return; } };
         let (g, whole, hp, rad, mut reg, mem) = (plan.g, plan.whole, plan.hit, plan.rad, plan.reg, plan.mem);
+        self.struck.insert(g);
+        // PLATE_MOVE_MS(기본 30 m/s, 0이면 예전): 이미 빠르게 움직이는 표적 덩어리(맞고 밀려 가는 차체 등)는 판 입자로 바꾸지 않는다.
+        // 판 계산의 닻은 바꾼 순간 자리에 멈춘 고정점이라, 120 m/s로 밀려 가던 그린 전차(덩어리 11)에 날아간 제 조각이 맞아 둘째 영역을 바꾸면
+        // 닻과 판이 서로 다른 속도로 찢겨 다음 프레임에 열·운동 에너지가 처음 KE의 2.5~9배로 터졌다 (큰 포탄 800 → 그린 전차 앞벽 4칸, 4번 중 2번)
+        { let thr = std::env::var("PLATE_MOVE_MS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(30.0);
+          if thr > 0.0 && !mem.is_empty() { let d = &self.rb.data; let (mut vx, mut vy) = (0.0f32, 0.0f32); for &s in &mem { vx += d[s * 8][2]; vy += d[s * 8][3]; }
+            let n = mem.len() as f32; let sp = cells_to_ms((vx * vx + vy * vy).sqrt() / n, self.db.sub);
+            if sp > thr { eprintln!("판 휨: 덩어리 {g}가 {sp:.0} m/s로 움직이는 중이라 판 입자로 안 바꿈 (PLATE_MOVE_MS {thr})"); return; } } }
         let midf = plan.mid.map(|m| Self::mid_grade([m[2], m[3]], dir, m[0], m[1], self.lip_w()));   // 탄 폭 가운데 줄 기준 (hp는 탄 옆 끝일 수 있음)
         if plan.mid.is_some() { eprintln!("판 휨: 두꺼운 판(시선 {:.1}칸 / 탄 폭 {:.1}칸) 중간안", plan.mid.unwrap()[0], plan.mid.unwrap()[1]); }
         // 시험: PLATE_PLAN_OUT=파일 → 화면 미리보기와 같은 칸 목록(세계 칸 좌표, 종류 r=바꿀 자리·a=닻·w=통째로)을 적는다
@@ -1687,7 +1702,7 @@ impl Engine {
         self.group_seq += 1.0; let ng = self.group_seq;
         let mut rel = vec![[0.0f32; 4]; lim];
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
-        if !plug.is_empty() { self.group_seq += 1.0; let pg = self.group_seq; self.joint_never.insert(pg as i64);
+        if !plug.is_empty() { self.group_seq += 1.0; let pg = self.group_seq; self.joint_never.insert(pg as i64); self.struck.insert(pg as i64); self.struck.insert(g);
             for &(s, pin) in &plug { rel[s as usize] = [g as f32, pg, if pin { F_PIN as f32 } else { 0.0 }, 0.0]; }
             eprintln!("판 휨: 중간안 마개 {}입자(닻 {})를 강체 덩어리 {pg}로 (큰 구조 경로)", plug.len(), plug.iter().filter(|p| p.1).count()); }
         let was = self.relab_on;
@@ -1702,6 +1717,7 @@ impl Engine {
         self.mpm.add_anchors(&self.queue, &anc, ng as u32 | if free { 0x1000_0000 } else { 0 });
         self.lsm_done.insert(ng as i64, reg.clone());
         eprintln!("판 휨: 덩어리 {g}의 맞을 자리 둘레 {}입자(닻 {})를 판 입자로", reg.len(), anc.len());
+        self.struck.insert(g); self.struck.insert(ng as i64);
     }
     /// 시험 PLATE_MID(두께/탄 폭 문턱): 두꺼운 판의 중간안. 실제 두꺼운 판은 판 전체가 U자로 말리지 않고 탄 크기 마개가 밀려 나가며
     /// 구멍 둘레만 조금 부풀고 찢긴다 (깊이 쪽 재료가 둘레를 붙듦). 탄 길에서 옆 거리 b가 마개 반지름 r0 = 탄 폭의 반 × PLATE_MID_R(기본 1.0)
@@ -1743,7 +1759,7 @@ impl Engine {
         let plate_y = ks.iter().map(|&k| { let m = d[self.mpm.items[k].0 as usize * 8 + 1][0] as usize; self.db.table[m * self.db.mtw * 4 + 4] }).sum::<f32>() / ks.len() as f32;
         let anc_on = match env("PLATE_MID_KE") { Some(k) => kr < k as f64, None => proj_y < plate_y * env("PLATE_MID_SOFT").unwrap_or(0.5) };
         let pw = if anc_on { env("PLATE_MID_PIN").unwrap_or(2.5) } else { 0.0 };
-        self.group_seq += 1.0; let ng = self.group_seq;
+        self.group_seq += 1.0; let ng = self.group_seq; self.struck.insert(ng as i64); self.struck.insert(g);
         let mut rel = vec![[0.0f32; 4]; lim]; let mut npin = 0;
         for &k in &ks { let s = self.mpm.items[k].0 as usize; let pin = lat(s) > r0 - pw; if pin { npin += 1; } rel[s] = [g as f32, ng, if pin { F_PIN as f32 } else { 0.0 }, 0.0]; }
         self.mpm.detach(&self.queue, &ks);
@@ -1815,7 +1831,7 @@ impl Engine {
         let thr_c = ms_to_cells(thr, self.db.sub);
         let mut best: Option<(i64, [f32; 2], f32)> = None;
         for (&g, &(n, v, pin)) in &acc {
-            if pin || n < 8 || n > 4000 || self.aimed.contains(&g) || self.lsm_done.contains_key(&g) { continue; }
+            if pin || n < 8 || n > 4000 || self.aimed.contains(&g) || self.lsm_done.contains_key(&g) || (aim_struck_off() && (self.struck.contains(&g) || self.joint_never.contains(&g))) { continue; }
             let vm = [v[0] / n as f32, v[1] / n as f32]; let sp = (vm[0] * vm[0] + vm[1] * vm[1]).sqrt();
             if sp < thr_c { continue; }
             if best.map(|b| sp > b.2).unwrap_or(true) { best = Some((g, vm, sp)); }
@@ -1955,7 +1971,8 @@ impl Engine {
             if hold.contains(g) { continue; }
             if m.len() < 2 { continue; }
             let best = m.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
-            for (r, c) in m { if *r != best { remap.insert(*r, if *c > 1 { self.group_seq += 1.0; self.group_seq } else { 0.0 }); } }
+            let par_g = f32::from_bits(*g).round() as i64; let inh = self.struck.contains(&par_g);
+            for (r, c) in m { if *r != best { let ng = if *c > 1 { self.group_seq += 1.0; self.group_seq } else { 0.0 }; if inh && ng > 0.0 { self.struck.insert(ng as i64); } remap.insert(*r, ng); } }
         }
         if remap.is_empty() { return; }
         let mut rel = vec![[0.0f32; 4]; lim];

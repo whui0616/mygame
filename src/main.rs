@@ -121,7 +121,7 @@ impl App {
                             .on_hover_text(format!("{why} 지금은 실제 시간보다 느리게 흐르고 있어요. 물리 계산은 그대로 정확해요."));
                     }
                     ui.separator();
-                    for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소")] { ui.selectable_value(&mut self.eng.view, v, n).on_hover_text(format!("{v} 키")); }
+                    for (v, n) in [(1, "평소"), (2, "기압"), (3, "온도"), (4, "충격 강도"), (5, "공기 흐름"), (6, "방사선"), (7, "잔상"), (8, "산소"), (9, "입자만")] { ui.selectable_value(&mut self.eng.view, v, n).on_hover_text(format!("{v} 키")); }
                     ui.separator();
                     if ui.add(egui::Button::new(egui::RichText::new("단축키 (F1)").weak()).frame(false)).on_hover_text("단축키 모음 보기").clicked() { self.help = !self.help; }
                 });
@@ -146,10 +146,10 @@ impl App {
         if !self.help { return; }
         let mut open = true;
         const KEYS: &[(&str, &[(&str, &str)])] = &[
-            ("실행", &[("Space", "일시정지 / 계속"), ("F (누르고 있기)", "한 칸씩 천천히 진행"), ("- / =", "재생 속도 한 단계 느리게 / 빠르게"), ("1 ~ 8", "보기 전환 (평소, 기압, 온도, 충격 강도, 공기 흐름, 방사선, 잔상, 산소)")]),
+            ("실행", &[("Space", "일시정지 / 계속"), ("F (누르고 있기)", "한 칸씩 천천히 진행"), ("- / =", "재생 속도 한 단계 느리게 / 빠르게"), ("1 ~ 9", "보기 전환 (평소, 기압, 온도, 충격 강도, 공기 흐름, 방사선, 잔상, 산소, 입자만: 불·연기·빛 효과 없이 입자 점만)")]),
             ("저장·장면", &[("Ctrl+S (위쪽 저장 버튼)", "저장·불러오기 창 (기본 장면도 여기, 저장 폴더 열기)"), ("Ctrl+O", "파일 열기"), ("Ctrl+Z", "되돌리기"), ("Ctrl+Y", "다시 하기 (Ctrl+Shift+Z도 됨)"), ("Ctrl+R / F5 (위쪽 재시작 버튼)", "마지막으로 불러오거나 저장한 상태로 리셋 (아직 없으면 켰을 때 처음 화면)"), ("Ctrl+Delete", "전부 지우기 (Ctrl+Z로 되돌릴 수 있음)")]),
             ("화면", &[("B", "오른쪽 패널 접기 / 펼치기"), ("F11", "전체 화면 / 창 모드"), ("P", "주기율표"), ("Z", "돋보기 켜기 / 끄기"), ("0 / Home", "확대 원래대로"), ("F1", "이 창 열기 / 닫기")]),
-            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("[ / ]", "붓 크기 줄이기 / 키우기"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("W", "붙이기 도구: 문지른 자리에서 맞닿은 재질끼리 결합해 한 물체로 (다시 W: 원래 도구로)"), ("Shift+W", "떼기 도구: 문지른 자리의 다른 재질 사이 결합 끊기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
+            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("휠 / [ ]", "붓 크기 (가로·세로 같이)"), ("Shift+휠", "붓 가로만 늘이기·줄이기 (타원 붓)"), ("Alt+휠", "붓 세로만 늘이기·줄이기 (타원 붓)"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("W", "붙이기 도구: 문지른 자리에서 맞닿은 재질끼리 결합해 한 물체로 (다시 W: 원래 도구로)"), ("Shift+W", "떼기 도구: 문지른 자리의 다른 재질 사이 결합 끊기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
             ("발사 도구", &[("좌클릭+끌기", "누른 물체 하나를 끈 방향으로 쏘기 (빈 곳: 등록한 탄)"), ("Shift+끌기", "영역 상자 그리기 (안의 고체를 한 탄으로 묶음)"), ("상자 안을 끌기", "그 영역을 쏘기. 상자는 남아서 다시 끌면 같은 탄이 또 나감"), ("Shift+클릭", "영역 상자 지우기")]),
         ];
         egui::Window::new("단축키").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -318,7 +318,7 @@ impl eframe::App for App {
                 if self.tools.sel == grab { self.tools.sel = self.grab_prev.take().unwrap_or(Sel::Mat(self.eng.db.id("STONE"))); }
                 else { self.grab_prev = Some(std::mem::replace(&mut self.tools.sel, grab)); }
             }
-            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8)] { if i.key_pressed(k) { self.eng.view = v; } }
+            for (k, v) in [(egui::Key::Num1, 1), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4), (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8), (egui::Key::Num9, 9)] { if i.key_pressed(k) { self.eng.view = v; } }
         }); }
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             let fs = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
