@@ -267,6 +267,9 @@ pub fn probe(e: &mut crate::engine::Engine, key: &str) {
             if mm == stone || e.db.mats[mm].name.contains("자갈") { smax = smax.max((p[2] * p[2] + p[3] * p[3]).sqrt()); if p[0] > 205.0 { moved += 1; } }
             if mm != wall { tmax = tmax.max(q[1]); if q[1] > 1000.0 { hot += 1; } }
         }
+        { let mut ne = 0; let mut nm: std::collections::BTreeMap<String, usize> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] >= 0.5 && r[2] > 0.5 { ne += 1; *nm.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; } } { let y0f = (e.h as i32 - 4) as f32; let mut mm: std::collections::BTreeMap<String, (usize, f32, f32)> = Default::default(); for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } if p[0] > 100.0 && p[0] < 180.0 && p[1] > y0f - 4.0 && p[1] < y0f { let en = mm.entry(format!("{}#{}", e.db.mats[q[0] as usize].name, q[3].round())).or_default(); en.0 += 1; en.1 = en.1.max(q[1]); en.2 += (p[2]*p[2]+p[3]*p[3]).sqrt(); } } println!("  BAR f{k}: {:?}", mm.iter().map(|(k, v)| format!("{k} n{} T{:.0} v{:.3}", v.0, v.1, v.2 / v.0 as f32)).collect::<Vec<_>>()); }
+        println!("  ELEC f{k}: {ne} {:?} arcs {} segs {}", nm, e.fx.arcs, 0); }
+        if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{k:04}.png")), 0.0); }
         if left == 0 && done_at.is_none() { done_at = Some(k); }
         println!("{key} f{k:02}: 남은 장약 {left}/{nex} 앞 x{front:.0} | 돌 최고 속도 {smax:.3} 밀려난 돌 {moved} | 최고 {tmax:.0}°C, 1000°C 넘는 입자 {hot} ({:.0}s)", t0.elapsed().as_secs_f32());
     }
