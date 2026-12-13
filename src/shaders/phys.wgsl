@@ -1719,6 +1719,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (LED_LAG) { let hn = atomicExchange(&lst[LST_HNEG + u32(i)], 0u); if (hn > 0u) { let q = f32(hn) * 0.01; T -= q / max(Ci, 0.05); } }
   if (HEAT_RING || TISSUE_HEAT) { let hr = atomicExchange(&lst[LST_HACC + u32(i)], 0u); if (hr > 0u) { let q = f32(hr) * 0.01; T += q / max(Ci, 0.05); edAdd(18u, q); } }
   if (ledH > 0.0) { T += ledH / max(Ci, 0.05); edAdd(18u, ledH); if (edN) { edAdd(59u, ledH); } }
+  // TISSUE_HEAT: 장부 길 말고 충돌 열(dTe·COLL_EX 등)로도 조직 입자 하나가 TISSUE_T(100°C)를 넘으면, 넘는 몫을 TISSUE_R칸 안 조직 이웃의 남은 자리만큼 나눈다
+  // (이웃은 lst[LST_HACC]로 다음 단계에 받는다, 에너지 장부는 그대로). 실제 GPU에서는 탄이 잃은 일이 장부보다 충돌 쪽으로 더 들어가 armor 몫만 막아서는 뇌가 500°C를 넘었다
+  if (TISSUE_HEAT && kind == 1 && !frozen && isBio(mat) && T > TISSUE_T + 1.0) {
+    let ex = (T - TISSUE_T) * max(Ci, 0.05); var room = 0.0; let R2 = i32(ceil(TISSUE_R));
+    for (var ps = 0; ps < 2; ps++) {
+      let k = select(0.0, min(ex / max(room, 1e-6), 1.0), ps == 1);
+      if (ps == 1 && room <= 0.0) { break; }
+      for (var dy = -R2; dy <= R2; dy++) { for (var dx = -R2; dx <= R2; dx++) {
+        let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
+        let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
+        for (var L = 0u; L < cnt; L++) { let gf = grid[gE(cell, L)]; if (gf == 0u) { continue; } let j = i32(gf) - 1; if (j == i) { continue; }
+          let Qj = ld(j, 1); if (!isBio(ri(Qj.x)) || length(ld(j, 0).xy - pos) > TISSUE_R) { continue; }
+          let rj = max(TISSUE_T - Qj.y, 0.0) * max(Ci, 0.05);
+          if (ps == 0) { room += rj; } else if (rj > 0.0) { atomicAdd(&lst[LST_HACC + u32(j)], u32(min(rj * k * 100.0 + 0.5, 4.0e9))); }
+        } } }
+    }
+    let give = min(ex, room); T -= give / max(Ci, 0.05); edAdd(18u, -give);
+  }
   // FLASH_BURN(시험, 사용자 결정 12-08 '금속 미세 가루가 타는 빛'): 맞아서 뜯겨 빠르게 튀어 나간 뜨거운 금속 조각에는 미세 가루(질량의 FLASH_FINE)가 섞여 있고,
   // 그 가루는 공기 중에서 바로(약 1 ms) 탄다. 연소열(실제 값, MJ/kg: 텅스텐 4.6, 강철·철 7.4, 구리 2.5, 납 1.1, 알루미늄 31, 티타늄 19.7)을 그 조각 열로 한 번 받고,
   // 화면은 불붙은 자리에 짧은 섬광을 그린다(fx.rs). 이 열은 운동 에너지에서 온 게 아니라 새 화학 에너지라 장부 lst[LST_CHEM]에 따로 적는다.
