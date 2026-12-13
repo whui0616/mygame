@@ -146,7 +146,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
     a = select(1.0, 0.3, kind >= 4);
     if (mat == M_PHOTON) { a = 0.0; }
   }
-  if (u.view == 3) { col = heatCol(Q.y); a = select(1.0, 0.45, kind >= 4); }
+  // 온도 보기: 물질 온도 색만. 불꽃(FIRE)과 빛 입자는 불길처럼 보여 그리지 않는다 (불의 열은 바탕 공기 온도에 보인다, 2026-12-13 사용자)
+  if (u.view == 3) { col = heatCol(Q.y); a = select(1.0, 0.45, kind >= 4); if (mat == M_FIRE || mat == M_PHOTON) { a = 0.0; } }
   else if (u.view == 4) { col = impCol(imp[i]); a = select(1.0, 0.3, kind >= 4); }
   else if (u.view == 2 || u.view == 5 || u.view == 6) { col *= 0.5; }
   let w = P.xy + corner(vi) * u.half;
