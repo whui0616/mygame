@@ -1413,8 +1413,9 @@ impl Engine {
             // VAP_HC: 금속 플라스마(원래 재질이 고체·액체)는 kind 5여도 열을 센다 (phys·fx가 원래 재질 열용량으로 다룸)
             let metal_pl = vap_hc() && q0 == pl && m != q0 && m < self.db.mats.len() && self.db.mats[m].kind <= 3;
             if (kind != 5 || metal_pl) && !fixed_t { t.heat_j += self.heat_c(q0, m) as f64 * (q[1] as f64 - self.db.amb as f64); }
-            // BIO_BURN: 마르는 중인 인체 조직은 받은 잠열을 aux에 들고 있다 (타는 중이면 aux는 남은 타는 시간이라 뺀다)
-            if bio_burn() && (data[s * 8 + 2][1] as i32) & 2 == 0 && q[3] > 0.0 { let dj = self.bio_dry_j(q0); if dj > 0.0 { t.heat_j += q[3].min(dj) as f64; } }
+            // BIO_BURN: 마르는 중인 인체 조직은 받은 잠열을 aux에 들고 있다 (타는 중이면 aux는 남은 타는 시간)
+            // 타는 중인 조직은 다 마른 뒤에야 붙으니 마를 열 전부를 든 채로 센다 (다 타면 그 몫이 김이 된다)
+            if bio_burn() { let dj = self.bio_dry_j(q0); if dj > 0.0 { if (data[s * 8 + 2][1] as i32) & 2 != 0 { t.heat_j += dj as f64; } else if q[3] > 0.0 { t.heat_j += q[3].min(dj) as f64; } } }
         }
         // 공기가 주변보다 더 가진 열 (같은 때 읽은 공기 마당)
         t.heat_j += self.rb.air_heat_j;

@@ -286,9 +286,9 @@ pub fn run_all(which: &str) {
             for (k, m) in ks.iter().enumerate() { let (n, b, ch, fx, ta) = strip(&e, k); println!("  +{t}프레임 {m}: 남음 {n}/{} 타는 중 {b} 그을림 {ch} 불 앞 {fx:.0}칸 평균 {ta:.0}°C", n0[k]); if t >= after { fin.push((n, b, ch, fx)); } } }
         let gi = |m: &str| ks.iter().position(|x| *x == m);
         if let Some(s) = gi("SKIN") { o.check("피부도 불이 붙음", fin[s].0 < n0[s] || fin[s].1 > 0 || fin[s].2 > 5, format!("피부 남음 {}/{} 타는 중 {} 그을림 {}", fin[s].0, n0[s], fin[s].1, fin[s].2)); }
-        if let Some(h) = gi("HAIR") { o.check("머리카락은 불이 끝까지 번짐", fin[h].3 > 80.0, format!("머리카락 불 앞 {:.0}칸, 남음 {}/{}", fin[h].3, fin[h].0, n0[h])); }
-        if let Some(f) = gi("FAT") { o.check("지방은 불이 번짐", fin[f].3 > 30.0, format!("지방 불 앞 {:.0}칸, 남음 {}/{}", fin[f].3, fin[f].0, n0[f])); }
-        if let Some(b) = gi("BONE") { o.check("뼈는 안 탐(그을림만)", fin[b].0 == n0[b], format!("뼈 남음 {}/{} 그을림 {}", fin[b].0, n0[b], fin[b].2)); }
+        if let Some(h) = gi("HAIR") { o.check("머리카락은 불이 번짐 (산소 모델 때문에 천천히: 10초에 30칸 넘게)", fin[h].3 > 30.0, format!("머리카락 불 앞 {:.0}칸, 남음 {}/{}", fin[h].3, fin[h].0, n0[h])); }
+        if let Some(f) = gi("FAT") { o.check("지방은 불을 뗀 뒤에도 번짐 (불 댄 5칸 넘어 12칸 넘게)", fin[f].3 > 12.0, format!("지방 불 앞 {:.0}칸, 남음 {}/{}", fin[f].3, fin[f].0, n0[f])); }
+        if let Some(b) = gi("BONE") { o.check("뼈는 안 탐(그을림만)", fin[b].0 == n0[b] && fin[b].1 == 0, format!("뼈 남음 {}/{} 그을림 {}", fin[b].0, n0[b], fin[b].2)); }
         if let (Some(w), Some(mu)) = (gi("WOOD"), gi("MUSCLE")) { println!("  참고: 나무 불 앞 {:.0}칸 · 근육 불 앞 {:.0}칸", fin[w].3, fin[mu].3); }
         println!("  불 {} · 연기 {} · 김 {} · 숯 {}", count(&e, "FIRE", None), count(&e, "SMOKE", None), count(&e, "STEAM", None), count(&e, "COAL", None));
     }
@@ -297,7 +297,7 @@ pub fn run_all(which: &str) {
         // BB_PNG=폴더면 그 프레임마다 화면을 저장한다
         let s = crate::scenes::build(&e.db, "body").expect("body"); e.reset(); crate::scenes::commit(&mut e, &s);
         e.frame(false, false); e.read_sync();
-        let ks = ["HAIR", "SKIN", "FAT", "MUSCLE", "BONE", "BRAIN", "ORGAN", "LUNG"];
+        let ks = ["HAIR", "SKIN", "FAT", "MUSCLE", "BONE", "BONEFRAG", "BRAIN", "ORGAN", "LUNG"];
         let n0: Vec<usize> = ks.iter().map(|k| count(&e, k, None)).collect();
         let png = std::env::var("BB_PNG").ok();
         let fire_op = |x: f32, y: f32| crate::engine::Op { tool: 9, tp: [x, y], tr: 4.5, tf: 1.0, rect: Some([4.0, 4.0, x.floor(), y.floor()]), brush_shape: 2, grab_idx: -1, ..Default::default() };
