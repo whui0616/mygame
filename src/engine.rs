@@ -1148,8 +1148,9 @@ impl Engine {
             let mut rp = begin(&mut enc, &[&self.target.view], true);
             rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
-            // 입자만 보기(9)는 잔광(불꽃·열빛 번짐) 버퍼를 덧그리지 않는다. 느린 재생에선 잔광이 오래 남아 입자를 가렸다
-            if self.view != 9 { rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1); }
+            // 잔광(불꽃·열빛 번짐) 버퍼는 평소·잔상·산소 보기에서만 덧그린다. 입자만 보기(9)에선 느린 재생 때 잔광이 입자를 가렸고,
+            // 분석 보기(기압·온도 등)에선 평소 보기에서 남은 불꽃 빛이 온도 색 위에 겹쳤다 (2026-12-13 사용자)
+            if matches!(self.view, 1 | 7 | 8) { rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1); }
         }
         mk!("draw_main");
         self.queue.submit([enc.finish()]);
