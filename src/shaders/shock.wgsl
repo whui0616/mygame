@@ -35,6 +35,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let V = max(select(Li.y / (1.0 + 2.0 * HE_DEPTH * max(-Li.z, 0.0)), Li.y, BRIS_REAL), 1.0);
     let sg = EX(hs, 1).z * pow(V, -BRIS_N); if (sg <= SH_MIN) { return; }
     let M = f32(atomicLoad(&pg[i * 4 + 3]) >> 15u) * 0.1;   // 가스가 물려받은 장약 반두께 (펄스 길이 = 장약 두께)
+    // 맞닿은 면 충격은 장약 바로 옆에서만: 생성 가스가 장약 두께보다 멀리 날아간 뒤에는 넣지 않는다 (그 뒤는 가스 압력·폭풍 몫).
+    // 예전엔 날아가는 가스가 부피 갱신 없이 CJ 압력을 그대로 들고 차체 속을 휩쓸며 닿는 고체마다 충격을 넣어, 쏜 복합탄 하나에 전차 전체가 깨지고 고정이 풀렸다
+    if (SH_GS > 0.0 && max(-Li.z, 0.0) > SH_GS * max(2.0 * M, 1.0) + 1.0) { return; }
     let e = shEnc(sg, SH_LM * 2.0 * max(M, 0.5));
     let pos = cur[i * 8].xy; let c = vec2<i32>(floor(pos));
     for (var dy = -1; dy <= 1; dy++) {
