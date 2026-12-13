@@ -792,7 +792,7 @@ fn probe() {
         if sc == "climb" { cannon::climb(&mut e); return; }
         if sc == "dance" { cannon::dance(&mut e); return; }
         if sc == "primer" { cannon::primer(&mut e); return; }
-        if sc == "percussion" { cannon::percussion(&mut e); return; } if let Some(k) = sc.strip_prefix("bounce:") { bounce::probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
+        if sc == "percussion" { cannon::percussion(&mut e); return; } if let Some(k) = sc.strip_prefix("bounce:") { bounce::probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("hemelt:") { explosives::melt_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("hot:") { armor::hot_probe(&mut e, k); return; } if let Some(k) = sc.strip_prefix("scene:") { phase::probe(&mut e, k); return; } probe_scene(&mut e, &sc); return; }
     if let Ok(m) = std::env::var("PROBE_EX") { explosives::probe(&mut e, &m); return; }
     if let Ok(m) = std::env::var("PROBE_EXE") { explosives::probe_energy(&mut e, &m); return; }
     let wall = e.db.id("WALL"); let mat = e.db.id(&std::env::var("PROBE_MAT").unwrap_or("STONE".into()));

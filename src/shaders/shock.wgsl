@@ -35,6 +35,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let V = max(select(Li.y / (1.0 + 2.0 * HE_DEPTH * max(-Li.z, 0.0)), Li.y, BRIS_REAL), 1.0);
     let sg = EX(hs, 1).z * pow(V, -BRIS_N); if (sg <= SH_MIN) { return; }
     let M = f32(atomicLoad(&pg[i * 4 + 3]) >> 15u) * 0.1;   // 가스가 물려받은 장약 반두께 (펄스 길이 = 장약 두께)
+    // 맞닿은 면 충격은 장약 바로 옆에서만: 생성 가스가 장약 두께보다 멀리 날아간 뒤에는 넣지 않는다 (그 뒤는 가스 압력·폭풍 몫).
+    // 예전엔 날아가는 가스가 부피 갱신 없이 CJ 압력을 그대로 들고 차체 속을 휩쓸며 닿는 고체마다 충격을 넣어, 쏜 복합탄 하나에 전차 전체가 깨지고 고정이 풀렸다
+    if (SH_GS > 0.0 && max(-Li.z, 0.0) > SH_GS * max(2.0 * M, 1.0) + 1.0) { return; }
     let e = shEnc(sg, SH_LM * 2.0 * max(M, 0.5));
     let pos = cur[i * 8].xy; let c = vec2<i32>(floor(pos));
     for (var dy = -1; dy <= 1; dy++) {
@@ -85,8 +88,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (shIn <= 0.0) { return; }
   // 넘기기: 맞닿은 고체 이웃에 한 칸 약해진 값으로 (깨진 조각 사이로도, 고정 벽·폭약으로는 안 감)
   let shFwd = shIn * SH_A * exp(-1.0 / max(SH_LK * shL, 0.3));
-  if (shFwd > SH_MIN) {
-    let e = shEnc(shFwd, shL);
+  // 한 칸 갈 때마다 펄스 길이도 SH_LSH칸씩 줄인다: 2차원으로 퍼지며 약해지는 몫 대신 거리 상한을 둔다 (장약 두께의 약 3배 너머로는 안 감).
+  // 예전엔 고정 구조가 이어져 있으면 감쇠가 느린 큰 장약의 충격이 장면 끝까지 번질 수 있었다
+  let shL2 = shL - SH_LSH;
+  if (shFwd > SH_MIN && shL2 > 0.0) {
+    let e = shEnc(shFwd, shL2);
     for (var dy = -1; dy <= 1; dy++) {
       for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
