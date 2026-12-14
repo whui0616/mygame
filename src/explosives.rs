@@ -360,3 +360,50 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
             e.sim_t * 1e3, ug / 1e3, kg / 1e3, ks / 1e3, vs, t0.elapsed().as_secs_f32());
     }
 }
+
+/// 폭약 하나에 장면 전체 고정이 풀리던 신고 재현: PROBE=1 PROBE_SCENE=hemelt:mbt [HM_EX=PETN HM_AT=x,y HM_N=한 변 칸 HM_PNG=폴더 PROBE_N]
+/// 장면을 깔고 장약(정사각)을 놓아 한 프레임 둔 뒤 한쪽 모서리에 3000 °C를 붙인다. 프레임마다 고정(F_PIN)·깨짐 입자 수와 거리대별 깨짐을 찍는다
+fn exk_g() -> String { std::env::var("HM_EX").unwrap_or("PETN".into()) }
+pub fn melt_probe(e: &mut crate::engine::Engine, key: &str) {
+    use crate::engine::SpawnOpt;
+    let s = crate::scenes::build(&e.db, key).expect("장면");
+    crate::scenes::commit(e, &s);
+    // HM_FLOOR=x0,x1,y0,y1: 고정 강철 판을 깐다 (사용자 장면처럼 큰 고정 구조)
+    if let Some(f) = std::env::var("HM_FLOOR").ok().map(|v| v.split(',').filter_map(|x| x.parse::<i32>().ok()).collect::<Vec<_>>()) { let st = e.db.id("STEEL"); let g = e.new_group(); for y in f[2]..f[3] { for x in f[0]..f[1] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: g, flags: crate::engine::F_PIN, ..Default::default() }); } } }
+    let exk = std::env::var("HM_EX").unwrap_or("PETN".into()); let m = e.db.id(&exk);
+    let at: Vec<f32> = std::env::var("HM_AT").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or(vec![200.0, 190.0]);
+    let n: i32 = std::env::var("HM_N").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    // HM_V=m/s: 사용자 '복합 탄'처럼 장약을 한 덩어리(용접)로 묶어 +x로 쏜다. HM_NOSE=k: 앞 k열은 강철. 불은 안 붙인다(맞아서 터지는지 본다)
+    let hv: Option<f32> = std::env::var("HM_V").ok().and_then(|v| v.parse().ok());
+    let nose: i32 = std::env::var("HM_NOSE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let hw: i32 = std::env::var("HM_W").ok().and_then(|v| v.parse().ok()).unwrap_or(n);
+    let sg = if hv.is_some() { e.new_group() } else { 0.0 };
+    let vx = hv.map(|v| crate::armor::ms_to_cells(v)).unwrap_or(0.0);
+    for y in 0..n { for x in 0..hw { let mm = if x >= hw - nose { e.db.id("STEEL") } else { m }; e.spawn(at[0] + x as f32 + 0.5, at[1] - y as f32 - 0.5, mm, SpawnOpt { group: sg, vx, flags: if hv.is_some() { crate::engine::F_WELD } else { 0 }, ..Default::default() }); } }
+    // HM_AT2=x,y: 두 번째 장약(같은 크기, 따로 놓임: 첫 장약 가스에 닿아 옮겨 터진다)
+    if let Some(a2) = std::env::var("HM_AT2").ok().map(|v| v.split(',').filter_map(|x| x.parse::<f32>().ok()).collect::<Vec<_>>()) { for y in 0..n { for x in 0..n { e.spawn(a2[0] + x as f32 + 0.5, a2[1] - y as f32 - 0.5, m, SpawnOpt::default()); } } }
+    if hv.is_none() { for _ in 0..4 { e.frame(true, false); } } else { e.frame(false, false); }
+    let count = |e: &mut crate::engine::Engine| { e.read_sync(); let (mut pin, mut brk, mut alive, mut far_brk, mut far_unpin) = (0, 0, 0, 0, 0);
+        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } alive += 1; let fl = e.rb.data[i * 8 + 2][1] as i32; let p = e.rb.data[i * 8];
+            let far = (p[0] - at[0]).hypot(p[1] - at[1]) > 40.0;
+            if fl & 1 != 0 { pin += 1; } if fl & 32 != 0 { brk += 1; if far { far_brk += 1; } } if far && fl & 1 == 0 && e.db.mats[q[0] as usize].kind == crate::mats::K_SOLID && p[1] < 199.0 { far_unpin += 1; } }
+        if std::env::var("HM_PG").is_ok() { let pg = e.pg_dump(e.rb.n); let (mut mx, mut mxg, mut s23) = (0i32, 0i32, 0usize); let (pgas, ) = (e.db.id("PGAS"), );
+            for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } let mm = q[0] as usize; let v3 = pg[i * 4 + 3];
+                if mm == pgas { mxg = mxg.max(v3 >> 15); } else if e.db.mats[mm].name == exk_g() { mx = mx.max(v3 >> 15); } else if pg[i * 4 + 2] != 0 || v3 != 0 { s23 += 1; } }
+            println!("   pg: 폭약 M 최대 {:.1}칸, 가스 M 최대 {:.1}칸, 충격 남은 고체 {s23}", mx as f32 * 0.1, mxg as f32 * 0.1); }
+        if std::env::var("HM_HIST").is_ok() { let mut h = vec![0usize; 26]; let mut hy = vec![0usize; 11]; for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } let fl = e.rb.data[i * 8 + 2][1] as i32; if fl & 32 == 0 { continue; } let p = e.rb.data[i * 8]; h[((p[0] / 20.0) as usize).min(25)] += 1; hy[((p[1] / 20.0) as usize).min(10)] += 1; } println!("   깨짐 x 20칸 묶음 {:?} y {:?}", h, hy); }
+        (alive, pin, brk, far_brk, far_unpin) };
+    println!("기폭 전 (입자, 고정, 깨짐, 40칸 밖 깨짐, 40칸 밖 안 고정 고체) {:?}", count(e));
+    if hv.is_none() && std::env::var("HM_NOIGN").is_err() { e.spawn(at[0] - 0.5, at[1] - 0.5, m, SpawnOpt { temp: Some(3000.0), ..Default::default() }); }
+    let mut tc = crate::snapshot::TimeCtl::default(); tc.set(std::env::var("HM_TIME").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0)); let base = e.sub_steps.max(1);
+    let nf: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    for k in 0..nf {
+        let t = std::time::Instant::now(); if std::env::var("HM_TIME").is_ok() { let (ns, dt) = tc.steps(base, true); tc.run(e, ns, dt); } else { e.frame(true, false); } let c = count(e);
+        println!("{exk} f{k:02} (입자, 고정, 깨짐, 40칸 밖 깨짐, 40칸 밖 안 고정 고체) {c:?} 쪼갬 {} ({:.0} ms)", e.split, t.elapsed().as_secs_f64() * 1e3);
+        // HM_RT=k: k 프레임 뒤 장치 끊김 복구처럼 마지막 읽기 상태(rb)로 저장하고 다시 불러온다 (PR 120 경로)
+        if std::env::var("HM_RT").ok().and_then(|v| v.parse::<usize>().ok()) == Some(k) { let b = crate::snapshot::encode_cpu(e, 1.0); e.reset(); let r = crate::snapshot::decode(e, &b); for _ in 0..2 { e.frame(false, false); } println!("   복구 왕복 {:?} → {:?}", r.as_ref().map(|x| x.1.clone()), count(e)); }
+        if let Ok(dir) = std::env::var("HM_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{k:02}.png")), k as f32 / 60.0); }
+    }
+    // HM_TWICE=1: 장면을 다시 깔고(재시작 버튼처럼) 같은 장약을 한 번 더 터뜨린다 (지난 폭발이 남긴 pg 값이 새 입자에 남는지)
+    if std::env::var("HM_TWICE").is_ok() && std::env::var("HM_AGAIN").is_err() { unsafe { std::env::set_var("HM_AGAIN", "1"); } e.reset(); println!("--- 다시 깔고 한 번 더"); melt_probe(e, key); }
+}
