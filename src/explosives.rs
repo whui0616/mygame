@@ -366,8 +366,7 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
 fn exk_g() -> String { std::env::var("HM_EX").unwrap_or("PETN".into()) }
 pub fn melt_probe(e: &mut crate::engine::Engine, key: &str) {
     use crate::engine::SpawnOpt;
-    let s = crate::scenes::build(&e.db, key).expect("장면");
-    crate::scenes::commit(e, &s);
+    if std::env::var("HM_AGAIN").is_err() || std::env::var("HM_NORESET").is_err() { let s = crate::scenes::build(&e.db, key).expect("장면"); crate::scenes::commit(e, &s); }
     // HM_FLOOR=x0,x1,y0,y1: 고정 강철 판을 깐다 (사용자 장면처럼 큰 고정 구조)
     if let Some(f) = std::env::var("HM_FLOOR").ok().map(|v| v.split(',').filter_map(|x| x.parse::<i32>().ok()).collect::<Vec<_>>()) { let st = e.db.id("STEEL"); let g = e.new_group(); for y in f[2]..f[3] { for x in f[0]..f[1] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: g, flags: crate::engine::F_PIN, ..Default::default() }); } } }
     let exk = std::env::var("HM_EX").unwrap_or("PETN".into()); let m = e.db.id(&exk);
@@ -377,6 +376,8 @@ pub fn melt_probe(e: &mut crate::engine::Engine, key: &str) {
     let hv: Option<f32> = std::env::var("HM_V").ok().and_then(|v| v.parse().ok());
     let nose: i32 = std::env::var("HM_NOSE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let hw: i32 = std::env::var("HM_W").ok().and_then(|v| v.parse().ok()).unwrap_or(n);
+    // HM_STALE=k: 장약이 받을 다음 입자 자리 k개(앞에서부터)의 충격 칸(3)에 지난 폭발이 남긴 듯한 값(압력 20 GPa급·펄스 10칸)을 미리 써 둔다
+    if let Some(k) = std::env::var("HM_STALE").ok().and_then(|v| v.parse::<usize>().ok()) { let h = e.next_slots() as usize; for i in h..h + k { e.pg_poke(i * 4 + 3, (20000 << 15) | 100); } println!("   지난 값 흉내: 자리 {h}..{} 칸 3", h + k); }
     let sg = if hv.is_some() { e.new_group() } else { 0.0 };
     let vx = hv.map(|v| crate::armor::ms_to_cells(v)).unwrap_or(0.0);
     for y in 0..n { for x in 0..hw { let mm = if x >= hw - nose { e.db.id("STEEL") } else { m }; e.spawn(at[0] + x as f32 + 0.5, at[1] - y as f32 - 0.5, mm, SpawnOpt { group: sg, vx, flags: if hv.is_some() { crate::engine::F_WELD } else { 0 }, ..Default::default() }); } }
@@ -405,5 +406,5 @@ pub fn melt_probe(e: &mut crate::engine::Engine, key: &str) {
         if let Ok(dir) = std::env::var("HM_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{k:02}.png")), k as f32 / 60.0); }
     }
     // HM_TWICE=1: 장면을 다시 깔고(재시작 버튼처럼) 같은 장약을 한 번 더 터뜨린다 (지난 폭발이 남긴 pg 값이 새 입자에 남는지)
-    if std::env::var("HM_TWICE").is_ok() && std::env::var("HM_AGAIN").is_err() { unsafe { std::env::set_var("HM_AGAIN", "1"); } e.reset(); println!("--- 다시 깔고 한 번 더"); melt_probe(e, key); }
+    if std::env::var("HM_TWICE").is_ok() && std::env::var("HM_AGAIN").is_err() { unsafe { std::env::set_var("HM_AGAIN", "1"); for kv in std::env::var("HM_TWICE").unwrap_or_default().split(';').filter(|x| x.contains('=')) { let (k, v) = kv.split_once('=').unwrap(); if v.is_empty() { std::env::remove_var(k); } else { std::env::set_var(k, v); } } } if std::env::var("HM_NORESET").is_ok() { for _ in 0..30 { e.frame(true, false); } } else if std::env::var("HM_RELOAD").is_ok() { let b = crate::snapshot::encode_cpu(e, 1.0); e.reset(); let _ = crate::snapshot::decode(e, &b); } else { e.reset(); } println!("--- 다시 깔고 한 번 더"); let k2 = std::env::var("HM_KEY2").unwrap_or(key.to_string()); melt_probe(e, &k2); }
 }
