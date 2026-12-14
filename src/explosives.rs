@@ -319,7 +319,13 @@ pub fn probe_energy(e: &mut crate::engine::Engine, key: &str) {
     let q_each = x.map(|x| x.q * 1e3 * e.db.table_mass(m)).unwrap_or(0.0);
     println!("{key}: 장약 {nex}칸 {:.0} g, 폭발열 {:.1} kJ (입자당 {:.0} J), EXG {:?}", nex as f32 * e.db.table_mass(m), nex as f32 * q_each / 1e3, q_each, exg(&e.db, m));
     // EXE_SETTLE(기본 8): 기폭 전에 물리를 돌리는 프레임 수. 장약 크기(가장자리까지 거리)가 이웃끼리 풀려 맞춰지는 데 장약 반두께만큼 풀기가 든다(shock.rs가 프레임마다 앞 4 세부 단계에 푼다)
-    for _ in 0..envu("EXE_SETTLE", 8) { e.frame(true, false); }
+    // 프레임마다 읽기를 받아 장면 상태(need: 고폭약 있음 등)가 실제 게임처럼 따라오게 (EXE_NOSYNC=1이면 예전: 클라우드는 읽기가 늦어 장약 크기 풀기가 기폭 전에 한 번도 안 돌았다)
+    for _ in 0..envu("EXE_SETTLE", 8) { e.frame(true, false); if std::env::var("EXE_NOSYNC").is_err() { e.read_sync(); } }
+    // EXE_PG=1: 기폭 직전 장약 입자들의 pg 칸 3(장약 반두께 M, 가장자리 거리 d)과 이웃 수 분포 (실제 GPU와 클라우드 비교용)
+    if std::env::var("EXE_PG").is_ok() { e.read_sync(); let pg = e.pg_dump(e.rb.n); let mut ms: Vec<f32> = Vec::new(); let mut ds: Vec<f32> = Vec::new();
+        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 || q[0].round() as usize != m { continue; } let v = pg[i * 4 + 3]; ms.push((v >> 15) as f32 * 0.1); ds.push((v & 32767) as f32 * 0.1); }
+        let hist = |v: &Vec<f32>| { let mut h = std::collections::BTreeMap::<i32, usize>::new(); for x in v { *h.entry(x.round() as i32).or_default() += 1; } h };
+        println!("   기폭 전 장약 {}개: M(반두께, 칸) {:?} | d(가장자리 거리) {:?} | 비움 {}회", ms.len(), hist(&ms), hist(&ds), e.pg_clears); }
     // 기폭: 왼쪽 가장자리에 3000 °C 하나. 기다리는 동안 장약이 떨어져 움직였을 수 있으니 지금 자리에서 가운데 줄의 가장 왼쪽 장약 옆에
     e.read_sync();
     let (mut ix, mut iy) = ((cx - ns / 2) as f32 - 0.5, cy as f32 + 0.5);
