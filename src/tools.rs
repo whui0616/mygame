@@ -640,7 +640,7 @@ impl Tools {
     pub fn panel(&mut self, ui: &mut egui::Ui, eng: &mut Engine) {
         let db = &eng.db;
         ui.label(format!("왼쪽 버튼: {}   ·   오른쪽 버튼: {}", Self::sel_name(&self.sel, db), Self::sel_name(&self.sel_r, db)));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("그리기");
             for (m, n, tip) in [(Mode::Free, "자유", "끌어서 그리기"), (Mode::Line, "선", "Shift + 끌기로도 돼요"), (Mode::Rect, "사각형", "Ctrl + 끌기로도 돼요"), (Mode::Fill, "채우기", "Ctrl + Shift + 클릭으로도 돼요. 빈 곳은 막힌 공간, 재질은 이어진 같은 재질 전체")] {
                 ui.selectable_value(&mut self.mode, m, n).on_hover_text(tip);
@@ -664,12 +664,12 @@ impl Tools {
         if ["heat", "cool", "attract", "repel", "vortex", "mix", "wind", "push", "vac"].iter().any(|n| has(n)) || has_mat("FAN") || has_mat("PUMP") || has_mat("SUCK") {
             ui.add(egui::Slider::new(&mut self.force, 1.0..=10.0).step_by(1.0).text("세기"));
         }
-        if has_mat("FAN") { ui.horizontal(|ui| { ui.label("바람 방향"); for (k, a) in ["→", "↓", "←", "↑"].iter().enumerate() { ui.selectable_value(&mut self.fan_dir, k, *a); } }); }
+        if has_mat("FAN") { ui.horizontal_wrapped(|ui| { ui.label("바람 방향"); for (k, a) in ["→", "↓", "←", "↑"].iter().enumerate() { ui.selectable_value(&mut self.fan_dir, k, *a); } }); }
         if has("settemp") { ui.add(egui::Slider::new(&mut self.set_t, -273.0..=4000.0).text("맞출 온도 °C")); }
-        if has("paint") { ui.horizontal(|ui| { ui.label("색"); ui.color_edit_button_srgb(&mut self.color); }); }
+        if has("paint") { ui.horizontal_wrapped(|ui| { ui.label("색"); ui.color_edit_button_srgb(&mut self.color); }); }
         if has("boom") { ui.add(egui::Slider::new(&mut self.boom, 3.0..=40.0).text("폭발 크기")); }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let b = egui::Button::new("속성 지정").selected(self.sel == Sel::Tool(T_PROP.into()));
             let r = ui.add(b).on_hover_text("붓 아래 입자의 값을 직접 바꿔요. 왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정");
             if r.clicked() { self.sel = Sel::Tool(T_PROP.into()); }
@@ -678,7 +678,7 @@ impl Tools {
                 for (k, p) in PROPS.iter().enumerate() { ui.selectable_value(&mut self.prop_k, k, p.0); }
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let p = PROPS[self.prop_k];
             ui.add(egui::DragValue::new(&mut self.prop_v[self.prop_k]).range(p.4..=p.5).speed(1.0));
             ui.checkbox(&mut self.prop_add, "더하기").on_hover_text("켜면 값을 정하는 대신 누를 때마다 더해요 (빼려면 음수)");
@@ -701,7 +701,7 @@ impl Tools {
                 if let Some(k) = pick { let s = &self.stamps[k]; self.clip = Some(Stamp { name: s.name.clone(), w: s.w, h: s.h, cells: s.cells.clone(), tex: None }); self.stamp_mode = Some(StampMode::Place); }
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!("확대 ×{:.1}", self.zoom));
             if ui.small_button("원래대로 (0)").clicked() { self.zoom = 1.0; }
             let mut on = self.mag != Mag::Off;
