@@ -87,6 +87,33 @@ fn sleepableMat(mat: i32, kind: i32, m9: vec4<f32>, wrE: f32) -> bool {
 }
 // 인체 조직 입자 하나(1 cm³)의 열용량 J/K = 밀도 × 비열 (근육·뇌·피부 약 3.5 J/g·K, 지방 2.4, 뼈·상아질 1.3, 법랑질 0.75). 조직이 아니면 −1.
 // (예전엔 표 질량 × 0.8이라 뇌가 0.83 J/K였고 피는 3.8이라, 뇌가 부서져 피로 바뀌면 같은 온도에서 열이 4.6배로 뛰었다)
+// 인체 조직 연소 (BIO_BURN). 젖은 조직은 먼저 물기가 100°C에서 말라야(잠열) 온도가 더 오르고 불이 붙는다.
+// 수분 질량 비율 (지방 15%, 피부 65%, 근육 75%, 뇌 77%, 머리카락 10%, 뼈 12%, 법랑질 거의 0). 입자(1 cm³) 하나에 든 물 g = 비율 × 표 질량
+fn bioWaterF(m: i32) -> f32 {
+  var wf = 0.0;
+  if (m == M_HAIR) { wf = 0.10; } else if (m == M_FAT) { wf = 0.15; } else if (m == M_SKIN) { wf = 0.65; } else if (m == M_MUSCLE || m == M_TONGUE) { wf = 0.75; }
+  else if (m == M_BRAIN || m == M_CORD) { wf = 0.77; } else if (m == M_ORGAN || m == M_MUCOSA || m == M_LUNG || m == M_CORNEA) { wf = 0.78; }
+  else if (m == M_CART || m == M_VESSEL || m == M_NERVE || m == M_SCLERA) { wf = 0.70; } else if (m == M_TENDON || m == M_LENS) { wf = 0.62; }
+  else if (m == M_MARROW) { wf = 0.40; } else if (m == M_BONE) { wf = 0.12; } else if (m == M_DENTIN) { wf = 0.10; } else if (m == M_ENAMEL) { wf = 0.0; }
+  return wf;
+}
+// 타는 동안 쓰는 산소를 나무(0.6 g × 1.4 g O₂/g ÷ 4초) 대비로: 마른 몫 × 산소/연료 비(지방 2.9, 단백질 1.5, 뇌 지질 2.2) ÷ 타는 시간.
+// 지방 1.35, 머리카락 2.7, 피부 0.92, 근육 0.47 (근육은 물이 많아 마른 연료가 적으니 산소도 덜 쓰며 천천히 탄다)
+fn bioO2(m: i32) -> f32 {
+  if (m == M_FAT) { return 1.35; } if (m == M_HAIR) { return 2.7; } if (m == M_SKIN) { return 0.92; } if (m == M_MARROW) { return 1.5; }
+  if (m == M_BRAIN || m == M_CORD || m == M_NERVE) { return 0.63; } if (m == M_LUNG) { return 0.28; }
+  return 0.5;
+}
+// 다 마를 때까지 받아야 할 잠열 J (물 1 g 기화 2257 J). mass = 표 질량 g
+fn bioDryJ(m: i32, mass: f32) -> f32 { return bioWaterF(m) * mass * 2257.0; }
+// 타는 동안 내는 연소열을 그 입자 열용량으로 나눈 온도 분량 K (마른 몫 × 연소열 ÷ 비열). 나무는 15 MJ/kg ÷ 1.7 kJ/kg·K ≈ 8,800 K.
+// 지방 39 MJ/kg(마른 몫 85%) ≈ 13,800 K, 머리카락(케라틴) 20 MJ/kg ≈ 5,100 K, 피부 마른 몫 35% ≈ 2,000 K, 근육·장기 ≈ 1,400 K, 골수(지방 많음) ≈ 6,000 K
+fn burnK(m: i32) -> f32 {
+  if (m == M_FAT) { return 13800.0; } if (m == M_HAIR) { return 5100.0; } if (m == M_MARROW) { return 6000.0; } if (m == M_BRAIN || m == M_CORD || m == M_NERVE) { return 2000.0; }
+  if (m == M_SKIN || m == M_TENDON || m == M_CART) { return 2000.0; }
+  if (isBio(m)) { return 1400.0; }
+  return 8800.0;
+}
 fn bioHC(m: i32, mass: f32) -> f32 {
   if (!isBio(m) && m != M_BONEFRAG && m != M_GEL) { return -1.0; }
   var cp = 3.5; if (m == M_FAT) { cp = 2.4; } if (m == M_BONE || m == M_BONEFRAG || m == M_DENTIN) { cp = 1.3; } if (m == M_ENAMEL) { cp = 0.75; } if (m == M_GEL) { cp = 3.7; }

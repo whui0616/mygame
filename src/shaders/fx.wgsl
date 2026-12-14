@@ -187,13 +187,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // (예전엔 여기서 타는 시간을 세부 단계마다 0.9씩 되돌려, 슬로모션(dt 0.1)에선 phys가 줄이는 0.1보다 커서 화약이 영영 안 터지고
   //  연소열을 거두는 몫이 쌓여 온도가 −273 °C까지 떨어졌다)
   if ((fl & F_BURN) != 0 && MT(mat, 3).y <= 0.0) {
-    atomicAdd(&cons[ac], 1u);
+    // 인체 조직은 실제로 타는 빠르기(마른 연료 ÷ 타는 시간)에 맞춘 산소를 쓴다 (나무 = 1). 정수 칸이라 소수 몫은 확률로
+    if (isBio(mat)) { let w = bioO2(mat); atomicAdd(&cons[ac], u32(floor(w)) + select(0u, 1u, rnd(i, 29u) < fract(w))); } else { atomicAdd(&cons[ac], 1u); }
     // 산소가 모자라면 덜 탄다: phys가 이번 세부단계에 태운 연료 일부를 되돌리고, 그 연료가 낸 연소열(phys와 같은 8,800 K 분량)도 함께 거둔다
     // phys가 태운 양이 dt에 비례하니 되돌리는 양도 dt에 비례 (게임 시간 척도)
     let back = (1.0 - ox) * 0.9 * u.dt;
     aux += back;
-    T -= 8800.0 * back / max(MT(mat, 2).w * 60.0 * u.sub, 1.0);
-    if (ox < 0.42 && rnd(i, 7u) < 0.02) { fl &= ~F_BURN; T = min(T, MT(mat, 2).z - 40.0); } // 숨 막혀 꺼짐 (불씨는 남는다)
+    T -= burnK(mat) * back / max(MT(mat, 2).w * 60.0 * u.sub, 1.0);   // phys와 같은 연소열 분량 (인체 조직은 BIO_BURN 값)
+    // 숨 막혀 꺼짐 (불씨는 남는다). 인체 조직(BIO_BURN)은 온도를 깎지 않는다: 꺼진 순간 열이 사라지지 않고, 산소가 다시 들면 그 열로 다시 붙어
+    // 산소가 들어오는 만큼만 타는 숯불(훈소)이 된다 (예전처럼 발화점 아래로 깎으면 그 열이 어디로도 안 가고 사라졌다)
+    if (ox < 0.42 && rnd(i, 7u) < 0.02) { fl &= ~F_BURN; if (!isBio(mat)) { T = min(T, MT(mat, 2).z - 40.0); } }
   }
 
   // ---- 불꽃

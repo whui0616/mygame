@@ -449,12 +449,16 @@ pub fn tick(e: &mut Engine) {
             let want = burned * FLAMES_PER_FUEL;
             let n = want.floor() as i32 + (e.fx.rand() < want.fract()) as i32;
             if n <= 0 || made > 3000 { continue; }
-            let (cx, cy) = (x as usize, y as isize - 1);
-            if cy < 0 || occ[cy as usize * w + cx] != 0 { continue; }
+            // 불꽃이 나올 빈 칸: 위가 막혔으면 옆(왼쪽·오른쪽 중 빈 쪽). 세로 벽처럼 옆으로 드러난 면(몸 옆구리 등)이 타도 불꽃이 보이게
+            let (cx, cy) = (x as isize, y as isize);
+            let free = |dx: isize, dy: isize| { let (a, b) = (cx + dx, cy + dy); a >= 0 && b >= 0 && (a as usize) < w && (b as usize) < h && occ[b as usize * w + a as usize] == 0 };
+            let side = if e.fx.rand() < 0.5 { [-1isize, 1] } else { [1, -1] };
+            let Some((ox, oy)) = [(0isize, -1isize), (side[0], 0), (side[1], 0)].into_iter().find(|&(dx, dy)| free(dx, dy)) else { continue };
             for _ in 0..n {
-                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((3.0 + e.fx.rand() * 4.0) * sub), ..Default::default() };
+                let o = SpawnOpt { vx: (e.fx.rand() - 0.5) * 0.02 + ox as f32 * 0.01, vy: -0.01 - e.fx.rand() * 0.02, temp: Some(1100.0), aux: Some((3.0 + e.fx.rand() * 4.0) * sub), ..Default::default() };
                 let (jx, jy) = (e.fx.rand() - 0.5, e.fx.rand() * 0.8);
-                if e.spawn(x + jx, y - 1.0 - jy, fire, o).is_some() { made += 1; e.fx.flames_made += 1; }
+                let (sx, sy) = if oy < 0 { (x + jx, y - 1.0 - jy) } else { (x + ox as f32 * (1.0 + jy), y + jx) };
+                if e.spawn(sx, sy, fire, o).is_some() { made += 1; e.fx.flames_made += 1; }
             }
         }
         e.fx.burn_prev = seen;

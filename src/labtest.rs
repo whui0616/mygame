@@ -246,6 +246,79 @@ pub fn run_all(which: &str) {
         let f = count(&e, "FIRE", None) + count(&e, "SMOKE", None);
         o.check("백린 자연 발화", f > 0 || count(&e, "EL_P", None) < 36, format!("불·연기 {f}, 남은 백린 {}", count(&e, "EL_P", None)));
     }
+    if on("burn") {
+        // 인체 조직 연소: 재질마다 고정된 긴 띠(100×6칸, 위아래가 공기에 열림)의 왼쪽 끝 밑에만 불꽃을 BURN_FR프레임 대 주고,
+        // 불을 뗀 뒤 불이 오른쪽으로 얼마나 번지는지(타는 중·탄 입자의 가장 오른쪽 x), 몇 칸이 타 없어졌는지 본다. 나무가 기준.
+        // 'stack'은 몸통처럼 피부 1칸 / 지방 2칸 / 근육 3칸을 겹친 띠
+        e.reset(); floor(&mut e);
+        let ks: Vec<&str> = std::env::var("BURN_MATS").ok().map(|v| v.leak().split(',').collect()).unwrap_or(vec!["WOOD", "HAIR", "FAT", "SKIN", "MUSCLE", "BRAIN", "BONE", "stack"]);
+        let fire = id(&e, "FIRE");
+        let (x0, x1) = (40, 139);
+        let y_of = |k: usize| 20 + k as i32 * 22;
+        for (k, m) in ks.iter().enumerate() { let y = y_of(k);
+            if *m == "stack" { let g = e.new_group(); for (yy, mm) in [(y, "SKIN"), (y + 1, "FAT"), (y + 2, "FAT"), (y + 3, "MUSCLE"), (y + 4, "MUSCLE"), (y + 5, "MUSCLE")] { let t = id(&e, mm); for x in x0..=x1 { e.spawn(x as f32 + 0.5, yy as f32 + 0.5, t, SpawnOpt { group: g, flags: F_PIN, ..Default::default() }); } } }
+            else { nr(&mut e, x0, y, x1, y + 5, m, true); } }
+        let mats_of = |m: &str| -> Vec<f32> { if m == "stack" { vec![id(&e, "SKIN") as f32, id(&e, "FAT") as f32, id(&e, "MUSCLE") as f32] } else { vec![id(&e, m) as f32] } };
+        let mset: Vec<Vec<f32>> = ks.iter().map(|m| mats_of(m)).collect();
+        // (남은 입자, 타는 중, 그을림(마른 열이 있음) 수, 불 앞(타는 중·그을린 입자의 가장 오른쪽 x), 평균 온도)
+        let strip = |e: &Engine, k: usize| { let y = y_of(k) as f32;
+            let (mut n, mut b, mut ch, mut ts) = (0usize, 0usize, 0usize, 0.0f32);
+            // 불 앞: 왼쪽 끝부터 세로줄마다 '타는 중·그을림·타서 빈 칸'이 있는 줄이 이어지는 데까지 (흩날린 조각은 안 셈)
+            let mut col = vec![(0usize, false); (x1 - x0 + 1) as usize];
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let p = e.rb.data[s * 8]; if !mset[k].iter().any(|t| (q[0] - t).abs() < 0.5) || p[1] < y - 3.0 || p[1] > y + 9.0 { continue; }
+                n += 1; ts += q[1]; let burn = (e.rb.data[s * 8 + 2][1] as i32 & 2) != 0; if burn { b += 1; } if !burn && q[3] > 1.0 { ch += 1; }
+                let cx = p[0].floor() as i32 - x0; if cx >= 0 && cx <= x1 - x0 && p[1] >= y && p[1] < y + 6.0 { let c = &mut col[cx as usize]; c.0 += 1; if burn || q[3] > 1.0 { c.1 = true; } } }
+            let fr = col.iter().position(|c| c.0 >= 6 && !c.1).unwrap_or(col.len()) as f32;
+            (n, b, ch, fr, ts / n.max(1) as f32) };
+        e.frame(false, false); e.read_sync();
+        let n0: Vec<usize> = (0..ks.len()).map(|k| strip(&e, k).0).collect();
+        let fr: u32 = std::env::var("BURN_FR").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
+        for f in 0..fr { if f % 3 == 0 { for k in 0..ks.len() { let y = y_of(k); for x in x0..x0 + 5 { e.spawn(x as f32 + 0.5, (y + 6) as f32 + 0.5, fire, SpawnOpt { temp: Some(1000.0), ..Default::default() }); } } } e.frame(true, false); }
+        let after: u32 = std::env::var("BURN_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+        let every: u32 = std::env::var("BURN_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+        let mut fin = vec![]; let mut t = 0;
+        if std::env::var("BURN_DBG").is_ok() { let dn: u32 = std::env::var("BURN_DN").ok().and_then(|v| v.parse().ok()).unwrap_or(10); for _ in 0..std::env::var("BURN_DK").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(12) { run(&mut e, dn);
+            for (k, m) in ks.iter().enumerate() { let y = y_of(k) as f32; for (ri, yy) in [(0, y), (2, y + 2.0), (5, y + 5.0)] { let mut row = String::new();
+                for x in x0 + std::env::var("BURN_DX").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0)..x0 + 30 + std::env::var("BURN_DX").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0) { let c = (0..e.rb.n).find(|&s| { let p = e.rb.data[s * 8]; (p[0] - x as f32 - 0.5).abs() < 0.5 && (p[1] - yy - 0.5).abs() < 0.5 && mset[k].iter().any(|t| (e.rb.data[s * 8 + 1][0] - t).abs() < 0.5) });
+                    row += &match c { None => "  .  ".into(), Some(s) => { let q = e.rb.data[s * 8 + 1]; let bn = (e.rb.data[s * 8 + 2][1] as i32 & 2) != 0; format!("{}{:4.0}{}", if bn { '*' } else if q[3] > 1.0 { 'd' } else { ' ' }, q[1], if std::env::var("BURN_AUX").is_ok() { format!("[{:.0}]", q[3]) } else { String::new() }) } }; }
+                println!("  {m} 줄{ri}: {row}"); } } } }
+        while t < after { run(&mut e, every); t += every;
+            for (k, m) in ks.iter().enumerate() { let (n, b, ch, fx, ta) = strip(&e, k); println!("  +{t}프레임 {m}: 남음 {n}/{} 타는 중 {b} 그을림 {ch} 불 앞 {fx:.0}칸 평균 {ta:.0}°C", n0[k]); if t >= after { fin.push((n, b, ch, fx)); } } }
+        let gi = |m: &str| ks.iter().position(|x| *x == m);
+        if let Some(s) = gi("SKIN") { o.check("피부도 불이 붙음", fin[s].0 < n0[s] || fin[s].1 > 0 || fin[s].2 > 5, format!("피부 남음 {}/{} 타는 중 {} 그을림 {}", fin[s].0, n0[s], fin[s].1, fin[s].2)); }
+        if let Some(h) = gi("HAIR") { o.check("머리카락은 불이 번짐 (산소 모델 때문에 천천히: 10초에 30칸 넘게)", fin[h].3 > 30.0, format!("머리카락 불 앞 {:.0}칸, 남음 {}/{}", fin[h].3, fin[h].0, n0[h])); }
+        if let Some(f) = gi("FAT") { o.check("지방은 불을 뗀 뒤에도 번짐 (불 댄 5칸 넘어 12칸 넘게)", fin[f].3 > 12.0, format!("지방 불 앞 {:.0}칸, 남음 {}/{}", fin[f].3, fin[f].0, n0[f])); }
+        if let Some(b) = gi("BONE") { o.check("뼈는 안 탐(그을림만)", fin[b].0 == n0[b] && fin[b].1 == 0, format!("뼈 남음 {}/{} 그을림 {}", fin[b].0, n0[b], fin[b].2)); }
+        if let (Some(w), Some(mu)) = (gi("WOOD"), gi("MUSCLE")) { println!("  참고: 나무 불 앞 {:.0}칸 · 근육 불 앞 {:.0}칸", fin[w].3, fin[mu].3); }
+        println!("  불 {} · 연기 {} · 김 {} · 숯 {}", count(&e, "FIRE", None), count(&e, "SMOKE", None), count(&e, "STEAM", None), count(&e, "COAL", None));
+    }
+    if on("burnbody") {
+        // 인체 장면: 점화 도구(반지름 4칸)를 몸통 왼쪽 옆구리와 머리카락에 BB_HOLD프레임 대고 떼어, 조직마다 타는 중·그을림·타서 없어진 수를 본다.
+        // BB_PNG=폴더면 그 프레임마다 화면을 저장한다
+        let s = crate::scenes::build(&e.db, "body").expect("body"); e.reset(); crate::scenes::commit(&mut e, &s);
+        e.frame(false, false); e.read_sync();
+        let ks = ["HAIR", "SKIN", "FAT", "MUSCLE", "BONE", "BONEFRAG", "BRAIN", "ORGAN", "LUNG"];
+        let n0: Vec<usize> = ks.iter().map(|k| count(&e, k, None)).collect();
+        let png = std::env::var("BB_PNG").ok();
+        let fire_op = |x: f32, y: f32| crate::engine::Op { tool: 9, tp: [x, y], tr: 4.5, tf: 1.0, rect: Some([4.0, 4.0, x.floor(), y.floor()]), brush_shape: 2, grab_idx: -1, ..Default::default() };
+        let hold: u32 = std::env::var("BB_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
+        let firem = id(&e, "FIRE");
+        for f in 0..hold { e.tool_q.push_back(fire_op(331.0, 150.0)); e.tool_q.push_back(fire_op(340.0, 96.0));
+            if f % 2 == 0 { for (cx, cy) in [(327, 150), (338, 92)] { for dy in -3..=3 { for dx in -3..=3 { if (f as i32 + dx + dy).rem_euclid(3) == 0 { e.spawn((cx + dx) as f32 + 0.5, (cy + dy) as f32 + 0.5, firem, SpawnOpt { temp: Some(1000.0), ..Default::default() }); } } } } }
+            e.frame(true, false); }
+        let tot: u32 = std::env::var("BB_N").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+        let every = 150; let mut t = hold;
+        let rep = |e: &Engine, t: u32| { for (k, m) in ks.iter().enumerate() { let tid = id(e, m) as f32; let (mut n, mut b, mut ch) = (0, 0, 0);
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if (q[0] - tid).abs() > 0.5 { continue; } n += 1; let bn = (e.rb.data[s * 8 + 2][1] as i32 & 2) != 0; if bn { b += 1; } else if q[3] > 1.0 { ch += 1; } }
+            println!("  {t}프레임 {m}: 남음 {n}/{} 타는 중 {b} 그을림 {ch}", n0[k]); }
+            println!("  {t}프레임 불 {} 연기 {} 김 {} 숯 {} 최고 {:.0}°C", count(e, "FIRE", None), count(e, "SMOKE", None), count(e, "STEAM", None), count(e, "COAL", None), max_t(e)); };
+        e.read_sync(); rep(&e, t);
+        if let Some(d) = &png { let _ = std::fs::create_dir_all(d); crate::capture::save_png(&mut e, &std::path::Path::new(d).join(format!("body_f{t:04}.png")), t as f32 / 60.0); }
+        while t < tot { run(&mut e, every); t += every; rep(&e, t);
+            if let Some(d) = &png { crate::capture::save_png(&mut e, &std::path::Path::new(d).join(format!("body_f{t:04}.png")), t as f32 / 60.0); } }
+        let sk = ks.iter().position(|k| *k == "SKIN").unwrap();
+        let _ = sk;
+    }
     if on("glow") {
         // 전기를 흘린 비활성 기체는 빛난다 (전기 상태가 켜지는지)
         e.reset(); floor(&mut e);
