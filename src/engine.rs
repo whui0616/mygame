@@ -130,6 +130,7 @@ pub struct Launch { pub kind: i32, pub rect: [f32; 4], pub group: f32, pub new_g
 pub struct Boom { pub x: f32, pub y: f32, pub r: f32, pub pow: [f32; 4] }
 
 /// 단계별 패스가 이 장면에 필요한지 (읽어 온 입자로 정함. 사건 뒤 몇 프레임은 모두 켬)
+fn pg_keep() -> bool { std::env::var("PG_KEEP").map(|v| v != "0").unwrap_or(false) }
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Need { pub gas: bool, pub splat: bool, pub elec: bool, pub plants: bool, pub pgas: bool, pub he: bool, pub he_live: bool }
 
@@ -297,6 +298,7 @@ pub struct Engine {
     vbump: f32, vbump_frame: u64,
     /// 지난 프레임 게임 시간 / 실제 시간 (1이면 실제 속도, 계산 한계로 느려지면 1보다 작다. 슬로모션은 따로)
     pub time_scale: f32,
+    pub pg_clears: u32,
     /// 게임 안에서 흐른 시간(초). 장면을 비우거나 불러오면 0부터 (화면 위 시간 표시)
     pub sim_t: f64,
     rng: u64,
@@ -595,7 +597,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -666,6 +668,7 @@ impl Engine {
     pub fn reset(&mut self) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None); enc.clear_buffer(&self.slp, 0, None);
+        self.clear_pg(&mut enc);
         for t in [&self.air[0], &self.air[1], &self.air_src, &self.nuc[0], &self.nuc[1], &self.n_src, &self.n_abs, &self.blast] { clear_tex(&mut enc, &t.view); }
         for t in self.gs.iter().chain(self.fire.iter()) { clear_tex(&mut enc, &t.view); }
         self.airwave.reset();
@@ -1352,6 +1355,11 @@ impl Engine {
     pub fn lsm_energy(&self) -> (f32, f32) { self.lsm.energy(&self.device, &self.queue) }
     pub fn mpm_dump(&self, ks: &[usize]) { self.mpm.dump(&self.device, &self.queue, ks); }
     pub fn mpm_paths(&self) -> [u64; 4] { self.mpm.paths(&self.device, &self.queue) }
+    /// 입자별 pg 4칸만 비운다 (PG_CTL 제어 칸은 그대로)
+    pub fn clear_pg(&self, enc: &mut wgpu::CommandEncoder) { if !pg_keep() { enc.clear_buffer(&self.propgas.pg, 0, Some(NP as u64 * 16)); } }
+    /// 시험용: pg 칸 하나에 값을 쓴다 (지난 폭발이 남긴 값 흉내)
+    pub fn pg_poke(&self, idx: usize, v: i32) { self.queue.write_buffer(&self.propgas.pg, (idx * 4) as u64, bytemuck::cast_slice(&[v])); }
+    pub fn next_slots(&self) -> u32 { self.high_water }
     /// 시험용: 입자별 pg 4칸 (propgas 힘·부피, 충격 짝·홀) 앞 n개
     pub fn pg_dump(&self, n: usize) -> Vec<i32> {
         let n = n.min(NP as usize).max(1); let sz = (n * 16) as u64;
@@ -1491,6 +1499,10 @@ impl Engine {
             let in_free = &mut self.in_free;
             self.free_list.retain(|&s| { if s >= hwu { in_free[s as usize] = false; false } else { true } });
         }
+        // 폭발이 끝났거나(고폭약 가스·폭굉 대기 없어짐) 고폭약이 새로 나타나면 입자별 pg 칸(가스 힘·부피, 판 속 충격, 장약 크기)을 비운다.
+        // 예전엔 지난 폭발의 충격 값이 입자 자리에 남아(재시작·불러오기·지우기 뒤에도) 그 자리를 물려받은 새 폭약이 장약 크기를 수천 칸으로 읽어,
+        // 한동안 놀다 보면 어느 순간부터 폭약 하나에 화면의 고정 구조 전체가 깨지고 고정이 풀렸다. PG_KEEP=1이면 예전
+        if !pg_keep() && ((self.need.he_live && !need.he_live) || (!self.need.he && need.he)) { let mut enc = self.device.create_command_encoder(&Default::default()); self.clear_pg(&mut enc); self.queue.submit([enc.finish()]); self.pg_clears += 1; }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
         for c in crate::armor::take_cracks(self) { self.glass_crack(&c, lim); }
@@ -2362,6 +2374,7 @@ impl Engine {
         self.spawn_recs.clear();
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.clear_buffer(&self.st[0], 0, None); enc.clear_buffer(&self.st[1], 0, None); enc.clear_buffer(&self.imp, 0, None); enc.clear_buffer(&self.relab, 0, None);
+        self.clear_pg(&mut enc);
         if let Some(b) = &s.buf { enc.copy_buffer_to_buffer(b, 0, &self.st[0], 0, s.bytes); }
         self.queue.submit([enc.finish()]);
         if let Some(a) = &s.air { self.restore_air(a); }
