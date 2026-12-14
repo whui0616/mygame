@@ -1502,7 +1502,7 @@ impl Engine {
         // 폭발이 끝났거나(고폭약 가스·폭굉 대기 없어짐) 고폭약이 새로 나타나면 입자별 pg 칸(가스 힘·부피, 판 속 충격, 장약 크기)을 비운다.
         // 예전엔 지난 폭발의 충격 값이 입자 자리에 남아(재시작·불러오기·지우기 뒤에도) 그 자리를 물려받은 새 폭약이 장약 크기를 수천 칸으로 읽어,
         // 한동안 놀다 보면 어느 순간부터 폭약 하나에 화면의 고정 구조 전체가 깨지고 고정이 풀렸다. PG_KEEP=1이면 예전
-        if !pg_keep() && ((self.need.he_live && !need.he_live) || (!self.need.he && need.he)) { let mut enc = self.device.create_command_encoder(&Default::default()); self.clear_pg(&mut enc); self.queue.submit([enc.finish()]); self.pg_clears += 1; }
+        if !pg_keep() && ((self.need.he_live && !need.he_live) || (!self.need.he && need.he)) { let mut enc = self.device.create_command_encoder(&Default::default()); self.clear_pg(&mut enc); self.queue.submit([enc.finish()]); self.pg_clears += 1; if std::env::var("PGCLR_DBG").is_ok() { eprintln!("pg 비움 f{} he {}→{} live {}→{}", self.frame_no, self.need.he, need.he, self.need.he_live, need.he_live); } }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
         for c in crate::armor::take_cracks(self) { self.glass_crack(&c, lim); }
