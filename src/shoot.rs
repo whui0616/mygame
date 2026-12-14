@@ -657,7 +657,7 @@ impl Shooter {
     // ───────── 화면
     pub fn options_ui(&mut self, ui: &mut egui::Ui, e: &mut Engine) {
         ui.label(egui::RichText::new("발사 설정").strong());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("탄 속도 (초속)");
             ui.add(egui::DragValue::new(&mut self.speed_ms).range(10.0..=crate::armor::MAX_MS).speed(10.0).suffix(" m/s"));
         });
@@ -668,12 +668,12 @@ impl Shooter {
             }
         });
         let _ = e;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("고르는 법");
             ui.weak("좌클릭: 누른 물체 · Shift+끌기: 영역");
             if self.lgroup.is_some() && ui.small_button("상자 지우기").clicked() { self.lgroup = None; }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("속도 정하는 법");
             ui.selectable_value(&mut self.fixed_speed, true, "항상 이 속도");
             ui.selectable_value(&mut self.fixed_speed, false, "끈 길이만큼");
@@ -682,7 +682,7 @@ impl Shooter {
         ui.checkbox(&mut e.armor.k.marks, "관통 표시").on_hover_text("처음 맞은 자리를 노란 원으로, 판 뒤로 튀는 후면 파편을 빨간 원으로 표시해요.");
         ui.checkbox(&mut self.align, "머리를 발사 방향으로 돌려 놓기").on_hover_text("길쭉한 탄은 긴 축의 발사 쪽 끝을 머리로 삼아 무게 중심을 축으로 돌린 뒤 쏴요.");
         ui.add(egui::Slider::new(&mut e.shoot.aero, 0.0..=4.0).text("공기 힘")).on_hover_text("날아가는 탄의 겉면에 걸리는 항력과 양력의 세기. 무게 중심이 앞이면 진행 방향으로 머리를 돌리고, 뒤면 뒤집혀요. 0이면 꺼요.");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.auto, "등록한 탄 연사");
             if ui.small_button("탄 비우기").clicked() { self.ammo = None; }
         });
@@ -696,7 +696,7 @@ impl Shooter {
             None => { ui.weak("등록된 탄 없음. 그린 물체를 한 번 쏘면 그 모양이 탄이 돼요."); }
         }
         ui.weak("물체 위를 누르면 그 물체를, 빈 곳을 누르면 등록한 탄을 같은 모양으로 새로 만들어 쏴요. 끄는 방향이 발사 방향이에요. Shift를 누른 채 끌어 상자를 그리면 안의 고체가 재질이 섞여 있어도 한 덩어리로 묶이고, 상자 안을 끌면 쏴요. 상자는 남아서 다시 끌면 같은 탄이 또 나가요.");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("전차 장갑 시험").clicked() { e.reset(); scene_tank(e); self.reset(); }
             if ui.button("탄 자세 시험").clicked() { e.reset(); scene_attitude(e); self.reset(); }
         });

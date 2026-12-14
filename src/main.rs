@@ -135,8 +135,8 @@ impl App {
             });
         });
         if !self.dock_open { return; }
-        // 오른쪽 패널: 되도록 좁게 (끌어서 넓힐 수 있음)
-        egui::Panel::right("side").default_size(270.0).min_size(220.0).max_size(460.0).resizable(true).show(ui, |ui| {
+        // 오른쪽 패널: 가장 좁은 너비로 고정 (사용자 요청: 끌어서 크기 바꾸지 않음)
+        egui::Panel::right("side").exact_size(SIDE_W).resizable(false).show(ui, |ui| {
             let h = ui.available_height();
             ui.allocate_ui(egui::vec2(ui.available_width(), h * 0.45), |ui| self.materials(ui));
             ui.separator();
@@ -213,7 +213,7 @@ impl App {
     fn settings(&mut self, ui: &mut egui::Ui) {
         let laser = self.eng.db.id("LASER");
         if self.tools.sel == Sel::Mat(laser) || self.tools.sel_r == Sel::Mat(laser) {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("레이저 방향");
                 for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut self.eng.fx.laser_dir, d, n); }
             });
@@ -241,7 +241,7 @@ impl App {
             ui.indent("plate_exp", |ui| {
                 ui.checkbox(&mut self.eng.plate_mid, "두꺼운 판은 마개로 뚫기").on_hover_text("기본 켬. 판 두께가 탄 폭의 0.3배를 넘으면 판째로 U자로 말지 않고,\n탄 크기 마개가 한 덩어리로 밀려 나가며 구멍 둘레만 조금 부풀고 빛나요.\n얇은 판은 꽃잎으로 휘어요. 끄면 두꺼운 판도 판째로 휘어요(실험)");
                 ui.add_enabled_ui(self.eng.plate_mid, |ui| { ui.checkbox(&mut self.eng.plate_lip, "구멍 둘레 뒤로 말기").on_hover_text("기본 켬. 마개로 뚫을 때 구멍 가장자리 6칸이 깊이 받침 없이 탄이 지나간 쪽으로 휘고 말려요.\n끄면 구멍이 탄 크기로 곧게 잘려요"); });
-                ui.horizontal(|ui| { ui.label("휘는 범위");
+                ui.horizontal_wrapped(|ui| { ui.label("휘는 범위");
                     ui.radio_value(&mut self.eng.plate_r, 16.0, "16칸").on_hover_text("큰 구조(전차 차체 등)에서 맞을 자리 둘레 몇 칸을 휘게 할지. 16칸은 넓게 휘어요");
                     ui.radio_value(&mut self.eng.plate_r, 8.0, "8칸").on_hover_text("8칸은 맞은 자리만 좁게 휘고 찢겨요"); });
             });
@@ -869,6 +869,9 @@ fn label_color(c: [u8; 3]) -> egui::Color32 {
     let l = 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
     if l > 0.179 { egui::Color32::BLACK } else { egui::Color32::WHITE }
 }
+
+/// 오른쪽 패널 너비 (고정)
+const SIDE_W: f32 = 262.0;
 
 fn main() -> eframe::Result {
     // 꺼질 때 원인을 남긴다: exe 옆 shardlab-crash.txt (그래픽 장치 끊김 등도 여기 찍힘)

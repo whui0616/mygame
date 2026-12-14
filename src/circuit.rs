@@ -288,7 +288,7 @@ impl Circuit {
             ui.add(egui::Slider::new(&mut p.temp, -200.0..=3000.0).text("온도 감지 (°C)"));
             ui.add(egui::Slider::new(&mut p.press, -5.0..=10.0).text("압력 감지"));
             ui.add(egui::Slider::new(&mut p.plen, 1.0..=60.0).text("피스톤 길이"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("방향");
                 for (d, n) in [(0, "→"), (1, "↓"), (2, "←"), (3, "↑")] { ui.selectable_value(&mut p.dir, d, n); }
             });
