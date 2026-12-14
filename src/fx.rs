@@ -162,7 +162,7 @@ impl Fx {
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{}\n{src}", s.consts).into()) });
         let m_fx = module("fx", include_str!("shaders/fx.wgsl"));
         let m_o2 = module("o2", include_str!("shaders/o2.wgsl"));
-        let m_draw = module("fxdraw", include_str!("shaders/fxdraw.wgsl"));
+        let m_draw = module("fxdraw", &include_str!("shaders/fxdraw.wgsl").replace("ri(MT(om, 0).x) <= 3)", if std::env::var("PLASMA_OLD").is_ok() { "ri(MT(om, 0).x) <= -99)" } else { "ri(MT(om, 0).x) <= 3)" }));   // PLASMA_OLD=1: 금속 플라스마도 예전 보라 긴 줄
         let buf = |label: &str, size: u64, usage: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let su = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
@@ -221,7 +221,7 @@ impl Fx {
         ]))).collect();
         let l_o2 = p_o2.get_bind_group_layout(0);
         let g_o2 = [0, 1].map(|o| bg(&l_o2, &[bge(0, o2[o].as_entire_binding()), bge(1, o2[1 - o].as_entire_binding()), bge(2, cons.as_entire_binding()), bge(3, occ.as_entire_binding()), bge(4, BR::TextureView(s.air0)), bge(5, o2_u.as_entire_binding()), bge(6, s.faces.as_entire_binding())]));
-        let g_part = bg(&p_part.get_bind_group_layout(0), &[bge(1, s.st0.as_entire_binding()), bge(5, post_u.as_entire_binding())]);
+        let g_part = bg(&p_part.get_bind_group_layout(0), &[bge(0, s.mat_buf.as_entire_binding()), bge(1, s.st0.as_entire_binding()), bge(5, post_u.as_entire_binding())]);
         let g_smoke = bg(&p_smoke.get_bind_group_layout(0), &[bge(1, s.st0.as_entire_binding())]);
         let g_seg = bg(&p_seg.get_bind_group_layout(0), &[bge(2, seg_buf.as_entire_binding())]);
         let g_flash = bg(&p_flash.get_bind_group_layout(0), &[bge(5, post_u.as_entire_binding())]);

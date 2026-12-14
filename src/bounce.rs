@@ -152,6 +152,8 @@ pub fn probe(e: &mut Engine, key: &str) {
         if ms_ > best_s { best_s = ms_; best_s_at = format!("f{f} {ats}"); }
         if mo > best_o { best_o = mo; best_o_at = format!("f{f} {ato}"); }
         if f <= 3 || f % 10 == 0 || ns > 0 || (no > 0 && f % 5 == 0) {
+            // BS_ELEC=1: 전류 흐르는 입자 수(재질별), 플라스마(원래 재질·온도), 테슬라 불꽃 누계 (성형 작약이 전기처럼 보이던 신고 시험)
+            if std::env::var("BS_ELEC").is_ok() { let mut ne = 0; let mut nm: std::collections::BTreeMap<String, usize> = Default::default(); let mut pz: std::collections::BTreeMap<String, usize> = Default::default(); let mut pl = 0; let pm = e.db.id("PLASMA"); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } if q[0] as usize == pm { pl += 1; let a = q[3].round() as usize; let n = if a > 0 && a < e.db.mats.len() { e.db.mats[a].name.clone() } else { "공기".into() }; *pz.entry(format!("{n} {:.0}°C", (q[1] / 1000.0).round() * 1000.0)).or_default() += 1; } if e.rb.data[s * 8 + 2][2] > 0.5 { ne += 1; *nm.entry(e.db.mats[q[0] as usize].name.clone()).or_default() += 1; } } println!("  전기 f{f}: 전류 입자 {ne} {:?} · 플라스마 {pl} {:?} · 테슬라 불꽃 누계 {}", nm, pz, e.fx.arcs); }
             println!("  f{f} 세부 {subs} 탄 평균 {sva:.0} m/s 위치 {:.0} · 거꾸로 50+ 탄 {ns}개(최고 {:.0}) 나머지 {no}개(최고 {:.0}) {}", if sm > 0.0 { sx / sm } else { 0.0 }, cells_to_ms(ms_), cells_to_ms(mo), if ns > 0 { ats.clone() } else { ato.clone() });
         }
         if let Some(d) = &png { if f % 2 == 0 { let _ = std::fs::create_dir_all(d); crate::capture::save_png(e, &std::path::Path::new(d).join(format!("f{f:04}.png")), f as f32 / 60.0); } }
