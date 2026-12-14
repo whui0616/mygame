@@ -34,8 +34,9 @@ impl Shock {
     }
     /// 세부 단계마다 (장면에 고폭약이나 그 생성 가스가 있을 때만). relax: 놓인 장약 크기 풀기(프레임 첫 세부 단계)
     /// 충격 전파는 phys가 폭굉·생성 가스를 본 뒤 64 세부 단계 동안만 간접 디스패치로 돈다
-    pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, relax: bool) {
+    pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, relax: bool, full: bool) {
         if relax { cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.gs[0], &[]); cp.dispatch_workgroups(wg, 1, 1); }
+        if !full { return; }
         cp.set_pipeline(&self.pa); cp.set_bind_group(0, &self.ga, &[]); cp.dispatch_workgroups(1, 1, 1);
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.gs[1], &[]); cp.dispatch_workgroups_indirect(&self.args, 0);
     }

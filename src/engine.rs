@@ -854,7 +854,7 @@ impl Engine {
                 if !c.freeze && c.do_gas { if c.do_pg { self.propgas.remask(&mut cp); } self.airwall.gas_block(&mut cp, c.wg); }
                 // 고폭약 반응 면을 실제 폭속으로 번지게 (폭발이 있던 세부 단계에만 돈다)
                 if !c.freeze && c.do_splat { self.detspread.dispatch(&mut cp); }
-                if !c.freeze && self.need.he { if let Some(sh) = &self.shock { sh.dispatch(&mut cp, c.wg, s < 4); } }
+                if !c.freeze && (c.do_shock || c.shock_rx) { if let Some(sh) = &self.shock { sh.dispatch(&mut cp, c.wg, c.shock_rx && s < 4, c.do_shock); } }
             }
             mk!("gas_block");
             if c.do_world { self.world.step(enc, s, c.nv); }
@@ -1008,6 +1008,12 @@ impl Engine {
             let do_circ = all || nd.elec || self.devs_live || self.circuit.any_walls();
             let do_world = all || w.grav != crate::world::GravMode::Down || w.newton || w.amb_on || (w.plants && nd.plants) || !self.world.holes.is_empty() || !self.world.portals.is_empty();
             let do_armor = (all || self.vfast > 0.3) && std::env::var("NO_ARMOR").is_err();
+            // 판 속 충격(shock.rs): 간접 디스패치는 인자가 0이어도 실제 GPU에서 세부 단계마다 값이 든다. 놓여만 있는 고폭약뿐인 조용한 장면에서는 건너뛴다.
+            // 터질 수 있는 때(폭발 중, 사건 뒤 8프레임, 뜨거운 것·불·전기·빠른 것·폭발이 있을 때)만 돈다. 장약 크기 풀기는 사건 뒤 8프레임 동안만(놓인 장약은 그대로라).
+            // HE_GATE=0이면 예전(고폭약이 있으면 늘)
+            let he_gate = std::env::var("HE_GATE").map(|v| v != "0").unwrap_or(true);
+            let do_shock = nd.he && (!he_gate || all || nd.he_live || nd.gas || nd.elec || self.devs_live || self.vfast > 0.3 || !booms.is_empty());
+            let shock_rx = nd.he && (!he_gate || all || nd.he_live);
             let clear_blast = !do_splat && self.blast_dirty;
             if do_splat { self.blast_dirty = true; }
             let split_pass = self.prof.is_some();
@@ -1022,7 +1028,7 @@ impl Engine {
             let ncell = self.w * self.h;
             if !old_clr { self.queue.write_buffer(&self.sclr_u, 0, bytemuck::cast_slice(&[ncell, nv * 8, 3 + NP, 0u32])); }
             let air_n: Vec<u32> = (0..subs).map(|_| if air_on { self.airwave.take_n(pdt) } else { 0 }).collect();
-            let c = SubCtx { idle, air_n, old_clr, ncell, nv, wg, freeze, do_gas, do_armor, split_pass, do_fx, do_world, do_circ, do_splat, do_pg, booms: !booms.is_empty(), clear_blast, pdt };
+            let c = SubCtx { idle, air_n, old_clr, ncell, nv, wg, freeze, do_gas, do_armor, split_pass, do_fx, do_world, do_circ, do_splat, do_pg, do_shock, shock_rx, booms: !booms.is_empty(), clear_blast, pdt };
             let mut prof = self.prof.take();
             // 쪼갬이 많으면(빠른 탄) 세부 단계 기록을 여러 스레드로 나눠 따로 명령 버퍼를 만들고 순서대로 제출한다 (GPU 일은 똑같다). PAR_REC=1이면 끔, =n이면 스레드 수
             let nth = par_rec_threads().min(subs / PAR_REC_MIN).max(1);
@@ -2435,7 +2441,7 @@ fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, views: &[&wgpu::TextureView], cl
 }
 
 /// 세부 단계 기록에 필요한 이 묶음의 설정 (rec_subs)
-struct SubCtx { idle: bool, air_n: Vec<u32>, old_clr: bool, ncell: u32, nv: u32, wg: u32, freeze: bool, do_gas: bool, do_armor: bool, split_pass: bool, do_fx: bool, do_world: bool, do_circ: bool, do_splat: bool, do_pg: bool, booms: bool, clear_blast: bool, pdt: f32 }
+struct SubCtx { idle: bool, air_n: Vec<u32>, old_clr: bool, ncell: u32, nv: u32, wg: u32, freeze: bool, do_gas: bool, do_armor: bool, split_pass: bool, do_fx: bool, do_world: bool, do_circ: bool, do_splat: bool, do_pg: bool, do_shock: bool, shock_rx: bool, booms: bool, clear_blast: bool, pdt: f32 }
 impl SubCtx { fn wg2(&self, n: u32) -> (u32, u32) { if n > 65535 { (65535u32, n.div_ceil(65535)) } else { (n.max(1), 1u32) } } }
 /// 기록 스레드 하나가 맡을 최소 세부 단계 수 (적으면 스레드 띄우는 값이 더 든다)
 const PAR_REC_MIN: usize = 12;
