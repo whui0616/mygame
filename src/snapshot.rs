@@ -70,6 +70,11 @@ fn thumb(e: &Engine, tw: u32, th: u32) -> Vec<u8> {
 pub fn encode(e: &mut Engine, speed: f32) -> Vec<u8> {
     e.sync_spawns();
     e.read_sync();
+    encode_cpu(e, speed)
+}
+
+/// GPU를 건드리지 않고 마지막으로 읽어 둔 입자 상태(rb)로 파일 바이트를 만든다 (그래픽 장치가 끊긴 뒤 복구용, gpu_guard.rs)
+pub fn encode_cpu(e: &Engine, speed: f32) -> Vec<u8> {
     let hw = e.rb.n.min(e.high_water as usize);
     let (tw, th) = (e.w / 2, e.h / 2);
     let meta = Meta {
@@ -283,6 +288,8 @@ pub struct SaveLab {
     pub start_req: bool,
     /// 리셋(Ctrl+R)으로 돌아갈 곳: 마지막으로 불러오거나 저장한 것
     reset_src: Option<Src>,
+    /// 그래픽 장치가 끊겨 다시 켜졌고 복구 파일을 불러오는 중 (불러온 뒤 안내 글)
+    pub recovered: bool,
 }
 
 #[derive(Clone)]
@@ -290,6 +297,8 @@ enum Src { Scene(usize), Slot(usize), File(PathBuf) }
 
 impl SaveLab {
     pub fn flash(&mut self, s: impl Into<String>) { self.msg = Some((s.into(), std::time::Instant::now())); }
+    /// 파일 하나를 불러오게 줄 세운다 (다음 apply에서, 불러온 뒤 일시정지)
+    pub fn load_path(&mut self, p: PathBuf) { self.acts.push(Act::LoadPath(p)); }
     pub fn is_open(&self) -> bool { self.open }
 
     /// 단축키 (다른 도구보다 먼저 불러서 Ctrl 조합 키를 가져간다)
@@ -462,7 +471,8 @@ impl SaveLab {
                     if let Some(dir) = self.last_path.as_ref().and_then(|p| p.parent()) { d = d.set_directory(dir); }
                     if let Some(p) = d.pick_file() { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.reset_src = Some(Src::File(p.clone())); self.last_path = Some(p); } }
                 }
-                Act::LoadPath(p) => { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.reset_src = Some(Src::File(p.clone())); self.last_path = Some(p); } }
+                Act::LoadPath(p) => { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.reset_src = Some(Src::File(p.clone())); self.last_path = Some(p); }
+                    if std::mem::take(&mut self.recovered) { self.flash("그래픽카드가 끊겨서 게임을 다시 켜고 끊기기 직전 상태를 불러왔어요(일시정지). 원인은 shardlab-crash.txt에 남겼어요."); } }
             }
         }
         changed

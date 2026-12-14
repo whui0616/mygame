@@ -172,7 +172,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (k >= u.nbolt) { break; }
     let s = bolts[k]; let a = s.xy; let d = s.zw - a; let t = clamp(dot(pos - a, d) / max(dot(d, d), 1e-4), 0.0, 1.0);
     if (distance(pos, a + d * t) < 1.8) {
-      if (kind >= 4) { T = 9000.0; } else { T += 1500.0; if (m0.z < 1e5) { Q.z -= 40.0; } }
+      // u.p1개까지는 번개, 그 뒤는 테슬라 코일 불꽃: 기체는 플라스마 온도, 닿은 물체는 조금만 데운다(불꽃 에너지 수 J)
+      if (f32(k) >= u.p1) { if (kind >= 4) { T = max(T, 3000.0); } else { T += 2.0; } }
+      else if (kind >= 4) { T = 9000.0; } else { T += 1500.0; if (m0.z < 1e5) { Q.z -= 40.0; } }
       if (MT(mat, 3).w > 0.5) { R.z = 20.0; }
       break;
     }

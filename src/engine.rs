@@ -47,6 +47,7 @@ fn duct_off() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock:
 fn arm_snap() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v == "copy").unwrap_or(false)) }
 pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ARM_SNAP").map(|v| v != "0" && v != "copy").unwrap_or(true)) }
 fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+fn gs_every() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("GSPLIT_EVERY").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1)) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
 /// 시험용: SHAPE_DBG=1 실제 충격량 통로 끔, 2 벽 통로 끔, 4 덩어리끼리 평균 통로 끔
 fn shape_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SHAPE_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -230,6 +231,8 @@ pub struct Engine {
     /// GPU 단계별 시간 (PROBE_PROF)
     pub prof: Option<prof::Prof>,
     /// 모두 잠든 장면 건너뛰기: 깨어 있는 수 읽기(대기 중), 마지막으로 읽은 (그 프레임, 수), 마지막 사건 프레임, 장치·빛 입자가 있는지
+    /// 무거운 프레임을 GPU 시간 기준으로 나눠 내기 (gpu_guard.rs, TDR·장치 끊김 대비)
+    pub pace: crate::gpu_guard::Pace,
     awake_rb: Option<(wgpu::Buffer, u64, Arc<Mutex<Option<bool>>>)>, awake_seen: (u64, u32), ev_frame: u64, ev_all: u64, devs_live: bool, blast_dirty: bool,
     /// 잠자기 끄기 (비교 시험용; 환경 변수 NO_SLEEP로도)
     pub nosleep: bool,
@@ -308,6 +311,7 @@ pub struct Engine {
     /// 연성 금속 조각 강체 사이 소성 관절 (joint.rs): gsum 다음, shape 앞뒤
     pub joint: crate::joint::Joint,
     heavy: Option<crate::heavy::Heavy>,
+    gsplit: Option<crate::gsplit::Gsplit>, gs_live: bool,
     /// 게임 안 실험 설정: 두꺼운 판 중간안(PLATE_MID 0.3 + 마개 + 덤), 판 휨 범위(PLATE_R 칸), 쏘는 표적을 무겁게(숨은 깊이 무게 ×HEAVY_K)
     pub plate_mid: bool, pub plate_lip: bool, pub plate_r: f32, pub heavy_target: bool,
 }
@@ -328,13 +332,13 @@ impl Engine {
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
-        let consts = db.wgsl_consts(GSW) + include_str!("shaders/common.wgsl");
+        let consts = db.wgsl_consts(GSW) + &include_str!("shaders/common.wgsl").replace("const GROUP_WAKE: bool = true;", if std::env::var("GROUP_WAKE").map(|v| v == "0").unwrap_or(false) { "const GROUP_WAKE: bool = false;" } else { "const GROUP_WAKE: bool = true;" }).replace("const DEPS: f32 = 0.03;", &format!("const DEPS: f32 = {:?};", std::env::var("SLEEP_DEPS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.03))).replace("const QUIET_N: u32 = 144u * 1024u;", &format!("const QUIET_N: u32 = {}u * 1024u;", std::env::var("SLEEP_QN").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(144))).replace("const PIN_WAKE_LOOP: bool = false;", if std::env::var("PIN_WAKE_LOOP").map(|v| v != "0").unwrap_or(false) { "const PIN_WAKE_LOOP: bool = true;" } else { "const PIN_WAKE_LOOP: bool = false;" });
         // 판 입자와 맞닿은 충돌이 보는 둘레 질량 배수: 연속체(MPM)는 입자 하나(1), 영역 맞추기(LSM)는 둘레 9칸
         let plate_mpm = std::env::var("PLATE_MODE").map(|v| v != "lsm" && v != "joint").unwrap_or(true);
         let consts = consts + &format!("const CAV_NOHEAT: bool = {};\n", std::env::var("CAV_NOHEAT").is_ok()) + &format!("const SOFT_CAV: bool = {};\nconst CAV_R: f32 = {:.4};\nconst CAV_K: f32 = {:.3};\nconst CAV_V: f32 = {:.3};\nconst CAV_AX: f32 = {:.3};\nconst CAV_LAT: f32 = {:.3};\n", std::env::var("SOFT_CAV_OFF").is_err(), ev("CAV_R", 0.05), ev("CAV_K", 1.0), ev("CAV_V", 100.0), ev("CAV_AX", 0.5), ev("CAV_LAT", 0.3));
         let consts = consts + &format!("const PG_BURST_LOCAL: bool = {};\n", std::env::var("PG_BURST_LOCAL").is_ok());
         let consts = consts + &format!("const DUCT_LED: bool = {};\nconst DUCT_LED_V: f32 = {:.1};\nconst WALL_HEAT: bool = {};\n", std::env::var("DUCT_LED_OLD").is_err(), std::env::var("DUCT_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(500.0), std::env::var("WALL_HEAT_OLD").is_err());
-        let consts = consts + &format!("const BRIS_REAL: bool = {};\n", std::env::var("BRIS_REAL").map(|v| v != "0").unwrap_or(true)) + &format!("const HE_SHOCK: bool = {};\nconst SH_A: f32 = {:.4};\nconst SH_MIN: f32 = {:.4};\nconst SH_ACC: f32 = {:.4};\nconst SH_KD: f32 = {:.5};\nconst SH_K: f32 = {:.4};\nconst SH_LK: f32 = {:.4};\nconst SH_LM: f32 = {:.4};\nconst SH_PAR: bool = {};\n", std::env::var("HE_SHOCK").map(|v| v != "0").unwrap_or(true), ev("SH_A", 1.0), ev("SH_MIN", 0.1), ev("SH_ACC", 0.3), ev("SH_KD", 0.05), ev("SH_K", 3.0), ev("SH_LK", 0.27), ev("SH_LM", 1.0), std::env::var("SH_PAR").map(|v| v != "0").unwrap_or(true)) + &format!("const HE_CELLS: f32 = {:.3};\n", ev("HE_CELLS", 2.0)) + &format!("const SOLO_BROKEN: bool = {};\nconst PSMOKE_NOSPLIT: bool = {};\n", std::env::var("SOLO_BROKEN").map(|v| v != "0").unwrap_or(true), psmoke_nosplit()) + &format!("const HE_DRAG: bool = {};\nconst HE_DEPTH: f32 = {:.3};\n", std::env::var("HE_DRAG").map(|v| v != "0").unwrap_or(true), std::env::var("HE_DEPTH").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0)) + &format!("const PLAS_SUM: bool = {};\n", std::env::var("PLAS_SUM_OFF").is_err()) + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const PGW_DIAG: bool = {};\n", std::env::var("PGW_SPLIT").is_err()) + &format!("const YH_WALLN: bool = {};\n", std::env::var("YH_WALLN_OFF").is_err()) + &format!("const YH_DMG: bool = {};\n", std::env::var("YH_DMG").map(|v| v != "0").unwrap_or(true)) + &format!("const YH_D: f32 = {:.3};\n", std::env::var("YH_D").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3)) + &format!("const YH_PAR: f32 = {:.3};\n", std::env::var("YH_PAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.26)) + &format!("const ANC_DBG: u32 = {}u;\n", std::env::var("ANC_DBG").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)) + &format!("const SOLO_MARCH: bool = {};\nconst SOLO_MAX: u32 = {}u;\n", std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), std::env::var("SOLO_MAX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(64)) + &format!("const EDGE_CAP: bool = {};\n", std::env::var("EDGE_OLD").is_err()) + &format!("const WALL_FRONT: bool = {};\nconst WALL_LB: f32 = {:.3};\n", std::env::var("WALL_FRONT_OFF").is_err(), std::env::var("WALL_LB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const WALL_FULL: bool = {};\nconst WALL_YREF: f32 = {:.4};\n", std::env::var("WALL_FULL").is_ok(), std::env::var("WALL_YREF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.27)) + &format!("const WALL_S5: bool = {};\nconst WALL_KE: bool = {};\n", std::env::var("WALL_S5").is_ok(), std::env::var("WALL_KE").map(|v| v != "0").unwrap_or(true)) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const VAPOR_STICK: bool = {};\nconst EDGE_LIQ: bool = {};\n", std::env::var("VAPOR_REFL").is_err(), std::env::var("EDGE_LIQ_OLD").is_err()) + &format!("const LATE_HEAT: bool = {};\nconst CRUSH_HEAT: bool = {};\nconst CRUSH_YSPLIT: bool = {};\nconst CRUSH_YSPLIT_ALL: bool = {};\n", std::env::var("LATE_HEAT").is_ok(), std::env::var("CRUSH_HEAT_OFF").is_err(), std::env::var("CRUSH_YSPLIT_OFF").is_err(), std::env::var("CRUSH_YSPLIT_ALL").is_ok()) + &format!("const EDIAG: bool = {};\n", std::env::var("EDIAG").is_ok()) + &format!("const COLL_DTE: bool = {};\n", std::env::var("COLL_DTE").is_ok()) + &format!("const COLL_EX: bool = {};\n", std::env::var("COLL_EX_OFF").is_err()) + &format!("const COLL_EX_LL: bool = {};\n", std::env::var("COLL_EX_LL").is_ok()) + &format!("const COLL_EX_PIN: bool = {};\n", std::env::var("COLL_EX_PIN").is_ok()) + &format!("const COLL_EX_ANY: bool = {};\n", std::env::var("COLL_EX_ANY").is_ok()) + &format!("const DAMP_HEAT: bool = {};\n", std::env::var("DAMP_HEAT").is_ok()) + &format!("const BOND_DHEAT: bool = {};\n", std::env::var("BOND_DHEAT").is_ok()) + &format!("const DAMP_SPR: bool = {};\n", std::env::var("DAMP_SPR").is_ok()) + &format!("const COLL_EX_SOFT: bool = {};\n", std::env::var("COLL_EX_SOFT_OFF").is_err()) + &format!("const COLL_EX_OWN: bool = {};\n", std::env::var("COLL_EX_OWN").is_ok()) + &format!("const RIG_ONE: bool = {};\nconst EOV_ONE: bool = {};\nconst RIG_ONLYOV: bool = {};\nconst PUSH_SOFT: bool = {};\nconst PUSH_RMAX: f32 = {:.4};\n", std::env::var("RIG_TWICE").is_err(), std::env::var("EOV_SUM").is_err(), std::env::var("RIG_ONLYOV").is_ok(), std::env::var("PUSH_ALL").is_err(), std::env::var("PUSH_RMAX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.1)) + &format!("const EOV_SWEEP: bool = {};\nconst EOV_W: f32 = {:.3};\n", std::env::var("EOV_OLD").is_err(), std::env::var("EOV_W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const EDGE_HEAT: bool = {};\nconst COLL_FDTE: bool = {};\n", std::env::var("EDGE_HEAT_OFF").is_err(), std::env::var("COLL_FDTE").is_ok()) + &format!("const EDGE_VSEP: f32 = {:.3};\n", ev("EDGE_VSEP", 0.1)) + &format!("const PIN_CAP: bool = {};\n", std::env::var("PIN_CAP_OFF").is_err()) + &format!("const LL_CAP: bool = {};\n", std::env::var("LL_CAP").is_ok()) + &format!("const FAST_FRIC: bool = {};\nconst FAST_MU: f32 = {:.3};\n", std::env::var("FAST_FRIC_OFF").is_err(), std::env::var("FAST_MU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3)) + &format!("const FAST_FRIC_ALL: bool = {};\nconst EDGE_BODY: bool = {};\n", std::env::var("FAST_FRIC_ALL").is_ok(), std::env::var("EDGE_BODY_OLD").is_err()) + &format!("const EDGE_STICK: bool = {};\n", std::env::var("EDGE_STICK").is_ok()) + &format!("const EDGE_SPONGE: bool = {};\nconst EDGE_SK: f32 = {:.3};\n", std::env::var("EDGE_SPONGE").is_ok(), ev("EDGE_SK", 0.5)) + &format!("const COLL_EX_HARD: bool = {};\nconst COLL_EX_HARDL: bool = {};\n", std::env::var("COLL_EX_HARD").is_ok(), std::env::var("COLL_EX_HARDL").is_ok()) + &format!("const YIELD_CHAIN: bool = {};\n", std::env::var("YIELD_CHAIN").is_ok()) + &format!("const ERODE: bool = {};\n", std::env::var("ERODE_OFF").is_err()) + &format!("const PSEP: bool = {};\nconst PSEP_R: f32 = {:.3};\nconst PSEP_K: f32 = {:.3};\nconst PSEP_MAX: f32 = {:.3};\n", std::env::var("PSEP_OFF").is_err(), ev("PSEP_R", 0.9), ev("PSEP_K", 0.5), ev("PSEP_MAX", 0.3)) + &format!("const ERODE_Y: f32 = {:.3};\n", std::env::var("ERODE_Y").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.2)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
+        let consts = consts + &format!("const BRIS_REAL: bool = {};\n", std::env::var("BRIS_REAL").map(|v| v != "0").unwrap_or(true)) + &format!("const HE_SHOCK: bool = {};\nconst SH_A: f32 = {:.4};\nconst SH_MIN: f32 = {:.4};\nconst SH_ACC: f32 = {:.4};\nconst SH_KD: f32 = {:.5};\nconst SH_K: f32 = {:.4};\nconst SH_LK: f32 = {:.4};\nconst SH_LM: f32 = {:.4};\nconst SH_PAR: bool = {};\n", std::env::var("HE_SHOCK").map(|v| v != "0").unwrap_or(true), ev("SH_A", 1.0), ev("SH_MIN", 0.1), ev("SH_ACC", 0.3), ev("SH_KD", 0.0), ev("SH_K", 3.0), ev("SH_LK", 0.27), ev("SH_LM", 1.0), std::env::var("SH_PAR").map(|v| v != "0").unwrap_or(true)) + &format!("const HE_CELLS: f32 = {:.3};\n", ev("HE_CELLS", 2.0)) + &format!("const SH_LSH: f32 = {:.3};\n", ev("SH_LSH", 0.3)) + &format!("const SH_GS: f32 = {:.3};\n", ev("SH_GS", 1.0)) + &format!("const SOLO_BROKEN: bool = {};\nconst PSMOKE_NOSPLIT: bool = {};\n", std::env::var("SOLO_BROKEN").map(|v| v != "0").unwrap_or(true), psmoke_nosplit()) + &format!("const HE_DRAG: bool = {};\nconst HE_DEPTH: f32 = {:.3};\n", std::env::var("HE_DRAG").map(|v| v != "0").unwrap_or(true), std::env::var("HE_DEPTH").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0)) + &format!("const GS_LREL: bool = {};\n", std::env::var("GS_LREL").map(|v| v != "0").unwrap_or(false) && std::env::var("GS_LREL_OFF").is_err()) + &format!("const PLAS_SUM: bool = {};\n", std::env::var("PLAS_SUM_OFF").is_err()) + &format!("const SOLID_COND: bool = {};\n", std::env::var("SOLID_COND_OFF").is_err()) + &format!("const PGW_DIAG: bool = {};\n", std::env::var("PGW_SPLIT").is_err()) + &format!("const YH_WALLN: bool = {};\n", std::env::var("YH_WALLN_OFF").is_err()) + &format!("const YH_DMG: bool = {};\n", std::env::var("YH_DMG").map(|v| v != "0").unwrap_or(true)) + &format!("const YH_D: f32 = {:.3};\n", std::env::var("YH_D").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3)) + &format!("const YH_PAR: f32 = {:.3};\n", std::env::var("YH_PAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.26)) + &format!("const ANC_DBG: u32 = {}u;\n", std::env::var("ANC_DBG").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)) + &format!("const SOLO_MARCH: bool = {};\nconst SOLO_MAX: u32 = {}u;\n", std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), std::env::var("SOLO_MAX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(64)) + &format!("const EDGE_CAP: bool = {};\n", std::env::var("EDGE_OLD").is_err()) + &format!("const WALL_FRONT: bool = {};\nconst WALL_LB: f32 = {:.3};\n", std::env::var("WALL_FRONT_OFF").is_err(), std::env::var("WALL_LB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const WALL_FULL: bool = {};\nconst WALL_YREF: f32 = {:.4};\n", std::env::var("WALL_FULL").is_ok(), std::env::var("WALL_YREF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.27)) + &format!("const WALL_S5: bool = {};\nconst WALL_KE: bool = {};\n", std::env::var("WALL_S5").is_ok(), std::env::var("WALL_KE").map(|v| v != "0").unwrap_or(true)) + &format!("const NEW_EXJ: bool = {};\nconst SLOW_EXJ: f32 = {:.3};\nconst LED_DBG: bool = {};\nconst LED_FWD: bool = {};\nconst LJ_ABS: bool = {};\nconst LED_FWD_ALL: bool = {};\nconst LJ_REL_ALL: bool = {};\nconst ARM_SNAP: bool = {};\nconst ARM_OUT: bool = {};\nconst BIN_OVF: bool = {};\nconst FWD_SCAN: bool = {};\nconst LED_PFWD: bool = {};\nconst PUSH_NOSE: bool = {};\n", std::env::var("EXJ_OLD").is_err(), std::env::var("SLOW_EXJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0), std::env::var("LED_DBG").is_ok(), std::env::var("LED_OLD").is_err(), std::env::var("LJ_ABS").is_ok(), std::env::var("LED_FWD_ALL").is_ok(), std::env::var("LJ_DUCT_ABS").is_err(), arm_snap(), arm_out(), std::env::var("BIN_OVF").map(|v| v != "0").unwrap_or(true), std::env::var("FWD_SCAN").map(|v| v != "0").unwrap_or(true), std::env::var("LED_PFWD").map(|v| v != "0").unwrap_or(true), std::env::var("PUSH_NOSE").map(|v| v != "0").unwrap_or(true)) + &format!("const VAPOR_STICK: bool = {};\nconst EDGE_LIQ: bool = {};\n", std::env::var("VAPOR_REFL").is_err(), std::env::var("EDGE_LIQ_OLD").is_err()) + &format!("const LATE_HEAT: bool = {};\nconst CRUSH_HEAT: bool = {};\nconst CRUSH_YSPLIT: bool = {};\nconst CRUSH_YSPLIT_ALL: bool = {};\n", std::env::var("LATE_HEAT").is_ok(), std::env::var("CRUSH_HEAT_OFF").is_err(), std::env::var("CRUSH_YSPLIT_OFF").is_err(), std::env::var("CRUSH_YSPLIT_ALL").is_ok()) + &format!("const EDIAG: bool = {};\n", std::env::var("EDIAG").is_ok()) + &format!("const COLL_DTE: bool = {};\n", std::env::var("COLL_DTE").is_ok()) + &format!("const COLL_EX: bool = {};\n", std::env::var("COLL_EX_OFF").is_err()) + &format!("const COLL_EX_LL: bool = {};\n", std::env::var("COLL_EX_LL").is_ok()) + &format!("const COLL_EX_PIN: bool = {};\n", std::env::var("COLL_EX_PIN").is_ok()) + &format!("const COLL_EX_ANY: bool = {};\n", std::env::var("COLL_EX_ANY").is_ok()) + &format!("const DAMP_HEAT: bool = {};\n", std::env::var("DAMP_HEAT").is_ok()) + &format!("const BOND_DHEAT: bool = {};\n", std::env::var("BOND_DHEAT").is_ok()) + &format!("const DAMP_SPR: bool = {};\n", std::env::var("DAMP_SPR").is_ok()) + &format!("const COLL_EX_SOFT: bool = {};\n", std::env::var("COLL_EX_SOFT_OFF").is_err()) + &format!("const COLL_EX_OWN: bool = {};\n", std::env::var("COLL_EX_OWN").is_ok()) + &format!("const RIG_ONE: bool = {};\nconst EOV_ONE: bool = {};\nconst RIG_ONLYOV: bool = {};\nconst PUSH_SOFT: bool = {};\nconst PUSH_RMAX: f32 = {:.4};\n", std::env::var("RIG_TWICE").is_err(), std::env::var("EOV_SUM").is_err(), std::env::var("RIG_ONLYOV").is_ok(), std::env::var("PUSH_ALL").is_err(), std::env::var("PUSH_RMAX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.1)) + &format!("const EOV_SWEEP: bool = {};\nconst EOV_W: f32 = {:.3};\n", std::env::var("EOV_OLD").is_err(), std::env::var("EOV_W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5)) + &format!("const EDGE_HEAT: bool = {};\nconst COLL_FDTE: bool = {};\n", std::env::var("EDGE_HEAT_OFF").is_err(), std::env::var("COLL_FDTE").is_ok()) + &format!("const EDGE_VSEP: f32 = {:.3};\n", ev("EDGE_VSEP", 0.1)) + &format!("const PIN_CAP: bool = {};\n", std::env::var("PIN_CAP_OFF").is_err()) + &format!("const GS_DW1E30: bool = {};\n", std::env::var("GS_DW1E30").is_ok()) + &format!("const LL_CAP: bool = {};\n", std::env::var("LL_CAP").is_ok()) + &format!("const FAST_FRIC: bool = {};\nconst FAST_MU: f32 = {:.3};\n", std::env::var("FAST_FRIC_OFF").is_err(), std::env::var("FAST_MU").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3)) + &format!("const FAST_FRIC_ALL: bool = {};\nconst EDGE_BODY: bool = {};\n", std::env::var("FAST_FRIC_ALL").is_ok(), std::env::var("EDGE_BODY_OLD").is_err()) + &format!("const EDGE_STICK: bool = {};\n", std::env::var("EDGE_STICK").is_ok()) + &format!("const EDGE_SPONGE: bool = {};\nconst EDGE_SK: f32 = {:.3};\n", std::env::var("EDGE_SPONGE").is_ok(), ev("EDGE_SK", 0.5)) + &format!("const COLL_EX_HARD: bool = {};\nconst COLL_EX_HARDL: bool = {};\n", std::env::var("COLL_EX_HARD").is_ok(), std::env::var("COLL_EX_HARDL").is_ok()) + &format!("const YIELD_CHAIN: bool = {};\n", std::env::var("YIELD_CHAIN").is_ok()) + &format!("const ERODE: bool = {};\n", std::env::var("ERODE_OFF").is_err()) + &format!("const PSEP: bool = {};\nconst PSEP_R: f32 = {:.3};\nconst PSEP_K: f32 = {:.3};\nconst PSEP_MAX: f32 = {:.3};\n", std::env::var("PSEP_OFF").is_err(), ev("PSEP_R", 0.9), ev("PSEP_K", 0.5), ev("PSEP_MAX", 0.3)) + &format!("const ERODE_Y: f32 = {:.3};\n", std::env::var("ERODE_Y").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.2)) + &format!("const PLATE_MPM: bool = {plate_mpm};\nconst LSM_EXACT: bool = {};\nconst LSM_NOLED: bool = {};\nconst LSM_NOPAIR: bool = {};\nconst LSM_NOLOOSE: bool = {};\nconst LSM_KEFIX: bool = {};\nconst LSM_EBH: bool = {};\nconst LSM_PDBG: bool = {};\nconst LSM_FULL: bool = {};\nconst LSM_ONE: bool = {};\nconst LSM_KEX: bool = {};\n", std::env::var("LSM_EXACT").is_ok(), std::env::var("LSM_NOLED").is_ok(), std::env::var("LSM_NOPAIR").is_ok(), std::env::var("LSM_LOOSE_OLD").is_err(), std::env::var("LSM_KEFIX_OFF").is_err(), std::env::var("LSM_EBH").is_ok(), std::env::var("LSM_PDBG").is_ok(), std::env::var("LSM_FULL").is_ok(), std::env::var("LSM_ONE").map(|v| v != "0").unwrap_or(true), std::env::var("LSM_KEX").is_ok()) + &format!("const PLATE_MLOC: f32 = {:.3};\n", std::env::var("PLATE_MLOC").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if std::env::var("PLATE_MODE").map(|v| v == "lsm").unwrap_or(false) { 9.0 } else { 1.0 }));
         // MELT_PUSH: 탄 머리 앞에서 녹거나 끓은 금속(구멍 판 입자)도 탄에 밀려 나간다 (예전엔 armor가 고체만 봐 탄이 녹은 금속을 유령처럼 지나가 구멍 속에 멈춘 채 데워지기만 했다). MELT_GHOST=1 예전
         let consts = consts + &format!("const MELT_PUSH: bool = {};\n", std::env::var("MELT_GHOST").is_err());
         // LJ_SPLIT: 깎이며 뚫는 탄 머리가 잃은 일 중 표적 몫은 U/V(경계면이 표적 쪽으로 간 몫), 나머지 (V−U)/V는 깎이는 탄 머리 자신의 소성 열 (테이트). 예전엔 전부 앞 표적 한 입자에 줘 구멍 판 입자가 깨지기도 전에 끓었다. 기본 끔(LJ_SPLIT=1로 켬): 8칸 판 뒤 파편이 6→3으로 줄어 뺌
@@ -538,7 +542,7 @@ impl Engine {
         let g_scpy = bg(p_scpy.get_bind_group_layout(0), &[bge(2, st[1].as_entire_binding()), bge(3, st[0].as_entire_binding()), bge(4, sclr_u.as_entire_binding())]);
         let g_spawn = bg(p_spawn.get_bind_group_layout(0), &[bge(0, st[0].as_entire_binding()), bge(1, spawn_buf.as_entire_binding()), bge(2, spawn_cnt_u.as_entire_binding()), bge(3, av_bufs.0.as_entire_binding())]);
         let g_gsum0 = bg(p_gsum0.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(5, slp.as_entire_binding())]);
-        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
+        let g_gsum1 = bg(p_gsum1.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(2, tv(&gs[2])), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding())]);
         let g_gsum1b = bg(p_gsum1b.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[1].as_entire_binding()), bge(3, tv(&gs[0])), bge(4, tv(&gs[1])), bge(5, slp.as_entire_binding()), bge(6, xfer.as_entire_binding())]);
         let g_splat = [0, 1, 2, 3].map(|k| bg(p_splat_blast.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(2, splat_u[k].as_entire_binding()), bge(3, air_bufs.mask.as_entire_binding())]));
         let airwave = crate::airwave::AirWave::new(d, &consts, [&air[0].view, &air[1].view], &air_src.view, &air_bufs.faces, &at_bufs.3, aw, ah, db.sub);
@@ -560,6 +564,7 @@ impl Engine {
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
         let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
         let heavy = crate::heavy::Heavy::new(d, &consts, [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view, &gs[5].view, &gs[6].view], &joint_jd, [&st[0], &st[1]], GSW);
+        let gsplit = crate::gsplit::Gsplit::new(d, &consts, &mat_buf, &st[1], &relab, NP);
         let lsm = crate::lsm::Lsm::new(d, &consts, &mat_buf, &st[0], NP);
         let mpm = crate::mpm::Mpm::new(d, &consts, &mat_buf, &st[0], &xfer, w, h);
         let shoot = crate::shoot::ShootGpu::new(d, &consts, &mat_buf, &st[0], &grid, &air[0].view, &lin);
@@ -583,8 +588,8 @@ impl Engine {
             frame_no: 0, step_count: 0, fiss_clear: true,
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
-            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: false, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -697,6 +702,8 @@ impl Engine {
         // 금속판 휨: 쏘는 순간 탄 길에 있는 연성 금속을 찾아 맞을 자리를 판 계산으로 바꿔 둔다 (기다리지 않고, 큰 구조는 그 둘레만)
         // 실험 "무거운 표적": 쏘는 순간 탄 길에서 처음 맞는 고체 덩어리에 숨은 깊이 무게를 단다 (판 휨과 따로)
         if self.heavy_target && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { self.heavy_aim(&l); } }
+        // 세부 단계 덩어리 나누기(GSPLIT): 쏘는 순간 탄 길의 덩어리를 바로 지켜본다 (보통 속도에선 첫 프레임 안에 다 맞고 끝난다)
+        if self.gsplit.is_some() && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { let lim = self.rb.n.min(self.rb.data.len() / 8); self.gs_pick(lim, Some(&l)); } }
         if !self.launch_hold { if let Some(l) = self.launch.clone() { self.shatter_aim(&l); } }
         if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold && launch_aim() { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
         else if self.launch.is_some() && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준 안 함: auto {} mpm {} rigid {} hold {}", self.joint_auto, self.plate_mpm, self.rigid, self.launch_hold); }
@@ -724,12 +731,20 @@ impl Engine {
         // MAX_SUB 단계씩 나눠 제출한다. 공기·방사선은 마지막 묶음에서만
         let air = self.air_due;
         let mut left = total; let mut ci = 0usize;
+        // 한 번에 GPU에 내는 일을 pace.chunk_ms(기본 250 ms) 안쪽으로: 무거운 장면에서만 MAX_SUB보다 잘게 나누고, 그때는 앞 묶음이 끝난 뒤 다음 묶음을 낸다
+        // (몇 초짜리 일을 한 번에 몰아 내면 GPU가 오래 붙잡혀 장치가 끊겼다: 데스크탑 shardlab-crash.txt 21건)
+        self.pace.update();
+        let cap = self.pace.chunk(MAX_SUB);
+        let paced = cap < MAX_SUB && total > cap;
+        if paced { self.pace.split_frames += 1; if std::env::var("PACE_DBG").is_ok() { eprintln!("pace f{} {total}단계를 {cap}씩 (세부 단계당 {:.2} ms)", self.frame_no, self.pace.ms_sub); } }
         while left > 0 {
-            let c = left.min(MAX_SUB);
+            let c = left.min(cap);
+            if paced && ci > 0 { self.pace.wait(&self.device); }
             let s0 = total - left;
             left -= c;
             self.air_due = air && left == 0;
             self.frame_chunk(true, false, c, pdt);
+            self.pace.submitted(&self.queue, c as u32);
             if self.trace_on && self.trace.is_some() { self.trace_read(c, s0, ci, total); }
             ci += 1;
         }
@@ -817,6 +832,8 @@ impl Engine {
                 { let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); let wgg = (rows * GSW).div_ceil(128);
                   if jon { self.joint.solve(&mut cp, c.wg, wgg); } else { self.joint.clear(&mut cp, wgg); }
                   if !c.freeze && self.rigid { if let Some(h) = self.heavy.as_ref().filter(|h| h.active) { h.dispatch(&mut cp, c.wg, (rows * GSW).div_ceil(64)); } } }
+                // GSPLIT_EVERY(기본 1) 세부 단계마다: 결합 서명(gsplit.wgsl sig)이 같으면 조각 찾기를 건너뛰니 매 단계 돌아도 싸다. 서명 없이 매 단계면 노트북 f0 4.6배였음
+                if !c.freeze && self.rigid && self.gs_live && s % gs_every() == 0 { if let Some(g) = self.gsplit.as_ref() { g.dispatch(&mut cp); } }
                 cp.set_pipeline(&self.p_shape); cp.set_bind_group(0, &self.g_shape[s], &[]); cp.dispatch_workgroups(c.wg, 1, 1);
                 if let Some((_, _, _, d3)) = &self.dbg_st { drop(cp); enc.copy_buffer_to_buffer(&self.st[0], 0, d3, 0, c.nv as u64 * 128); cp = enc.begin_compute_pass(&Default::default()); }
                 if self.trace_on && self.trace.is_some() { drop(cp); if self.trace_on { if let Some((tb, ti)) = &self.trace { enc.copy_buffer_to_buffer(&self.st[0], *ti as u64 * 128, tb, ((s * 5 + 3) * 128) as u64, 128); } } cp = enc.begin_compute_pass(&Default::default()); }
@@ -859,6 +876,7 @@ impl Engine {
     fn frame_chunk(&mut self, run: bool, freeze_once: bool, nsub: usize, pdt: f32) {
         let t_chunk = std::time::Instant::now();
         self.world.sync(&mut self.grav_dir, &mut self.edge_mode);
+        self.fx.game_s += if run { nsub as f32 * pdt / (self.sub_steps.max(1) as f32 * 60.0) } else { 0.0 };
         crate::fx::tick(self);
         self.awake_poll();
         // 모두 잠든 장면: 지난 읽기에서 깨어 있는 입자가 0이고 그 뒤로 사건(새 입자, 도구, 발사, 폭발, 바람 도구, 빛 발사구, 번개,
@@ -909,6 +927,12 @@ impl Engine {
             // 고체·가루 막힘 화소 (airwall.rs: 공기 면, 불·연기 막기, 폭발 가스)
             self.airwall.mark(&self.queue, &mut enc, &self.air_bufs, nv, self.circuit.any_walls());
             self.queue.write_buffer(&self.cnt_u, 0, bytemuck::cast_slice(&[nv, 0, 0, 0]));
+            // 세부 단계 덩어리 나누기(GSPLIT): 지켜볼 덩어리 목록을 올리고 새 번호를 미리 뗀다 (gsum 줄 수가 새 번호까지 덮게 rec_subs 전에)
+            self.gs_live = false;
+            if !freeze && self.rigid { if let Some(gs) = self.gsplit.as_mut() { if !gs.list.is_empty() {
+                let ev = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+                gs.prepare(&self.queue, self.group_seq + 1.0, ev("HOLE_BRIDGE", 5.0), ev("HOLE_BRIDGE_MIN", 40.0) as u32);
+                self.group_seq += (gs.nres * gs.nw) as f32; self.gs_live = gs.nw > 0; } } }
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
             self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
@@ -931,7 +955,7 @@ impl Engine {
                     grab_idx: o.grab_idx, grab_t: o.grab_t, grab_group: o.grab_group,
                     kc: p.kc, kb: p.kb, cd: p.cd, cb: p.cb, heat_k: p.heat, dmg_k: p.dmg, blast_k: p.blast, imp_d: p.impd,
                     f0: p.f0, fdmg: p.fdmg, rest_v: p.restv, cdb: p.cdb, mag_k: p.magk, rad_heat: p.radh, rad_dmg: p.radd, fis_k: p.fisk,
-                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + (if crate::propgas::burst_off() { 8.0 } else { 0.0 }) + (if crate::propgas::psmoke_off() { 16.0 } else { 0.0 }) + if solo_go { 32.0 } else { 0.0 }, ..Default::default()
+                    act_k: p.actk, count: nv, dt: pdt, vcap, nosleep: if self.nosleep || (s == 0 && wake0) { 1.0 } else { 0.0 }, pad1: duct_off(), pad2: ((duct_dbg() as u32) | if self.rigid && self.bondfix.iters > 0 { 64 } else { 0 } | if self.rigid && self.joint_live() { 128 } else { 0 }) as f32, pad3: (if self.propgas.off { 1.0 } else { 0.0 }) + (if crate::propgas::count_vel() { 2.0 } else { 0.0 }) + (if do_pg { 0.0 } else { 4.0 }) + (if crate::propgas::burst_off() { 8.0 } else { 0.0 }) + (if crate::propgas::psmoke_off() { 16.0 } else { 0.0 }) + (if solo_go { 32.0 } else { 0.0 }) + if liq_flow() { 256.0 } else { 0.0 }, ..Default::default()
                 };
                 u.seed = self.rand() * 100.0;
                 if s == 0 {
@@ -940,7 +964,7 @@ impl Engine {
                 }
                 let off = s * self.pu_stride as usize;
                 pus[off..off + std::mem::size_of::<PU>()].copy_from_slice(bytemuck::bytes_of(&u));
-                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: (s == 0 && self.relab_on) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 } + 4.0 * shape_dbg(), p2: self.db.sub as f32 };
+                let sv = SU { velk: self.phys.velk, sleep: self.phys.sleep, relab_on: ((s == 0 && self.relab_on) || self.gs_live) as i32, count: nv, dt: pdt, p0: vcap, p1: duct_off() + if (duct_dbg() as u32) & 2 != 0 { 2.0 } else { 0.0 } + 4.0 * shape_dbg(), p2: self.db.sub as f32 };
                 let off = s * self.su_stride as usize;
                 sus[off..off + std::mem::size_of::<SU>()].copy_from_slice(bytemuck::bytes_of(&sv));
             }
@@ -1014,7 +1038,7 @@ impl Engine {
             }
             self.prof = prof;
             if clear_blast { self.blast_dirty = false; }
-            if self.relab_on { self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
+            if self.relab_on || self.gs_live { self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); enc.clear_buffer(&self.relab, 0, None); }
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
@@ -1124,8 +1148,9 @@ impl Engine {
             let mut rp = begin(&mut enc, &[&self.target.view], true);
             rp.set_pipeline(&self.p_bg); rp.set_bind_group(0, &self.g_bg, &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_draw); rp.set_bind_group(0, &self.g_draw, &[]); rp.draw(0..6, 0..self.high_water); }
-            // 입자만 보기(9)는 잔광(불꽃·열빛 번짐) 버퍼를 덧그리지 않는다. 느린 재생에선 잔광이 오래 남아 입자를 가렸다
-            if self.view != 9 { rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1); }
+            // 잔광(불꽃·열빛 번짐) 버퍼는 평소·잔상·산소 보기에서만 덧그린다. 입자만 보기(9)에선 느린 재생 때 잔광이 입자를 가렸고,
+            // 분석 보기(기압·온도 등)에선 평소 보기에서 남은 불꽃 빛이 온도 색 위에 겹쳤다 (2026-12-13 사용자)
+            if matches!(self.view, 1 | 7 | 8) { rp.set_pipeline(&self.p_comp); rp.set_bind_group(0, &self.g_comp[n], &[]); rp.draw(0..3, 0..1); }
         }
         mk!("draw_main");
         self.queue.submit([enc.finish()]);
@@ -1321,6 +1346,14 @@ impl Engine {
     pub fn lsm_energy(&self) -> (f32, f32) { self.lsm.energy(&self.device, &self.queue) }
     pub fn mpm_dump(&self, ks: &[usize]) { self.mpm.dump(&self.device, &self.queue, ks); }
     pub fn mpm_paths(&self) -> [u64; 4] { self.mpm.paths(&self.device, &self.queue) }
+    /// 시험용: 입자별 pg 4칸 (propgas 힘·부피, 충격 짝·홀) 앞 n개
+    pub fn pg_dump(&self, n: usize) -> Vec<i32> {
+        let n = n.min(NP as usize).max(1); let sz = (n * 16) as u64;
+        let rb = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: sz, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default()); enc.copy_buffer_to_buffer(&self.propgas.pg, 0, &rb, 0, sz); self.queue.submit([enc.finish()]);
+        let sl = rb.slice(..); sl.map_async(wgpu::MapMode::Read, |_| {}); let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let v = { let mr = sl.get_mapped_range().unwrap(); bytemuck::cast_slice::<u8, i32>(&mr).to_vec() }; rb.unmap(); v
+    }
     pub fn read_sync(&mut self) {
         // 이미 걸려 있던 읽기는 지금보다 앞 프레임의 상태다: 그것을 마저 받은 뒤 지금 프레임으로 한 번 더 읽는다
         // (예전에는 걸린 읽기만 기다려서, 빠른 GPU에서는 방금 바꾼 것이 안 보인 옛 상태를 돌려줬다)
@@ -1444,9 +1477,67 @@ impl Engine {
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.find_splits(lim);
         for c in crate::armor::take_cracks(self) { self.glass_crack(&c, lim); }
+        self.gs_pick(lim, None);
         self.auto_cluster(lim);
         self.auto_aim(lim);
         self.mpm_detach(lim);
+    }
+    /// 세부 단계 덩어리 나누기(GSPLIT)가 지켜볼 덩어리 고르기: 빠른 입자(GSPLIT_MS, 기본 80 m/s)가 앞으로 두 프레임 갈 길(8칸 격자)에 입자가 있는
+    /// 다른 덩어리 중 많이 걸친 것 최대 4개. 고른 뒤 GSPLIT_HOLD(8) 읽기 동안 계속 본다. 판 입자(F_LSM)·붙이기 중(F_WELD)·너무 큰 덩어리는 뺀다
+    fn gs_pick(&mut self, lim: usize, shot: Option<&Launch>) {
+        let Some(gs) = self.gsplit.as_ref() else { return };
+        let (nmax, frame) = (gs.nmax, self.rb.frame);
+        let ev = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let thr = ms_to_cells(ev("GSPLIT_MS", 80.0), self.db.sub); let hold = ev("GSPLIT_HOLD", 8.0) as u64;
+        let look = 2.0 * self.db.sub as f32 * self.sub_dt.max(0.01);
+        let d = &self.rb.data; const CS: f32 = 8.0;
+        let mut mark: std::collections::HashSet<(i32, i32)> = Default::default();
+        let mut fastg: std::collections::HashMap<i64, (f32, u32)> = Default::default();
+        for s in 0..lim {
+            let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            let mut p = d[s * 8]; let r = d[s * 8 + 2];
+            if let Some(l) = shot { if if l.kind == 1 { (r[0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] } { p[2] = l.vel[0]; p[3] = l.vel[1]; } }
+            let v = (p[2] * p[2] + p[3] * p[3]).sqrt();
+            if r[0] > 0.5 { let e = fastg.entry(r[0].round() as i64).or_insert((0.0, 0)); e.0 += v; e.1 += 1; }
+            if v < thr { continue; }
+            let len = (v * look).min(600.0); let nst = (len / (CS * 0.5)).ceil().max(1.0) as i32;
+            for k in 0..=nst { let t = k as f32 / nst as f32 * look; let x = p[0] + p[2] * t; let y = p[1] + p[3] * t;
+                for dy in -1..=1 { for dx in -1..=1 { mark.insert(((x / CS).floor() as i32 + dx, (y / CS).floor() as i32 + dy)); } } }
+        }
+        let mut cnt: std::collections::HashMap<i64, (u32, u32, bool)> = Default::default();   // 길 위 입자 수, 전체 입자 수, 뺄 덩어리
+        for s in 0..lim {
+            let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = d[s * 8 + 2]; if r[0] < 0.5 { continue; }
+            let g = r[0].round() as i64; let p = d[s * 8];
+            let e = cnt.entry(g).or_insert((0, 0, false)); e.1 += 1;
+            if (r[1] as i32) & (F_LSM | F_WELD) != 0 { e.2 = true; }
+            if !mark.is_empty() && mark.contains(&((p[0] / CS).floor() as i32, (p[1] / CS).floor() as i32)) { e.0 += 1; }
+        }
+        let gs = self.gsplit.as_mut().unwrap();
+        for (&g, &(on, n, bad)) in &cnt {
+            let fast = fastg.get(&g).map(|&(sv, k)| sv / k.max(1) as f32 >= thr).unwrap_or(false);
+            if on > 0 && !bad && !fast && n >= 2 && (n as usize) <= nmax { gs.watch.insert(g, frame); }
+            if bad || n as usize > nmax { gs.watch.remove(&g); }
+        }
+        gs.watch.retain(|g, f| frame.saturating_sub(*f) <= hold && cnt.contains_key(g));
+        let mut ws: Vec<(i64, u32)> = gs.watch.keys().map(|&g| (g, cnt.get(&g).map(|c| c.0).unwrap_or(0))).collect();
+        ws.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0))); ws.truncate(crate::gsplit::GS_W);
+        let mut lists: std::collections::HashMap<i64, Vec<u32>> = ws.iter().map(|&(g, _)| (g, Vec::new())).collect();
+        if !lists.is_empty() { for s in 0..lim { let r = d[s * 8 + 2]; if r[0] < 0.5 || d[s * 8 + 1][0] < 0.5 { continue; } if let Some(v) = lists.get_mut(&(r[0].round() as i64)) { v.push(s as u32); } } }
+        gs.list = ws.iter().map(|&(g, _)| (g as f32, lists.remove(&g).unwrap_or_default())).collect();
+        if std::env::var("GSPLIT_DBG").is_ok() && !gs.list.is_empty() { eprintln!("세부 단계 나누기 f{frame}: 지켜봄 {:?}", gs.list.iter().map(|(g, m)| (*g, m.len())).collect::<Vec<_>>());
+            // 결합 조각과 큰 조각 사이 쉼 자세 최소 거리 (셰이더 판단 확인용)
+            for (g, m) in &gs.list {
+                let idx: std::collections::HashMap<u32, usize> = m.iter().enumerate().map(|(k, &s)| (s, k)).collect();
+                let mut par: Vec<usize> = (0..m.len()).collect();
+                fn f(p: &mut [usize], mut x: usize) -> usize { while p[x] != x { p[x] = p[p[x]]; x = p[x]; } x }
+                for (k, &s) in m.iter().enumerate() { let s = s as usize; for b in 0..8 { let jf = if b < 4 { d[s * 8 + 3][b] } else { d[s * 8 + 4][b - 4] }; if jf < 0.5 { continue; }
+                    if let Some(&kj) = idx.get(&(jf.round() as u32 - 1)) { let (a, c) = (f(&mut par, k), f(&mut par, kj)); if a != c { par[a] = c; } } } }
+                let mut cs: std::collections::HashMap<usize, Vec<usize>> = Default::default(); for k in 0..m.len() { let r = f(&mut par, k); cs.entry(r).or_default().push(k); }
+                let mut big: Vec<&Vec<usize>> = cs.values().filter(|v| v.len() >= 40).collect(); big.sort_by_key(|v| std::cmp::Reverse(v.len()));
+                let mut dm = Vec::new();
+                for i in 0..big.len() { for j in i + 1..big.len() { let mut md = f32::MAX; for &a in big[i] { let qa = d[m[a] as usize * 8 + 7]; for &b in big[j] { let qb = d[m[b] as usize * 8 + 7]; md = md.min(((qa[0] - qb[0]).powi(2) + (qa[1] - qb[1]).powi(2)).sqrt()); } } dm.push((i, j, md)); } }
+                eprintln!("  덩어리 {g}: 조각 {} 큰 조각 {:?} 쉼 거리 {:?}", cs.len(), big.iter().map(|v| v.len()).collect::<Vec<_>>(), dm);
+            } }
     }
     /// 판 입자 중 고정 입자와 더는 이어지지 않은 조각(뜯겨 날아간 것)은 판 계산에서 빼 예전처럼 덩어리(강체, 지금 모양 그대로)로 돌린다.
     /// 떨어진 조각까지 판 둘레 창에 넣으면 창이 커져 빠른 길을 못 쓰고, 날아가는 조각이 판을 계속 깨워 맞은 뒤 프레임이 수백 ms 걸렸다.
@@ -1750,8 +1841,16 @@ impl Engine {
         // 중간안 마개(PLATE_MID_PLUG): 큰 구조의 맞을 자리에선 마개를 판 입자로 바꾸지 않고 원래 강체 구조에 남긴다 (끔처럼 구멍 모델)
         let mut plug: Vec<(u32, bool)> = Vec::new();
         if let Some(m) = plan.mid { if self.mid_plug_on() {
-            let r0 = Self::mid_r0(m[1]); let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+            let r0 = Self::mid_r0(m[1]);
             let lat = |s: u32| (-(d[s as usize * 8][0] - m[2]) * dir[1] + (d[s as usize * 8][1] - m[3]) * dir[0]).abs();
+            // 판보다 무른 탄(납, 탄 항복 < 판 항복 × PLATE_MID_SOFT 0.5)이면 통째 경로(mid_plug)처럼 둘레 PLATE_MID_PIN(2.5)칸 닻: 없으면 실시간 납 350이
+            // 전차 3칸 앞판 마개를 통째로 밀어내고 뒤판까지 갔다(끔은 앞판에서 멈춤). 단단한 탄은 예전처럼 닻 없음. PLATE_MID_PIN_R이 먼저
+            let pys: Vec<f32> = reg.iter().filter(|&&s| lat(s) <= r0).map(|&s| { let mm = d[s as usize * 8 + 1][0] as usize; self.db.table[mm * self.db.mtw * 4 + 4] }).collect();
+            let plate_y = pys.iter().sum::<f32>() / pys.len().max(1) as f32;
+            // 닻(F_PIN)은 세상에 붙은 점이라, 어디에도 고정되지 않은 덩어리(바닥에 놓인 상자·떠 있는 차체)에 걸면 탄 운동량이 세상으로 사라진다(핀 없는 상자 운동량 12095 → 0)
+            let pinned_g = mem.iter().any(|&s| (d[s * 8 + 2][1] as i32) & F_PIN != 0);
+            let soft = pinned_g && proj_y < plate_y * std::env::var("PLATE_MID_SOFT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
+            let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if soft { std::env::var("PLATE_MID_PIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.5) } else { 0.0 });
             // 마개는 원래 덩어리에서 떼어 새 강체 덩어리로 (통째 판의 mid_plug와 같게). 예전엔 원래 덩어리에 남겨, 둘레가 판 입자로 빠진 뒤에도
             // 마개가 멀리 양끝 핀과 한 강체로 이어져 있었다: 포탄 800 30° → 양끝고정 8칸이 데스크탑에서 막히고 클라우드도 슬로 0.05에서 32%(끔 64%)
             // 큰 구조의 마개엔 닻을 안 둔다(PLATE_MID_PIN_R, 기본 0): 둘레 닻 2.5칸이면 30° 8칸에서 0.01·0.02·0.05가 18·21·33%로 막힐 듯했고, 닻 없이 58·59%(끔 64%)
@@ -1824,7 +1923,9 @@ impl Engine {
         let ks: Vec<usize> = self.mpm.items.iter().enumerate().filter(|(_, it)| it.1 & 0x8000_0000 == 0 && (it.1 & 0x0fff_ffff) as i64 == g && (it.0 as usize) < lim && lat(it.0 as usize) <= r0).map(|(k, _)| k).collect();
         if ks.is_empty() { return; }
         let plate_y = ks.iter().map(|&k| { let m = d[self.mpm.items[k].0 as usize * 8 + 1][0] as usize; self.db.table[m * self.db.mtw * 4 + 4] }).sum::<f32>() / ks.len() as f32;
-        let anc_on = match env("PLATE_MID_KE") { Some(k) => kr < k as f64, None => proj_y < plate_y * env("PLATE_MID_SOFT").unwrap_or(0.5) };
+        // 어디에도 고정되지 않은 판(덩어리에 F_PIN이 하나도 없음)엔 닻을 걸지 않는다: 닻은 세상에 붙은 점이라 탄 운동량이 세상으로 사라진다
+        let pinned_g = (0..lim).any(|s| (d[s * 8 + 2][0] - g as f32).abs() < 0.25 && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_PIN != 0);
+        let anc_on = pinned_g && match env("PLATE_MID_KE") { Some(k) => kr < k as f64, None => proj_y < plate_y * env("PLATE_MID_SOFT").unwrap_or(0.5) };
         let pw = if anc_on { env("PLATE_MID_PIN").unwrap_or(2.5) } else { 0.0 };
         self.group_seq += 1.0; let ng = self.group_seq; self.struck.insert(ng as i64); self.struck.insert(g);
         let mut rel = vec![[0.0f32; 4]; lim]; let mut npin = 0;
@@ -1952,6 +2053,10 @@ impl Engine {
         let ok: Vec<i64> = info.iter().filter(|e| e.1.1 && e.1.2 && e.1.0 >= min_n && thick(e.0, e.1.0) >= csz && flat(e.0, e.1.0) && (!self.plate_mpm || (straight(e.0, e.1.0) && fits(e.0, e.1.0))) && !moving.contains(e.0) && !self.joint_never.contains(e.0)
             // 판 입자 방식: 절반 넘게 고정된 것(통째로 고정한 판, 쏘려고 고정해 둔 탄)은 휠 데가 없으니 바꾸지 않는다
             && (!self.lsm_mode || npin.get(e.0).copied().unwrap_or(0) * 2 < e.1.0)).map(|e| *e.0).collect();
+        // 이미 맞을 자리 둘레만 판 입자로 바꾼 덩어리(남은 강체, 판 닻 입자가 든 덩어리)는 통째로 다시 바꾸지 않는다: 맞은 뒤 가만히 있는 남은 판(핀 달림)이 JOINT_WAIT 뒤
+        // 통째로 판 입자로 넘어가면 판 계산이 전역 길로 바뀌어 세부 단계가 몇 배로 늘고, 닻 하중(8192)을 켠 45° 납 350 실시간은 그 순간(f48) 남은 덩어리 핀이 다 풀려 열 폭주.
+        // 다음에 쏘면 plate_aim이 맞을 자리를 다시 바꾼다. PLATE_RECONV=1이면 예전
+        let ok: Vec<i64> = if std::env::var("PLATE_RECONV").is_ok() { ok } else { { let anc_g: std::collections::HashSet<i64> = self.mpm.items.iter().filter(|it| it.1 & 0x8000_0000 != 0 && (it.0 as usize) < lim).map(|it| d[it.0 as usize * 8 + 2][0].round() as i64).collect(); ok.into_iter().filter(|g| !anc_g.contains(g)).collect() } };
         self.joint_seen.retain(|g, _| ok.contains(g));
         for g in &ok { *self.joint_seen.entry(*g).or_default() += 1; }
         let Some(g) = ok.iter().copied().filter(|g| self.joint_seen[g] > std::env::var("PLATE_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(JOINT_WAIT)).max_by_key(|g| info[g].0) else { return; };
@@ -2323,6 +2428,8 @@ fn touch_split() -> bool { std::env::var("TOUCH_SPLIT").map(|v| v != "0").unwrap
 fn touch_cell() -> f32 { std::env::var("TOUCH_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.4) }
 fn touch_hold() -> u64 { std::env::var("TOUCH_HOLD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2) }
 fn split_cell() -> f32 { std::env::var("SPLIT_CELL").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.05).unwrap_or(0.5) }
+/// 액체 흐름 시험 (LIQ_FLOW=1, pad3 256): U자관처럼 압력 차로 흘러야 할 물이 고른 격자 쌓임에 걸려 멈추는 것을 푼다
+pub fn liq_flow() -> bool { std::env::var("LIQ_FLOW").map(|v| v != "0").unwrap_or(false) }
 
 /// HE_GASV=0: 고폭약 생성 가스 알갱이 속도로는 세부 단계를 쪼개지 않음 (화약 가스처럼 vsig만)
 pub fn he_gasv() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("HE_GASV").map(|v| v != "0").unwrap_or(true)) }
