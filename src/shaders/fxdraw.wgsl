@@ -69,6 +69,16 @@ fn vs_part(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   if (mat == M_PLASMA) {
     let P = st[b];
     let k = clamp((Q.y - 2500.0) / 6000.0, 0.0, 1.2);
+    // 금속 플라스마(aux = 원래 고체·액체 재질: 성형 작약 구리 분류, 관통 때 증발한 강철)는 전기 방전이 아니라 달궈진 금속 증기다:
+    // 보라·파랑 번개 색과 속도×6 긴 줄 대신 흑체 색(주황 → 흰 노랑)의 짧은 줄(3칸까지). 예전엔 빠른 금속 플라스마가 보라 줄로 그려져 터질 때 전기가 튀는 것처럼 보였다
+    let om = ri(Q.w);
+    if (om > 0 && om < NM && om != M_PLASMA && om != M_VAPOR && ri(MT(om, 0).x) <= 3) {
+      var tv = P.zw * 6.0; let tl = length(tv); if (tl > 3.0) { tv *= 3.0 / tl; }
+      var o = capsule(vi, P.xy - tv, P.xy, 2.2);
+      let w = clamp((Q.y - 2500.0) / 5000.0, 0.0, 1.0);
+      o.col = vec4<f32>(mix(vec3<f32>(1.0, 0.55, 0.22), vec3<f32>(1.0, 0.93, 0.80), w) * max(k, 0.15) * 0.45, 1.0);
+      return o;
+    }
     var o = capsule(vi, P.xy - P.zw * 6.0, P.xy, 2.6);
     o.col = vec4<f32>(mix(vec3<f32>(0.45, 0.35, 1.0), vec3<f32>(1.0, 0.95, 1.0), k * 0.7) * k * 0.45, 1.0);
     return o;
