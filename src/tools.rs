@@ -1189,6 +1189,12 @@ impl Tools {
             let fg = fg.with_clip_rect(r.expand(4.0));
             fg.rect_filled(r.expand(3.0), 0.0, egui::Color32::BLACK);
             fg.image(self.mag_tex, r, egui::Rect::from_min_max(egui::pos2(sx / w, sy / h), egui::pos2((sx + zw) / w, (sy + zh) / h)), egui::Color32::WHITE);
+            // 밑그림도 돋보기 안에 같은 자리·배율로 (따라 그리기용)
+            if let Some(u) = self.ul.as_ref().filter(|u| u.show || u.adjust) {
+                let (hw, hh) = (u.px[0] * u.scale / 2.0, u.px[1] * u.scale / 2.0);
+                let ur = egui::Rect::from_min_max(g.to_scr([u.pos[0] - hw, u.pos[1] - hh]), g.to_scr([u.pos[0] + hw, u.pos[1] + hh]));
+                fg.with_clip_rect(r).image(if u.lines { u.tex_lines.id() } else { u.tex.id() }, ur, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::from_white_alpha((u.alpha.clamp(0.0, 1.0) * 255.0) as u8));
+            }
             // 돋보기 안의 커서 칸
             if let Some(c) = cur.filter(|_| hovered) {
                 let (cx, cy) = (c[0].floor(), c[1].floor());
