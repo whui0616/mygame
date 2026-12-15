@@ -140,6 +140,16 @@ pub struct Tools {
     /// 붙이기로 지금 누르는 동안 합친 덩어리 수 (알림용)
     weld_n: usize,
     msg: Option<(String, std::time::Instant)>,
+    /// 놓는 중인 벡터 그림 (SVG 윤곽선), 마지막으로 놓은 것 (다시 꺼내기), 확정 요청 (main.rs가 되돌리기 기록을 먼저 남김)
+    vimg: Option<crate::vecimg::Place>,
+    vlast: Option<crate::vecimg::Place>,
+    vcommit: bool,
+    /// 벡터 그림을 놓을 때 고체를 고정해서 놓기
+    pub vpin: bool,
+    /// 벡터 그림 끌어 옮기기: 누른 자리와 그림 가운데의 차이
+    vdrag: Option<[f32; 2]>,
+    /// 미리보기 칸 그림 (같은 자리·재질이면 다시 안 만듦)
+    vtex: Option<(egui::TextureHandle, u64)>,
     w: usize, h: usize,
     full: bool,
 }
@@ -172,7 +182,8 @@ impl Tools {
             occ: vec![0; w * h], spawn_log: Vec::new(),
             stamp_mode: None, clip: None, clip_hold: false, stamps: Vec::new(), stamp_seq: 0,
             zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_rect: None, mag_tex,
-            prop: PropPass::new(eng), weld_cells: Default::default(), weld_n: 0, msg: None, w, h, full: false,
+            prop: PropPass::new(eng), weld_cells: Default::default(), weld_n: 0, msg: None,
+            vimg: None, vlast: None, vcommit: false, vpin: true, vdrag: None, vtex: None, w, h, full: false,
         }
     }
 
@@ -589,6 +600,10 @@ impl Tools {
         let (cc, cx, cv) = ctx.input_mut(|i| (i.consume_key(egui::Modifiers::COMMAND, Key::C), i.consume_key(egui::Modifiers::COMMAND, Key::X), i.consume_key(egui::Modifiers::COMMAND, Key::V)));
         if cc { self.stamp_mode = Some(StampMode::Select); self.clip_hold = true; self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
         if cx { self.stamp_mode = Some(StampMode::Cut); self.clip_hold = true; self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
+        if self.vimg.is_some() {
+            let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+            if enter { self.vcommit = true; }
+        }
         if cv { if self.clip.is_some() { self.stamp_mode = Some(StampMode::Place); self.flash("클릭해서 놓기 · R 회전 · H/V 뒤집기 · Esc 끝내기"); } else { self.flash("먼저 Ctrl+C를 누르고 영역을 끌어서 복사하세요."); } }
         let (pressed, z) = ctx.input(|i| {
             let ks = [Key::Tab, Key::OpenBracket, Key::CloseBracket, Key::Q, Key::S, Key::X, Key::L, Key::R, Key::H, Key::V, Key::Escape, Key::Num0, Key::Home];
@@ -609,9 +624,13 @@ impl Tools {
                 Key::S => { self.stamp_mode = Some(StampMode::Select); self.clip_hold = false; self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
                 Key::X => { self.stamp_mode = Some(StampMode::Cut); self.clip_hold = false; self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
                 Key::L => if self.clip.is_some() { self.stamp_mode = Some(StampMode::Place); } else { self.flash("먼저 S를 누르고 영역을 끌어서 복사하세요."); },
+                Key::R if self.vimg.is_some() => if let Some(v) = self.vimg.as_mut() { v.rot = (v.rot + 90.0 + 180.0).rem_euclid(360.0) - 180.0; },
+                Key::H if self.vimg.is_some() => if let Some(v) = self.vimg.as_mut() { v.flip_h = !v.flip_h; },
+                Key::V if self.vimg.is_some() => if let Some(v) = self.vimg.as_mut() { v.flip_v = !v.flip_v; },
                 Key::R => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(0); },
                 Key::H => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(1); },
                 Key::V => if self.stamp_mode == Some(StampMode::Place) { self.transform_clip(2); },
+                Key::Escape if self.vimg.is_some() => { self.vimg = None; self.vdrag = None; self.flash("벡터 그림 놓기를 취소했어요."); }
                 Key::Escape => { self.clip_hold = false; self.mag = Mag::Off; self.mag_eat = false; self.stamp_mode = None; self.press = None; self.end_stroke(eng); }
                 Key::Num0 | Key::Home => { self.zoom = 1.0; }
                 _ => {}
@@ -701,6 +720,8 @@ impl Tools {
                 if let Some(k) = pick { let s = &self.stamps[k]; self.clip = Some(Stamp { name: s.name.clone(), w: s.w, h: s.h, cells: s.cells.clone(), tex: None }); self.stamp_mode = Some(StampMode::Place); }
             });
         }
+        ui.separator();
+        self.vec_panel(ui, eng);
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("확대 ×{:.1}", self.zoom));
             if ui.small_button("원래대로 (0)").clicked() { self.zoom = 1.0; }
@@ -767,6 +788,12 @@ impl Tools {
             for (d, m) in wheel {
                 if d == 0.0 { continue; }
                 if m.ctrl || m.command { if let Some(c) = cur { self.zoom_at(c, self.zoom * if d > 0.0 { 1.25 } else { 0.8 }); } }
+                else if let Some(v) = self.vimg.as_mut() {
+                    // 벡터 그림 놓는 중: 휠 크기, Shift+휠 선 굵기, Alt+휠 회전 5°
+                    if m.shift { v.thick = (v.thick + d.signum()).clamp(1.0, 20.0); }
+                    else if m.alt { v.rot = (v.rot + 5.0 * d.signum() + 180.0).rem_euclid(360.0) - 180.0; }
+                    else { v.scale *= if d > 0.0 { 1.1 } else { 1.0 / 1.1 }; }
+                }
                 else if m.shift { self.brush_step(d.signum(), true, false); }
                 else if m.alt { self.brush_step(d.signum(), false, true); }
                 else if self.mag == Mag::Follow { self.mag_k = (self.mag_k * if d > 0.0 { 1.25 } else { 0.8 }).clamp(1.0, 64.0); }
@@ -792,6 +819,16 @@ impl Tools {
             }
         }
 
+        // 벡터 그림 놓는 중: 왼쪽 끌기로 옮기기, 오른쪽 클릭 취소. 그리기는 하지 않는다
+        if self.vimg.is_some() {
+            if hovered && pressed_r && !pressed_l { self.vimg = None; self.vdrag = None; self.flash("벡터 그림 놓기를 취소했어요."); }
+            else if let (Some(v), Some(c)) = (self.vimg.as_mut(), cur) {
+                if hovered && pressed_l && !self.mag_eat { self.vdrag = Some([v.pos[0] - c[0], v.pos[1] - c[1]]); }
+                if let Some(o) = self.vdrag { if down_l { v.pos = [c[0] + o[0], c[1] + o[1]]; } else { self.vdrag = None; } }
+            }
+            if self.vcommit { self.vcommit = false; self.vec_commit(eng); }
+            return self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered);
+        }
         // 누르기 시작
         if hovered && (pressed_l || pressed_r) && self.press.is_none() && !self.mag_eat {
             if let Some(c) = cur {
@@ -861,6 +898,121 @@ impl Tools {
         self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered)
     }
 
+    // ───────────── 벡터 그림 (SVG 윤곽선을 재질로)
+    /// 벡터 그림 놓는 중인지 (main.rs: 그림판 누름으로 되돌리기 기록을 남기지 않게)
+    pub fn vec_active(&self) -> bool { self.vimg.is_some() }
+    /// 이번 프레임에 벡터 그림을 놓는지 (main.rs가 먼저 되돌리기 기록을 남긴다)
+    pub fn vec_commit_pending(&self) -> bool { self.vimg.is_some() && self.vcommit }
+    /// SVG 파일을 읽어 놓기 모드로: 지금 보이는 화면의 60%에 맞춘 크기로 가운데에
+    pub fn load_vec(&mut self, path: &std::path::Path) {
+        match crate::vecimg::load(path) {
+            Ok(img) => {
+                let (vmin, vsize) = self.view();
+                let scale = (vsize[0] * 0.6 / img.size[0]).min(vsize[1] * 0.6 / img.size[1]);
+                let n = img.polys.len();
+                let name = img.name.clone();
+                self.stamp_mode = None; self.press = None;
+                self.vimg = Some(crate::vecimg::Place { img, pos: [vmin[0] + vsize[0] / 2.0, vmin[1] + vsize[1] / 2.0], scale, rot: 0.0, flip_h: false, flip_v: false, thick: 1.0 });
+                self.flash(format!("{name}: 선 {n}개를 읽었어요. 끌어서 옮기고 휠로 크기를 맞춘 뒤 Enter로 놓으세요 (왼쪽 버튼 재질로)."));
+            }
+            Err(e) => self.flash(e),
+        }
+    }
+    fn vec_open_dialog(&mut self) {
+        if let Some(p) = rfd::FileDialog::new().add_filter("벡터 그림 (SVG)", &["svg", "svgz"]).pick_file() { self.load_vec(&p); }
+    }
+    fn vec_panel(&mut self, ui: &mut egui::Ui, eng: &Engine) {
+        let mat = match self.sel { Sel::Mat(t) if t > 0 => Some(t), _ => None };
+        match self.vimg.as_mut() {
+            None => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("벡터 그림");
+                    if ui.button("불러오기… (SVG)").on_hover_text("SVG 그림의 윤곽선만 왼쪽 버튼 재질로 그려 넣어요 (속은 안 채움). Ctrl+O나 창에 끌어다 놓기로도 돼요.").clicked() { self.vec_open_dialog(); }
+                    if self.vlast.is_some() && ui.button("다시 꺼내기").on_hover_text("마지막으로 놓은 벡터 그림을 같은 크기로 다시 놓기 모드로").clicked() { self.vimg = self.vlast.clone(); }
+                });
+            }
+            Some(v) => {
+                ui.label(egui::RichText::new(format!("벡터 그림: {}", v.img.name)).strong());
+                let (w0, h0) = (v.img.size[0] * v.scale, v.img.size[1] * v.scale);
+                let mut wc = w0;
+                if ui.add(egui::Slider::new(&mut wc, 4.0..=self.w as f32 * 2.0).logarithmic(true).text("너비 (칸)")).on_hover_text("휠로도 바꿔요").changed() { v.scale *= wc / w0.max(1e-3); }
+                ui.label(egui::RichText::new(format!("높이 {:.0}칸", h0)).small().weak());
+                ui.add(egui::Slider::new(&mut v.thick, 1.0..=20.0).step_by(1.0).text("선 굵기 (칸)")).on_hover_text("Shift+휠로도 바꿔요");
+                ui.add(egui::Slider::new(&mut v.rot, -180.0..=180.0).step_by(1.0).text("회전 (°)")).on_hover_text("Alt+휠: 5°씩 · R: 90°");
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut v.flip_h, "↔ (H)"); ui.checkbox(&mut v.flip_v, "↕ (V)");
+                    ui.checkbox(&mut self.vpin, "고정해서 놓기").on_hover_text("고체 선을 그 자리에 고정해서 놓아요 (끄면 놓자마자 떨어져요).");
+                });
+                ui.label(format!("재질: {}", mat.map(|t| eng.db.mats[t].name.clone()).unwrap_or("왼쪽 버튼에 재질을 고르세요".into())));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(mat.is_some(), egui::Button::new("놓기 (Enter)")).clicked() { self.vcommit = true; }
+                    if ui.button("취소 (Esc)").clicked() { self.vimg = None; self.vdrag = None; }
+                    if ui.button("다른 그림…").clicked() { self.vec_open_dialog(); }
+                });
+            }
+        }
+    }
+    /// 실제로 칠해질 칸을 왼쪽 버튼 재질 색으로 비춰 보이고, 그림 테두리를 파란 선으로
+    fn vec_preview(&mut self, ctx: &egui::Context, eng: &Engine, painter: &egui::Painter, to_scr: &dyn Fn([f32; 2]) -> egui::Pos2) {
+        let Some(v) = self.vimg.as_ref() else { return };
+        let mat = match self.sel { Sel::Mat(t) if t > 0 => Some(t), _ => None };
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            for f in [v.pos[0], v.pos[1], v.scale, v.rot, v.thick] { f.to_bits().hash(&mut hs); }
+            (v.flip_h, v.flip_v, mat, v.img.polys.len(), v.img.name.as_str()).hash(&mut hs);
+            hs.finish()
+        };
+        if self.vtex.as_ref().is_none_or(|t| t.1 != key) {
+            let col = mat.map(|t| eng.db.mats[t].c).unwrap_or([255, 255, 255]);
+            // 어두운 재질도 보이게 밝기 바닥을 둔다
+            let lift = |c: u8| c.max(90);
+            let mut img = egui::ColorImage::filled([self.w, self.h], egui::Color32::TRANSPARENT);
+            for (x, y) in v.cells(self.w, self.h) { img[(x as usize, y as usize)] = egui::Color32::from_rgba_unmultiplied(lift(col[0]), lift(col[1]), lift(col[2]), 210); }
+            self.vtex = Some((ctx.load_texture("vecimg", img, egui::TextureOptions::NEAREST), key));
+        }
+        let tid = self.vtex.as_ref().unwrap().0.id();
+        painter.image(tid, egui::Rect::from_min_max(to_scr([0.0, 0.0]), to_scr([self.w as f32, self.h as f32])), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        let c = v.corners().map(|q| to_scr(q));
+        let blue = egui::Stroke::new(1.5, egui::Color32::from_rgb(111, 179, 224));
+        for k in 0..4 { painter.line_segment([c[k], c[(k + 1) % 4]], blue); }
+    }
+    /// 미리보기 칸에 왼쪽 버튼 재질 입자를 놓는다. 고체는 이어진 선 하나가 한 덩어리
+    fn vec_commit(&mut self, eng: &mut Engine) {
+        let t = match self.sel { Sel::Mat(t) if t > 0 => t, _ => { self.flash("왼쪽 버튼에 재질을 골라 주세요 (지우개·도구로는 못 놓아요)."); return; } };
+        let Some(v) = self.vimg.take() else { return };
+        eng.read_sync();
+        self.rebuild_occ(eng);
+        let cells = v.cells(self.w, self.h);
+        let comp = crate::vecimg::components(&cells, self.w, self.h);
+        let (kind, mpin) = (eng.db.mats[t].kind, eng.db.mats[t].pin);
+        let solid = kind == mats::K_SOLID && !mpin;
+        let mut groups: std::collections::HashMap<u32, f32> = Default::default();
+        let (mut n, mut skipped) = (0usize, 0usize);
+        self.full = false;
+        for (k, &(x, y)) in cells.iter().enumerate() {
+            let o = self.occ_at(x, y);
+            if o != 0 && !(self.replace && o as usize != t) { if o != u16::MAX { skipped += 1; } continue; }
+            if o != 0 { self.prop.mark(x, y); }
+            let mut so = SpawnOpt::default();
+            if solid {
+                so.group = *groups.entry(comp[k]).or_insert_with(|| eng.new_group());
+                if self.vpin { so.flags = engine::F_PIN; }
+            }
+            if eng.spawn(x as f32 + 0.5, y as f32 + 0.5, t, so).is_none() { self.full = true; break; }
+            self.mark(eng, x, y, t);
+            n += 1;
+        }
+        self.apply_prop(eng, &Sel::Mat(t));
+        let name = eng.db.mats[t].name.clone();
+        let mut m = format!("{}(으)로 선 {}칸을 놓았어요{}.", name, n, if solid { format!(" (덩어리 {}개{})", groups.len(), if self.vpin { ", 고정" } else { "" }) } else { String::new() });
+        if skipped > 0 { m += &format!(" 이미 입자가 있는 칸 {skipped}개는 건너뛰었어요 (덮어 그리기를 켜면 바꿔요)."); }
+        if self.full { m += " 입자 칸이 가득 차서 일부만 놓았어요."; }
+        self.flash(m);
+        self.vlast = Some(v);
+        self.vtex = None;
+    }
+
     /// 붙이기 붓이 지나간 칸에 걸친 덩어리들을 한 덩어리로 합친다 (프레임마다 한 번). 재질 사이 결합은 같은 붓의 용접 표시가 맺는다
     fn weld_merge(&mut self, eng: &mut Engine) {
         if self.press.is_none() && self.weld_cells.is_empty() { self.weld_n = 0; return; }
@@ -914,7 +1066,7 @@ impl Tools {
                 let col = if pm.is_some() { egui::Color32::from_rgb(111, 179, 224) } else { white };
                 painter.rect_stroke(egui::Rect::from_min_max(to_scr([ax as f32, ay as f32]), to_scr([bx as f32 + 1.0, by as f32 + 1.0])), 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
             }
-            if pm.is_none() {
+            if pm.is_none() && self.vimg.is_none() {
                 let (sel, dim) = self.preview_sel(ctx, eng);
                 let st = if dim { egui::Stroke::new(1.0, egui::Color32::from_white_alpha(130)) } else { st };
                 let area = matches!(sel, Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()));
@@ -928,6 +1080,7 @@ impl Tools {
                 }
             }
         }
+        if self.vimg.is_some() { self.vec_preview(ctx, eng, &painter, to_scr); }
         // 돋보기 (따라가기는 커서가 그림판 위에 있을 때만, 고정은 늘)
         let geo = match self.mag {
             Mag::Follow => cur.filter(|_| hovered).map(|m| self.mag_geo(rect, m, to_scr(m).x, self.mag_k * ppc)),
@@ -985,6 +1138,10 @@ impl Tools {
             Some(StampMode::Cut) => Some("잘라내기: 끌어서 고르세요 (Esc 취소)".to_string()),
             Some(StampMode::Place) => Some("붙이기: 클릭해서 놓기 · R 회전 · H/V 뒤집기 · 오른쪽 클릭/Esc 끝".to_string()),
             None => None,
+        };
+        let mode_tag = match &self.vimg {
+            Some(v) => Some(format!("벡터 그림 ({}): 끌어서 옮기기 · 휠 크기 · Shift+휠 선 굵기({:.0}칸) · Alt+휠 회전 · R 90° · H/V 뒤집기 · Enter 놓기 · Esc 취소", v.img.name, v.thick)),
+            None => mode_tag,
         };
         let mut y = rect.max.y - 8.0;
         if let Some((m, t)) = &self.msg { if t.elapsed().as_secs_f32() < 3.5 { painter.text(egui::pos2(rect.min.x + 10.0, y), egui::Align2::LEFT_BOTTOM, m, egui::FontId::proportional(15.0), egui::Color32::from_rgb(255, 230, 170)); y -= 22.0; } }
