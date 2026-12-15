@@ -665,27 +665,15 @@ impl Tools {
         self.mag == Mag::Follow && ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary) && !i.pointer.secondary_down())
     }
 
-    // ───────────── 오른쪽 패널의 도구 설정
+    /// Esc로 취소할 것이 있는지 (없으면 main.rs가 Esc로 환경설정 창을 연다)
+    pub fn esc_busy(&self) -> bool {
+        self.vimg.is_some() || self.ul.as_ref().is_some_and(|u| u.adjust) || self.stamp_mode.is_some() || self.press.is_some() || self.clip_hold || self.mag != Mag::Off
+    }
+
+    // ───────────── 오른쪽 패널의 도구 설정 (사용자 요청: 최소한만. 붓 모양·크기·그리기 방식·도장은 단축키, 나머지는 Esc 환경설정 창)
     pub fn panel(&mut self, ui: &mut egui::Ui, eng: &mut Engine) {
         let db = &eng.db;
         ui.label(format!("왼쪽 버튼: {}   ·   오른쪽 버튼: {}", Self::sel_name(&self.sel, db), Self::sel_name(&self.sel_r, db)));
-        ui.horizontal_wrapped(|ui| {
-            ui.label("그리기");
-            for (m, n, tip) in [(Mode::Free, "자유", "끌어서 그리기"), (Mode::Line, "선", "Shift + 끌기로도 돼요"), (Mode::Rect, "사각형", "Ctrl + 끌기로도 돼요"), (Mode::Fill, "채우기", "Ctrl + Shift + 클릭으로도 돼요. 빈 곳은 막힌 공간, 재질은 이어진 같은 재질 전체")] {
-                ui.selectable_value(&mut self.mode, m, n).on_hover_text(tip);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("붓 모양");
-            for (k, n) in SHAPES.iter().enumerate() { ui.selectable_value(&mut self.shape, k, *n).on_hover_text("Tab으로 바꾸기"); }
-        });
-        ui.add(egui::Slider::new(&mut self.brush, 1.0..=40.0).step_by(1.0).text("붓 가로")).on_hover_text("휠: 가로·세로 같이 · Shift+휠: 가로만 · [ ]: 같이");
-        ui.add(egui::Slider::new(&mut self.brush_h, 1.0..=40.0).step_by(1.0).text("붓 세로")).on_hover_text("휠: 가로·세로 같이 · Alt+휠: 세로만 · [ ]: 같이");
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.pin_mode, "고정 그리기 (Q)").on_hover_text("새로 그린 고체가 움직이지 않고 그 자리에 고정돼요. 이미 있는 것은 도구 칸의 핀 박기·핀 뽑기로 바꿔요.");
-            ui.checkbox(&mut self.replace, "덮어 그리기").on_hover_text("다른 재질 위에 그리면 그 자리를 이 재질로 바꿔요.");
-            ui.checkbox(&mut self.erase_only, "누른 재질만 지우기").on_hover_text("지우개가 처음 누른 칸의 재질만 지워요.");
-        });
         // 고른 항목에 맞는 설정
         let sels = [self.sel.clone(), self.sel_r.clone()];
         let has = |n: &str| sels.iter().any(|s| matches!(s, Sel::Tool(t) if t == n));
@@ -697,7 +685,14 @@ impl Tools {
         if has("settemp") { ui.add(egui::Slider::new(&mut self.set_t, -273.0..=4000.0).text("맞출 온도 °C")); }
         if has("paint") { ui.horizontal_wrapped(|ui| { ui.label("색"); ui.color_edit_button_srgb(&mut self.color); }); }
         if has("boom") { ui.add(egui::Slider::new(&mut self.boom, 3.0..=40.0).text("폭발 크기")); }
-        ui.separator();
+        if has(T_PROP) { self.prop_ui(ui); }
+        // 벡터 그림 놓는 중·밑그림 맞추는 중에는 그 조절을 여기에 (평소엔 환경설정 창)
+        if self.vimg.is_some() { ui.separator(); self.vec_panel(ui, eng); }
+        if self.ul.as_ref().is_some_and(|u| u.adjust) { ui.separator(); self.ul_panel(ui); }
+    }
+
+    /// 속성 지정 도구 (붓 아래 입자의 값을 직접 바꾸기)
+    fn prop_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let b = egui::Button::new("속성 지정").selected(self.sel == Sel::Tool(T_PROP.into()));
             let r = ui.add(b).on_hover_text("붓 아래 입자의 값을 직접 바꿔요. 왼쪽 클릭: 왼쪽 버튼에 지정 · 오른쪽 클릭: 오른쪽 버튼에 지정");
@@ -712,27 +707,23 @@ impl Tools {
             ui.add(egui::DragValue::new(&mut self.prop_v[self.prop_k]).range(p.4..=p.5).speed(1.0));
             ui.checkbox(&mut self.prop_add, "더하기").on_hover_text("켜면 값을 정하는 대신 누를 때마다 더해요 (빼려면 음수)");
         });
-        ui.separator();
+    }
+
+    /// Esc 환경설정 창의 그리기·화면 칸
+    pub fn prefs_ui(&mut self, ui: &mut egui::Ui, eng: &mut Engine) {
+        ui.strong("그리기");
         ui.horizontal_wrapped(|ui| {
-            ui.label("도장");
-            if ui.button("복사 (S · Ctrl+C)").clicked() { self.stamp_mode = Some(StampMode::Select); self.flash("복사할 영역을 끌어서 고르세요 (Esc 취소)"); }
-            if ui.button("잘라내기 (X · Ctrl+X)").clicked() { self.stamp_mode = Some(StampMode::Cut); self.flash("잘라낼 영역을 끌어서 고르세요 (Esc 취소)"); }
-            if ui.add_enabled(self.clip.is_some(), egui::Button::new("붙이기 (L · Ctrl+V)")).clicked() { self.stamp_mode = Some(StampMode::Place); }
-            if ui.add_enabled(self.clip.is_some(), egui::Button::new("회전 (R)")).clicked() { self.transform_clip(0); }
-            if ui.add_enabled(self.clip.is_some(), egui::Button::new("↔ (H)")).clicked() { self.transform_clip(1); }
-            if ui.add_enabled(self.clip.is_some(), egui::Button::new("↕ (V)")).clicked() { self.transform_clip(2); }
+            ui.checkbox(&mut self.replace, "덮어 그리기").on_hover_text("다른 재질 위에 그리면 그 자리를 이 재질로 바꿔요.");
+            ui.checkbox(&mut self.erase_only, "누른 재질만 지우기").on_hover_text("지우개가 처음 누른 칸의 재질만 지워요.");
         });
-        if !self.stamps.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("도장 모음");
-                let mut pick = None;
-                for (k, s) in self.stamps.iter().enumerate().rev() { if ui.small_button(&s.name).on_hover_text("눌러서 붙이기").clicked() { pick = Some(k); } }
-                if let Some(k) = pick { let s = &self.stamps[k]; self.clip = Some(Stamp { name: s.name.clone(), w: s.w, h: s.h, cells: s.cells.clone(), tex: None }); self.stamp_mode = Some(StampMode::Place); }
-            });
-        }
+        if !self.has_prop_sel() { self.prop_ui(ui); }
+        ui.label(egui::RichText::new("붓 크기: 휠 · [ ] · Shift+휠 가로 · Alt+휠 세로 · 붓 모양: Tab · 선: Shift+끌기 · 사각형: Ctrl+끌기 · 채우기: Ctrl+Shift+클릭 · 고정 그리기: Q · 복사·잘라내기·붙이기: Ctrl+C/X/V").small().weak());
         ui.separator();
-        self.vec_panel(ui, eng);
-        self.ul_panel(ui);
+        ui.strong("그림 불러오기");
+        if self.vimg.is_none() { self.vec_panel(ui, eng); }
+        if !self.ul.as_ref().is_some_and(|u| u.adjust) { self.ul_panel(ui); }
+        ui.separator();
+        ui.strong("화면 확대");
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("확대 ×{:.1}", self.zoom));
             if ui.small_button("원래대로 (0)").clicked() { self.zoom = 1.0; }
@@ -740,10 +731,9 @@ impl Tools {
             if ui.checkbox(&mut on, "돋보기 (Z)").on_hover_text("켜면 커서를 따라다니는 확대 창이 떠요. 왼쪽 클릭: 그 자리에 고정 · 휠: 배율 · Z: 끄기").changed() {
                 self.mag = if on { Mag::Follow } else { Mag::Off };
             }
-            match self.mag { Mag::Follow => { ui.label(format!("×{:.1}", self.mag_k)); } Mag::Lock(..) => { ui.label("고정"); } Mag::Off => {} }
         });
-        ui.label(egui::RichText::new("휠: 붓 크기 (돋보기 켜면 배율) · Shift+휠: 붓 가로만 · Alt+휠: 붓 세로만 · Ctrl+휠: 확대 · 가운데 끌기: 화면 이동 · 가운데 클릭·Alt+클릭: 재질 집기 · Z: 돋보기 (클릭으로 고정)").small().weak());
     }
+    fn has_prop_sel(&self) -> bool { self.sel == Sel::Tool(T_PROP.into()) || self.sel_r == Sel::Tool(T_PROP.into()) }
 
     // ───────────── 그림판 영역 (입력 + 겹쳐 그리기). 커서의 칸 좌표를 돌려준다
     pub fn canvas(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, eng: &mut Engine, tex: egui::TextureId, running: bool) -> Option<(f32, f32)> {

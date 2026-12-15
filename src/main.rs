@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod airtemp;
+mod ammobank;
 mod airvap;
 mod airwall;
 mod bondfix;
@@ -72,6 +73,8 @@ struct App {
     dock_open: bool,
     /// 단축키 모음 창 (F1)
     help: bool,
+    /// 환경설정 창 (Esc: 취소할 게 없을 때)
+    prefs: bool,
 }
 
 impl App {
@@ -98,8 +101,13 @@ impl App {
         // exe에 SVG·그림 파일을 끌어다 놓거나 "연결 프로그램"으로 열면 벡터 그림 놓기·밑그림으로 시작
         save.vec_in = std::env::args_os().skip(1).map(std::path::PathBuf::from)
             .find(|p| p.exists() && p.extension().is_some_and(|e| ["svg", "svgz", "png", "jpg", "jpeg", "bmp", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x))));
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false }
+        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false, prefs: false }.start_paused()
     }
+}
+
+impl App {
+    /// 시험: START_PAUSED=1이면 일시정지로 시작 (클라우드 화면 시험은 실행 중 1fps라 입력이 잘 안 먹는다)
+    fn start_paused(mut self) -> Self { if std::env::var("START_PAUSED").is_ok() { self.running = false; } self }
 }
 
 /// 위 막대(재생 속도·보기 전환. 나머지는 단축키) + 오른쪽 패널(재질, 도구, 설정). B로 오른쪽 패널을 접으면 시뮬레이션 화면이 넓어진다.
@@ -159,9 +167,9 @@ impl App {
         const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("실행", &[("Space", "일시정지 / 계속"), ("F (누르고 있기)", "한 칸씩 천천히 진행"), ("- / =", "재생 속도 한 단계 느리게 / 빠르게"), ("1 ~ 9", "보기 전환 (평소, 기압, 온도, 충격 강도, 공기 흐름, 방사선, 잔상, 산소, 입자만: 불·연기·빛 효과 없이 입자 점만)")]),
             ("저장·장면", &[("Ctrl+S (위쪽 저장 버튼)", "저장·불러오기 창 (기본 장면도 여기, 저장 폴더 열기)"), ("Ctrl+O", "파일 열기"), ("Ctrl+Z", "되돌리기"), ("Ctrl+Y", "다시 하기 (Ctrl+Shift+Z도 됨)"), ("Ctrl+R / F5 (위쪽 재시작 버튼)", "마지막으로 불러오거나 저장한 상태로 리셋 (아직 없으면 켰을 때 처음 화면)"), ("Ctrl+Delete", "전부 지우기 (Ctrl+Z로 되돌릴 수 있음)")]),
-            ("화면", &[("B", "오른쪽 패널 접기 / 펼치기"), ("F11", "전체 화면 / 창 모드"), ("P", "주기율표"), ("Z", "돋보기 켜기 / 끄기"), ("0 / Home", "확대 원래대로"), ("F1", "이 창 열기 / 닫기")]),
-            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("U", "밑그림 보이기·숨기기 (PNG·JPG를 Ctrl+O나 끌어다 놓기로 깔면 반투명 밑그림, 그 위에 붓으로 따라 그리기)"), ("Ctrl+O / 끌어다 놓기", "SVG 벡터 그림 불러오기: 윤곽선만 왼쪽 버튼 재질로 (끌기 옮기기 · 휠 크기 · Shift+휠 선 굵기 · Alt+휠 회전 · R/H/V · Enter 놓기 · Esc 취소)"), ("휠 / [ ]", "붓 크기 (가로·세로 같이)"), ("Shift+휠", "붓 가로만 늘이기·줄이기 (타원 붓)"), ("Alt+휠", "붓 세로만 늘이기·줄이기 (타원 붓)"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("W", "붙이기 도구: 문지른 자리에서 맞닿은 재질끼리 결합해 한 물체로 (다시 W: 원래 도구로)"), ("Shift+W", "떼기 도구: 문지른 자리의 다른 재질 사이 결합 끊기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
-            ("발사 도구", &[("좌클릭+끌기", "누른 물체 하나를 끈 방향으로 쏘기 (빈 곳: 등록한 탄)"), ("Shift+끌기", "영역 상자 그리기 (안의 고체를 한 탄으로 묶음)"), ("상자 안을 끌기", "그 영역을 쏘기. 상자는 남아서 다시 끌면 같은 탄이 또 나감"), ("Shift+클릭", "영역 상자 지우기")]),
+            ("화면", &[("B", "오른쪽 패널 접기 / 펼치기"), ("F11", "전체 화면 / 창 모드"), ("P", "주기율표"), ("Z", "돋보기 켜기 / 끄기"), ("0 / Home", "확대 원래대로"), ("F1", "이 창 열기 / 닫기"), ("Esc", "환경설정 창 (취소할 게 있으면 취소가 먼저)")]),
+            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("U", "밑그림 보이기·숨기기 (PNG·JPG를 Ctrl+O나 끌어다 놓기로 깔면 반투명 밑그림, 그 위에 붓으로 따라 그리기)"), ("Ctrl+O / 끌어다 놓기", "SVG 벡터 그림 불러오기: 윤곽선만 왼쪽 버튼 재질로 (끌기 옮기기 · 휠 크기 · Shift+휠 선 굵기 · Alt+휠 회전 · R/H/V · Enter 놓기 · Esc 취소)"), ("휠 / [ ]", "붓 크기 (가로·세로 같이)"), ("Shift+휠", "붓 가로만 늘이기·줄이기 (타원 붓)"), ("Alt+휠", "붓 세로만 늘이기·줄이기 (타원 붓)"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("W", "붙이기 도구: 문지른 자리에서 맞닿은 재질끼리 결합해 한 물체로 (다시 W: 원래 도구로)"), ("Shift+W", "떼기 도구: 문지른 자리의 다른 재질 사이 결합 끊기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소 (취소할 게 없으면 환경설정 창)"), ("Shift+끌기", "선 그리기"), ("Ctrl+끌기", "사각형 그리기"), ("Ctrl+Shift+클릭", "채우기")]),
+            ("발사 도구", &[("좌클릭+끌기", "누른 물체 하나를 끈 방향으로 쏘기 (빈 곳: 등록한 탄)"), ("Shift+끌기", "영역 상자 그리기 (안의 고체를 한 탄으로 묶음)"), ("상자 안을 끌기", "그 영역을 쏘기. 상자는 남아서 다시 끌면 같은 탄이 또 나감"), ("Shift+클릭", "영역 상자 지우기"), ("저장한 탄 (발사 설정)", "빈 칸 클릭: 지금 탄 저장 · 찬 칸 클릭: 꺼내기 · 오른쪽 클릭: 지우기(확인)")]),
         ];
         egui::Window::new("단축키").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal_top(|ui| {
@@ -233,26 +241,36 @@ impl App {
             ui.label(egui::RichText::new(format!("고체 덩어리를 누른 채로 끌면 통째로 따라와요. 실행 중엔 놓는 순간의 속도로 던져져요 (손 속도 최대 {:.0} m/s). 일시정지 중엔 다른 물체에 막히는 데까지 옮기기만 해요. 고정된 덩어리는 핀 뽑기로 먼저 풀어 주세요.", grab::MAX_MS)).small());
             ui.separator();
         }
-        if let Some(l) = &self.shooter.last { ui.label(egui::RichText::new("마지막 발사").strong()); ui.label(l); ui.separator(); }
-        ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
-        ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
-        ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
-        ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
-        let mut pb = self.eng.joint_auto;
-        if ui.checkbox(&mut pb, "금속판 휨 (실험)").on_hover_text("쏠 때 탄 길에서 처음 맞는 연성 금속(강철·알루미늄·구리 등) 덩어리를 연속체(MPM)로 바꿔 휘고 늘어나고 찢어지게 해요.\n· 곧은 판(1024입자 이하, 절반 넘게 고정 안 됨)은 판 통째로\n· 전차 차체처럼 꺾이거나 큰 구조는 맞을 자리 둘레 16칸만, 바깥 3칸 고리가 나머지 구조에 붙잡아요\n· 탄 하나에 첫 금속 하나만. 그 뒤 판은 예전처럼 구멍이 나요\n· 돌·세라믹·살은 안 바뀌어요. 강체 덩어리가 켜져 있어야 해요\n발사 도구로 끄는 동안 바뀔 자리를 하늘색으로 보여 줘요").changed() { self.eng.set_plate_bend(pb); }
-        // 판 휨 설정: 두꺼운 판 마개(중간안)는 판 휨을 켜면 기본으로 같이 (끄는 쪽이 실험), 휘는 범위 16칸
-        ui.add_enabled_ui(self.eng.joint_auto, |ui| {
-            ui.indent("plate_exp", |ui| {
-                ui.checkbox(&mut self.eng.plate_mid, "두꺼운 판은 마개로 뚫기").on_hover_text("기본 켬. 판 두께가 탄 폭의 0.3배를 넘으면 판째로 U자로 말지 않고,\n탄 크기 마개가 한 덩어리로 밀려 나가며 구멍 둘레만 조금 부풀고 빛나요.\n얇은 판은 꽃잎으로 휘어요. 끄면 두꺼운 판도 판째로 휘어요(실험)");
-                ui.add_enabled_ui(self.eng.plate_mid, |ui| { ui.checkbox(&mut self.eng.plate_lip, "구멍 둘레 뒤로 말기").on_hover_text("기본 켬. 마개로 뚫을 때 구멍 가장자리 6칸이 깊이 받침 없이 탄이 지나간 쪽으로 휘고 말려요.\n끄면 구멍이 탄 크기로 곧게 잘려요"); });
-                ui.horizontal_wrapped(|ui| { ui.label("휘는 범위");
-                    ui.radio_value(&mut self.eng.plate_r, 16.0, "16칸").on_hover_text("큰 구조(전차 차체 등)에서 맞을 자리 둘레 몇 칸을 휘게 할지. 16칸은 넓게 휘어요");
-                    ui.radio_value(&mut self.eng.plate_r, 8.0, "8칸").on_hover_text("8칸은 맞은 자리만 좁게 휘고 찢겨요"); });
+    }
+
+    /// Esc 환경설정 창: 패널에서 뺀 설정들 (사용자 요청: 패널은 재질·도구와 지금 고른 도구에 바로 필요한 것만).
+    /// 금속판 휨(실험) 체크박스는 화면에서 뺐다 (기본값 그대로 동작)
+    fn prefs_window(&mut self, ctx: &egui::Context) {
+        if !self.prefs { return; }
+        let mut open = true;
+        egui::Window::new("환경설정 (Esc)").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center())
+            .collapsible(false).resizable(true).default_width(440.0).default_height(ctx.content_rect().height() * 0.8).show(ctx, |ui| {
+            egui::ScrollArea::vertical().id_salt("prefs").auto_shrink([false, false]).show(ui, |ui| {
+                self.tools.prefs_ui(ui, &mut self.eng);
+                ui.separator();
+                self.shooter.prefs_ui(ui, &mut self.eng);
+                ui.separator();
+                ui.strong("화면");
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut self.eng.fx.bloom, "빛 번짐");
+                    ui.checkbox(&mut self.eng.show_grid, "격자 보이기");
+                });
+                ui.separator();
+                ui.strong("시뮬레이션");
+                ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
+                ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
+                ui.checkbox(&mut self.eng.heavy_target, "무거운 표적").on_hover_text("쏘는 순간 탄 길에서 처음 맞는 고체 덩어리를 무겁게 해요. 배수는 깊이 비(표적 가장 긴 쪽 ÷ 탄 지름): 앞뒤 깊이가 있는 진짜 전차처럼.\n2D 한 장이라 가벼운 전차가 포탄에 뒤집혀 날아가던 것을 막아요. 쪼개진 조각도 무거운 채로 남아요.\n한 번 무거워진 덩어리는 장면을 다시 불러올 때까지 무거워요");
+                ui.separator();
+                self.eng.circuit.ui(ui);
+                self.eng.world.ui(ui);
             });
         });
-        ui.checkbox(&mut self.eng.heavy_target, "무거운 표적").on_hover_text("쏘는 순간 탄 길에서 처음 맞는 고체 덩어리를 무겁게 해요. 배수는 깊이 비(표적 가장 긴 쪽 ÷ 탄 지름): 앞뒤 깊이가 있는 진짜 전차처럼.\n2D 한 장이라 가벼운 전차가 포탄에 뒤집혀 날아가던 것을 막아요. 쪼개진 조각도 무거운 채로 남아요.\n한 번 무거워진 덩어리는 장면을 다시 불러올 때까지 무거워요");
-        self.eng.circuit.ui(ui);
-        self.eng.world.ui(ui);
+        if !open { self.prefs = false; }
     }
 }
 
@@ -303,6 +321,10 @@ impl eframe::App for App {
         if dt > 0.0 { self.fps = self.fps * 0.9 + 0.1 / dt; }
         self.eng.op = engine::Op { grab_idx: -1, ..Default::default() };
 
+        // Esc: 취소할 것(창·붙이기·벡터 그림·돋보기·누르는 중 등)이 있으면 그걸 먼저, 없으면 환경설정 창 열기/닫기
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input();
+        let esc_busy = self.help || self.ptable.open || self.save.is_open() || self.tools.esc_busy() || self.shooter.is_down() || self.grabber.is_down();
+        if esc { if self.prefs { self.prefs = false; } else if !esc_busy { self.prefs = true; } }
         self.save.input(&ctx);
         // 위쪽 띠에서 뺀 버튼들의 단축키 (Ctrl 조합은 붓 단축키 R보다 먼저 가져간다)
         let mut clear_all = false;
@@ -340,6 +362,7 @@ impl eframe::App for App {
 
         self.dock(ui);
         self.help_window(&ctx);
+        self.prefs_window(&ctx);
 
         let cur = |s: &Sel| if let Sel::Mat(m) = s { Some(*m) } else { None };
         match self.ptable.show(&ctx, &self.eng.db, cur(&self.tools.sel), cur(&self.tools.sel_r)) {
