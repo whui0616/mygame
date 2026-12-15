@@ -145,7 +145,7 @@ fn wrap(a: f32) -> f32 { let t = std::f32::consts::TAU; let mut a = a % t; if a 
 // ───────────────────────── 탄 ─────────────────────────
 /// 등록한 탄: 머리가 +x를 보도록 돌려 놓은 모양 (무게 중심 기준 칸 좌표)
 #[derive(Clone)]
-pub struct Ammo { cells: HashMap<(i32, i32), usize>, rad: i32, pub name: String, pub mass: f32, pub n: usize, round: bool, orig: f32 }
+pub struct Ammo { pub(crate) cells: HashMap<(i32, i32), usize>, pub(crate) rad: i32, pub name: String, pub mass: f32, pub n: usize, pub(crate) round: bool, pub(crate) orig: f32 }
 
 fn make_ammo(e: &Engine, slots: &[usize], c: [f32; 2], nose: f32, round: bool) -> Ammo {
     // 머리 각도만큼 거꾸로 돌린 위치 → 칸에 다시 찍기 (빈칸 없이: 칸마다 가장 가까운 입자)
@@ -217,6 +217,8 @@ pub struct Shooter {
     pub msg: Option<(String, std::time::Instant)>,
     /// 보낸 자세 돌리기(orient) 중 아직 읽어 온 상태에 안 보이는 것 (빠른 GPU는 읽기가 몇 프레임 늦게 도착한다)
     posed: Vec<Posed>,
+    /// 저장한 탄 20칸 (ammobank.rs, 껐다 켜도 남음)
+    pub bank: crate::ammobank::Bank,
 }
 
 /// 탄을 돌려 놓으라고 보낸 요청: 그 뒤에 시작한 읽기가 오기 전까지는 읽어 온 상태에 같은 변환을 덮어 둔다.
@@ -241,12 +243,12 @@ pub fn handles(tool: &str) -> bool { tool == "launch" }
 impl Default for Shooter {
     fn default() -> Self {
         Self { power: 40.0, speed_ms: 1500.0, area_mode: false, shift: false, fired: false, with_touching: true, fixed_speed: true, auto: false, rpm: 600.0, next_t: 0.0, align: true, ammo: None, press: Press::None, down: false, start: [0.0; 2], at: [0.0; 2],
-            lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None, posed: Vec::new() }
+            lgroup: None, auto_t: 0, cell_idx: Vec::new(), shots: Vec::new(), last: None, msg: None, posed: Vec::new(), bank: Default::default() }
     }
 }
 
 impl Shooter {
-    fn flash(&mut self, s: &str) { self.msg = Some((s.to_string(), std::time::Instant::now())); }
+    pub(crate) fn flash(&mut self, s: &str) { self.msg = Some((s.to_string(), std::time::Instant::now())); }
     pub fn is_down(&self) -> bool { self.down }
     fn spd_of(&self, _e: &Engine) -> f32 { crate::armor::ms_to_cells(self.speed_ms) }
     pub fn per_sec(e: &Engine, v: f32) -> f32 { v * e.sub_steps as f32 * 60.0 }
@@ -668,20 +670,14 @@ impl Shooter {
             }
         });
         let _ = e;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("고르는 법");
-            ui.weak("좌클릭: 누른 물체 · Shift+끌기: 영역");
-            if self.lgroup.is_some() && ui.small_button("상자 지우기").clicked() { self.lgroup = None; }
-        });
+        if self.lgroup.is_some() && ui.small_button("영역 상자 지우기 (Shift+클릭)").clicked() { self.lgroup = None; }
         ui.horizontal_wrapped(|ui| {
             ui.label("속도 정하는 법");
             ui.selectable_value(&mut self.fixed_speed, true, "항상 이 속도");
             ui.selectable_value(&mut self.fixed_speed, false, "끈 길이만큼");
         });
         { ui.checkbox(&mut self.with_touching, "맞닿은 다른 재질도 한 탄으로").on_hover_text("누른 물체에 붙어 있는 다른 덩어리(피갑, 심, 작약처럼 다른 재질로 그린 부분)까지 묶어서 한 탄으로 쏴요. 고정된 것과 벽은 빠져요."); }
-        ui.checkbox(&mut e.armor.k.marks, "관통 표시").on_hover_text("처음 맞은 자리를 노란 원으로, 판 뒤로 튀는 후면 파편을 빨간 원으로 표시해요.");
         ui.checkbox(&mut self.align, "머리를 발사 방향으로 돌려 놓기").on_hover_text("길쭉한 탄은 긴 축의 발사 쪽 끝을 머리로 삼아 무게 중심을 축으로 돌린 뒤 쏴요.");
-        ui.add(egui::Slider::new(&mut e.shoot.aero, 0.0..=4.0).text("공기 힘")).on_hover_text("날아가는 탄의 겉면에 걸리는 항력과 양력의 세기. 무게 중심이 앞이면 진행 방향으로 머리를 돌리고, 뒤면 뒤집혀요. 0이면 꺼요.");
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.auto, "등록한 탄 연사");
             if ui.small_button("탄 비우기").clicked() { self.ammo = None; }
@@ -695,10 +691,18 @@ impl Shooter {
             Some(a) => { ui.label(format!("등록한 탄: {} · 입자 {}개 · 질량 {:.0}", a.name, a.n, a.mass)); self.ammo_preview(ui, e); }
             None => { ui.weak("등록된 탄 없음. 그린 물체를 한 번 쏘면 그 모양이 탄이 돼요."); }
         }
-        ui.weak("물체 위를 누르면 그 물체를, 빈 곳을 누르면 등록한 탄을 같은 모양으로 새로 만들어 쏴요. 끄는 방향이 발사 방향이에요. Shift를 누른 채 끌어 상자를 그리면 안의 고체가 재질이 섞여 있어도 한 덩어리로 묶이고, 상자 안을 끌면 쏴요. 상자는 남아서 다시 끌면 같은 탄이 또 나가요.");
+        ui.separator();
+        crate::ammobank::ui(self, ui, e);
+        ui.separator();
+    }
+    /// Esc 환경설정 창의 발사 칸 (패널을 단순하게: 자주 안 바꾸는 것만)
+    pub fn prefs_ui(&mut self, ui: &mut egui::Ui, e: &mut Engine) {
+        ui.strong("발사");
+        ui.checkbox(&mut e.armor.k.marks, "관통 표시").on_hover_text("처음 맞은 자리를 노란 원으로, 판 뒤로 튀는 후면 파편을 빨간 원으로 표시해요.");
+        ui.add(egui::Slider::new(&mut e.shoot.aero, 0.0..=4.0).text("공기 힘")).on_hover_text("날아가는 탄의 겉면에 걸리는 항력과 양력의 세기. 무게 중심이 앞이면 진행 방향으로 머리를 돌리고, 뒤면 뒤집혀요. 0이면 꺼요.");
         ui.horizontal_wrapped(|ui| {
-            if ui.button("전차 장갑 시험").clicked() { e.reset(); scene_tank(e); self.reset(); }
-            if ui.button("탄 자세 시험").clicked() { e.reset(); scene_attitude(e); self.reset(); }
+            if ui.button("전차 장갑 시험 장면").clicked() { e.reset(); scene_tank(e); self.reset(); }
+            if ui.button("탄 자세 시험 장면").clicked() { e.reset(); scene_attitude(e); self.reset(); }
         });
     }
     pub fn reset(&mut self) { self.posed.clear(); self.shots.clear(); self.lgroup = None; self.press = Press::None; self.last = None; self.cell_idx.clear(); }
