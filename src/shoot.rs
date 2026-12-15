@@ -217,7 +217,7 @@ pub struct Shooter {
     pub msg: Option<(String, std::time::Instant)>,
     /// 보낸 자세 돌리기(orient) 중 아직 읽어 온 상태에 안 보이는 것 (빠른 GPU는 읽기가 몇 프레임 늦게 도착한다)
     posed: Vec<Posed>,
-    /// 저장한 탄 20칸 (ammobank.rs, 껐다 켜도 남음)
+    /// 이름 붙여 저장한 탄 (ammobank.rs, 개수 제한 없음, 껐다 켜도 남음)
     pub bank: crate::ammobank::Bank,
 }
 

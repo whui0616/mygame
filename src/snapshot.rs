@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 8] = b"SHARDLAB";
 const VER: u32 = 1;
 pub const EXT: &str = "shard";
-const SLOTS: usize = 12;
+/// 예전 저장 칸(slot1~12.shard) 수. 새 방식에서는 "N번 칸.shard"로 이름을 바꿔 옮긴다
+const OLD_SLOTS: usize = 12;
+/// 이름 글자 수 한도
+const NAME_MAX: usize = 60;
 const UNDO_MAX: usize = 12;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -151,7 +154,12 @@ pub fn decode(e: &mut Engine, b: &[u8]) -> Result<(Meta, String), String> {
 }
 
 /// 저장 칸 폴더: 실행 파일 옆 saves/, 못 쓰면 %APPDATA%\shardlab\saves
+/// (한 번 정하면 그대로 씀: 저장 창이 매 프레임 불러도 시험 파일을 다시 쓰지 않게)
 pub fn save_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(find_save_dir).clone()
+}
+fn find_save_dir() -> PathBuf {
     let near = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("saves")));
     if let Some(d) = near && std::fs::create_dir_all(&d).is_ok() && std::fs::metadata(&d).is_ok_and(|m| !m.permissions().readonly()) {
         let probe = d.join(".w"); if std::fs::write(&probe, b"").is_ok() { let _ = std::fs::remove_file(probe); return d; }
@@ -161,7 +169,36 @@ pub fn save_dir() -> PathBuf {
     let _ = std::fs::create_dir_all(&d);
     d
 }
-fn slot_path(k: usize) -> PathBuf { save_dir().join(format!("slot{k}.{EXT}")) }
+fn named_path(n: &str) -> PathBuf { save_dir().join(format!("{n}.{EXT}")) }
+
+/// 저장 이름 다듬기: 윈도우 파일 이름에 못 쓰는 글자는 _로, 앞뒤 공백·끝 점 빼기, 예약 이름(CON 등) 피하기
+pub fn clean_name(s: &str) -> String {
+    let mut n: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).take(NAME_MAX).collect();
+    n = n.trim().trim_end_matches(['.', ' ']).trim().to_string();
+    let up = n.to_uppercase();
+    let base = up.split('.').next().unwrap_or("");
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&base) || ((base.starts_with("COM") || base.starts_with("LPT")) && base.len() == 4 && base.as_bytes()[3].is_ascii_digit());
+    if reserved { n.push('_'); }
+    n
+}
+
+/// 예전 번호 칸(slotK.shard)을 이름 붙인 저장("K번 칸.shard")으로 옮긴다. 이미 같은 이름이 있으면 그대로 둔다
+fn migrate_slots(dir: &Path) {
+    for k in 1..=OLD_SLOTS {
+        let old = dir.join(format!("slot{k}.{EXT}"));
+        let new = dir.join(format!("{k}번 칸.{EXT}"));
+        if old.exists() && !new.exists() { let _ = std::fs::rename(&old, &new); }
+    }
+}
+
+/// 저장 폴더의 .shard 파일 (이름, 경로)
+fn list_saves(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.filter_map(|d| d.ok()).map(|d| d.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case(EXT)))
+        .filter_map(|p| p.file_stem().map(|s| (s.to_string_lossy().into_owned(), p.clone())))
+        .collect()
+}
 
 /// 구역 벽 칸을 통째로 바꾼다 (바뀐 칸만 다시 올라간다)
 fn set_walls(e: &mut Engine, w: &[u8]) {
@@ -265,9 +302,16 @@ impl TimeCtl {
 }
 
 // ---- 화면: 저장 창, 단축키, 위 막대 버튼
-enum Act { Undo, Redo, Scene(usize), Reset, SaveSlot(usize), LoadSlot(usize), DelSlot(usize), SaveFile, OpenFile, LoadPath(PathBuf) }
+// 저장은 이름 붙여 저장 폴더에 개수 제한 없이 (이름.shard). 같은 이름이면 덮어쓸지 한 번 묻는다.
+enum Act { Undo, Redo, Scene(usize), Reset, SaveNamed(String, bool), LoadSaved(PathBuf, String), DelSaved(PathBuf), SaveFile, OpenFile, LoadPath(PathBuf) }
 
-struct SlotView { meta: Option<Meta>, tex: Option<egui::TextureHandle>, err: Option<String> }
+struct SaveView { name: String, path: PathBuf, mtime: Option<std::time::SystemTime>, meta: Option<Meta>, tex: Option<egui::TextureHandle>, err: Option<String> }
+impl SaveView {
+    /// 최근 순 정렬 기준 (저장 시각, 못 읽으면 파일 고친 시각)
+    fn when_key(&self) -> u64 {
+        self.meta.as_ref().map(|m| m.saved_at).unwrap_or_else(|| self.mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0))
+    }
+}
 
 #[derive(Default)]
 pub struct SaveLab {
@@ -275,11 +319,20 @@ pub struct SaveLab {
     pub time: TimeCtl,
     open: bool,
     acts: Vec<Act>,
-    slots: Vec<SlotView>,
+    /// 내 저장 목록 (최근 순). None이면 창을 그릴 때 다시 읽는다
+    saves: Option<Vec<SaveView>>,
     msg: Option<(String, std::time::Instant)>,
     last_path: Option<PathBuf>,
-    /// 비우기를 한 번 누른 칸 (한 번 더 눌러야 지운다)
-    confirm_del: Option<usize>,
+    /// 저장할 이름 칸
+    name: String,
+    /// 다음 그릴 때 이름 칸에 커서를 넣는다 (Ctrl+S)
+    focus_name: bool,
+    /// 목록 찾기 글
+    find: String,
+    /// 같은 이름이 있어 덮어쓸지 묻는 중인 이름
+    confirm_over: Option<String>,
+    /// 지우기를 한 번 누른 저장 (한 번 더 눌러야 지운다)
+    confirm_del: Option<PathBuf>,
     /// 기본 장면 목록 (main이 처음에 채운다): (이름, 못 쓰면 빠진 재질)
     pub scenes: Vec<(&'static str, Option<String>)>,
     /// main이 불러올 기본 장면 (저장 창에서 고르거나 리셋)
@@ -295,13 +348,14 @@ pub struct SaveLab {
 }
 
 #[derive(Clone)]
-enum Src { Scene(usize), Slot(usize), File(PathBuf) }
+enum Src { Scene(usize), File(PathBuf) }
 
 impl SaveLab {
     pub fn flash(&mut self, s: impl Into<String>) { self.msg = Some((s.into(), std::time::Instant::now())); }
     /// 파일 하나를 불러오게 줄 세운다 (다음 apply에서, 불러온 뒤 일시정지)
     pub fn load_path(&mut self, p: PathBuf) { self.acts.push(Act::LoadPath(p)); }
     pub fn is_open(&self) -> bool { self.open }
+    fn open_win(&mut self) { self.open = true; self.saves = None; self.focus_name = true; self.confirm_over = None; self.confirm_del = None; }
 
     /// 단축키 (다른 도구보다 먼저 불러서 Ctrl 조합 키를 가져간다)
     pub fn input(&mut self, ctx: &egui::Context) {
@@ -310,14 +364,17 @@ impl SaveLab {
             use egui::{Key, Modifiers as M};
             if i.consume_key(M::COMMAND, Key::Z) { self.acts.push(Act::Undo); }
             if i.consume_key(M::COMMAND, Key::Y) || i.consume_key(M::COMMAND | M::SHIFT, Key::Z) { self.acts.push(Act::Redo); }
-            if i.consume_key(M::COMMAND, Key::S) { self.open = true; self.slots.clear(); }
+            if i.consume_key(M::COMMAND, Key::S) { self.open_win(); }
             if i.consume_key(M::COMMAND, Key::O) { self.acts.push(Act::OpenFile); }
             if i.consume_key(M::COMMAND, Key::R) || i.consume_key(M::NONE, Key::F5) { self.acts.push(Act::Reset); }
             if !typing {
                 if i.consume_key(M::NONE, Key::Minus) { self.time.nudge(false); }
                 if i.consume_key(M::NONE, Key::Equals) || i.consume_key(M::SHIFT, Key::Plus) || i.consume_key(M::NONE, Key::Plus) { self.time.nudge(true); }
             }
-            if self.open && i.consume_key(M::NONE, Key::Escape) { self.open = false; }
+            // Esc: 덮어쓰기·지우기 확인 중이면 그것만 취소, 아니면 창 닫기
+            if self.open && i.consume_key(M::NONE, Key::Escape) {
+                if self.confirm_over.is_some() || self.confirm_del.is_some() { self.confirm_over = None; self.confirm_del = None; } else { self.open = false; }
+            }
             for f in &i.raw.dropped_files { let p = f.path(); if !p.as_os_str().is_empty() { self.acts.push(Act::LoadPath(p.to_path_buf())); } }
         });
     }
@@ -336,34 +393,127 @@ impl SaveLab {
         if ui.small_button("100%").clicked() { self.time.set(100.0); }
         // 맵 재시작: Ctrl+R / F5와 같다 (마지막으로 불러오거나 저장한 상태로)
         if ui.button("재시작").on_hover_text("마지막으로 불러오거나 저장한 상태로 되돌려요 (Ctrl+R / F5). Ctrl+Z로 다시 돌아갈 수 있어요.").clicked() { self.acts.push(Act::Reset); }
-        // 저장 창 (Ctrl+S와 같다): 저장 칸 목록, 기본 장면, 파일 열기
-        if ui.button("저장").on_hover_text("저장·불러오기 창 (Ctrl+S): 내 저장 칸, 기본 장면, 파일 열기").clicked() { self.open = !self.open; self.slots.clear(); }
+        // 저장 창 (Ctrl+S와 같다): 이름 붙여 저장, 내 저장 목록, 기본 장면, 파일 열기
+        if ui.button("저장").on_hover_text("저장·불러오기 창 (Ctrl+S): 이름 적고 Enter로 저장, 내 저장 목록, 기본 장면, 파일 열기").clicked() { if self.open { self.open = false; } else { self.open_win(); } }
         let mut f = self.time.step_speed; let (fs, fd) = if f < 1.0 { (0.01, 2) } else { (0.1, 1) };
         if ui.add(egui::DragValue::new(&mut f).range(SPEED_MIN..=100.0).speed(fs).max_decimals(2).min_decimals(fd).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = snap_speed(f).clamp(SPEED_MIN, 100.0); }
     }
 
-    fn refresh_slots(&mut self, ctx: &egui::Context) {
-        self.slots = (1..=SLOTS).map(|k| {
-            match std::fs::read(slot_path(k)) {
-                Err(_) => SlotView { meta: None, tex: None, err: None },
-                Ok(b) => match peek(&b) {
-                    Ok((m, img)) => {
-                        let ci = egui::ColorImage::from_rgb([m.tw as usize, m.th as usize], &img);
-                        let tex = ctx.load_texture(format!("slot{k}"), ci, egui::TextureOptions::NEAREST);
-                        SlotView { meta: Some(m), tex: Some(tex), err: None }
-                    }
-                    Err(e) => SlotView { meta: None, tex: None, err: Some(e) },
-                },
+    /// 저장 폴더를 다시 읽는다 (바뀌지 않은 파일의 미리보기는 그대로 씀)
+    fn refresh_saves(&mut self, ctx: &egui::Context) {
+        let dir = save_dir();
+        migrate_slots(&dir);
+        let mut old: std::collections::HashMap<PathBuf, SaveView> = self.saves.take().unwrap_or_default().into_iter().map(|v| (v.path.clone(), v)).collect();
+        let mut v: Vec<SaveView> = list_saves(&dir).into_iter().map(|(name, path)| {
+            let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            if let Some(o) = old.remove(&path) && o.mtime == mtime && mtime.is_some() { return SaveView { name, ..o }; }
+            match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| peek(&b)) {
+                Ok((m, img)) => {
+                    let ci = egui::ColorImage::from_rgb([m.tw as usize, m.th as usize], &img);
+                    let tex = ctx.load_texture(format!("save:{}", path.display()), ci, egui::TextureOptions::LINEAR);
+                    SaveView { name, path, mtime, meta: Some(m), tex: Some(tex), err: None }
+                }
+                Err(e) => SaveView { name, path, mtime, meta: None, tex: None, err: Some(e) },
             }
         }).collect();
+        v.sort_by(|a, b| b.when_key().cmp(&a.when_key()).then_with(|| a.name.cmp(&b.name)));
+        self.saves = Some(v);
+    }
+
+    /// 저장 버튼·Enter: 같은 이름이 있으면 먼저 묻는다
+    fn try_save(&mut self) {
+        let mut n = clean_name(&self.name);
+        if n.is_empty() {
+            // 이름을 비우면 "저장 N" (비어 있는 가장 작은 번호)
+            n = (1..).map(|k| format!("저장 {k}")).find(|c| !self.has_name(c)).unwrap();
+        }
+        self.name = n.clone();
+        if self.has_name(&n) { self.confirm_over = Some(n); } else { self.acts.push(Act::SaveNamed(n, false)); }
+    }
+    /// 같은 이름 저장이 있는지 (윈도우는 대소문자를 안 가리므로 여기서도 안 가림)
+    fn has_name(&self, n: &str) -> bool {
+        let l = n.to_lowercase();
+        self.saves.as_ref().is_some_and(|v| v.iter().any(|s| s.name.to_lowercase() == l)) || named_path(n).exists()
     }
 
     /// 저장 창과 알림 글
     pub fn window(&mut self, ctx: &egui::Context) {
         if self.open {
-            if self.slots.is_empty() { self.refresh_slots(ctx); }
+            if self.saves.is_none() { self.refresh_saves(ctx); }
             let mut open = self.open;
             egui::Window::new("저장·불러오기").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+                ui.set_width(560.0);
+                // 이름 붙여 저장 (Ctrl+S로 열면 커서가 여기 있다)
+                ui.strong("이름 붙여 저장");
+                let busy = self.confirm_over.is_some();
+                ui.horizontal(|ui| {
+                    let te = egui::TextEdit::singleline(&mut self.name).hint_text("이름 (비우면 '저장 1'처럼)").char_limit(NAME_MAX).desired_width(400.0);
+                    let r = ui.add_enabled(!busy, te);
+                    if std::mem::take(&mut self.focus_name) {
+                        r.request_focus();
+                        // 남아 있는 이름은 통째로 골라 둔다: 바로 치면 새 이름, Enter면 같은 이름(덮어쓸지 물어봄)
+                        let n = self.name.chars().count();
+                        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+                            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+                            st.store(ui.ctx(), r.id);
+                        }
+                    }
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.add_enabled(!busy, egui::Button::new("저장 (Enter)")).clicked() || enter) && !busy { self.try_save(); }
+                });
+                if let Some(n) = self.confirm_over.clone() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(egui::Color32::from_rgb(255, 170, 60), format!("'{n}'은(는) 이미 있어요. 덮어쓸까요?"));
+                        if ui.button(egui::RichText::new("덮어쓰기").color(egui::Color32::from_rgb(255, 120, 100))).clicked() { self.acts.push(Act::SaveNamed(n, true)); self.confirm_over = None; }
+                        if ui.button("취소 (Esc)").clicked() { self.confirm_over = None; self.focus_name = true; }
+                    });
+                }
+                ui.add_space(4.0);
+                ui.separator();
+                let total = self.saves.as_ref().map_or(0, |v| v.len());
+                ui.horizontal(|ui| {
+                    ui.strong(format!("내 저장 ({total}개, 최근 순)"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("찾기").desired_width(160.0));
+                    });
+                });
+                let find = self.find.trim().to_lowercase();
+                let mut acts = Vec::new();
+                let mut fill = None;
+                egui::ScrollArea::vertical().max_height(330.0).auto_shrink([false, true]).show(ui, |ui| {
+                    let list = self.saves.as_deref().unwrap_or(&[]);
+                    if list.is_empty() { ui.weak("아직 저장한 게 없어요. 위에 이름을 적고 Enter를 누르면 저장돼요."); }
+                    let mut shown = 0;
+                    for s in list.iter().filter(|s| find.is_empty() || s.name.to_lowercase().contains(&find)) {
+                        shown += 1;
+                        ui.horizontal(|ui| {
+                            let size = egui::vec2(96.0, 42.0);
+                            match &s.tex {
+                                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), size))); }
+                                None => { let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover()); ui.painter().rect_filled(r, 4.0, egui::Color32::from_gray(30)); ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "읽기 실패", egui::FontId::proportional(12.0), egui::Color32::GRAY); }
+                            }
+                            ui.vertical(|ui| {
+                                let r = ui.add(egui::Label::new(egui::RichText::new(&s.name).strong()).truncate().sense(egui::Sense::click())).on_hover_text("클릭: 이 이름을 위 이름 칸에 넣기 (같은 이름으로 다시 저장하면 덮어쓸지 물어봐요)");
+                                if r.clicked() { fill = Some(s.name.clone()); }
+                                let info = match (&s.meta, &s.err) { (Some(m), _) => format!("{} · 입자 {}", when(m.saved_at), m.alive), (_, Some(e)) => e.clone(), _ => String::new() };
+                                ui.label(egui::RichText::new(info).small().weak());
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if self.confirm_del.as_ref() == Some(&s.path) {
+                                    if ui.small_button("취소").clicked() { acts.push(None); }
+                                    if ui.add(egui::Button::new(egui::RichText::new("정말 지우기").color(egui::Color32::from_rgb(255, 120, 100))).small()).clicked() { acts.push(Some(Act::DelSaved(s.path.clone()))); }
+                                } else {
+                                    if ui.small_button("지우기").on_hover_text("이 저장 지우기 (한 번 더 눌러야 지워져요)").clicked() { self.confirm_del = Some(s.path.clone()); }
+                                    if ui.add_enabled(s.meta.is_some(), egui::Button::new("불러오기").small()).clicked() { acts.push(Some(Act::LoadSaved(s.path.clone(), s.name.clone()))); }
+                                }
+                            });
+                        });
+                    }
+                    if shown == 0 && !list.is_empty() { ui.weak("찾는 이름이 없어요."); }
+                });
+                for a in acts { match a { Some(a) => { self.acts.push(a); self.confirm_del = None; } None => self.confirm_del = None } }
+                if let Some(n) = fill { self.name = n; self.confirm_over = None; self.focus_name = true; }
+                ui.separator();
                 ui.strong("기본 장면");
                 ui.horizontal_wrapped(|ui| {
                     for (k, (n, miss)) in self.scenes.iter().enumerate() {
@@ -374,56 +524,20 @@ impl SaveLab {
                 });
                 ui.label(egui::RichText::new("기본 장면은 지우거나 덮어쓸 수 없어요. 불러온 뒤 Ctrl+R을 누르면 불러온 처음 상태로 돌아가요.").small().weak());
                 ui.separator();
-                ui.strong("내 저장");
-                egui::Grid::new("slots").num_columns(4).spacing([10.0, 10.0]).show(ui, |ui| {
-                    for k in 0..SLOTS {
-                        ui.vertical(|ui| {
-                            let s = &self.slots[k];
-                            let size = egui::vec2(120.0, 52.0);
-                            match &s.tex {
-                                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), size))); }
-                                None => { let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover()); ui.painter().rect_filled(r, 4.0, egui::Color32::from_gray(30)); ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, if s.err.is_some() { "읽기 실패" } else { "빈 칸" }, egui::FontId::proportional(12.0), egui::Color32::GRAY); }
-                            }
-                            let label = match &s.meta { Some(m) => format!("{}번 · {} · 입자 {}", k + 1, when(m.saved_at), m.alive), None => format!("{}번 칸", k + 1) };
-                            ui.label(egui::RichText::new(label).small());
-                            let (has, bad) = (s.meta.is_some(), s.err.is_some());
-                            ui.horizontal(|ui| {
-                                // 덮어쓰기 없음: 저장은 빈 칸에만. 찬 칸에 다시 쓰려면 먼저 비워야 한다 (두 번 눌러야 비워짐)
-                                if !has && !bad {
-                                    if ui.small_button("여기에 저장").clicked() { self.acts.push(Act::SaveSlot(k + 1)); }
-                                } else {
-                                    if ui.add_enabled(has, egui::Button::new("불러오기").small()).clicked() { self.acts.push(Act::LoadSlot(k + 1)); }
-                                    if self.confirm_del == Some(k) {
-                                        if ui.add(egui::Button::new(egui::RichText::new("정말 비우기").color(egui::Color32::from_rgb(255, 120, 100))).small()).clicked() { self.acts.push(Act::DelSlot(k + 1)); self.confirm_del = None; }
-                                        if ui.small_button("취소").clicked() { self.confirm_del = None; }
-                                    } else if ui.small_button("비우기").on_hover_text("이 칸 지우기 (한 번 더 눌러야 지워져요)").clicked() { self.confirm_del = Some(k); }
-                                }
-                            });
-                        });
-                        if k % 4 == 3 { ui.end_row(); }
-                    }
-                });
-                ui.separator();
                 ui.horizontal(|ui| {
-                    let empty = self.slots.iter().position(|s| s.meta.is_none() && s.err.is_none());
-                    let r = ui.add_enabled(empty.is_some(), egui::Button::new("빈 칸에 저장")).on_disabled_hover_text("빈 칸이 없어요. 안 쓰는 칸을 비우거나 파일로 저장하세요.");
-                    if r.clicked() { if let Some(k) = empty { self.acts.push(Act::SaveSlot(k + 1)); } }
                     if ui.button("파일로 저장…").clicked() { self.acts.push(Act::SaveFile); }
                     if ui.button("파일 열기… (Ctrl+O)").clicked() { self.acts.push(Act::OpenFile); }
-                });
-                ui.label(egui::RichText::new("이미 저장된 칸에는 덮어쓰지 않아요. 다시 쓰려면 먼저 비우세요.").small().weak());
-                ui.horizontal(|ui| {
                     // 저장 파일이 든 폴더를 윈도우 탐색기로 연다
-                    if ui.small_button("저장 폴더 열기").on_hover_text("저장 파일(.shard)이 있는 폴더를 탐색기로 열어요").clicked() {
+                    if ui.button("저장 폴더 열기").on_hover_text("저장 파일(.shard)이 있는 폴더를 탐색기로 열어요").clicked() {
                         let d = save_dir();
                         #[cfg(windows)] let r = std::process::Command::new("explorer").arg(&d).spawn();
                         #[cfg(not(windows))] let r = std::process::Command::new("xdg-open").arg(&d).spawn();
-                        if r.is_err() { self.flash(&format!("폴더를 못 열었어요: {}", d.display())); }
+                        if r.is_err() { self.flash(format!("폴더를 못 열었어요: {}", d.display())); }
                     }
                 });
-                ui.label(egui::RichText::new(format!("저장 칸 위치: {}\n.shard 파일은 다른 컴퓨터로 옮겨서 열 수 있어요. 창에 끌어 놓아도 열려요.", save_dir().display())).small().weak());
+                ui.label(egui::RichText::new(format!("저장 위치: {}\n.shard 파일은 다른 컴퓨터로 옮겨서 열 수 있어요. 창에 끌어 놓아도 열려요.", save_dir().display())).small().weak());
             });
-            if !open { self.open = false; self.confirm_del = None; }
+            if !open { self.open = false; self.confirm_del = None; self.confirm_over = None; }
         }
         if let Some((m, t)) = &self.msg {
             if t.elapsed().as_secs_f32() > 4.0 { self.msg = None; } else {
@@ -444,20 +558,30 @@ impl SaveLab {
                     // 아직 아무것도 안 불러왔으면 게임을 켰을 때의 처음 화면으로
                     None => { self.start_req = true; }
                     Some(Src::Scene(k)) => { self.scene_req = Some(k); }
-                    Some(Src::Slot(k)) => { if !slot_path(k).exists() { self.flash(format!("{k}번 칸이 비워져서 되돌아갈 수 없어요.")); } else { changed |= self.load_file(e, &slot_path(k), &format!("{k}번 칸 처음 상태")); } }
-                    Some(Src::File(p)) => { changed |= self.load_file(e, &p, &format!("{} 처음 상태", name(&p))); }
+                    Some(Src::File(p)) => { if !p.exists() { self.flash(format!("{}이(가) 지워져서 되돌아갈 수 없어요.", name(&p))); } else { changed |= self.load_file(e, &p, &format!("{} 처음 상태", stem(&p))); } }
                 },
                 Act::Undo => { if self.hist.undo(e) { self.flash("되돌렸어요."); changed = true; } else { self.flash("되돌릴 기록이 없어요."); } }
                 Act::Redo => { if self.hist.redo(e) { self.flash("다시 했어요."); changed = true; } else { self.flash("다시 할 기록이 없어요."); } }
-                Act::SaveSlot(k) => {
-                    // 덮어쓰기 막기 (창이 열린 뒤 다른 곳에서 그 칸이 찼어도)
-                    if slot_path(k).exists() { self.flash(format!("{k}번 칸은 이미 저장돼 있어서 덮어쓰지 않았어요.")); self.slots.clear(); continue; }
+                Act::SaveNamed(n, over) => {
+                    let p = named_path(&n);
+                    // 창이 열린 뒤 다른 곳에서 같은 이름이 생겼으면 다시 묻는다
+                    if p.exists() && !over { self.confirm_over = Some(n); self.saves = None; continue; }
                     let b = encode(e, self.time.speed);
-                    match std::fs::write(slot_path(k), &b) { Ok(_) => { self.reset_src = Some(Src::Slot(k)); self.flash(format!("{k}번 칸에 저장했어요 ({} KB).", b.len() / 1024)); } Err(er) => self.flash(format!("저장하지 못했어요: {er}")) }
-                    self.slots.clear();
+                    // 임시 파일에 다 쓴 뒤 바꿔 넣어서 쓰다 끊겨도 예전 저장이 남게
+                    let tmp = p.with_extension(format!("{EXT}.tmp"));
+                    if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+                    match std::fs::write(&tmp, &b).and_then(|_| std::fs::rename(&tmp, &p)) {
+                        Ok(_) => { self.reset_src = Some(Src::File(p.clone())); self.flash(format!("'{n}'{} ({} KB).", if over { "에 덮어썼어요" } else { "(으)로 저장했어요" }, b.len() / 1024)); self.open = false; }
+                        Err(er) => { let _ = std::fs::remove_file(&tmp); self.flash(format!("저장하지 못했어요: {er}")); }
+                    }
+                    self.saves = None;
                 }
-                Act::LoadSlot(k) => { if self.load_file(e, &slot_path(k), &format!("{k}번 칸")) { changed = true; self.open = false; self.reset_src = Some(Src::Slot(k)); } }
-                Act::DelSlot(k) => { let _ = std::fs::remove_file(slot_path(k)); self.slots.clear(); if matches!(self.reset_src, Some(Src::Slot(j)) if j == k) { self.reset_src = None; } }
+                Act::LoadSaved(p, n) => { if self.load_file(e, &p, &format!("'{n}'")) { changed = true; self.open = false; self.reset_src = Some(Src::File(p)); } }
+                Act::DelSaved(p) => {
+                    match std::fs::remove_file(&p) { Ok(_) => self.flash(format!("'{}'을(를) 지웠어요.", stem(&p))), Err(er) => self.flash(format!("지우지 못했어요: {er}")) }
+                    self.saves = None;
+                    if matches!(&self.reset_src, Some(Src::File(q)) if *q == p) { self.reset_src = None; }
+                }
                 Act::SaveFile => {
                     let mut d = rfd::FileDialog::new().add_filter("파편 실험실 저장", &[EXT]).set_file_name(format!("실험.{EXT}"));
                     if let Some(dir) = self.last_path.as_ref().and_then(|p| p.parent()) { d = d.set_directory(dir); }
@@ -466,6 +590,7 @@ impl SaveLab {
                         let b = encode(e, self.time.speed);
                         match std::fs::write(&p, &b) { Ok(_) => { self.flash(format!("{}에 저장했어요.", name(&p))); self.reset_src = Some(Src::File(p.clone())); } Err(er) => self.flash(format!("저장하지 못했어요: {er}")) }
                         self.last_path = Some(p);
+                        self.saves = None;
                     }
                 }
                 Act::OpenFile => {
@@ -499,6 +624,7 @@ impl SaveLab {
     }
 }
 
+fn stem(p: &Path) -> String { p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
 fn name(p: &Path) -> String { p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
 
 /// 저장 시각을 "12/3 23:40"처럼 (현지 시간대를 몰라 UTC 기준이 아니라 경과 시간으로)
@@ -621,4 +747,32 @@ pub fn probe_air(e: &mut Engine) {
     let near = |x: f32, y: f32| (x - y).abs() <= 0.02 * y.abs().max(1.0);
     let ok = near(a2.0, a0.0) && near(a2.1, a0.1) && (a2.2 - a0.2).abs() <= 0.02 * a0.2.abs().max(1.0) && a3.0 <= a0.0 * 1.5 + 1.0 && a1.0 > a0.0 * 2.0 + 1.0;
     println!("undoair: {} (폭발로 Σ|p| {:.1}→{:.1}, 되돌린 직후 {:.1}, 10프레임 뒤 {:.1})", if ok { "통과" } else { "실패" }, a0.0, a1.0, a2.0, a3.0);
+}
+
+#[cfg(test)]
+mod save_name_tests {
+    use super::*;
+    #[test]
+    fn clean_names() {
+        assert_eq!(clean_name("  전차 시험 "), "전차 시험");
+        assert_eq!(clean_name("a/b:c?"), "a_b_c_");
+        assert_eq!(clean_name("끝 점..."), "끝 점");
+        assert_eq!(clean_name("con"), "con_");
+        assert_eq!(clean_name("COM1.x"), "COM1.x_");
+        assert_eq!(clean_name("COM10"), "COM10");
+        assert_eq!(clean_name("가".repeat(80).as_str()).chars().count(), NAME_MAX);
+    }
+    #[test]
+    fn old_slots_move_to_names() {
+        let d = std::env::temp_dir().join(format!("shardlab-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(format!("slot3.{EXT}")), b"a").unwrap();
+        std::fs::write(d.join(format!("slot5.{EXT}")), b"b").unwrap();
+        std::fs::write(d.join(format!("5번 칸.{EXT}")), b"keep").unwrap();
+        migrate_slots(&d);
+        let mut names: Vec<String> = list_saves(&d).into_iter().map(|x| x.0).collect(); names.sort();
+        assert_eq!(names, vec!["3번 칸".to_string(), "5번 칸".to_string(), "slot5".to_string()]);
+        assert_eq!(std::fs::read(d.join(format!("5번 칸.{EXT}"))).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -1,13 +1,12 @@
-//! 저장한 탄 20칸 (발사 도구). 등록한 탄(모양·재질, 한 덩어리로 붙은 채)과 속도·머리 방향을 이름 붙여 칸에 넣고, 골라서 다시 쏜다.
+//! 저장한 탄 (발사 도구). 등록한 탄(모양·재질, 한 덩어리로 붙은 채)과 속도·머리 방향을 이름 붙여 개수 제한 없이 저장하고, 골라서 다시 쏜다.
 //! 저장 폴더(snapshot::save_dir)의 ammo_slots.json에 남아 게임을 껐다 켜도 그대로.
-//! 사용자 요청: 실수로 덮어쓰지 않게 빈 칸에만 저장, 지우기는 한 번 더 확인.
+//! 사용자 요청(12-15): 칸 수 제한 없이, 이름 붙여 저장, 같은 이름이면 덮어쓸지 묻기. 지우기는 한 번 더 확인.
+//! 예전 20칸 파일([탄 또는 null, ...])도 그대로 읽는다 (빈 칸만 빠짐).
 use crate::engine::Engine;
 use crate::shoot::{dens, Ammo, Shooter};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-
-pub const SLOTS: usize = 20;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Saved {
@@ -17,45 +16,65 @@ pub struct Saved {
     pub round: bool,
     pub orig: f32,
     pub speed_ms: f32,
+    /// 저장한 유닉스 시각(초). 예전 칸 파일에는 없어서 0
+    #[serde(default)]
+    pub saved_at: u64,
 }
 
 #[derive(Default)]
 pub struct Bank {
     loaded: bool,
-    pub slots: Vec<Option<Saved>>,
+    /// 저장한 탄 (최근 저장이 앞)
+    pub list: Vec<Saved>,
     /// 저장할 때 쓸 이름 (등록한 탄이 바뀌면 그 이름으로 다시 채움)
     name: String,
     name_src: String,
-    /// 지우기를 누른 칸 (확인 줄에서 한 번 더 눌러야 지운다)
-    confirm: Option<usize>,
-    /// 마지막으로 꺼내거나 저장한 칸
-    cur: Option<usize>,
+    /// 같은 이름이 있어 덮어쓸지 묻는 중인 이름
+    confirm_over: Option<String>,
+    /// 지우기를 누른 탄 이름 (확인 줄에서 한 번 더 눌러야 지운다)
+    confirm: Option<String>,
+    /// 마지막으로 꺼내거나 저장한 탄 이름
+    cur: Option<String>,
 }
 
 fn path() -> std::path::PathBuf {
     std::env::var_os("AMMO_FILE").map(Into::into).unwrap_or_else(|| crate::snapshot::save_dir().join("ammo_slots.json"))
 }
 
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+fn same(a: &str, b: &str) -> bool { a.to_lowercase() == b.to_lowercase() }
+
+/// 저장 파일 바이트 → 목록. 예전 20칸 파일의 null(빈 칸)은 빼고, 칸 순서는 그대로 (1번 칸이 앞)
+pub fn parse(b: &[u8]) -> Vec<Saved> {
+    serde_json::from_slice::<Vec<Option<Saved>>>(b).map(|v| v.into_iter().flatten().collect()).unwrap_or_default()
+}
+
 impl Bank {
     pub fn ensure(&mut self) {
         if self.loaded { return; }
         self.loaded = true;
-        self.slots = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice::<Vec<Option<Saved>>>(&b).ok()).unwrap_or_default();
-        self.slots.resize(SLOTS, None);
+        self.list = std::fs::read(path()).map(|b| parse(&b)).unwrap_or_default();
+        // 최근 저장이 앞 (예전 칸은 시각이 없어 칸 순서대로 뒤에)
+        self.list.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
     }
     fn write(&self) -> Result<(), String> {
-        let js = serde_json::to_vec(&self.slots).map_err(|e| e.to_string())?;
+        let js = serde_json::to_vec(&self.list).map_err(|e| e.to_string())?;
         let p = path(); let tmp = p.with_extension("json.tmp");
         std::fs::write(&tmp, js).and_then(|_| std::fs::rename(&tmp, &p)).map_err(|e| format!("탄 저장 파일을 못 썼어요: {e}"))
     }
-    pub fn filled(&self) -> usize { self.slots.iter().filter(|s| s.is_some()).count() }
+    fn find(&self, n: &str) -> Option<usize> { self.list.iter().position(|s| same(&s.name, n)) }
+    /// 이름으로 넣기: 같은 이름이 있으면 지우고 새 것을 맨 앞에
+    fn put(&mut self, s: Saved) {
+        self.list.retain(|o| !same(&o.name, &s.name));
+        self.list.insert(0, s);
+    }
 }
 
 pub fn to_saved(e: &Engine, a: &Ammo, name: &str, speed_ms: f32) -> Saved {
     let keys: HashMap<usize, &String> = e.db.ids.iter().map(|(k, v)| (*v, k)).collect();
     let mut cells: Vec<(i32, i32, String)> = a.cells.iter().filter_map(|(&(x, y), t)| keys.get(t).map(|k| (x, y, (*k).clone()))).collect();
     cells.sort();
-    Saved { name: name.to_string(), cells, round: a.round, orig: a.orig, speed_ms }
+    Saved { name: name.to_string(), cells, round: a.round, orig: a.orig, speed_ms, saved_at: now() }
 }
 
 /// 저장한 탄 → 쏠 수 있는 탄. 없어진 재질 칸 수도 같이
@@ -70,73 +89,81 @@ pub fn to_ammo(e: &Engine, s: &Saved) -> (Ammo, usize) {
 /// 발사 설정 안의 '저장한 탄' 칸
 pub fn ui(sh: &mut Shooter, ui: &mut egui::Ui, e: &Engine) {
     sh.bank.ensure();
-    ui.label(egui::RichText::new(format!("저장한 탄 ({}/{SLOTS})", sh.bank.filled())).strong());
+    ui.label(egui::RichText::new(format!("저장한 탄 ({}개)", sh.bank.list.len())).strong());
+    let mut save = false;
     if let Some(a) = &sh.ammo {
-        if sh.bank.name_src != a.name { sh.bank.name_src = a.name.clone(); sh.bank.name = a.name.clone(); }
+        if sh.bank.name_src != a.name { sh.bank.name_src = a.name.clone(); sh.bank.name = a.name.clone(); sh.bank.confirm_over = None; }
+        let busy = sh.bank.confirm_over.is_some();
         ui.horizontal(|ui| {
             ui.label("이름");
-            ui.add(egui::TextEdit::singleline(&mut sh.bank.name).desired_width(ui.available_width()).char_limit(40));
+            let bw = 44.0;
+            let r = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut sh.bank.name).desired_width((ui.available_width() - bw - 8.0).max(60.0)).char_limit(40));
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.add_enabled(!busy, egui::Button::new("저장")).on_hover_text("지금 등록한 탄을 이 이름으로 저장 (속도도 같이). 이름 칸에서 Enter도 돼요.").clicked() || enter) && !busy { save = true; }
         });
-        ui.weak("빈 칸을 누르면 지금 등록한 탄을 그 칸에 저장해요 (속도도 같이).");
     } else {
-        ui.weak("물체를 한 번 쏘면 그 탄을 빈 칸에 저장할 수 있어요.");
+        ui.weak("물체를 한 번 쏘면 그 탄을 이름 붙여 저장할 수 있어요.");
     }
-    let sp = ui.spacing().item_spacing.x;
-    let bw = ((ui.available_width() - sp * 3.0) / 4.0).floor() - 2.0;
-    let (mut save_to, mut load, mut ask) = (None, None, None);
-    egui::Grid::new("ammo_bank").spacing([sp, sp]).show(ui, |ui| {
-        for k in 0..SLOTS {
-            match &sh.bank.slots[k] {
-                Some(s) => {
-                    let label = format!("{} {}", k + 1, s.name);
-                    let b = egui::Button::new(egui::RichText::new(label).size(12.0)).min_size(egui::vec2(bw, 22.0)).truncate().selected(sh.bank.cur == Some(k));
-                    let r = ui.add_sized([bw, 22.0], b).on_hover_text(format!("{}번: {}\n입자 {}개 · {:.0} m/s\n클릭: 꺼내서 쏠 탄으로 · 오른쪽 클릭: 지우기", k + 1, s.name, s.cells.len(), s.speed_ms));
-                    if r.clicked() { load = Some(k); }
-                    if r.secondary_clicked() { ask = Some(k); }
-                }
-                None => {
-                    let b = egui::Button::new(egui::RichText::new(format!("{} 빈칸", k + 1)).size(12.0).weak()).frame(true);
-                    let r = ui.add_sized([bw, 22.0], b).on_hover_text(if sh.ammo.is_some() { "클릭: 지금 등록한 탄을 여기에 저장" } else { "비어 있어요. 물체를 한 번 쏴서 탄을 등록하면 저장할 수 있어요." });
-                    if r.clicked() { save_to = Some(k); }
-                }
+    if save && let Some(a) = &sh.ammo {
+        let n = sh.bank.name.trim().to_string();
+        let n = if n.is_empty() { a.name.clone() } else { n };
+        sh.bank.name = n.clone();
+        if sh.bank.find(&n).is_some() { sh.bank.confirm_over = Some(n); } else { store(sh, e, &n, false); }
+    }
+    if let Some(n) = sh.bank.confirm_over.clone() {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(egui::Color32::from_rgb(255, 170, 60), format!("'{n}'은(는) 이미 있어요. 덮어쓸까요?"));
+            if ui.button(egui::RichText::new("덮어쓰기").color(egui::Color32::from_rgb(255, 120, 100))).clicked() { sh.bank.confirm_over = None; store(sh, e, &n, true); }
+            if ui.button("취소").clicked() { sh.bank.confirm_over = None; }
+        });
+    }
+    let (mut load, mut ask) = (None, None);
+    if sh.bank.list.is_empty() {
+        ui.weak("아직 저장한 탄이 없어요.");
+    } else {
+        egui::ScrollArea::vertical().id_salt("ammo_bank").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
+            for (k, s) in sh.bank.list.iter().enumerate() {
+                let sel = sh.bank.cur.as_deref().is_some_and(|c| same(c, &s.name));
+                let b = egui::Button::new(egui::RichText::new(format!("{}  ·  {:.0} m/s", s.name, s.speed_ms)).size(12.0)).min_size(egui::vec2(ui.available_width(), 22.0)).truncate().selected(sel);
+                let r = ui.add(b).on_hover_text(format!("{}\n입자 {}개 · {:.0} m/s\n클릭: 꺼내서 쏠 탄으로 · 오른쪽 클릭: 지우기", s.name, s.cells.len(), s.speed_ms));
+                if r.clicked() { load = Some(k); }
+                if r.secondary_clicked() { ask = Some(s.name.clone()); }
             }
-            if k % 4 == 3 { ui.end_row(); }
-        }
-    });
-    if let Some(k) = save_to {
-        match &sh.ammo {
-            Some(a) => {
-                let name = if sh.bank.name.trim().is_empty() { a.name.clone() } else { sh.bank.name.trim().to_string() };
-                sh.bank.slots[k] = Some(to_saved(e, a, &name, sh.speed_ms));
-                match sh.bank.write() { Ok(()) => { sh.bank.cur = Some(k); sh.flash(&format!("{}번 칸에 '{name}'을(를) 저장했어요.", k + 1)); } Err(m) => sh.flash(&m) }
-            }
-            None => sh.flash("먼저 물체를 한 번 쏴서 탄을 등록하세요."),
-        }
+        });
     }
     if let Some(k) = load {
-        if let Some(s) = sh.bank.slots[k].clone() {
+        if let Some(s) = sh.bank.list.get(k).cloned() {
             let (a, lost) = to_ammo(e, &s);
-            sh.bank.name_src = a.name.clone(); sh.bank.name = a.name.clone();
-            sh.ammo = Some(a); sh.speed_ms = s.speed_ms; sh.bank.cur = Some(k); sh.bank.confirm = None;
+            sh.bank.name_src = a.name.clone(); sh.bank.name = a.name.clone(); sh.bank.confirm_over = None;
+            sh.ammo = Some(a); sh.speed_ms = s.speed_ms; sh.bank.cur = Some(s.name.clone()); sh.bank.confirm = None;
             let extra = if lost > 0 { format!(" (지금 없는 재질 {lost}칸은 빠졌어요)") } else { String::new() };
-            sh.flash(&format!("{}번 '{}'을(를) 꺼냈어요. 빈 곳을 끌면 이 탄이 {:.0} m/s로 나가요{extra}.", k + 1, s.name, s.speed_ms));
+            sh.flash(&format!("'{}'을(를) 꺼냈어요. 빈 곳을 끌면 이 탄이 {:.0} m/s로 나가요{extra}.", s.name, s.speed_ms));
         }
     }
-    if let Some(k) = ask { sh.bank.confirm = Some(k); }
-    if let Some(k) = sh.bank.confirm {
-        let name = sh.bank.slots.get(k).and_then(|s| s.as_ref()).map(|s| s.name.clone());
-        match name {
-            None => sh.bank.confirm = None,
-            Some(n) => { ui.horizontal_wrapped(|ui| {
-                ui.colored_label(egui::Color32::from_rgb(255, 170, 60), format!("{}번 '{n}'을(를) 지울까요?", k + 1));
+    if let Some(n) = ask { sh.bank.confirm = Some(n); }
+    if let Some(n) = sh.bank.confirm.clone() {
+        if sh.bank.find(&n).is_none() { sh.bank.confirm = None; } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(egui::Color32::from_rgb(255, 170, 60), format!("'{n}'을(를) 지울까요?"));
                 if ui.button("지우기").clicked() {
-                    sh.bank.slots[k] = None; sh.bank.confirm = None;
-                    if sh.bank.cur == Some(k) { sh.bank.cur = None; }
-                    match sh.bank.write() { Ok(()) => sh.flash(&format!("{}번 칸을 비웠어요.", k + 1)), Err(m) => sh.flash(&m) }
+                    sh.bank.list.retain(|s| !same(&s.name, &n)); sh.bank.confirm = None;
+                    if sh.bank.cur.as_deref().is_some_and(|c| same(c, &n)) { sh.bank.cur = None; }
+                    match sh.bank.write() { Ok(()) => sh.flash(&format!("'{n}'을(를) 지웠어요.")), Err(m) => sh.flash(&m) }
                 }
                 if ui.button("취소").clicked() { sh.bank.confirm = None; }
-            }); }
+            });
         }
+    }
+}
+
+/// 지금 등록한 탄을 이름으로 저장 (over: 같은 이름을 덮어씀)
+fn store(sh: &mut Shooter, e: &Engine, n: &str, over: bool) {
+    let Some(a) = &sh.ammo else { sh.flash("먼저 물체를 한 번 쏴서 탄을 등록하세요."); return };
+    let s = to_saved(e, a, n, sh.speed_ms);
+    sh.bank.put(s);
+    match sh.bank.write() {
+        Ok(()) => { sh.bank.cur = Some(n.to_string()); sh.flash(&format!("'{n}'{}", if over { "에 덮어썼어요." } else { "(으)로 저장했어요." })); }
+        Err(m) => sh.flash(&m),
     }
 }
 
@@ -145,11 +172,20 @@ mod tests {
     use super::*;
     #[test]
     fn saved_roundtrip_json() {
-        let s = Saved { name: "납+강철".into(), cells: vec![(0, 0, "LEAD".into()), (1, 0, "STEEL".into())], round: false, orig: 0.3, speed_ms: 850.0 };
-        let v = vec![Some(s), None];
-        let js = serde_json::to_vec(&v).unwrap();
-        let back: Vec<Option<Saved>> = serde_json::from_slice(&js).unwrap();
-        assert_eq!(back[0].as_ref().unwrap().cells.len(), 2);
-        assert!(back[1].is_none());
+        let s = Saved { name: "납+강철".into(), cells: vec![(0, 0, "LEAD".into()), (1, 0, "STEEL".into())], round: false, orig: 0.3, speed_ms: 850.0, saved_at: 5 };
+        let js = serde_json::to_vec(&vec![s]).unwrap();
+        let back = parse(&js);
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].cells.len(), 2);
+        assert_eq!(back[0].saved_at, 5);
+    }
+    #[test]
+    fn old_slot_file_reads() {
+        // 예전 20칸 파일: 시각 없음, 빈 칸은 null
+        let old = br#"[null,{"name":"a","cells":[[0,0,"LEAD"]],"round":false,"orig":0.0,"speed_ms":400.0},null]"#;
+        let v = parse(old);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].name, "a");
+        assert_eq!(v[0].saved_at, 0);
     }
 }
