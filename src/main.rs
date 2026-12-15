@@ -246,7 +246,7 @@ impl App {
                     ui.radio_value(&mut self.eng.plate_r, 8.0, "8칸").on_hover_text("8칸은 맞은 자리만 좁게 휘고 찢겨요"); });
             });
         });
-        ui.checkbox(&mut self.eng.heavy_target, "무거운 표적 (실험)").on_hover_text("쏘는 순간 탄 길에서 처음 맞는 고체 덩어리를 무겁게 해요 (앞뒤 깊이가 있는 진짜 전차처럼 100배).\n2D 한 장이라 가벼운 전차가 포탄에 뒤집혀 날아가던 것을 막아요. 쪼개진 조각도 무거운 채로 남아요.\n한 번 무거워진 덩어리는 장면을 다시 불러올 때까지 무거워요");
+        ui.checkbox(&mut self.eng.heavy_target, "무거운 표적").on_hover_text("쏘는 순간 탄 길에서 처음 맞는 고체 덩어리를 무겁게 해요. 배수는 깊이 비(표적 가장 긴 쪽 ÷ 탄 지름): 앞뒤 깊이가 있는 진짜 전차처럼.\n2D 한 장이라 가벼운 전차가 포탄에 뒤집혀 날아가던 것을 막아요. 쪼개진 조각도 무거운 채로 남아요.\n한 번 무거워진 덩어리는 장면을 다시 불러올 때까지 무거워요");
         self.eng.circuit.ui(ui);
         self.eng.world.ui(ui);
     }

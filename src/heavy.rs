@@ -3,9 +3,9 @@
 use eframe::wgpu;
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, count: u32, p1: f32, p2: f32 }
+struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, count: u32, p1: f32, p2: f32, kt: f32, q1: f32, q2: f32, q3: f32 }
 
-pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, pub k: f32, pub hg: f32, pub active: bool }
+pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, pub k: f32, pub kt: f32, pub hg: f32, pub active: bool }
 impl Heavy {
     pub fn new(d: &wgpu::Device, consts: &str, gs: [&wgpu::TextureView; 6], jd: &wgpu::Buffer, st: [&wgpu::Buffer; 2], gsw: u32) -> Option<Self> {
         // HEAVY_G가 없으면 꺼진 채(active false, 돌지 않음)로 만들어 두고, 게임 안 "무거운 표적"이 덩어리를 고르면 켠다
@@ -27,10 +27,12 @@ impl Heavy {
         let gm = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("heavy_mark"), layout: &pm.get_bind_group_layout(0), entries: &[
             be(8, ub.as_entire_binding()), be(9, st[1].as_entire_binding()), be(10, st[0].as_entire_binding()), be(11, hflag.as_entire_binding()) ] });
         if env_g.is_some() { eprintln!("무거운 덩어리 시험: 덩어리 {hg} ×{k}"); }
-        Some(Self { p, pm, gm, g, ub, hv, k, hg, active: env_g.is_some() || tissue })
+        // 표적 배수(kt): HEAVY_G·HEAVY_K로 고른 덩어리와 게임 안 "무거운 표적". 몸 조직 배수(k, HEAVY_TK 25)와 따로 (예전엔 하나를 같이 써서 무거운 표적이 25배였다)
+        let kt = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).max(1.0);
+        Some(Self { p, pm, gm, g, ub, hv, k, kt, hg, active: env_g.is_some() || tissue })
     }
     pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32) {
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, p2: if tissue_on() { 1.0 } else { 0.0 }, ..Default::default() }));
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, p2: if tissue_on() { 1.0 } else { 0.0 }, kt: self.kt, ..Default::default() }));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         cp.set_pipeline(&self.pm); cp.set_bind_group(0, &self.gm, &[]); cp.dispatch_workgroups(wg.max(1), 1, 1);
