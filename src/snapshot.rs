@@ -327,8 +327,10 @@ pub struct SaveLab {
     name: String,
     /// 다음 그릴 때 이름 칸에 커서를 넣는다 (Ctrl+S)
     focus_name: bool,
-    /// 목록 찾기 글
+    /// 불러오기 찾기 글 (내 저장·기본 장면을 같이 거름)
     find: String,
+    /// 다음 그릴 때 찾기 칸에 커서를 넣는다 (Ctrl+F)
+    focus_find: bool,
     /// 같은 이름이 있어 덮어쓸지 묻는 중인 이름
     confirm_over: Option<String>,
     /// 지우기를 한 번 누른 저장 (한 번 더 눌러야 지운다)
@@ -365,6 +367,8 @@ impl SaveLab {
             if i.consume_key(M::COMMAND, Key::Z) { self.acts.push(Act::Undo); }
             if i.consume_key(M::COMMAND, Key::Y) || i.consume_key(M::COMMAND | M::SHIFT, Key::Z) { self.acts.push(Act::Redo); }
             if i.consume_key(M::COMMAND, Key::S) { self.open_win(); }
+            // Ctrl+F: 저장 창을 열고(열려 있으면 그대로) 불러오기 찾기 칸으로
+            if i.consume_key(M::COMMAND, Key::F) { if !self.open { self.open_win(); } self.focus_name = false; self.focus_find = true; }
             if i.consume_key(M::COMMAND, Key::O) { self.acts.push(Act::OpenFile); }
             if i.consume_key(M::COMMAND, Key::R) || i.consume_key(M::NONE, Key::F5) { self.acts.push(Act::Reset); }
             if !typing {
@@ -471,20 +475,37 @@ impl SaveLab {
                 ui.add_space(4.0);
                 ui.separator();
                 let total = self.saves.as_ref().map_or(0, |v| v.len());
+                // 불러오기: 찾기 칸 하나로 내 저장과 기본 장면을 같이 거른다 (치는 대로 바로, 대소문자·띄어쓰기 무시)
+                ui.strong("불러오기");
+                let mut load_top = false;
                 ui.horizontal(|ui| {
-                    ui.strong(format!("내 저장 ({total}개, 최근 순)"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("찾기").desired_width(160.0));
-                    });
+                    ui.label("찾기");
+                    let te = egui::TextEdit::singleline(&mut self.find).hint_text("이름으로 찾기 (Ctrl+F) · 내 저장과 기본 장면에서").desired_width(430.0);
+                    let r = ui.add(te);
+                    if std::mem::take(&mut self.focus_find) { r.request_focus(); }
+                    load_top = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.find.trim().is_empty();
+                    if ui.add_enabled(!self.find.is_empty(), egui::Button::new("지우기").small()).on_hover_text("찾기 글 지우기").clicked() { self.find.clear(); self.focus_find = true; }
                 });
-                let find = self.find.trim().to_lowercase();
+                let find = norm(&self.find);
+                let hit = |n: &str| find.is_empty() || norm(n).contains(&find);
+                let n_hit = self.saves.as_deref().unwrap_or(&[]).iter().filter(|s| hit(&s.name)).count();
+                let scene_hits: Vec<usize> = self.scenes.iter().enumerate().filter(|(_, (n, _))| hit(n)).map(|(k, _)| k).collect();
+                if !find.is_empty() { ui.label(egui::RichText::new(format!("내 저장 {n_hit}개 · 기본 장면 {}개 찾음. Enter: 맨 위 것 불러오기", scene_hits.len())).small().weak()); }
+                // 찾기 칸에서 Enter: 걸린 것 중 맨 위(내 저장 최근 것, 없으면 기본 장면) 불러오기
+                if load_top {
+                    if let Some(s) = self.saves.as_deref().unwrap_or(&[]).iter().find(|s| hit(&s.name) && s.meta.is_some()) { self.acts.push(Act::LoadSaved(s.path.clone(), s.name.clone())); }
+                    else if let Some(&k) = scene_hits.iter().find(|&&k| self.scenes[k].1.is_none()) { self.acts.push(Act::Scene(k)); }
+                    else { self.flash("찾는 이름이 없어요."); }
+                }
+                ui.add_space(2.0);
+                ui.strong(if find.is_empty() { format!("내 저장 ({total}개, 최근 순)") } else { format!("내 저장 ({n_hit}/{total}개, 최근 순)") });
                 let mut acts = Vec::new();
                 let mut fill = None;
                 egui::ScrollArea::vertical().max_height(330.0).auto_shrink([false, true]).show(ui, |ui| {
                     let list = self.saves.as_deref().unwrap_or(&[]);
                     if list.is_empty() { ui.weak("아직 저장한 게 없어요. 위에 이름을 적고 Enter를 누르면 저장돼요."); }
                     let mut shown = 0;
-                    for s in list.iter().filter(|s| find.is_empty() || s.name.to_lowercase().contains(&find)) {
+                    for s in list.iter().filter(|s| hit(&s.name)) {
                         shown += 1;
                         ui.horizontal(|ui| {
                             let size = egui::vec2(96.0, 42.0);
@@ -516,7 +537,9 @@ impl SaveLab {
                 ui.separator();
                 ui.strong("기본 장면");
                 ui.horizontal_wrapped(|ui| {
-                    for (k, (n, miss)) in self.scenes.iter().enumerate() {
+                    if scene_hits.is_empty() { ui.weak("찾는 이름이 없어요."); }
+                    for &k in &scene_hits {
+                        let (n, miss) = &self.scenes[k];
                         let r = ui.add_enabled(miss.is_none(), egui::Button::new(*n).small());
                         let r = match miss { Some(m) => r.on_disabled_hover_text(format!("아직 설치형에 없는 재질: {m}")), None => r };
                         if r.clicked() { self.acts.push(Act::Scene(k)); }
@@ -624,6 +647,8 @@ impl SaveLab {
     }
 }
 
+/// 찾기용: 소문자, 띄어쓰기 뺌
+fn norm(s: &str) -> String { s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect() }
 fn stem(p: &Path) -> String { p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
 fn name(p: &Path) -> String { p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
 

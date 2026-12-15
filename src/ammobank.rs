@@ -35,6 +35,8 @@ pub struct Bank {
     confirm: Option<String>,
     /// 마지막으로 꺼내거나 저장한 탄 이름
     cur: Option<String>,
+    /// 목록 찾기 글
+    find: String,
 }
 
 fn path() -> std::path::PathBuf {
@@ -43,6 +45,8 @@ fn path() -> std::path::PathBuf {
 
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 fn same(a: &str, b: &str) -> bool { a.to_lowercase() == b.to_lowercase() }
+/// 찾기용: 소문자, 띄어쓰기 뺌
+fn norm(s: &str) -> String { s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect() }
 
 /// 저장 파일 바이트 → 목록. 예전 20칸 파일의 null(빈 칸)은 빼고, 칸 순서는 그대로 (1번 칸이 앞)
 pub fn parse(b: &[u8]) -> Vec<Saved> {
@@ -121,8 +125,16 @@ pub fn ui(sh: &mut Shooter, ui: &mut egui::Ui, e: &Engine) {
     if sh.bank.list.is_empty() {
         ui.weak("아직 저장한 탄이 없어요.");
     } else {
+        // 찾기: 치는 대로 목록을 거름 (대소문자·띄어쓰기 무시)
+        ui.horizontal(|ui| {
+            ui.label("찾기");
+            let w = (ui.available_width() - 8.0).max(60.0);
+            ui.add(egui::TextEdit::singleline(&mut sh.bank.find).hint_text("탄 이름으로 찾기").desired_width(w));
+        });
+        let f = norm(&sh.bank.find);
+        if !f.is_empty() && !sh.bank.list.iter().any(|s| norm(&s.name).contains(&f)) { ui.weak("찾는 이름이 없어요."); }
         egui::ScrollArea::vertical().id_salt("ammo_bank").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-            for (k, s) in sh.bank.list.iter().enumerate() {
+            for (k, s) in sh.bank.list.iter().enumerate().filter(|(_, s)| f.is_empty() || norm(&s.name).contains(&f)) {
                 let sel = sh.bank.cur.as_deref().is_some_and(|c| same(c, &s.name));
                 let b = egui::Button::new(egui::RichText::new(format!("{}  ·  {:.0} m/s", s.name, s.speed_ms)).size(12.0)).min_size(egui::vec2(ui.available_width(), 22.0)).truncate().selected(sel);
                 let r = ui.add(b).on_hover_text(format!("{}\n입자 {}개 · {:.0} m/s\n클릭: 꺼내서 쏠 탄으로 · 오른쪽 클릭: 지우기", s.name, s.cells.len(), s.speed_ms));
