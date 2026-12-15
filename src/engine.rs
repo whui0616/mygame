@@ -387,7 +387,7 @@ impl Engine {
         let m_solo = module("solo", &format!("{pu_src}\n{}", include_str!("shaders/solo.wgsl")));
         let m_shape = module("shape", include_str!("shaders/shape.wgsl"));
         let m_gsum = module("gsum", include_str!("shaders/gsum.wgsl"));
-        let m_splat = module("splat", include_str!("shaders/splat.wgsl"));
+        let m_splat = module("splat", &include_str!("shaders/splat.wgsl").replace("if (u.mode == 0) { if (mat == M_PGAS) { pw.x = 0.0; } }", if std::env::var("BLAST_ELSE_OLD").is_ok() { "if (u.mode == 0 && mat == M_PGAS) { pw.x = 0.0; }" } else { "if (u.mode == 0) { if (mat == M_PGAS) { pw.x = 0.0; } }" }));
         let m_field = module("field", include_str!("shaders/field.wgsl"));
         let m_nsplat = module("nsplat", include_str!("shaders/nsplat.wgsl"));
         let m_draw = module("draw", include_str!("shaders/draw.wgsl"));

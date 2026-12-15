@@ -34,7 +34,9 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
       let heat = select(P * 0.55, ex.z * select(1.0, 0.5, k == 4), ex.x > 0.0);
       if (u.mode == 0) { pw = vec4<f32>(P, select(select(heat, 0.0, k == 3), -P * 0.9, k == 2), select(0.0, 1.0, k == 3), 0.0); }
       // 고폭약 생성 가스는 미는 몫(x)만 뺀다: 폭발 열(불덩이·달궈진 면)은 예전처럼 뿌린다
-      if (u.mode == 0 && mat == M_PGAS) { pw.x = 0.0; }
+      // (2026-12-12 이 줄이 if와 else 사이에 끼어 else가 여기에 붙었었다: 폭풍 마당(mode 0)에서 생성 가스가 아닌 폭발(성형 작약 분류·파편탄 등)은
+      //  미는 몫·열 대신 공기 압력 값이 넷째 칸(EMP)에 들어가, 슬로모션에서 그 둘레 금속에 전류가 켜져 전기가 흐르는 것처럼 보였다. BLAST_ELSE_OLD=1이면 예전)
+      if (u.mode == 0) { if (mat == M_PGAS) { pw.x = 0.0; } }
       else { pw = vec4<f32>(0.0, 0.0, select(P * 0.08, ex.y * select(1.0, 0.5, k == 4), ex.x > 0.0), 0.0); rad *= 1.4; }
     } else {
       if (mat == M_PUMP || mat == M_SUCK) { rad = 3.0; pw = vec4<f32>(0.0, 0.0, select(-0.06, 0.06, mat == M_PUMP) * Q.w, 0.0); vm = 1.0; }

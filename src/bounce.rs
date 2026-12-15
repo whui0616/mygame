@@ -31,6 +31,8 @@ pub fn probe(e: &mut Engine, key: &str) {
         .min_by(|&a, &b| { let d = |i: usize| { let p = e.rb.data[i * 8]; (p[0] - src[0]).powi(2) + (p[1] - src[1]).powi(2) }; d(a).partial_cmp(&d(b)).unwrap() }).expect("탄");
     let g0 = e.rb.data[near * 8 + 2][0];
     let cells: Vec<(f32, f32, usize)> = (0..e.rb.n).filter(|&i| e.rb.data[i * 8 + 1][0] > 0.5 && (e.rb.data[i * 8 + 2][0] - g0).abs() < 0.5).map(|i| { let p = e.rb.data[i * 8]; (p[0], p[1], e.rb.data[i * 8 + 1][0] as usize) }).collect();
+    // BS_SHELL=TNT|C4|PETN..: 선반 탄 대신 강철 껍질(1칸, 머리 2칸) 안에 폭약을 채운 16×8칸 복합탄 (한 덩어리 = 붙인 탄). BS_AT과 함께
+    let cells: Vec<(f32, f32, usize)> = if let Ok(fill) = std::env::var("BS_SHELL") { let st = e.db.id("STEEL"); let fs: Vec<usize> = fill.split('+').map(|k| e.db.id(k)).collect(); let fm = fs[0]; let fb = *fs.last().unwrap(); let mut v = Vec::new(); for x in 0..16 { for y in 0..8 { let wall = y == 0 || y == 7 || x == 0 || x >= 14; v.push((x as f32 + 0.5, y as f32 + 0.5, if wall { st } else if x >= 7 { fm } else { fb })); } } v } else { cells };
     let ms = envf("BS_V").map(|v| v[0]).unwrap_or(400.0);
     let ang = envf("BS_ANG").map(|v| v[0]).unwrap_or(0.0).to_radians();
     let dir = [ang.cos(), ang.sin()];
