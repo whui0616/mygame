@@ -162,7 +162,7 @@ impl Fx {
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{}\n{src}", s.consts).into()) });
         let m_fx = module("fx", include_str!("shaders/fx.wgsl"));
         let m_o2 = module("o2", include_str!("shaders/o2.wgsl"));
-        let m_draw = module("fxdraw", &include_str!("shaders/fxdraw.wgsl").replace("ri(MT(om, 0).x) <= 3)", if std::env::var("PLASMA_OLD").is_ok() { "ri(MT(om, 0).x) <= -99)" } else { "ri(MT(om, 0).x) <= 3)" }));   // PLASMA_OLD=1: 금속 플라스마도 예전 보라 긴 줄
+        let m_draw = module("fxdraw", &include_str!("shaders/fxdraw.wgsl").replace("ri(MT(om, 0).x) <= 3)", if std::env::var("PLASMA_OLD").is_ok() { "ri(MT(om, 0).x) <= -99)" } else { "ri(MT(om, 0).x) <= 3)" }).replace("ri(MT(0, 0).x) > -99)", if std::env::var("PLASMA_OLD").is_ok() { "ri(MT(0, 0).x) < -99)" } else { "ri(MT(0, 0).x) > -99)" }));   // PLASMA_OLD=1: 금속 플라스마도 예전 보라 긴 줄
         let buf = |label: &str, size: u64, usage: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let su = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         let uu = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;

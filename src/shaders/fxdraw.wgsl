@@ -79,6 +79,15 @@ fn vs_part(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
       o.col = vec4<f32>(mix(vec3<f32>(1.0, 0.55, 0.22), vec3<f32>(1.0, 0.93, 0.80), w) * max(k, 0.15) * 0.45, 1.0);
       return o;
     }
+    // 전류가 흐르지 않는 플라스마(폭약·불꽃·뜨거운 기체가 5000°C를 넘은 것)도 번개 색이 아니라 달궈진 기체 빛(흰 노랑 짧은 줄)으로.
+    // 보라 번개 줄은 번개·전기 도구로 전류가 흐르는(R.z > 0.5) 플라스마만. PLASMA_OLD=1이면 예전처럼 모두 보라 줄
+    if (st[b + 2].z <= 0.5 && ri(MT(0, 0).x) > -99) {
+      var tv = P.zw * 6.0; let tl = length(tv); if (tl > 3.0) { tv *= 3.0 / tl; }
+      var o = capsule(vi, P.xy - tv, P.xy, 2.2);
+      let w = clamp((Q.y - 2500.0) / 5000.0, 0.0, 1.0);
+      o.col = vec4<f32>(mix(vec3<f32>(1.0, 0.6, 0.28), vec3<f32>(1.0, 0.95, 0.85), w) * max(k, 0.15) * 0.4, 1.0);
+      return o;
+    }
     var o = capsule(vi, P.xy - P.zw * 6.0, P.xy, 2.6);
     o.col = vec4<f32>(mix(vec3<f32>(0.45, 0.35, 1.0), vec3<f32>(1.0, 0.95, 1.0), k * 0.7) * k * 0.45, 1.0);
     return o;

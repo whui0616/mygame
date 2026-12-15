@@ -249,6 +249,8 @@ pub fn probe(e: &mut crate::engine::Engine, key: &str) {
     let (x0, x1, th) = (100, 180, if gas { 10 } else { 3 });
     let mut nex = 0;
     for x in x0..x1 { for y in y0 - th..y0 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt::default()); nex += 1; } }
+    // 시험 PROBE_EX_STEEL=1: 장약 위아래에 강철 판(반응 장갑·전차 금속에 붙은 폭약)
+    if std::env::var("PROBE_EX_STEEL").is_ok() { let st = e.db.id("STEEL"); let gs = e.new_group(); for x in x0 - 10..x1 + 10 { for y in [y0 - th - 2, y0 - th - 1] { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: gs, ..Default::default() }); } } }
     let g = e.new_group();
     for x in 190..200 { for y in y0 - 10..y0 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, stone, SpawnOpt { group: g, ..Default::default() }); } }
     e.frame(false, false);
@@ -267,6 +269,8 @@ pub fn probe(e: &mut crate::engine::Engine, key: &str) {
             if mm == stone || e.db.mats[mm].name.contains("자갈") { smax = smax.max((p[2] * p[2] + p[3] * p[3]).sqrt()); if p[0] > 205.0 { moved += 1; } }
             if mm != wall { tmax = tmax.max(q[1]); if q[1] > 1000.0 { hot += 1; } }
         }
+        { let mut ne = 0; let mut nm: std::collections::BTreeMap<String, usize> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] >= 0.5 && r[2] > 0.5 { ne += 1; *nm.entry(format!("{}:{:.0}", e.db.mats[q[0] as usize].name, r[2])).or_default() += 1; } } let pl = e.db.id("PLASMA"); let mut npl: std::collections::BTreeMap<String, usize> = Default::default(); let mut tpl = 0.0f32; for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize == pl { let a = q[3] as i32; let nmz = if a > 0 && (a as usize) < e.db.mats.len() { e.db.mats[a as usize].name.clone() } else { format!("aux{a}") }; *npl.entry(nmz).or_default() += 1; tpl = tpl.max(q[1]); } } println!("  ELEC f{k}: {ne} {:?} arcs {} | 플라스마 {:?} 최고 {tpl:.0}°C", nm, e.fx.arcs, npl); }
+        if let Ok(dir) = std::env::var("PROBE_PNG") { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{k:04}.png")), 0.0); }
         if left == 0 && done_at.is_none() { done_at = Some(k); }
         println!("{key} f{k:02}: 남은 장약 {left}/{nex} 앞 x{front:.0} | 돌 최고 속도 {smax:.3} 밀려난 돌 {moved} | 최고 {tmax:.0}°C, 1000°C 넘는 입자 {hot} ({:.0}s)", t0.elapsed().as_secs_f32());
     }
