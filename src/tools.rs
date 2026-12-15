@@ -150,9 +150,14 @@ pub struct Tools {
     vdrag: Option<[f32; 2]>,
     /// 미리보기 칸 그림 (같은 자리·재질이면 다시 안 만듦)
     vtex: Option<(egui::TextureHandle, u64)>,
+    /// 밑그림: 화면에만 반투명으로 깔리는 그림 파일 (물리 영향 없음). 그 위에서 붓으로 따라 그린다
+    ul: Option<Underlay>,
     w: usize, h: usize,
     full: bool,
 }
+
+/// 밑그림: 그림 가운데 자리(칸), 칸/그림 화소, 불투명도(0~1), 보이기, 위치·크기 맞추는 중
+pub struct Underlay { name: String, tex: egui::TextureHandle, tex_lines: egui::TextureHandle, lines: bool, px: [f32; 2], pos: [f32; 2], scale: f32, alpha: f32, show: bool, adjust: bool, drag: Option<[f32; 2]> }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mag { Off, Follow, Lock([f32; 2], f32) }
@@ -183,7 +188,7 @@ impl Tools {
             stamp_mode: None, clip: None, clip_hold: false, stamps: Vec::new(), stamp_seq: 0,
             zoom: 1.0, center: [w as f32 / 2.0, h as f32 / 2.0], mag: Mag::Off, mag_k: 4.0, mag_eat: false, mag_rect: None, mag_tex,
             prop: PropPass::new(eng), weld_cells: Default::default(), weld_n: 0, msg: None,
-            vimg: None, vlast: None, vcommit: false, vpin: true, vdrag: None, vtex: None, w, h, full: false,
+            vimg: None, vlast: None, vcommit: false, vpin: true, vdrag: None, vtex: None, ul: None, w, h, full: false,
         }
     }
 
@@ -603,6 +608,11 @@ impl Tools {
         if self.vimg.is_some() {
             let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
             if enter { self.vcommit = true; }
+        } else if self.ul.as_ref().is_some_and(|u| u.adjust) {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter) || i.consume_key(egui::Modifiers::NONE, Key::Escape)) { if let Some(u) = self.ul.as_mut() { u.adjust = false; u.drag = None; } }
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::U)) {
+            match self.ul.as_mut() { Some(u) => { u.show = !u.show; let m = if u.show { "밑그림 보이기" } else { "밑그림 숨김 (U로 다시 보이기)" }; self.flash(m); } None => self.flash("밑그림이 없어요. Ctrl+O나 끌어다 놓기로 PNG·JPG 그림을 여세요."), }
         }
         if cv { if self.clip.is_some() { self.stamp_mode = Some(StampMode::Place); self.flash("클릭해서 놓기 · R 회전 · H/V 뒤집기 · Esc 끝내기"); } else { self.flash("먼저 Ctrl+C를 누르고 영역을 끌어서 복사하세요."); } }
         let (pressed, z) = ctx.input(|i| {
@@ -722,6 +732,7 @@ impl Tools {
         }
         ui.separator();
         self.vec_panel(ui, eng);
+        self.ul_panel(ui);
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("확대 ×{:.1}", self.zoom));
             if ui.small_button("원래대로 (0)").clicked() { self.zoom = 1.0; }
@@ -788,6 +799,12 @@ impl Tools {
             for (d, m) in wheel {
                 if d == 0.0 { continue; }
                 if m.ctrl || m.command { if let Some(c) = cur { self.zoom_at(c, self.zoom * if d > 0.0 { 1.25 } else { 0.8 }); } }
+                else if let Some(u) = self.ul.as_mut().filter(|u| u.adjust && self.vimg.is_none()) {
+                    // 밑그림 맞추는 중: 휠 크기 (커서 자리를 붙잡고)
+                    let k = if d > 0.0 { 1.1 } else { 1.0 / 1.1 };
+                    if let Some(c) = cur { u.pos = [c[0] + (u.pos[0] - c[0]) * k, c[1] + (u.pos[1] - c[1]) * k]; }
+                    u.scale *= k;
+                }
                 else if let Some(v) = self.vimg.as_mut() {
                     // 벡터 그림 놓는 중: 휠 크기, Shift+휠 선 굵기, Alt+휠 회전 5°
                     if m.shift { v.thick = (v.thick + d.signum()).clamp(1.0, 20.0); }
@@ -827,6 +844,16 @@ impl Tools {
                 if let Some(o) = self.vdrag { if down_l { v.pos = [c[0] + o[0], c[1] + o[1]]; } else { self.vdrag = None; } }
             }
             if self.vcommit { self.vcommit = false; self.vec_commit(eng); }
+            return self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered);
+        }
+        // 밑그림 맞추는 중: 왼쪽 끌기로 옮기기, 오른쪽 클릭으로 맞추기 끝. 그리기는 하지 않는다
+        if self.ul.as_ref().is_some_and(|u| u.adjust) {
+            let u = self.ul.as_mut().unwrap();
+            if hovered && pressed_r && !pressed_l { u.adjust = false; u.drag = None; }
+            else if let Some(c) = cur {
+                if hovered && pressed_l && !self.mag_eat { u.drag = Some([u.pos[0] - c[0], u.pos[1] - c[1]]); }
+                if let Some(o) = u.drag { if down_l { u.pos = [c[0] + o[0], c[1] + o[1]]; } else { u.drag = None; } }
+            }
             return self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered);
         }
         // 누르기 시작
@@ -896,6 +923,65 @@ impl Tools {
         self.weld_merge(eng);
 
         self.finish_canvas(ui, ctx, eng, rect, &to_scr, cur, hovered)
+    }
+
+    // ───────────── 밑그림 (그림 파일을 화면에만 반투명으로 깔기)
+    /// 파일 종류에 따라: SVG는 벡터 그림 놓기, 그림 파일은 밑그림
+    pub fn open_path(&mut self, ctx: &egui::Context, p: &std::path::Path) {
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if ext == "svg" || ext == "svgz" { self.load_vec(p); } else { self.load_underlay(ctx, p); }
+    }
+    pub fn load_underlay(&mut self, ctx: &egui::Context, p: &std::path::Path) {
+        let img = match image::open(p) { Ok(i) => i.to_rgba8(), Err(e) => { self.flash(format!("그림을 열지 못했어요: {e}")); return; } };
+        let (iw, ih) = img.dimensions();
+        // 너무 큰 그림은 화면 텍스처 한도에 맞게 줄인다
+        let img = if iw.max(ih) > 4096 { let k = 4096.0 / iw.max(ih) as f32; image::imageops::resize(&img, (iw as f32 * k) as u32, (ih as f32 * k) as u32, image::imageops::FilterType::Triangle) } else { img };
+        let (iw, ih) = img.dimensions();
+        let ci = egui::ColorImage::from_rgba_unmultiplied([iw as usize, ih as usize], img.as_raw());
+        let tex = ctx.load_texture("underlay", ci, egui::TextureOptions::LINEAR);
+        // 선만 보기: 밝은 바탕은 투명하게, 어두운 선은 밝게 (어두운 게임 화면 위에서 잘 보이게)
+        let mut lines = img.clone();
+        for p in lines.pixels_mut() {
+            let l = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0;
+            let a = ((1.0 - l) * 1.6).clamp(0.0, 1.0) * p[3] as f32 / 255.0;
+            *p = image::Rgba([235, 245, 255, (a * 255.0) as u8]);
+        }
+        let tex_lines = ctx.load_texture("underlay_lines", egui::ColorImage::from_rgba_unmultiplied([iw as usize, ih as usize], lines.as_raw()), egui::TextureOptions::LINEAR);
+        let (vmin, vsize) = self.view();
+        let scale = (vsize[0] / iw as f32).min(vsize[1] / ih as f32);
+        let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let alpha = self.ul.as_ref().map(|u| u.alpha).unwrap_or(0.6);
+        let lines_on = self.ul.as_ref().map(|u| u.lines).unwrap_or(true);
+        self.ul = Some(Underlay { name: name.clone(), tex, tex_lines, lines: lines_on, px: [iw as f32, ih as f32], pos: [vmin[0] + vsize[0] / 2.0, vmin[1] + vsize[1] / 2.0], scale, alpha, show: true, adjust: true, drag: None });
+        self.flash(format!("{name}을(를) 밑그림으로 깔았어요. 끌어서 옮기고 휠로 크기를 맞춘 뒤 Enter, 그다음 그 위에 붓으로 그리세요."));
+    }
+    fn ul_open_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(p) = rfd::FileDialog::new().add_filter("그림 (PNG·JPG·BMP·WEBP)", &["png", "jpg", "jpeg", "bmp", "webp"]).pick_file() { self.load_underlay(ctx, &p); }
+    }
+    fn ul_panel(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let mut open = false; let mut clear = false;
+        match self.ul.as_mut() {
+            None => { ui.horizontal_wrapped(|ui| {
+                ui.label("밑그림");
+                if ui.button("그림 깔기… (PNG·JPG)").on_hover_text("그림 파일을 화면에 반투명으로 깔고 그 위에서 붓으로 따라 그려요. 물리에는 영향 없어요. Ctrl+O나 끌어다 놓기로도 돼요.").clicked() { open = true; }
+            }); }
+            Some(u) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(format!("밑그림: {}", u.name)).strong());
+                });
+                ui.add(egui::Slider::new(&mut u.alpha, 0.0..=1.0).text("불투명도"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut u.show, "보이기 (U)");
+                    ui.checkbox(&mut u.lines, "선만 (바탕 빼기)").on_hover_text("밝은 바탕은 투명하게, 어두운 선은 밝게 보여요. 끄면 원래 그림 그대로");
+                    if ui.add(egui::Button::new("위치·크기 맞추기").selected(u.adjust)).on_hover_text("켜면 끌어서 옮기고 휠로 크기를 바꿔요. Enter·Esc·오른쪽 클릭으로 끝").clicked() { u.adjust = !u.adjust; u.drag = None; if u.adjust { u.show = true; } }
+                    if ui.button("다른 그림…").clicked() { open = true; }
+                    if ui.button("지우기").clicked() { clear = true; }
+                });
+            }
+        }
+        if open { self.ul_open_dialog(&ctx); }
+        if clear { self.ul = None; }
     }
 
     // ───────────── 벡터 그림 (SVG 윤곽선을 재질로)
@@ -1052,6 +1138,12 @@ impl Tools {
         let ppc = (to_scr([1.0, 0.0]).x - to_scr([0.0, 0.0]).x).max(0.01);
         let white = egui::Color32::from_white_alpha(200);
         let st = egui::Stroke::new(1.5, white);
+        if let Some(u) = self.ul.as_ref().filter(|u| u.show || u.adjust) {
+            let (hw, hh) = (u.px[0] * u.scale / 2.0, u.px[1] * u.scale / 2.0);
+            let r = egui::Rect::from_min_max(to_scr([u.pos[0] - hw, u.pos[1] - hh]), to_scr([u.pos[0] + hw, u.pos[1] + hh]));
+            painter.image(if u.lines { u.tex_lines.id() } else { u.tex.id() }, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::from_white_alpha((u.alpha.clamp(0.0, 1.0) * 255.0) as u8));
+            if u.adjust { painter.rect_stroke(r, 0.0, egui::Stroke::new(1.5, egui::Color32::from_rgb(240, 172, 46)), egui::StrokeKind::Outside); }
+        }
         if let Some(c) = cur.filter(|_| hovered || self.press.is_some()) {
             let pm = self.stamp_mode;
             if pm == Some(StampMode::Place) {
@@ -1066,7 +1158,7 @@ impl Tools {
                 let col = if pm.is_some() { egui::Color32::from_rgb(111, 179, 224) } else { white };
                 painter.rect_stroke(egui::Rect::from_min_max(to_scr([ax as f32, ay as f32]), to_scr([bx as f32 + 1.0, by as f32 + 1.0])), 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
             }
-            if pm.is_none() && self.vimg.is_none() {
+            if pm.is_none() && self.vimg.is_none() && !self.ul.as_ref().is_some_and(|u| u.adjust) {
                 let (sel, dim) = self.preview_sel(ctx, eng);
                 let st = if dim { egui::Stroke::new(1.0, egui::Color32::from_white_alpha(130)) } else { st };
                 let area = matches!(sel, Sel::Tool(n) if ["attract", "repel", "vortex", "mix", "wind", "push", "vac"].contains(&n.as_str()));
@@ -1141,6 +1233,7 @@ impl Tools {
         };
         let mode_tag = match &self.vimg {
             Some(v) => Some(format!("벡터 그림 ({}): 끌어서 옮기기 · 휠 크기 · Shift+휠 선 굵기({:.0}칸) · Alt+휠 회전 · R 90° · H/V 뒤집기 · Enter 놓기 · Esc 취소", v.img.name, v.thick)),
+            None if self.ul.as_ref().is_some_and(|u| u.adjust) => Some("밑그림 맞추기: 끌어서 옮기기 · 휠 크기 · Enter/Esc/오른쪽 클릭 끝".to_string()),
             None => mode_tag,
         };
         let mut y = rect.max.y - 8.0;

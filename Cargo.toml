@@ -9,6 +9,7 @@ eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "de
 flate2 = "1.1.11"
 pollster = "1.0.3"
 png = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
 usvg = { version = "0.51", default-features = false, features = ["svgz"] }
 rfd = "0.18.0"
 serde = { version = "1.0.229", features = ["derive"] }
