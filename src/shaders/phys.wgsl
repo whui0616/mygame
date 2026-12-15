@@ -1602,8 +1602,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (elec < 0.5 && elecHit) { elec = 20.0; }
       else if (elec > 0.5) { elec -= 1.0; if (abs(elec - 16.0) < 0.5) { elec = 6.0; } }
     } else { elec = 0.0; }
+    // 신관은 쏜 탄에서만 걸린다(실제 신관은 발사 충격으로 장전): 맞기 전 이 입자가 100 m/s 넘게 날고 있었을 때만 적는다. 선반에 놓인 탄은 파편에 맞아도 예전처럼 장약이 직접 맞아야 터진다
+    if (FUZE_BODY && grp > 0.5 && vImp > ms2c(2.0) && length(P.zw) >= ms2c(100.0)) {
+      let k = SLP_FZ + (u.step & 1) * GSW * GSW + gIdx(grp); let st16 = u32(u.step) & 0xFFFFu;
+      let sp = u32(clamp(vImp * CELL_M * 60.0 * u.sub * 0.5, 0.0, 65535.0)); let old = slp[k];
+      if ((old >> 16u) != st16 || (old & 0xFFFFu) < sp) { slp[k] = (st16 << 16u) | sp; }
+    }
     // 충격 기폭: 감도 속도를 넘게 부딪히면 체력과 상관없이 터진다 (충격파가 폭약을 직접 기폭. 세부단계를 쪼개도 같게)
-    let shockOk = vImp * CELL_M * 60.0 * u.sub >= shockV(mat);
+    var shockOk = vImp * CELL_M * 60.0 * u.sub >= shockV(mat);
+    // 성형 작약탄은 머리 신관(압전)이 있어 빗맞아도 맞닿는 순간 터진다: 탄 몸이 FUZE_HEATC_V(기본 150 m/s) 넘게 부딪히면 (장약 자체 충격 감도 1000 m/s와 따로).
+    // 예전엔 비스듬한 앞판에 1050~1100 m/s로 맞으면 법선 속도가 문턱 아래라 튕겨 나가며 타기만 했다
+    // 탄 몸 충격 신관(FUZE_BODY): 덩어리(쏜 탄) 속 폭약은 자기가 직접 닿지 않아도, 지난 단계에 같은 덩어리의 껍질·머리가 감도 속도를 넘게 부딪혔으면 터진다.
+    // 머리 쇠가 먼저 맞아 탄이 느려진 뒤에야 폭약이 표적에 닿으면, 문턱 가까운 속도(성형 작약 1050~1100 m/s)에서 불발했다 (실제 충격파는 쇠 껍질을 타고 장약에 바로 전해진다)
+    if (FUZE_BODY && m3.y > 0.0 && grp > 0.5 && !shockOk) {
+      let fz = slp[SLP_FZ + ((u.step - 1) & 1) * GSW * GSW + gIdx(grp)];
+      if ((fz >> 16u) == (u32(u.step - 1) & 0xFFFFu) && f32(fz & 0xFFFFu) * 2.0 >= select(shockV(mat), FUZE_HEATC_V, mat == M_HEATC)) { shockOk = true; }
+    }
     if (m3.y > 0.0 && shockOk && !infinite) { detonate = true; }
     // 폭굉 면이 이 세부 단계에 여기까지 왔다 (detspread.wgsl: 폭속 × 시간만큼 번짐)
     if ((fl0 & F_DETGO) != 0 && m3.y > 0.0 && !infinite && !frozen) { detonate = true; }
