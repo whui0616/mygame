@@ -290,6 +290,8 @@ pub struct SaveLab {
     reset_src: Option<Src>,
     /// 그래픽 장치가 끊겨 다시 켜졌고 복구 파일을 불러오는 중 (불러온 뒤 안내 글)
     pub recovered: bool,
+    /// 불러온 SVG 파일 (main이 벡터 그림 놓기로 가져감)
+    pub vec_in: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -467,15 +469,22 @@ impl SaveLab {
                     }
                 }
                 Act::OpenFile => {
-                    let mut d = rfd::FileDialog::new().add_filter("파편 실험실 저장", &[EXT]);
+                    let mut d = rfd::FileDialog::new().add_filter("저장 파일 · 벡터 그림", &[EXT, "svg", "svgz"]).add_filter("파편 실험실 저장", &[EXT]).add_filter("벡터 그림 (SVG)", &["svg", "svgz"]);
                     if let Some(dir) = self.last_path.as_ref().and_then(|p| p.parent()) { d = d.set_directory(dir); }
-                    if let Some(p) = d.pick_file() { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.reset_src = Some(Src::File(p.clone())); self.last_path = Some(p); } }
+                    if let Some(p) = d.pick_file().filter(|p| !self.take_vec(p)) { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.reset_src = Some(Src::File(p.clone())); self.last_path = Some(p); } }
                 }
+                Act::LoadPath(p) if self.take_vec(&p) => {}
                 Act::LoadPath(p) => { if self.load_file(e, &p, &name(&p)) { changed = true; self.open = false; self.reset_src = Some(Src::File(p.clone())); self.last_path = Some(p); }
                     if std::mem::take(&mut self.recovered) { self.flash("그래픽카드가 끊겨서 게임을 다시 켜고 끊기기 직전 상태를 불러왔어요(일시정지). 원인은 shardlab-crash.txt에 남겼어요."); } }
             }
         }
         changed
+    }
+
+    /// SVG 파일이면 저장 파일로 읽지 않고 벡터 그림 놓기로 넘긴다 (main.rs가 vec_in을 가져감)
+    fn take_vec(&mut self, p: &Path) -> bool {
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if ext == "svg" || ext == "svgz" { self.vec_in = Some(p.to_path_buf()); self.open = false; true } else { false }
     }
 
     fn load_file(&mut self, e: &mut Engine, p: &Path, label: &str) -> bool {
