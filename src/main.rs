@@ -95,9 +95,9 @@ impl App {
         // 그래픽 장치가 끊겨 다시 켜진 것이면: 끊기기 직전에 읽어 둔 상태를 불러온다 (불러온 뒤 일시정지)
         if let Some(p) = std::env::var_os("SHARDLAB_RECOVER").map(std::path::PathBuf::from).filter(|p| p.exists()) { save.load_path(p); save.recovered = true; }
         else if std::env::var("SHARDLAB_RELAUNCH_N").is_ok() { save.flash("그래픽카드가 끊겨서 게임을 다시 켰어요. 끊기기 전 상태는 못 읽었어요."); }
-        // exe에 SVG 파일을 끌어다 놓거나 "연결 프로그램"으로 열면 벡터 그림 놓기로 시작
+        // exe에 SVG·그림 파일을 끌어다 놓거나 "연결 프로그램"으로 열면 벡터 그림 놓기·밑그림으로 시작
         save.vec_in = std::env::args_os().skip(1).map(std::path::PathBuf::from)
-            .find(|p| p.exists() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")));
+            .find(|p| p.exists() && p.extension().is_some_and(|e| ["svg", "svgz", "png", "jpg", "jpeg", "bmp", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x))));
         Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false }
     }
 }
@@ -160,7 +160,7 @@ impl App {
             ("실행", &[("Space", "일시정지 / 계속"), ("F (누르고 있기)", "한 칸씩 천천히 진행"), ("- / =", "재생 속도 한 단계 느리게 / 빠르게"), ("1 ~ 9", "보기 전환 (평소, 기압, 온도, 충격 강도, 공기 흐름, 방사선, 잔상, 산소, 입자만: 불·연기·빛 효과 없이 입자 점만)")]),
             ("저장·장면", &[("Ctrl+S (위쪽 저장 버튼)", "저장·불러오기 창 (기본 장면도 여기, 저장 폴더 열기)"), ("Ctrl+O", "파일 열기"), ("Ctrl+Z", "되돌리기"), ("Ctrl+Y", "다시 하기 (Ctrl+Shift+Z도 됨)"), ("Ctrl+R / F5 (위쪽 재시작 버튼)", "마지막으로 불러오거나 저장한 상태로 리셋 (아직 없으면 켰을 때 처음 화면)"), ("Ctrl+Delete", "전부 지우기 (Ctrl+Z로 되돌릴 수 있음)")]),
             ("화면", &[("B", "오른쪽 패널 접기 / 펼치기"), ("F11", "전체 화면 / 창 모드"), ("P", "주기율표"), ("Z", "돋보기 켜기 / 끄기"), ("0 / Home", "확대 원래대로"), ("F1", "이 창 열기 / 닫기")]),
-            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("Ctrl+O / 끌어다 놓기", "SVG 벡터 그림 불러오기: 윤곽선만 왼쪽 버튼 재질로 (끌기 옮기기 · 휠 크기 · Shift+휠 선 굵기 · Alt+휠 회전 · R/H/V · Enter 놓기 · Esc 취소)"), ("휠 / [ ]", "붓 크기 (가로·세로 같이)"), ("Shift+휠", "붓 가로만 늘이기·줄이기 (타원 붓)"), ("Alt+휠", "붓 세로만 늘이기·줄이기 (타원 붓)"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("W", "붙이기 도구: 문지른 자리에서 맞닿은 재질끼리 결합해 한 물체로 (다시 W: 원래 도구로)"), ("Shift+W", "떼기 도구: 문지른 자리의 다른 재질 사이 결합 끊기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
+            ("그리기", &[("Ctrl+C", "영역 끌어서 복사 (온도·결합·고정도 같이)"), ("Ctrl+X", "영역 끌어서 잘라내기"), ("Ctrl+V", "붙이기 (클릭해서 놓기)"), ("U", "밑그림 보이기·숨기기 (PNG·JPG를 Ctrl+O나 끌어다 놓기로 깔면 반투명 밑그림, 그 위에 붓으로 따라 그리기)"), ("Ctrl+O / 끌어다 놓기", "SVG 벡터 그림 불러오기: 윤곽선만 왼쪽 버튼 재질로 (끌기 옮기기 · 휠 크기 · Shift+휠 선 굵기 · Alt+휠 회전 · R/H/V · Enter 놓기 · Esc 취소)"), ("휠 / [ ]", "붓 크기 (가로·세로 같이)"), ("Shift+휠", "붓 가로만 늘이기·줄이기 (타원 붓)"), ("Alt+휠", "붓 세로만 늘이기·줄이기 (타원 붓)"), ("Tab", "붓 모양 바꾸기"), ("G", "잡기 도구: 덩어리를 눌러 끌기, 실행 중엔 놓으면 던져짐 (다시 G: 원래 도구로)"), ("W", "붙이기 도구: 문지른 자리에서 맞닿은 재질끼리 결합해 한 물체로 (다시 W: 원래 도구로)"), ("Shift+W", "떼기 도구: 문지른 자리의 다른 재질 사이 결합 끊기"), ("Q", "고정 그리기 켜기 / 끄기"), ("S", "영역 복사"), ("X", "영역 잘라내기"), ("L", "복사한 것 붙이기"), ("R / H / V", "붙이기 중 돌리기 / 좌우 뒤집기 / 상하 뒤집기"), ("Esc", "취소")]),
             ("발사 도구", &[("좌클릭+끌기", "누른 물체 하나를 끈 방향으로 쏘기 (빈 곳: 등록한 탄)"), ("Shift+끌기", "영역 상자 그리기 (안의 고체를 한 탄으로 묶음)"), ("상자 안을 끌기", "그 영역을 쏘기. 상자는 남아서 다시 끌면 같은 탄이 또 나감"), ("Shift+클릭", "영역 상자 지우기")]),
         ];
         egui::Window::new("단축키").open(&mut open).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -435,7 +435,7 @@ impl eframe::App for App {
 
         self.save.window(&ctx);
         // 불러오기·재시작 뒤에는 일시정지로 시작 (사용자 요청)
-        if let Some(p) = self.save.vec_in.take() { self.tools.load_vec(&p); }
+        if let Some(p) = self.save.vec_in.take() { self.tools.open_path(&ctx, &p); }
         if self.save.apply(&mut self.eng) { self.tools.clear_occ(); self.tools.rebuild_occ(&self.eng); self.shooter.reset(); self.grabber.reset(); self.running = false; }
         // 저장 창에서 고른 기본 장면, 또는 기본 장면으로 리셋(Ctrl+R)
         if let Some(k) = self.save.scene_req.take() {
