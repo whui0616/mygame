@@ -727,7 +727,7 @@ fn probe_scene(e: &mut Engine, sc: &str) {
             if k > 1 && k % 3 == 0 && k <= 120 { let (l, r, t, _b, _bt) = BOX.with(|c| *c.borrow()); e.read_sync(); let mut out: std::collections::BTreeMap<String, usize> = Default::default(); let mut nwall = 0;
                 let st = e.db.id("STEEL");
                 for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let mi = q[0] as usize; if mi == st { nwall += 1; continue; }
-                    if p[0] < l as f32 - 0.5 || p[0] > r as f32 + 1.5 || p[1] < t as f32 - 0.5 { *out.entry(e.db.mats[mi].name.clone()).or_default() += 1; } }
+                    if p[0] < l as f32 - 0.5 || p[0] > r as f32 + 1.5 || p[1] < t as f32 - 0.5 { *out.entry(e.db.mats[mi].name.clone()).or_default() += 1; if std::env::var("PROBE_BOX_WHO").is_ok() && k == 27 && e.db.mats[mi].name == "피" { println!("  밖 피 #{s} ({:.1},{:.1}) v({:.2},{:.2})", p[0], p[1], p[2], p[3]); } } }
                 println!("box f{k}: 강철 {nwall} · 상자 밖 {:?}", out); }
         }
         if let Some(f) = std::env::var("PROBE_BOMB").ok().and_then(|v| v.parse::<usize>().ok()) {
