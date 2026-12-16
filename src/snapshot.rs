@@ -240,9 +240,16 @@ impl History {
 /// - 100%: dt=1, 보통 세부 단계.
 /// 공기·방사선 마당은 게임 시간이 한 프레임만큼 찰 때마다 한 번 돈다.
 /// step_speed: F(한 칸)를 누르고 있는 동안 쓰는 속도(%). 화면 프레임마다 이 속도로 이어서 진행한다
-pub struct TimeCtl { pub speed: f32, pub step_speed: f32, acc: f32, air_acc: f32 }
-impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, step_speed: 1.0, acc: 0.0, air_acc: 0.0 } } }
+/// gate_*: 느린 속도(SPEED_GATE 미만)에서 손으로 한 번에 SPEED_GATE 이상으로 올리지 못하게 막는 잠금.
+/// 막히면 바로 아래(9.9%)에서 멈추고, 손을 뗀 뒤 GATE_WIN초 안에 한 번 더 올리면 그때 넘어간다
+/// (실수로 바를 건드려 100%로 뛰면 부하가 몰려 그래픽 장치가 끊겼음, 사용자 요청 12-16)
+pub struct TimeCtl { pub speed: f32, pub step_speed: f32, acc: f32, air_acc: f32, gate_pending: bool, gate_armed: Option<std::time::Instant> }
+impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, step_speed: 1.0, acc: 0.0, air_acc: 0.0, gate_pending: false, gate_armed: None } } }
 pub const SPEED_MIN: f32 = 0.01;
+/// 이 속도(%) 미만에서 이 이상으로 올리려면 한 번 더 눌러야 한다
+pub const SPEED_GATE: f32 = 10.0;
+/// 막힌 뒤 손을 떼고 다시 누르면 넘어가는 시간(초)
+const GATE_WIN: f32 = 4.0;
 /// 세부 단계 시간 간격의 하한 (속도 1%에 해당)
 const DT_MIN: f32 = 0.01;
 /// 1% 미만은 0.01% 단위, 그 위는 0.1% 단위로 반올림
@@ -250,6 +257,31 @@ fn snap_speed(v: f32) -> f32 { if v < 0.995 { (v * 100.0).round() / 100.0 } else
 const LADDER: [f32; 16] = [0.0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0];
 impl TimeCtl {
     pub fn set(&mut self, v: f32) { self.speed = if v <= 0.0 { 0.0 } else { snap_speed(v).clamp(SPEED_MIN, 100.0) }; }
+    /// 손으로 바꾸는 속도(바·숫자 칸·100% 버튼·= 키): SPEED_GATE 미만에서 그 이상으로 가려면 한 번 더.
+    /// 처음엔 SPEED_GATE 바로 아래에서 멈추고, 손을 뗀 뒤(gate_tick) GATE_WIN초 안에 다시 올리면 넘어간다
+    pub fn ui_set(&mut self, v: f32) {
+        let up = self.speed < SPEED_GATE && snap_speed(v.max(0.0)) >= SPEED_GATE;
+        if up && !self.gate_open() {
+            self.set(SPEED_GATE - 0.1);
+            self.gate_pending = true;
+            self.gate_armed = None;
+            return;
+        }
+        if up { self.gate_armed = None; self.gate_pending = false; }
+        self.set(v);
+    }
+    /// 막힌 뒤 한 번 더 누르면 넘어가는 중인지
+    fn gate_open(&self) -> bool { !self.gate_pending && self.gate_armed.is_some_and(|t| t.elapsed().as_secs_f32() < GATE_WIN) }
+    /// 매 프레임: 막힌 조작에서 손(마우스)을 떼면 다음 한 번을 열어 둔다. 시간이 지나면 다시 잠근다
+    pub fn gate_tick(&mut self, pointer_down: bool) {
+        if self.gate_pending && !pointer_down { self.gate_pending = false; self.gate_armed = Some(std::time::Instant::now()); }
+        if self.gate_armed.is_some_and(|t| t.elapsed().as_secs_f32() >= GATE_WIN) { self.gate_armed = None; }
+        if self.speed >= SPEED_GATE { self.gate_pending = false; self.gate_armed = None; }
+    }
+    /// 잠금 표시용: (막혀서 손 떼기 기다림, 열려 있으면 남은 초)
+    pub fn gate_state(&self) -> (bool, Option<f32>) {
+        (self.gate_pending, self.gate_armed.map(|t| (GATE_WIN - t.elapsed().as_secs_f32()).max(0.0)))
+    }
     /// 이번 프레임: (세부 단계 수, 시간 간격)
     pub fn steps(&mut self, base: u32, running: bool) -> (u32, f32) {
         if !running || self.speed <= 0.0 { self.acc = 0.0; return (0, 1.0); }
@@ -280,7 +312,7 @@ impl TimeCtl {
     pub fn nudge(&mut self, up: bool) {
         let s = self.speed;
         let v = if up { LADDER.iter().copied().find(|&x| x > s + 1e-4).unwrap_or(100.0) } else { LADDER.iter().rev().copied().find(|&x| x < s - 1e-4).unwrap_or(0.0) };
-        self.set(v);
+        self.ui_set(v);
     }
     /// 세부 단계 n번을 시간 간격 dt로 돌린다. 0이면 움직이지 않고, 도구만 쓰는 중이면 멈춘 채 도구만 적용한다.
     pub fn run(&mut self, e: &mut Engine, n: u32, dt: f32) {
@@ -391,16 +423,39 @@ impl SaveLab {
         // 0.01%~100% 로그 눈금이라 기본 폭(100px)으로는 세밀하게 맞추기 어려워서 길게
         ui.spacing_mut().slider_width = 420.0;
         let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=100.0).logarithmic(true).show_value(false).text("속도")).on_hover_text(tip);
-        if r.changed() { self.time.set(v); }
+        if r.changed() { self.time.ui_set(v); }
         let mut d = self.time.speed; let (ds, dd) = if d < 1.0 { (0.01, 2) } else { (0.1, 1) };
-        if ui.add(egui::DragValue::new(&mut d).range(0.0..=100.0).speed(ds).max_decimals(2).min_decimals(dd).suffix("%")).on_hover_text(tip).changed() { self.time.set(d); }
-        if ui.small_button("100%").clicked() { self.time.set(100.0); }
+        if ui.add(egui::DragValue::new(&mut d).range(0.0..=100.0).speed(ds).max_decimals(2).min_decimals(dd).suffix("%")).on_hover_text(tip).changed() { self.time.ui_set(d); }
+        if ui.small_button("100%").clicked() { self.time.ui_set(100.0); }
+        self.gate_ui(ui, &r);
         // 맵 재시작: Ctrl+R / F5와 같다 (마지막으로 불러오거나 저장한 상태로)
         if ui.button("재시작").on_hover_text("마지막으로 불러오거나 저장한 상태로 되돌려요 (Ctrl+R / F5). Ctrl+Z로 다시 돌아갈 수 있어요.").clicked() { self.acts.push(Act::Reset); }
         // 저장 창 (Ctrl+S와 같다): 이름 붙여 저장, 내 저장 목록, 기본 장면, 파일 열기
         if ui.button("저장").on_hover_text("저장·불러오기 창 (Ctrl+S): 이름 적고 Enter로 저장, 내 저장 목록, 기본 장면, 파일 열기").clicked() { if self.open { self.open = false; } else { self.open_win(); } }
         let mut f = self.time.step_speed; let (fs, fd) = if f < 1.0 { (0.01, 2) } else { (0.1, 1) };
         if ui.add(egui::DragValue::new(&mut f).range(SPEED_MIN..=100.0).speed(fs).max_decimals(2).min_decimals(fd).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = snap_speed(f).clamp(SPEED_MIN, 100.0); }
+    }
+
+    /// 10% 잠금 표시: 느린 속도일 때 바 위 10% 자리에 주황 금, 막히면 안내 글
+    fn gate_ui(&mut self, ui: &mut egui::Ui, bar: &egui::Response) {
+        let down = ui.input(|i| i.pointer.any_down());
+        self.time.gate_tick(down);
+        if self.time.speed >= SPEED_GATE { return; }
+        let orange = egui::Color32::from_rgb(255, 170, 60);
+        // 바의 10% 자리 (로그 눈금 0.01~100%: 손잡이 반지름만큼 안쪽에서 비례)
+        let h = ui.spacing().interact_size.y; let rad = h / 2.5;
+        let (x0, x1) = (bar.rect.left() + rad, bar.rect.left() + ui.spacing().slider_width - rad);
+        let t = ((SPEED_GATE / SPEED_MIN).ln() / (100.0 / SPEED_MIN).ln()).clamp(0.0, 1.0);
+        let x = x0 + (x1 - x0) * t; let cy = bar.rect.top() + h / 2.0;
+        let (pending, open) = self.time.gate_state();
+        let col = if open.is_some() { egui::Color32::from_rgb(120, 220, 120) } else { orange };
+        ui.painter().line_segment([egui::pos2(x, cy - h * 0.45), egui::pos2(x, cy + h * 0.45)], egui::Stroke::new(2.0, col));
+        let tip = "느린 속도(10% 미만)에서 실수로 바를 건드려 갑자기 빨라지면 부하가 몰려 꺼질 수 있어서 잠가 뒀어요.\n10% 위로 올리면 처음엔 9.9%에서 멈추고, 손을 뗀 뒤 4초 안에 한 번 더 올리면(바·숫자 칸·100% 버튼·= 키) 넘어가요.";
+        let (txt, c) = if pending { ("10%↑ 잠김: 손 떼고 한 번 더".to_string(), orange) }
+            else if let Some(s) = open { (format!("한 번 더 올리면 10%↑ ({:.0}초)", s.ceil()), egui::Color32::from_rgb(120, 220, 120)) }
+            else { ("10%↑ 잠김".to_string(), egui::Color32::from_gray(150)) };
+        ui.label(egui::RichText::new(txt).color(c).size(12.0)).on_hover_text(tip);
+        if open.is_some() { ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); }
     }
 
     /// 저장 폴더를 다시 읽는다 (바뀌지 않은 파일의 미리보기는 그대로 씀)
@@ -799,5 +854,31 @@ mod save_name_tests {
         assert_eq!(names, vec!["3번 칸".to_string(), "5번 칸".to_string(), "slot5".to_string()]);
         assert_eq!(std::fs::read(d.join(format!("5번 칸.{EXT}"))).unwrap(), b"keep");
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+    #[test]
+    fn slow_speed_needs_second_press_to_pass_10() {
+        let mut t = TimeCtl::default();
+        t.set(0.5);
+        // 끄는 중(손 누름): 한 번에 100%로 못 감, 계속 끌어도 9.9%
+        t.ui_set(100.0); assert_eq!(t.speed, 9.9);
+        t.gate_tick(true); t.ui_set(100.0); assert_eq!(t.speed, 9.9);
+        // 10% 아래 안에서는 그대로 움직임
+        t.ui_set(3.0); assert_eq!(t.speed, 3.0);
+        // 손을 떼면 다음 한 번이 열림
+        t.gate_tick(false); t.ui_set(100.0); assert_eq!(t.speed, 100.0);
+        // 10% 이상이면 막지 않음
+        t.ui_set(20.0); assert_eq!(t.speed, 20.0);
+        // = 키: 5% → 10%는 9.9%에서 멈추고, 다음 = 에서 10%
+        t.set(5.0); t.nudge(true); assert_eq!(t.speed, 9.9);
+        t.gate_tick(false); t.nudge(true); assert_eq!(t.speed, 10.0);
+        // 열림 뒤 한 번 쓰면 다시 잠김
+        t.set(1.0); t.gate_tick(false); t.ui_set(50.0); assert_eq!(t.speed, 9.9);
+        // 내리는 것과 불러오기(set)는 안 막음
+        t.set(0.2); t.set(100.0); assert_eq!(t.speed, 100.0);
     }
 }
