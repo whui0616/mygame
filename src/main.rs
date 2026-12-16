@@ -699,6 +699,37 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         }
         // PROBE_BOMB=프레임: 사용자 영상(12-12) 재현. 왼쪽에서 복합 탄(뇌관 앞 1줄 + 파편 폭약 + 강철 뒤)을 PROBE_BOMB_MS(350) m/s로 몸통 높이(PROBE_BOMB_Y 150)에 쏜다.
         // 뒤로 프레임마다 인체 조직 입자의 질량 가중 평균 속도·최고 속도·운동 에너지와 탄 쪽 운동량을 찍는다
+        // PROBE_BOX=t (PROBE_BOMB와 같이): 사용자 신고(12-16) '인체 조각이 전차 장갑을 뚫고 나옴' 재현. 첫 프레임에 인체(와 쏘는 자리 PROBE_BOMB_X)를 둘러싼
+        // 두께 t칸 강철 상자(한 덩어리, 고정 없음, 바닥은 세상 바닥)를 그리고, 폭발 뒤 3프레임마다 상자 밖(벽 바깥 면 너머)으로 나간 입자를 재질별로 센다
+        if let Some(bt) = std::env::var("PROBE_BOX").ok().and_then(|v| v.parse::<i32>().ok()) {
+            if k == 1 { e.read_sync(); let (mut x0, mut x1, mut y0) = (1e9f32, -1e9f32, 1e9f32);
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let mi = q[0] as usize; if !e.db.mats[mi].name.is_empty() && ["SKIN","BONE","BRAIN","MUSCLE","FAT","ORGAN"].iter().any(|kk| e.db.ids.get(*kk) == Some(&mi)) { let p = e.rb.data[s * 8]; x0 = x0.min(p[0]); x1 = x1.max(p[0]); y0 = y0.min(p[1]); } }
+                let bx: f32 = std::env::var("PROBE_BOMB_X").ok().and_then(|v| v.parse().ok()).unwrap_or(250.0); x0 = x0.min(bx);
+                let (l, r, t, b) = (x0 as i32 - 6 - bt, x1 as i32 + 8, y0 as i32 - 10 - bt, e.h as i32 - 5);
+                let st = e.db.id("STEEL"); let g = e.new_group();
+                for y in t..=b { for x in l..=r { if x < l + bt || x > r - bt || y < t + bt { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, engine::SpawnOpt { group: g, flags: if std::env::var("PROBE_BOX_PIN").is_ok() { engine::F_PIN } else { 0 }, ..Default::default() }); } } }
+                BOX.with(|c| *c.borrow_mut() = (l, r, t, b, bt)); println!("상자: x {l}..{r} y {t}..{b} 두께 {bt} 덩어리 {g}"); }
+            // PROBE_BOX_SHOT=재질: 3프레임에 오른쪽 벽 안쪽 위쪽에서 그 재질 낱개 입자를 5·12·50·200 m/s로 오른쪽 벽에 쏜다 (폭발 없이 한 입자 시험)
+            if k == 3 { if let Ok(m) = std::env::var("PROBE_BOX_SHOT") { let (_l, r, t, _b, _bt) = BOX.with(|c| *c.borrow()); let mi = e.db.id(&m);
+                for (row, ms) in [5.0f32, 12.0, 50.0, 200.0].iter().enumerate() { let v = engine::ms_to_cells(*ms, e.db.sub as u32);
+                    let sg = if std::env::var("PROBE_BOX_SHOTG").is_ok() { e.new_group() } else { 0.0 }; let sf = std::env::var("PROBE_BOX_SHOTF").ok().and_then(|x| x.parse::<i32>().ok()).unwrap_or(0); let id = e.spawn(r as f32 - 12.5, t as f32 + 6.5 + row as f32 * 4.0, mi, engine::SpawnOpt { vx: v, group: sg, flags: sf, ..Default::default() }); println!("한 입자 {m} {ms} m/s id {:?}", id); } } }
+            if k == 3 { if let Some(d) = std::env::var("PROBE_BOX_DT").ok().and_then(|v| v.parse::<f32>().ok()) { e.dt = d; } }
+            if k >= 4 && (k % 2 == 0 || std::env::var("PROBE_BOX_DT").is_ok()) && k <= 60 && std::env::var("PROBE_BOX_SHOT").is_ok() { let (_l, r, t, _b, _bt) = BOX.with(|c| *c.borrow()); e.read_sync(); let mi = e.db.id(&std::env::var("PROBE_BOX_SHOT").unwrap());
+                let mut line = String::new(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != mi { continue; } let sfl = std::env::var("PROBE_BOX_SHOTF").ok().and_then(|x| x.parse::<i32>().ok()).unwrap_or(0); if sfl != 0 && (e.rb.data[s * 8 + 2][1] as i32 & sfl) == 0 { continue; } let p = e.rb.data[s * 8]; if p[1] < t as f32 + 22.0 { line += &format!(" ({:.2},{:.1} v{:.2} fl{:x} T{:.0} hp{:.1})", p[0] - r as f32, p[1], p[2], e.rb.data[s * 8 + 2][1] as i32, q[1], q[2]); } }
+                println!("한 입자 f{k} (x는 오른쪽 벽 기준):{line}"); }
+            if k >= 5 && k <= 12 && std::env::var("PROBE_BOX_TR").is_ok() { let (l, r, t, _b, _bt) = BOX.with(|c| *c.borrow()); e.read_sync(); let st = e.db.id("STEEL");
+                let cur: Vec<[f32; 4]> = (0..e.rb.n).map(|s| e.rb.data[s * 8]).collect();
+                BOXP.with(|bp| { let prev = bp.borrow(); let mut shown = 0;
+                    for s in 0..e.rb.n.min(prev.len()) { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 || q[0] as usize == st { continue; } let p = cur[s]; let pp = prev[s];
+                        let outN = p[0] > r as f32 + 1.5 || p[1] < t as f32 - 0.5 || p[0] < l as f32 - 0.5; let inP = pp[0] <= r as f32 + 1.5 && pp[1] >= t as f32 - 0.5 && pp[0] >= l as f32 - 0.5 && pp[0] > l as f32 + 2.0;
+                        if outN && inP && shown < 8 { shown += 1; let rr = e.rb.data[s * 8 + 2]; println!("  넘음 f{k} #{s} {} ({:.1},{:.1})→({:.1},{:.1}) v({:.2},{:.2}) 깃발 {:x} 덩어리 {}", e.db.mats[q[0] as usize].name, pp[0], pp[1], p[0], p[1], p[2], p[3], rr[1] as i32, rr[0]); } } });
+                BOXP.with(|bp| *bp.borrow_mut() = cur); }
+            if k > 1 && k % 3 == 0 && k <= 120 { let (l, r, t, _b, _bt) = BOX.with(|c| *c.borrow()); e.read_sync(); let mut out: std::collections::BTreeMap<String, usize> = Default::default(); let mut nwall = 0;
+                let st = e.db.id("STEEL");
+                for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let mi = q[0] as usize; if mi == st { nwall += 1; continue; }
+                    if p[0] < l as f32 - 0.5 || p[0] > r as f32 + 1.5 || p[1] < t as f32 - 0.5 { *out.entry(e.db.mats[mi].name.clone()).or_default() += 1; } }
+                println!("box f{k}: 강철 {nwall} · 상자 밖 {:?}", out); }
+        }
         if let Some(f) = std::env::var("PROBE_BOMB").ok().and_then(|v| v.parse::<usize>().ok()) {
             let bms: f32 = std::env::var("PROBE_BOMB_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(350.0);
             if k == f { let (pr, fr, st) = (e.db.id("PRIMER"), e.db.id("FRAG"), e.db.id("STEEL")); let g = e.new_group(); let v = engine::ms_to_cells(bms, e.db.sub as u32);
@@ -902,6 +933,8 @@ fn label_color(c: [u8; 3]) -> egui::Color32 {
 /// 오른쪽 패널 너비 (고정)
 const SIDE_W: f32 = 262.0;
 
+thread_local! { static BOXP: std::cell::RefCell<Vec<[f32; 4]>> = std::cell::RefCell::new(Vec::new()); }
+thread_local! { static BOX: std::cell::RefCell<(i32, i32, i32, i32, i32)> = std::cell::RefCell::new((0, 0, 0, 0, 0)); }
 fn main() -> eframe::Result {
     // 꺼질 때 원인을 남긴다: exe 옆 shardlab-crash.txt (그래픽 장치 끊김 등도 여기 찍힘)
     let prev = std::panic::take_hook();
