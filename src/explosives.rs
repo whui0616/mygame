@@ -412,3 +412,36 @@ pub fn melt_probe(e: &mut crate::engine::Engine, key: &str) {
     // HM_TWICE=1: 장면을 다시 깔고(재시작 버튼처럼) 같은 장약을 한 번 더 터뜨린다 (지난 폭발이 남긴 pg 값이 새 입자에 남는지)
     if std::env::var("HM_TWICE").is_ok() && std::env::var("HM_AGAIN").is_err() { unsafe { std::env::set_var("HM_AGAIN", "1"); for kv in std::env::var("HM_TWICE").unwrap_or_default().split(';').filter(|x| x.contains('=')) { let (k, v) = kv.split_once('=').unwrap(); if v.is_empty() { std::env::remove_var(k); } else { std::env::set_var(k, v); } } } if std::env::var("HM_NORESET").is_ok() { for _ in 0..30 { e.frame(true, false); } } else if std::env::var("HM_RELOAD").is_ok() { let b = crate::snapshot::encode_cpu(e, 1.0); e.reset(); let _ = crate::snapshot::decode(e, &b); } else { e.reset(); } println!("--- 다시 깔고 한 번 더"); let k2 = std::env::var("HM_KEY2").unwrap_or(key.to_string()); melt_probe(e, &k2); }
 }
+
+/// 재시작하면 폭약이 저절로 터지던 신고 재현: PROBE_SCENE=rsdet:장면. 바닥 위에 화약·HMX 덩이(안 건드림)와 PETN 장약을 놓고 저장(재시작 기준) →
+/// PETN에 불 → RS_N프레임 돌림 → 저장 상태로 되돌림(재시작 버튼과 같은 불러오기) → RS_AFTER프레임 동안 화약·HMX가 저절로 터지거나 타는지 센다.
+/// RS_TIME=%: 슬로모션, RS_SHOT=1: 폭발 대신 강철 탄을 쏨, RS_REP=k: 폭발→재시작을 k번 되풀이
+pub fn restart_probe(e: &mut crate::engine::Engine, key: &str) {
+    use crate::engine::SpawnOpt;
+    let s = crate::scenes::build(&e.db, key).expect("장면"); crate::scenes::commit(e, &s);
+    let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+    let (gp, hmx, petn, st) = (e.db.id("GUNPOW"), e.db.id("HMX"), e.db.id("PETN"), e.db.id("STEEL"));
+    let g = e.new_group();
+    for y in 185..199 { for x in 40..300 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: g, flags: crate::engine::F_PIN, ..Default::default() }); } }
+    if std::env::var("RS_NOGP").is_err() { for y in 175..185 { for x in 60..70 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, gp, SpawnOpt::default()); } } }
+    let hx = env("RS_HX", 110.0) as i32;
+    for y in 175..185 { for x in hx..hx + 10 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, hmx, SpawnOpt::default()); } }
+    let px = env("RS_PX", 200.0) as i32;
+    for y in 177..185 { for x in px..px + 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, petn, SpawnOpt::default()); } }
+    for _ in 0..4 { e.frame(true, false); e.read_sync(); }
+    let save = crate::snapshot::encode_cpu(e, 1.0);
+    let count = |e: &mut crate::engine::Engine| { e.read_sync(); let (mut ngp, mut nh, mut gas, mut hot, mut burn) = (0, 0, 0, 0, 0); let pg = e.db.id("PGAS");
+        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } let m = q[0] as usize; let fl = e.rb.data[i * 8 + 2][1] as i32;
+            if m == gp { ngp += 1; if q[1] > 100.0 { hot += 1; } if fl & (16 | 16384 | 256) != 0 { burn += 1; } } if m == hmx { nh += 1; if q[1] > 100.0 { hot += 1; } if fl & (16 | 16384 | 256) != 0 { burn += 1; } } if m == pg { gas += 1; } }
+        (ngp, nh, gas, hot, burn) };
+    println!("처음 (화약, HMX, 화약 가스, 뜨거운 화약·HMX, 타는·폭굉 깃발) {:?}", count(e));
+    let mut tc = crate::snapshot::TimeCtl::default(); tc.set(env("RS_TIME", 100.0)); let base = e.sub_steps.max(1);
+    let mut step = |e: &mut crate::engine::Engine, tc: &mut crate::snapshot::TimeCtl| { if env("RS_TIME", 100.0) < 100.0 { let (n, dt) = tc.steps(base, true); tc.run(e, n, dt); } else { e.frame(true, false); } };
+    for rep in 0..env("RS_REP", 1.0) as usize {
+        if std::env::var("RS_SHOT").is_ok() { let v = crate::armor::ms_to_cells(env("RS_V", 1500.0)); for y in 170..174 { for x in 150..160 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { vx: v * 0.7, vy: v * 0.7, ..Default::default() }); } } }
+        else { e.spawn(px as f32 - 0.5, 184.5, petn, SpawnOpt { temp: Some(3000.0), ..Default::default() }); }
+        for k in 0..env("RS_N", 10.0) as usize { step(e, &mut tc); if k % 5 == 4 { println!("  [{rep}] 폭발 f{k:02} {:?}", count(e)); } }
+        let r = crate::snapshot::decode(e, &save); println!("--- 재시작 {:?}", r.as_ref().map(|x| x.1.clone()).err()); if std::env::var("RS_POKE").is_ok() { for _ in 0..3 { step(e, &mut tc); let _ = count(e); } let hx = env("RS_HX", 110.0); e.spawn(hx - 0.5, 180.5, hmx, SpawnOpt { temp: Some(3000.0), ..Default::default() }); }
+        for k in 0..env("RS_AFTER", 30.0) as usize { step(e, &mut tc); let c = count(e); if k < 3 || k % 5 == 4 || c.2 > 0 || c.4 > 0 { println!("  [{rep}] 재시작 뒤 f{k:02} {c:?}"); } }
+    }
+}
