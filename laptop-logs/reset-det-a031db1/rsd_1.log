@@ -1,0 +1,26 @@
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU (Vulkan, DiscreteGpu)
+처음 (화약, HMX, 화약 가스, 뜨거운 화약·HMX, 타는·폭굉 깃발) (100, 100, 0, 0, 0)
+재시작 뒤 9프레임: PETN#7736 (200.5,184.5) 지난 T22 v0 m/s 깃발 0 aux 0 → 지금 PETN T166 깃발 16384 | 둘레: 강철#3999 T22 v0 fl1 d1.4, 강철#4000 T22 v0 fl1 d1.0, 강철#4001 T22 v0 fl1 d1.4, 강철#4260 T22 v0 fl1 d2.0, PETN#7720 T22 v0 fl0 d2.0, PETN#7728 T22 v0 fl0 d1.0, PETN#7729 T22 v0 fl0 d1.4, PETN#7737 T22 v0 fl0 d1.0, PETN#7738 T22 v0 fl0 d2.0
+  [0] 폭발 f04 (100, 100, 0, 0, 0)
+재시작 뒤 19프레임: PETN#7680 (200.5,177.5) 지난 T23 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7681 T23 v0 fl0 d1.0, PETN#7682 T23 v0 fl0 d2.0, PETN#7688 T24 v0 fl0 d1.0, PETN#7689 T24 v0 fl0 d1.4, PETN#7696 T27 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7681 (201.5,177.5) 지난 T23 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7680 T23 v0 fl0 d1.0, PETN#7682 T23 v0 fl0 d1.0, PETN#7683 T22 v0 fl0 d2.0, PETN#7688 T24 v0 fl0 d1.4, PETN#7689 T24 v0 fl0 d1.0, PETN#7690 T24 v0 fl0 d1.4, PETN#7697 T27 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7682 (202.5,177.5) 지난 T23 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7680 T23 v0 fl0 d2.0, PETN#7681 T23 v0 fl0 d1.0, PETN#7683 T22 v0 fl0 d1.0, PETN#7684 T22 v0 fl0 d2.0, PETN#7689 T24 v0 fl0 d1.4, PETN#7690 T24 v0 fl0 d1.0, PETN#7691 T23 v0 fl0 d1.4, PETN#7698 T26 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7683 (203.5,177.5) 지난 T22 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7681 T23 v0 fl0 d2.0, PETN#7682 T23 v0 fl0 d1.0, PETN#7684 T22 v0 fl0 d1.0, PETN#7685 T22 v0 fl0 d2.0, PETN#7690 T24 v0 fl0 d1.4, PETN#7691 T23 v0 fl0 d1.0, PETN#7692 T23 v0 fl0 d1.4, PETN#7699 T24 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7684 (204.5,177.5) 지난 T22 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7682 T23 v0 fl0 d2.0, PETN#7683 T22 v0 fl0 d1.0, PETN#7685 T22 v0 fl0 d1.0, PETN#7686 T22 v0 fl0 d2.0, PETN#7691 T23 v0 fl0 d1.4, PETN#7692 T23 v0 fl0 d1.0, PETN#7693 T22 v0 fl0 d1.4, PETN#7700 T23 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7685 (205.5,177.5) 지난 T22 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7683 T22 v0 fl0 d2.0, PETN#7684 T22 v0 fl0 d1.0, PETN#7686 T22 v0 fl0 d1.0, PETN#7687 T22 v0 fl0 d2.0, PETN#7692 T23 v0 fl0 d1.4, PETN#7693 T22 v0 fl0 d1.0, PETN#7694 T22 v0 fl0 d1.4, PETN#7701 T23 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7686 (206.5,177.5) 지난 T22 v0 m/s 깃발 0 aux 0 → 지금 연기 T1891 깃발 262144 | 둘레: PETN#7684 T22 v0 fl0 d2.0, PETN#7685 T22 v0 fl0 d1.0, PETN#7687 T22 v0 fl0 d1.0, PETN#7693 T22 v0 fl0 d1.4, PETN#7694 T22 v0 fl0 d1.0, PETN#7695 T22 v0 fl0 d1.4, PETN#7702 T22 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7687 (207.5,177.5) 지난 T22 v0 m/s 깃발 0 aux 0 → 지금 연기 T1869 깃발 262144 | 둘레: PETN#7685 T22 v0 fl0 d2.0, PETN#7686 T22 v0 fl0 d1.0, PETN#7694 T22 v0 fl0 d1.4, PETN#7695 T22 v0 fl0 d1.0, PETN#7703 T22 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7688 (200.5,178.5) 지난 T24 v0 m/s 깃발 0 aux 0 → 지금 연기 T1796 깃발 262144 | 둘레: PETN#7680 T23 v0 fl0 d1.0, PETN#7681 T23 v0 fl0 d1.4, PETN#7689 T24 v0 fl0 d1.0, PETN#7690 T24 v0 fl0 d2.0, PETN#7696 T27 v0 fl0 d1.0, PETN#7697 T27 v0 fl0 d1.4, PETN#7704 T35 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7689 (201.5,178.5) 지난 T24 v0 m/s 깃발 0 aux 0 → 지금 연기 T1873 깃발 262144 | 둘레: PETN#7680 T23 v0 fl0 d1.4, PETN#7681 T23 v0 fl0 d1.0, PETN#7682 T23 v0 fl0 d1.4, PETN#7688 T24 v0 fl0 d1.0, PETN#7690 T24 v0 fl0 d1.0, PETN#7691 T23 v0 fl0 d2.0, PETN#7696 T27 v0 fl0 d1.4, PETN#7697 T27 v0 fl0 d1.0, PETN#7698 T26 v0 fl0 d1.4, PETN#7705 T34 v0 fl0 d2.0
+재시작 뒤 19프레임: PETN#7690 (202.5,178.5) 지난 T24 v0 m/s 깃발 0 aux 0 → 지금 화약 가스 T518 깃발 0 | 둘레: PETN#7681 T23 v0 fl0 d1.4, PETN#7682 T23 v0 fl0 d1.0, PETN#7683 T22 v0 fl0 d1.4, PETN#7688 T24 v0 fl0 d2.0, PETN#7689 T24 v0 fl0 d1.0, PETN#7691 T23 v0 fl0 d1.0, PETN#7692 T23 v0 fl0 d2.0, PETN#7697 T27 v0 fl0 d1.4, PETN#7698 T26 v0 fl0 d1.0, PETN#7699 T24 v0 fl0 d1.4
+  [0] 폭발 f09 (100, 100, 29, 0, 0)
+--- 재시작 None
+  [0] 재시작 뒤 f00 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f01 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f02 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f04 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f09 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f14 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f19 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f24 (100, 100, 0, 0, 0)
+  [0] 재시작 뒤 f29 (100, 100, 0, 0, 0)
