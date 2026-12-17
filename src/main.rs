@@ -707,7 +707,16 @@ fn probe_scene(e: &mut Engine, sc: &str) {
                 let bx: f32 = std::env::var("PROBE_BOMB_X").ok().and_then(|v| v.parse().ok()).unwrap_or(250.0); x0 = x0.min(bx);
                 let (l, r, t, b) = (x0 as i32 - 6 - bt, x1 as i32 + 8, y0 as i32 - 10 - bt, e.h as i32 - 5);
                 let st = e.db.id("STEEL"); let g = e.new_group();
-                for y in t..=b { for x in l..=r { if x < l + bt || x > r - bt || y < t + bt { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, engine::SpawnOpt { group: g, flags: if std::env::var("PROBE_BOX_PIN").is_ok() { engine::F_PIN } else { 0 }, ..Default::default() }); } } }
+                // PROBE_BOX_VEC=1: 상자 대신 벡터 그림 불러오기와 같은 길(vecimg 선 칸·이어진 덩어리마다 한 덩어리)로 빗면 있는 전차 모양 외곽선(굵기 PROBE_BOX와 같음, 빗면 기울기 PROBE_BOX_SL 0.6)
+                let vecm = std::env::var("PROBE_BOX_VEC").is_ok(); let mut vdx = 0;
+                if vecm { let sl: f32 = std::env::var("PROBE_BOX_SL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.6); let (ft, fb) = (t as f32, b as f32 + 4.0); let hgt = fb - ft; let dx = hgt * sl * 0.5; let (fl, fr) = (l as f32 - 4.0 - dx, r as f32 + 4.0 + dx); vdx = dx as i32 + 4;
+                    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><path d='M{a} {ft} L{bb} {ft} L{fr} {my} L{bb} {fb} L{a} {fb} L{fl} {my} Z' fill='none' stroke='#000'/></svg>", w = e.w, h = e.h, a = fl + dx, bb = fr - dx, my = ft + hgt * 0.5);
+                    let img = crate::vecimg::parse(svg.as_bytes(), "probe".into()).unwrap(); let pl = crate::vecimg::Place { pos: [(fl + fr) / 2.0, (ft + fb) / 2.0], img, scale: 1.0, rot: 0.0, flip_h: false, flip_v: false, thick: bt as f32 };
+                    let cells = pl.cells(e.w as usize, e.h as usize); let comp = crate::vecimg::components(&cells, e.w as usize, e.h as usize); let mut gs: std::collections::HashMap<u32, f32> = Default::default();
+                    for (k2, &(x, y)) in cells.iter().enumerate() { let gg = *gs.entry(comp[k2]).or_insert_with(|| e.new_group()); e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, engine::SpawnOpt { group: gg, flags: if std::env::var("PROBE_BOX_PIN").is_ok() { engine::F_PIN } else { 0 }, ..Default::default() }); }
+                    println!("벡터 상자: 칸 {} 덩어리 {}", cells.len(), gs.len()); }
+                for y in t..=b { for x in l..=r { if !vecm && (x < l + bt || x > r - bt || y < t + bt) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, engine::SpawnOpt { group: g, flags: if std::env::var("PROBE_BOX_PIN").is_ok() { engine::F_PIN } else { 0 }, ..Default::default() }); } } }
+                let (l, r) = if vecm { (l - vdx, r + vdx) } else { (l, r) };
                 BOX.with(|c| *c.borrow_mut() = (l, r, t, b, bt)); println!("상자: x {l}..{r} y {t}..{b} 두께 {bt} 덩어리 {g}"); }
             // PROBE_BOX_SHOT=재질: 3프레임에 오른쪽 벽 안쪽 위쪽에서 그 재질 낱개 입자를 5·12·50·200 m/s로 오른쪽 벽에 쏜다 (폭발 없이 한 입자 시험)
             if k == 3 { if let Ok(m) = std::env::var("PROBE_BOX_SHOT") { let (_l, r, t, _b, _bt) = BOX.with(|c| *c.borrow()); let mi = e.db.id(&m);
