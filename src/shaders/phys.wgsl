@@ -1811,7 +1811,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // LOOSE_BODY(기본 켬, LOOSE_BODY=0이면 예전): 깨진 조직 조각·폭약 파편 같은 낱개 고체가 안 고정된 덩어리(그린 전차·상자) 입자 사이 틈을 기어 지나가 밖으로 새던 것(파편 폭약 → 핀 없는 강철 상자 안 인체: 조각 약 270개가 상자 밖으로).
     // 고정 벽은 그대로(LOOSE_WALL 열 겹침 문제는 고정 판에서 났다)
     var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
-    let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && mat != M_MOLTEN && !ductM(mat);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
+    let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && !ductM(mat);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
     if (MOLTEN_WALL && !frozen && !inBody && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
       for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
