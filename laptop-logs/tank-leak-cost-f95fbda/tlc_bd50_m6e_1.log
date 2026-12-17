@@ -1,0 +1,20 @@
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU (Vulkan, DiscreteGpu)
+GPU 단계 시간: 켬
+복합 탄 발사: 41입자 350 m/s 덩어리 17
+bomb f0: 조직 2693개 2.92 kg · 평균 v (-0.00,+0.22) m/s · 최고 0 m/s · KE 0 J
+bomb f3: 조직 2681개 2.98 kg · 평균 v (+0.42,-0.94) m/s · 최고 63 m/s · KE 63 J
+bomb f6: 조직 2671개 2.97 kg · 평균 v (-0.34,-0.10) m/s · 최고 35 m/s · KE 13 J
+bomb f9: 조직 2632개 2.90 kg · 평균 v (-0.21,+0.09) m/s · 최고 21 m/s · KE 8 J
+bomb f12: 조직 2629개 2.89 kg · 평균 v (-0.24,+0.16) m/s · 최고 28 m/s · KE 7 J
+bomb f15: 조직 2627개 2.89 kg · 평균 v (-0.09,+0.00) m/s · 최고 15 m/s · KE 6 J
+bomb f18: 조직 2625개 2.89 kg · 평균 v (-0.09,+0.43) m/s · 최고 14 m/s · KE 5 J
+bomb f21: 조직 2624개 2.89 kg · 평균 v (-0.10,+0.47) m/s · 최고 90 m/s · KE 10 J
+bomb f24: 조직 2624개 2.89 kg · 평균 v (+0.35,+0.14) m/s · 최고 14 m/s · KE 6 J
+bomb f27: 조직 2626개 2.89 kg · 평균 v (+0.33,+0.44) m/s · 최고 12 m/s · KE 6 J
+bomb f30: 조직 2625개 2.89 kg · 평균 v (+0.33,+0.73) m/s · 최고 11 m/s · KE 6 J
+bomb f33: 조직 2626개 2.89 kg · 평균 v (-0.24,+0.56) m/s · 최고 11 m/s · KE 5 J
+bomb f36: 조직 2628개 2.89 kg · 평균 v (+0.08,+0.12) m/s · 최고 11 m/s · KE 5 J
+bomb f39: 조직 2628개 2.89 kg · 평균 v (+0.05,+0.51) m/s · 최고 11 m/s · KE 5 J
+bomb f42: 조직 2627개 2.89 kg · 평균 v (+0.09,+0.80) m/s · 최고 9 m/s · KE 4 J
+49: GPU 56.41 ms/프레임: phys 25.71, gsum 7.58, armor+gas_save 5.13, shape 2.57, bin 2.28, splat_blast 1.96, splat_air 1.83, circuit 1.82, sleep 1.74, gas_block 1.72, fx 1.54, world 1.19, airwave 0.99, grid_clear 0.23, air 0.09, pre 0.04, fx_end 0.01, spawns 0.00
+== frame 49 (5s)
