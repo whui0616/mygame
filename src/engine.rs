@@ -301,6 +301,7 @@ pub struct Engine {
     pub pg_clears: u32,
     /// 재시작·불러오기 뒤 폭약이 저절로 터지는지 지켜보기 (det_watch): (재시작한 프레임, 지난 읽기의 입자 앞 3칸, 이번 재시작에 적은 줄 수)
     det_w: (u64, Vec<[[f32; 4]; 3]>, u32),
+    det_pf: u64, det_ev: u64,
     /// 게임 안에서 흐른 시간(초). 장면을 비우거나 불러오면 0부터 (화면 위 시간 표시)
     pub sim_t: f64,
     rng: u64,
@@ -600,7 +601,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").is_ok(), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -900,6 +901,7 @@ impl Engine {
             || !self.booms.is_empty() || !self.air_tools.is_empty() || self.relab_on || self.circuit.any_walls() || self.devs_live || !self.fx.quiet()
             || w.newton || w.amb_on || w.grav != crate::world::GravMode::Down || !self.world.holes.is_empty() || !self.world.portals.is_empty();
         if event || !run { self.ev_frame = self.frame_no + 1; }
+        if event { self.det_ev = self.frame_no + 1; }   // 일시정지는 사건으로 안 침 (det_watch: 재시작 뒤 일시정지를 풀자마자 터지는 것도 잡게)
         // 이미 있는 물체를 발사하는 것만으로는 장면에 필요한 기능(기체·폭발·전기·식물)이 바뀌지 않는다: 발사만 있었으면 단계별 패스를 모두 켜지 않는다.
         // (발사 뒤 8프레임 동안 회로·세계·기체·폭발 패스가 빠른 탄 때문에 20~50배로 쪼갠 세부 단계마다 모두 돌아, 100% 속도에서 발사하면 첫 프레임이 0.65~1초 걸렸다)
         // 맞아서 뜨거워지면 다음 읽기가 need.gas를 켠다. LAUNCH_ALL=1이면 예전처럼
@@ -1367,17 +1369,25 @@ impl Engine {
         let n = self.rb.n.min(self.rb.data.len() / 8); let mtw = self.db.mtw;
         let expl = |db: &crate::mats::MatDb, m: usize| m > 0 && m < db.mats.len() && db.table.get((m * mtw + 3) * 4 + 1).copied().unwrap_or(0.0) > 0.0;
         let prev = std::mem::take(&mut self.det_w.1); let mut lines = Vec::new();
-        if !prev.is_empty() && nlog < 12 {
+        // 지난 읽기 장면 어디에든 타거나 터지는 중이거나 아주 뜨거운(400°C 넘게) 입자가 있었으면 이미 폭발이 진행 중: 옮겨붙은 것으로 보고 적지 않는다 (DET_ALL=1이면 다 적음)
+        // 지난 읽기 뒤로 새 입자·도구·발사·폭발 같은 사건이 있었으면(사용자가 한 것) 적지 않는다
+        let quiet = self.det_ev <= self.det_pf;
+        let calm = quiet && prev.iter().all(|p| p[1][0] < 0.5 || ((p[2][1] as i32) & (16 | 256 | 16384 | 2) == 0 && p[1][1] < 400.0));
+        if !prev.is_empty() && nlog < 12 && (calm || std::env::var("DET_ALL").is_ok()) {
             for i in 0..n.min(prev.len()) {
                 let (pq, pr) = (prev[i][1], prev[i][2]); let pm = pq[0] as usize; if !expl(&self.db, pm) { continue; }
                 if (pr[1] as i32) & (16 | 256 | 16384 | 2) != 0 { continue; }
                 let (q, r) = (self.rb.data[i * 8 + 1], self.rb.data[i * 8 + 2]); let fl = r[1] as i32;
                 if q[0] as usize == pm && fl & (16 | 256 | 16384 | 2) == 0 { continue; }
                 let pp = prev[i][0]; let ms = |v: f32| v * CELL_M * 60.0 * self.db.sub as f32;
+                // 일부러 터뜨린 것은 뺀다: 지난 읽기에 둘레 3칸 안에 뜨겁거나(150°C 넘게) 타거나 터지는 중이거나 빠른(5 m/s 넘게) 입자가 있었으면 옮겨붙은 것
+                let caused = prev.iter().enumerate().any(|(j, pj)| j != i && pj[1][0] > 0.5 && (pj[0][0] - pp[0]).hypot(pj[0][1] - pp[1]) <= 3.0
+                    && (pj[1][1] > 150.0 || (pj[2][1] as i32) & (16 | 256 | 16384 | 2) != 0 || ms(pj[0][2].hypot(pj[0][3])) > 5.0));
+                if (caused || pq[1] > 150.0) && std::env::var("DET_ALL").is_err() { continue; }
                 let mut nb = Vec::new();
                 for (j, pj) in prev.iter().enumerate() { if j == i || pj[1][0] < 0.5 { continue; } let d = (pj[0][0] - pp[0]).hypot(pj[0][1] - pp[1]); if d > 2.0 { continue; }
                     let mj = pj[1][0] as usize; nb.push(format!("{}#{j} T{:.0} v{:.0} fl{} d{:.1}", self.db.mats.get(mj).map(|m| m.name.as_str()).unwrap_or("?"), pj[1][1], ms(pj[0][2].hypot(pj[0][3])), pj[2][1] as i32, d)); if nb.len() >= 10 { break; } }
-                lines.push(format!("재시작 뒤 {age}프레임: {}#{i} ({:.1},{:.1}) 지난 T{:.0} v{:.0} m/s 깃발 {} aux {:.0} → 지금 {} T{:.0} 깃발 {} | 둘레: {}",
+                lines.push(format!("[저절로] 재시작·불러오기 뒤 {age}프레임: {}#{i} ({:.1},{:.1}) 지난 T{:.0} v{:.0} m/s 깃발 {} aux {:.0} → 지금 {} T{:.0} 깃발 {} | 둘레: {}",
                     self.db.mats[pm].name, pp[0], pp[1], pq[1], ms(pp[2].hypot(pp[3])), pr[1] as i32, pq[3], self.db.mats.get(q[0] as usize).map(|m| m.name.as_str()).unwrap_or("?"), q[1], fl, nb.join(", ")));
                 if lines.len() + nlog as usize >= 12 { break; }
             }
@@ -1388,6 +1398,7 @@ impl Engine {
             use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = f.write_all(txt.as_bytes()); }
             self.det_w.2 += lines.len() as u32;
         }
+        self.det_pf = self.frame_no;
         self.det_w.1 = (0..n).map(|i| [self.rb.data[i * 8], self.rb.data[i * 8 + 1], self.rb.data[i * 8 + 2]]).collect();
     }
     /// 입자별 pg 4칸만 비운다 (PG_CTL 제어 칸은 그대로)

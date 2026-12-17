@@ -422,10 +422,10 @@ pub fn restart_probe(e: &mut crate::engine::Engine, key: &str) {
     let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
     let (gp, hmx, petn, st) = (e.db.id("GUNPOW"), e.db.id("HMX"), e.db.id("PETN"), e.db.id("STEEL"));
     let g = e.new_group();
-    for y in 185..199 { for x in 40..300 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: g, flags: crate::engine::F_PIN, ..Default::default() }); } }
-    if std::env::var("RS_NOGP").is_err() { for y in 175..185 { for x in 60..70 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, gp, SpawnOpt::default()); } } }
+    if std::env::var("RS_NOFLOOR").is_err() { for y in 185..199 { for x in 40..300 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: g, flags: crate::engine::F_PIN, ..Default::default() }); } } }
+    if std::env::var("RS_NOGP").is_err() { for y in env("RS_Y", 175.0) as i32..env("RS_Y", 175.0) as i32 + 10 { for x in env("RS_GX", 60.0) as i32..env("RS_GX", 60.0) as i32 + 10 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, gp, SpawnOpt::default()); } } }
     let hx = env("RS_HX", 110.0) as i32;
-    for y in 175..185 { for x in hx..hx + 10 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, hmx, SpawnOpt::default()); } }
+    for y in env("RS_Y", 175.0) as i32..env("RS_Y", 175.0) as i32 + 10 { for x in hx..hx + 10 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, hmx, SpawnOpt::default()); } }
     let px = env("RS_PX", 200.0) as i32;
     for y in 177..185 { for x in px..px + 8 { e.spawn(x as f32 + 0.5, y as f32 + 0.5, petn, SpawnOpt::default()); } }
     for _ in 0..4 { e.frame(true, false); e.read_sync(); }
