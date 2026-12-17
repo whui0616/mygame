@@ -631,7 +631,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
             // BODY_LIQ(기본 켬, =0 예전): 멀쩡한 덩어리 입자(고정 안 된 판·전차·인체 덩어리)는 액체에게 고정 벽처럼 단단하다: 밀도 자리 바꾸기·무른 용수철에서 빼고
             // 빠르게 다가오는 액체는 아래 빠른 충돌(충격량, 장부로 덩어리에 넘김)로 막는다. 예전엔 고정 벽만 그래서, 핀 안 박은 전차 장갑을 피·뇌척수액이 50 m/s만 넘어도 그냥 지나갔다(사용자 신고 12-16)
-            let bodyLiq = BODY_LIQ && ((jBody && kind >= 3 && kind <= 4 && dot(Pj.zw, Pj.zw) < ms2c(LB_V) * ms2c(LB_V)) || (inBody && kj >= 3 && kj <= 4 && dot(P.zw, P.zw) < ms2c(LB_V) * ms2c(LB_V)));   // 느린 덩어리(전차·상자, LB_V m/s 아래)만: 빠른 탄 몸·판 마개는 예전대로
+            let bodyLiq = BODY_LIQ && ((jBody && kind == 3 && mat != M_MOLTEN && dot(Pj.zw, Pj.zw) < ms2c(LB_V) * ms2c(LB_V)) || (inBody && kj == 3 && mj != M_MOLTEN && dot(P.zw, P.zw) < ms2c(LB_V) * ms2c(LB_V)));   // 피 같은 보통 액체만: 녹은 금속·증기·기체는 예전대로(포탄 30° 양끝고정 잔여 62→43 m/s가 이 쌍 탓이었다)   // 느린 덩어리(전차·상자, LB_V m/s 아래)만: 빠른 탄 몸·판 마개는 예전대로
             let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat && !bodyLiq;
             if (fluidPair) { kc *= 0.5; }   // 유체와 알갱이는 서로 조금 물러서 깊이 겹쳐도 튀지 않게
             if (fluidPair && abs(mass - mjm) > 0.02 * max(mass, mjm)) {
