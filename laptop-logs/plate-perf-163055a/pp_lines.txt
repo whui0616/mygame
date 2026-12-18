@@ -1,0 +1,550 @@
+##### pp_shell_np_off.log
+  시간 f0: 쪼갬 51 세부 1536 · CPU 75.0 ms · 전체 508.1 ms 
+  시간 f1: 쪼갬 11 세부 528 · CPU 60.9 ms · 전체 174.1 ms 
+  시간 f2: 쪼갬 1 세부 48 · CPU 3.9 ms · 전체 16.7 ms 
+  시간 f3: 쪼갬 2 세부 96 · CPU 9.7 ms · 전체 32.4 ms 
+  시간 f4: 쪼갬 1 세부 48 · CPU 4.9 ms · 전체 17.0 ms 
+  시간 f5: 쪼갬 1 세부 48 · CPU 4.0 ms · 전체 15.9 ms 
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다) · 후면 파편 7개
+##### pp_shell_np_on.log
+  시간 f0: 쪼갬 51 세부 1536 · CPU 84.7 ms · 전체 495.2 ms 
+  시간 f1: 쪼갬 11 세부 528 · CPU 56.9 ms · 전체 169.7 ms 
+  시간 f2: 쪼갬 2 세부 96 · CPU 8.1 ms · 전체 62.9 ms 
+  시간 f3: 쪼갬 2 세부 96 · CPU 10.0 ms · 전체 42.7 ms 
+  시간 f4: 쪼갬 1 세부 48 · CPU 4.2 ms · 전체 26.7 ms 
+  시간 f5: 쪼갬 1 세부 48 · CPU 3.6 ms · 전체 16.6 ms 
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통, 잔여 속도 31 m/s (4%) · 후면 파편 48개
+##### pp_shell_off.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.39 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f2: 앞 0.00 · find_splits 0.42 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f4: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f6: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f7: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f8: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f10: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f11: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f13: 앞 0.00 · find_splits 0.40 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.37 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f19: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f20: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f23: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f24: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f26: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f27: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f28: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f31: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+  시간 f0: 쪼갬 51 세부 1536 · CPU 865.1 ms · 전체 865.1 ms GPU 642.46 ms/프레임: phys 313.13, gsum 97.63, armor+gas_save 89.05, shape 31.00, bin 28.56, air 24.66, sleep 20.61, airwave 6.37, gas_block 5.46, circuit 5.14, splat_air 5.01, fx 4.49, world 4.18, splat_blast 2.88, grid_clear 2.76, pre 1.01, fx_end 0.47, spawns 0.07
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.31 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 26.4 ms · 전체 26.5 ms GPU 14.47 ms/프레임: phys 4.77, gsum 2.42, armor+gas_save 1.40, shape 0.75, airwave 0.70, bin 0.66, splat_blast 0.60, splat_air 0.56, circuit 0.55, sleep 0.54, gas_block 0.50, fx 0.43, world 0.39, air 0.08, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.18 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 4 세부 192 · CPU 100.8 ms · 전체 100.8 ms GPU 51.22 ms/프레임: phys 14.91, gsum 9.68, armor+gas_save 5.35, shape 2.94, bin 2.58, splat_blast 2.43, splat_air 2.25, circuit 2.24, sleep 2.15, gas_block 2.02, fx 1.73, world 1.51, airwave 1.05, grid_clear 0.29, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.18 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 24.3 ms · 전체 24.3 ms GPU 13.56 ms/프레임: phys 3.76, gsum 2.42, armor+gas_save 1.30, shape 0.95, airwave 0.69, bin 0.66, splat_blast 0.61, splat_air 0.57, circuit 0.55, sleep 0.53, gas_block 0.53, fx 0.44, world 0.37, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.11 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 24.8 ms · 전체 24.8 ms GPU 13.60 ms/프레임: phys 3.73, gsum 2.43, armor+gas_save 1.31, circuit 0.75, shape 0.75, airwave 0.72, bin 0.65, splat_blast 0.61, splat_air 0.57, sleep 0.54, gas_block 0.51, fx 0.44, world 0.38, grid_clear 0.08, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.14 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 24.9 ms · 전체 24.9 ms GPU 13.04 ms/프레임: phys 3.69, gsum 2.41, armor+gas_save 1.25, shape 0.72, airwave 0.68, bin 0.63, splat_blast 0.59, splat_air 0.55, circuit 0.54, sleep 0.52, gas_block 0.49, fx 0.42, world 0.37, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.25 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 2.11 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f45: 앞 0.00 · find_splits 2.12 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다) · 후면 파편 7개
+##### pp_shell_on.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f2: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f4: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f6: 앞 0.00 · find_splits 0.38 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f7: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f8: 앞 0.00 · find_splits 0.40 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f10: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f11: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f13: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.38 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f19: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f20: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f23: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f24: 앞 0.00 · find_splits 0.46 · gs_pick 0.00 · auto_cluster 0.15 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f26: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f27: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f28: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f31: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.31 ms
+  시간 f0: 쪼갬 51 세부 1536 · CPU 851.1 ms · 전체 851.1 ms GPU 626.92 ms/프레임: phys 274.62, gsum 97.31, armor+gas_save 76.96, shape 64.57, bin 29.12, air 24.68, sleep 21.03, airwave 6.48, gas_block 5.52, circuit 5.22, splat_air 5.07, world 4.56, fx 4.55, splat_blast 2.94, grid_clear 2.73, pre 1.02, fx_end 0.47, spawns 0.08
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.48 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.04 · crater_check 0.10
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+  시간 f1: 쪼갬 5 세부 240 · CPU 158.6 ms · 전체 158.6 ms GPU 76.18 ms/프레임: phys 26.09, gsum 11.77, armor+gas_save 8.73, shape 6.54, bin 3.36, splat_blast 3.04, splat_air 2.86, circuit 2.80, sleep 2.71, gas_block 2.52, fx 2.19, world 1.94, airwave 1.13, grid_clear 0.37, air 0.09, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.46 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.36 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+  시간 f2: 쪼갬 3 세부 144 · CPU 78.3 ms · 전체 78.3 ms GPU 44.61 ms/프레임: phys 14.46, gsum 7.03, armor+gas_save 4.71, shape 3.94, bin 2.02, splat_blast 1.81, splat_air 1.70, circuit 1.69, sleep 1.64, gas_block 1.55, world 1.41, fx 1.32, airwave 0.98, grid_clear 0.22, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.12 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.03 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 28.9 ms · 전체 28.9 ms GPU 15.00 ms/프레임: phys 4.42, gsum 2.56, armor+gas_save 1.42, shape 1.32, airwave 0.73, bin 0.68, splat_blast 0.62, splat_air 0.58, circuit 0.56, sleep 0.56, gas_block 0.53, fx 0.44, world 0.39, grid_clear 0.09, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.23 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 27.2 ms · 전체 27.2 ms GPU 14.41 ms/프레임: phys 4.19, gsum 2.35, armor+gas_save 1.34, shape 1.33, airwave 0.71, bin 0.66, splat_blast 0.62, splat_air 0.58, circuit 0.56, sleep 0.53, gas_block 0.51, fx 0.45, world 0.38, grid_clear 0.08, air 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.20 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 26.4 ms · 전체 26.4 ms GPU 14.04 ms/프레임: phys 4.00, gsum 2.35, armor+gas_save 1.33, shape 1.31, airwave 0.69, bin 0.64, splat_blast 0.59, splat_air 0.56, circuit 0.55, sleep 0.53, gas_block 0.50, fx 0.43, world 0.37, grid_clear 0.08, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.22 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.03 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 2.17 · gs_pick 0.00 · auto_cluster 0.24 · auto_aim 0.06 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+PLATE_FT 읽기 f45: 앞 0.00 · find_splits 2.25 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 351 · 전역 0 · 작은 단계 합 2106 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통, 잔여 속도 48 m/s (6%) · 후면 파편 49개
+##### pp_shell_p1.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.14 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f2: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.14 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f4: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f6: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f7: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f8: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f10: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f11: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f13: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.37 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f19: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f20: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.38 · gs_pick 0.00 · auto_cluster 0.12 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f23: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f24: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f26: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f27: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f28: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f31: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.26 ms
+  시간 f0: 쪼갬 51 세부 1536 · CPU 872.4 ms · 전체 872.4 ms GPU 655.80 ms/프레임: phys 325.04, gsum 96.93, armor+gas_save 89.58, shape 31.35, bin 29.07, air 24.84, sleep 20.89, airwave 6.37, gas_block 5.48, circuit 5.17, splat_air 5.06, fx 4.56, world 4.19, splat_blast 2.90, grid_clear 2.77, pre 1.04, fx_end 0.47, spawns 0.08
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.22 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.01 · crater_check 0.28
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 2 세부 96 · CPU 52.3 ms · 전체 52.4 ms GPU 30.02 ms/프레임: phys 11.15, gsum 4.73, armor+gas_save 3.05, shape 1.47, bin 1.31, splat_blast 1.20, splat_air 1.13, circuit 1.11, sleep 1.08, gas_block 1.05, airwave 0.86, fx 0.85, world 0.76, grid_clear 0.15, air 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.10 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.03 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 2 세부 96 · CPU 50.0 ms · 전체 50.0 ms GPU 28.81 ms/프레임: phys 9.90, gsum 4.97, armor+gas_save 2.87, shape 1.46, bin 1.29, splat_blast 1.22, circuit 1.12, splat_air 1.10, sleep 1.09, gas_block 1.03, airwave 0.88, fx 0.85, world 0.75, grid_clear 0.14, air 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.07 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 2 세부 96 · CPU 50.7 ms · 전체 50.7 ms GPU 29.02 ms/프레임: phys 10.17, gsum 4.74, armor+gas_save 2.87, shape 1.48, bin 1.34, splat_blast 1.21, splat_air 1.14, circuit 1.12, sleep 1.09, gas_block 1.05, airwave 0.90, fx 0.88, world 0.77, grid_clear 0.15, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.14 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 2 세부 96 · CPU 49.7 ms · 전체 49.7 ms GPU 29.60 ms/프레임: phys 10.65, gsum 4.75, armor+gas_save 2.97, shape 1.48, bin 1.31, splat_blast 1.20, splat_air 1.15, circuit 1.13, sleep 1.09, gas_block 1.06, airwave 0.89, fx 0.87, world 0.77, grid_clear 0.17, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.04 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 25.6 ms · 전체 25.6 ms GPU 14.14 ms/프레임: phys 4.50, gsum 2.36, armor+gas_save 1.40, shape 0.73, airwave 0.70, bin 0.65, splat_blast 0.60, splat_air 0.56, circuit 0.55, gas_block 0.55, sleep 0.54, fx 0.42, world 0.38, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.43 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.01
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 2.19 · gs_pick 0.00 · auto_cluster 0.12 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f45: 앞 0.00 · find_splits 2.10 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다) · 후면 파편 44개
+##### pp_shell_p2.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f2: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f4: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f6: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f7: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f8: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f10: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f11: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f13: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.38 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f19: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f20: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f23: 앞 0.00 · find_splits 0.39 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f24: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f26: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f27: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f28: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.36 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f31: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.27 ms
+  시간 f0: 쪼갬 51 세부 1536 · CPU 715.0 ms · 전체 715.0 ms GPU 500.54 ms/프레임: phys 180.70, gsum 99.31, armor+gas_save 56.71, shape 52.58, bin 26.46, air 24.65, sleep 21.82, airwave 6.41, gas_block 5.47, circuit 5.16, splat_air 5.08, fx 4.79, world 4.17, splat_blast 2.91, grid_clear 2.76, pre 1.01, fx_end 0.48, spawns 0.07
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.29 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.11 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 27.9 ms · 전체 27.9 ms GPU 16.13 ms/프레임: phys 5.92, gsum 2.36, armor+gas_save 1.53, shape 1.14, airwave 0.72, bin 0.66, splat_blast 0.62, circuit 0.56, splat_air 0.56, sleep 0.53, gas_block 0.51, fx 0.43, world 0.39, air 0.08, grid_clear 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.20 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.04 · mpm_detach 0.00 · crater_check 0.08
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 2 세부 96 · CPU 48.9 ms · 전체 48.9 ms GPU 28.76 ms/프레임: phys 9.20, gsum 4.73, armor+gas_save 3.12, shape 2.21, bin 1.28, splat_blast 1.18, splat_air 1.12, circuit 1.10, sleep 1.08, gas_block 0.97, airwave 0.89, fx 0.85, world 0.76, grid_clear 0.15, air 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.21 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 26.8 ms · 전체 26.8 ms GPU 15.57 ms/프레임: phys 5.20, gsum 2.36, armor+gas_save 1.48, shape 1.37, airwave 0.70, bin 0.66, splat_blast 0.61, splat_air 0.57, sleep 0.56, circuit 0.56, gas_block 0.50, fx 0.44, world 0.37, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.14 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.04 · mpm_detach 0.00 · crater_check 0.05
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 28.6 ms · 전체 28.6 ms GPU 15.86 ms/프레임: phys 5.64, gsum 2.37, armor+gas_save 1.51, shape 1.13, airwave 0.71, bin 0.68, splat_blast 0.61, splat_air 0.59, circuit 0.55, sleep 0.54, gas_block 0.50, fx 0.44, world 0.38, air 0.08, grid_clear 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.09 · gs_pick 0.00 · auto_cluster 0.12 · auto_aim 0.04 · mpm_detach 0.00 · crater_check 0.06
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 27.4 ms · 전체 27.5 ms GPU 15.18 ms/프레임: phys 5.08, gsum 2.36, armor+gas_save 1.52, shape 1.11, airwave 0.70, bin 0.65, splat_blast 0.60, splat_air 0.57, circuit 0.55, sleep 0.53, gas_block 0.50, fx 0.43, world 0.38, air 0.09, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.29 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.01 · crater_check 0.03
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 2.10 · gs_pick 0.00 · auto_cluster 0.12 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.06
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f45: 앞 0.00 · find_splits 2.13 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.04 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함 (표적이 탄을 감싼 채 같이 움직임: 휜 판에 박혔거나, 고정이 뽑혔거나, 고정되지 않은 표적) · 후면 파편 41개
+##### pp_steelrod_np_off.log
+  시간 f0: 쪼갬 20 세부 960 · CPU 57.9 ms · 전체 309.7 ms 
+  시간 f1: 쪼갬 5 세부 240 · CPU 21.5 ms · 전체 87.4 ms 
+  시간 f2: 쪼갬 1 세부 48 · CPU 3.3 ms · 전체 14.9 ms 
+  시간 f3: 쪼갬 1 세부 48 · CPU 3.9 ms · 전체 15.1 ms 
+  시간 f4: 쪼갬 1 세부 48 · CPU 3.4 ms · 전체 15.4 ms 
+  시간 f5: 쪼갬 1 세부 48 · CPU 3.2 ms · 전체 14.5 ms 
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)
+##### pp_steelrod_np_on.log
+  시간 f0: 쪼갬 20 세부 960 · CPU 52.3 ms · 전체 286.7 ms 
+  시간 f1: 쪼갬 10 세부 480 · CPU 51.0 ms · 전체 147.7 ms 
+  시간 f2: 쪼갬 3 세부 144 · CPU 14.8 ms · 전체 50.4 ms 
+  시간 f3: 쪼갬 1 세부 48 · CPU 3.7 ms · 전체 16.1 ms 
+  시간 f4: 쪼갬 1 세부 48 · CPU 3.6 ms · 전체 16.4 ms 
+  시간 f5: 쪼갬 1 세부 48 · CPU 3.5 ms · 전체 15.3 ms 
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통, 잔여 속도 50 m/s (17%) · 후면 파편 18개
+##### pp_steelrod_off.log
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f20: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f31: 앞 0.00 · find_splits 0.42 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.39 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+  시간 f0: 쪼갬 20 세부 960 · CPU 538.3 ms · 전체 538.3 ms GPU 393.97 ms/프레임: phys 164.28, gsum 70.18, armor+gas_save 47.00, air 24.76, shape 21.66, bin 19.12, sleep 14.76, airwave 6.03, gas_block 4.45, circuit 4.30, splat_air 4.18, fx 3.66, world 3.35, splat_blast 2.90, grid_clear 1.87, pre 0.95, fx_end 0.44, spawns 0.07
+PLATE_FT 읽기 f36: 앞 0.00 · find_splits 2.08 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 4 세부 192 · CPU 97.7 ms · 전체 97.7 ms GPU 58.11 ms/프레임: phys 22.98, gsum 9.77, armor+gas_save 7.18, shape 2.94, bin 2.67, splat_air 2.48, sleep 2.17, splat_blast 2.17, gas_block 2.03, fx 1.69, airwave 1.03, circuit 0.30, world 0.29, grid_clear 0.29, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 2.29 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 22.8 ms · 전체 22.8 ms GPU 13.02 ms/프레임: phys 4.09, gsum 2.45, armor+gas_save 1.36, airwave 0.74, shape 0.73, bin 0.66, splat_air 0.59, splat_blast 0.57, sleep 0.54, gas_block 0.52, fx 0.44, grid_clear 0.08, circuit 0.08, air 0.07, world 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.24 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 23.7 ms · 전체 23.7 ms GPU 12.47 ms/프레임: phys 3.79, gsum 2.44, armor+gas_save 1.27, shape 0.72, airwave 0.70, bin 0.63, splat_air 0.57, splat_blast 0.55, sleep 0.53, gas_block 0.51, fx 0.42, air 0.07, grid_clear 0.07, circuit 0.07, world 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.22 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 22.6 ms · 전체 22.6 ms GPU 12.12 ms/프레임: phys 3.54, gsum 2.44, armor+gas_save 1.26, shape 0.73, airwave 0.68, bin 0.63, splat_air 0.56, splat_blast 0.55, sleep 0.52, gas_block 0.48, fx 0.41, world 0.08, air 0.07, grid_clear 0.07, circuit 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.18 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 22.2 ms · 전체 22.2 ms GPU 12.37 ms/프레임: phys 3.45, gsum 2.45, armor+gas_save 1.28, shape 0.96, airwave 0.70, bin 0.63, splat_blast 0.56, splat_air 0.56, sleep 0.53, gas_block 0.51, fx 0.42, grid_clear 0.08, air 0.07, circuit 0.07, world 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.10 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.22 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.19 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다)
+##### pp_steelrod_on.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f2: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f4: 앞 0.00 · find_splits 0.42 · gs_pick 0.00 · auto_cluster 0.12 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f6: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f7: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.44 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f13: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f24: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f26: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f28: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.36 ms
+  시간 f0: 쪼갬 20 세부 960 · CPU 513.4 ms · 전체 513.4 ms GPU 379.46 ms/프레임: phys 135.06, gsum 71.23, shape 42.77, armor+gas_save 39.40, air 24.67, bin 19.16, sleep 14.98, airwave 5.86, gas_block 4.44, circuit 4.32, splat_air 4.20, fx 3.68, world 3.36, splat_blast 2.91, grid_clear 1.92, pre 0.96, fx_end 0.47, spawns 0.07
+PLATE_FT 읽기 f36: 앞 0.00 · find_splits 2.76 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.06 · crater_check 0.05
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+  시간 f1: 쪼갬 3 세부 144 · CPU 70.5 ms · 전체 70.5 ms GPU 40.63 ms/프레임: phys 11.84, gsum 7.09, shape 3.92, armor+gas_save 3.71, bin 1.94, splat_blast 1.78, gas_block 1.73, splat_air 1.66, circuit 1.65, sleep 1.62, fx 1.29, world 1.14, airwave 0.93, grid_clear 0.22, air 0.08, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 2.14 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+  시간 f2: 쪼갬 3 세부 144 · CPU 72.4 ms · 전체 72.4 ms GPU 40.72 ms/프레임: phys 11.56, gsum 7.08, shape 4.16, armor+gas_save 3.81, bin 1.97, splat_blast 1.81, splat_air 1.70, circuit 1.69, sleep 1.63, gas_block 1.52, fx 1.33, world 1.14, airwave 0.99, grid_clear 0.21, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.05 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 26.0 ms · 전체 26.0 ms GPU 13.61 ms/프레임: phys 3.55, gsum 2.36, shape 1.32, armor+gas_save 1.23, airwave 0.70, bin 0.65, splat_blast 0.60, splat_air 0.57, circuit 0.56, sleep 0.56, gas_block 0.50, fx 0.44, world 0.38, grid_clear 0.07, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.18 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 25.8 ms · 전체 25.8 ms GPU 13.15 ms/프레임: phys 3.24, gsum 2.36, shape 1.30, armor+gas_save 1.22, airwave 0.69, bin 0.63, splat_blast 0.59, splat_air 0.56, circuit 0.55, sleep 0.53, gas_block 0.50, fx 0.43, world 0.37, grid_clear 0.08, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.22 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 24.4 ms · 전체 24.5 ms GPU 13.49 ms/프레임: phys 3.29, gsum 2.58, shape 1.30, armor+gas_save 1.23, airwave 0.71, bin 0.65, splat_blast 0.59, sleep 0.57, circuit 0.55, splat_air 0.55, gas_block 0.50, fx 0.42, world 0.37, grid_clear 0.07, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.22 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.03 · mpm_detach 0.07 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.04 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.03 · mpm_detach 0.06 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.13 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 88 · 전역 0 · 작은 단계 합 1232 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통, 잔여 속도 50 m/s (17%) · 후면 파편 18개
+##### pp_steelrod_p1.log
+PLATE_FT 읽기 f2: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.38 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f8: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.43 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f23: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f26: 앞 0.00 · find_splits 0.39 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f27: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f31: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.31 ms
+  시간 f0: 쪼갬 20 세부 960 · CPU 508.6 ms · 전체 508.6 ms GPU 370.56 ms/프레임: phys 140.15, gsum 73.44, armor+gas_save 42.78, air 24.61, shape 22.25, bin 19.05, sleep 15.68, airwave 5.86, gas_block 5.02, circuit 4.32, splat_air 4.15, fx 3.65, world 3.35, splat_blast 2.88, grid_clear 1.89, pre 0.97, fx_end 0.45, spawns 0.07
+PLATE_FT 읽기 f36: 앞 0.00 · find_splits 2.29 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.01 · crater_check 0.05
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 26.8 ms · 전체 26.8 ms GPU 13.33 ms/프레임: phys 3.85, gsum 2.36, armor+gas_save 1.24, shape 0.73, airwave 0.71, bin 0.64, splat_blast 0.60, splat_air 0.57, circuit 0.56, sleep 0.54, gas_block 0.50, fx 0.46, world 0.39, air 0.08, grid_clear 0.08, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 2.14 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 23.9 ms · 전체 23.9 ms GPU 12.58 ms/프레임: phys 3.35, gsum 2.36, armor+gas_save 1.17, shape 0.74, airwave 0.68, bin 0.62, splat_blast 0.58, splat_air 0.55, circuit 0.55, sleep 0.53, gas_block 0.49, fx 0.42, world 0.37, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.25 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 24.6 ms · 전체 24.6 ms GPU 12.85 ms/프레임: phys 3.30, gsum 2.36, armor+gas_save 1.41, shape 0.73, airwave 0.69, bin 0.63, splat_blast 0.60, splat_air 0.55, circuit 0.55, sleep 0.54, gas_block 0.50, fx 0.42, world 0.37, grid_clear 0.08, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.43 · gs_pick 0.00 · auto_cluster 0.15 · auto_aim 0.07 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 24.9 ms · 전체 24.9 ms GPU 12.82 ms/프레임: phys 3.41, gsum 2.36, armor+gas_save 1.20, shape 0.74, airwave 0.70, bin 0.64, splat_blast 0.61, splat_air 0.56, circuit 0.56, sleep 0.54, gas_block 0.51, fx 0.43, world 0.38, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.46 · gs_pick 0.00 · auto_cluster 0.11 · auto_aim 0.05 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 24.4 ms · 전체 24.4 ms GPU 12.61 ms/프레임: phys 3.19, gsum 2.36, armor+gas_save 1.20, splat_air 0.75, shape 0.71, airwave 0.68, bin 0.61, splat_blast 0.57, circuit 0.54, sleep 0.53, gas_block 0.49, fx 0.41, world 0.37, grid_clear 0.08, air 0.08, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.24 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.47 · gs_pick 0.00 · auto_cluster 0.13 · auto_aim 0.07 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.32 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다) · 후면 파편 18개
+##### pp_steelrod_p2.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f11: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f20: 앞 0.00 · find_splits 0.35 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.39 ms
+  시간 f0: 쪼갬 20 세부 960 · CPU 517.3 ms · 전체 517.3 ms GPU 371.58 ms/프레임: phys 133.92, gsum 70.93, armor+gas_save 39.53, shape 36.22, air 24.65, bin 18.76, sleep 15.00, airwave 5.95, circuit 4.58, gas_block 4.43, splat_air 4.20, fx 3.74, world 3.40, splat_blast 2.92, grid_clear 1.87, pre 0.95, fx_end 0.45, spawns 0.08
+PLATE_FT 읽기 f36: 앞 0.00 · find_splits 2.15 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.05 · crater_check 0.05
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 25.6 ms · 전체 25.6 ms GPU 14.07 ms/프레임: phys 3.96, gsum 2.36, shape 1.32, armor+gas_save 1.29, airwave 0.71, bin 0.65, splat_blast 0.60, splat_air 0.58, circuit 0.56, sleep 0.54, gas_block 0.51, fx 0.43, world 0.38, air 0.08, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 2.27 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.05 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 24.9 ms · 전체 24.9 ms GPU 13.25 ms/프레임: phys 3.42, gsum 2.36, shape 1.29, armor+gas_save 1.17, airwave 0.69, bin 0.63, splat_blast 0.59, circuit 0.55, splat_air 0.55, sleep 0.52, gas_block 0.49, fx 0.43, world 0.37, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 2.30 · gs_pick 0.00 · auto_cluster 0.15 · auto_aim 0.05 · mpm_detach 0.07 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 24.3 ms · 전체 24.3 ms GPU 13.21 ms/프레임: phys 3.28, gsum 2.36, shape 1.30, armor+gas_save 1.17, airwave 0.70, bin 0.66, splat_blast 0.61, circuit 0.55, splat_air 0.55, sleep 0.53, gas_block 0.50, fx 0.43, world 0.37, air 0.07, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 2.20 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 24.7 ms · 전체 24.7 ms GPU 13.19 ms/프레임: phys 3.27, gsum 2.35, shape 1.32, armor+gas_save 1.16, airwave 0.68, bin 0.65, splat_blast 0.61, circuit 0.56, splat_air 0.55, sleep 0.54, gas_block 0.51, fx 0.43, world 0.37, grid_clear 0.08, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.23 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 25.2 ms · 전체 25.3 ms GPU 13.14 ms/프레임: phys 3.20, gsum 2.36, shape 1.31, armor+gas_save 1.18, airwave 0.71, bin 0.65, splat_blast 0.59, splat_air 0.56, circuit 0.55, sleep 0.54, gas_block 0.51, fx 0.43, world 0.37, air 0.08, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 2.11 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 2.12 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.03 · mpm_detach 0.06 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 2.08 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.03 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 (한 화면 프레임 안에 지나가 잔여 속도는 못 잼, 슬로모션에서 쏘면 잰다) · 후면 파편 18개
+##### pp_lead_np_off.log
+  시간 f0: 쪼갬 23 세부 1104 · CPU 68.5 ms · 전체 311.1 ms 
+  시간 f1: 쪼갬 6 세부 288 · CPU 25.2 ms · 전체 90.9 ms 
+  시간 f2: 쪼갬 1 세부 48 · CPU 5.6 ms · 전체 17.4 ms 
+  시간 f3: 쪼갬 1 세부 48 · CPU 3.3 ms · 전체 15.0 ms 
+  시간 f4: 쪼갬 1 세부 48 · CPU 3.6 ms · 전체 15.3 ms 
+  시간 f5: 쪼갬 1 세부 48 · CPU 3.3 ms · 전체 14.9 ms 
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함
+##### pp_lead_np_on.log
+  시간 f0: 쪼갬 23 세부 1104 · CPU 75.7 ms · 전체 327.0 ms 
+  시간 f1: 쪼갬 7 세부 336 · CPU 37.9 ms · 전체 120.4 ms 
+  시간 f2: 쪼갬 1 세부 48 · CPU 5.5 ms · 전체 19.1 ms 
+  시간 f3: 쪼갬 2 세부 96 · CPU 6.3 ms · 전체 31.8 ms 
+  시간 f4: 쪼갬 1 세부 48 · CPU 3.7 ms · 전체 17.3 ms 
+  시간 f5: 쪼갬 1 세부 48 · CPU 3.6 ms · 전체 16.9 ms 
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함
+##### pp_lead_off.log
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f11: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.42 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f19: 앞 0.00 · find_splits 0.32 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.41 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+  시간 f0: 쪼갬 23 세부 1104 · CPU 585.6 ms · 전체 585.6 ms GPU 412.21 ms/프레임: phys 167.91, gsum 79.02, armor+gas_save 45.90, air 24.75, shape 24.47, bin 20.07, sleep 16.54, airwave 6.03, gas_block 4.69, circuit 4.56, splat_air 4.39, fx 3.88, world 3.54, splat_blast 2.88, grid_clear 2.08, pre 0.98, fx_end 0.46, spawns 0.07
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 1.44 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 2 세부 96 · CPU 45.2 ms · 전체 45.2 ms GPU 26.67 ms/프레임: phys 9.27, gsum 4.95, armor+gas_save 3.01, shape 1.43, bin 1.26, splat_air 1.11, splat_blast 1.10, sleep 1.07, gas_block 1.03, fx 1.02, airwave 0.87, grid_clear 0.16, world 0.15, circuit 0.14, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 1.77 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 24.1 ms · 전체 24.1 ms GPU 13.48 ms/프레임: phys 4.26, gsum 2.47, armor+gas_save 1.52, airwave 0.88, shape 0.76, bin 0.67, splat_air 0.59, splat_blast 0.56, sleep 0.52, gas_block 0.51, fx 0.42, grid_clear 0.08, air 0.07, world 0.07, circuit 0.06, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 1.69 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 22.7 ms · 전체 22.7 ms GPU 13.09 ms/프레임: phys 4.19, gsum 2.48, armor+gas_save 1.37, shape 0.76, airwave 0.70, bin 0.65, splat_air 0.57, splat_blast 0.57, sleep 0.53, gas_block 0.52, fx 0.42, grid_clear 0.08, world 0.08, circuit 0.07, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 2.01 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 23.5 ms · 전체 23.5 ms GPU 12.83 ms/프레임: phys 4.12, gsum 2.47, armor+gas_save 1.34, shape 0.71, airwave 0.69, bin 0.62, splat_air 0.56, splat_blast 0.54, sleep 0.53, gas_block 0.52, fx 0.42, grid_clear 0.08, air 0.07, circuit 0.07, world 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 1.75 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 22.7 ms · 전체 22.7 ms GPU 12.93 ms/프레임: phys 4.17, gsum 2.47, armor+gas_save 1.39, shape 0.73, airwave 0.69, bin 0.63, splat_blast 0.55, splat_air 0.54, sleep 0.52, gas_block 0.51, fx 0.41, world 0.08, air 0.07, circuit 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 1.50 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 1.51 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 1.51 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.00 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함
+##### pp_lead_on.log
+PLATE_FT 읽기 f1: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f5: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f17: 앞 0.00 · find_splits 0.34 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f19: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f22: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f24: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.32 ms
+  시간 f0: 쪼갬 23 세부 1104 · CPU 605.8 ms · 전체 605.8 ms GPU 430.68 ms/프레임: phys 174.60, gsum 74.07, armor+gas_save 47.10, shape 41.31, air 24.62, bin 19.58, sleep 15.77, airwave 6.04, gas_block 4.65, circuit 4.58, splat_air 4.36, fx 3.88, world 3.55, splat_blast 2.94, grid_clear 2.12, pre 0.99, fx_end 0.46, spawns 0.07
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 1.71 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 27.0 ms · 전체 27.0 ms GPU 15.67 ms/프레임: phys 5.45, gsum 2.38, armor+gas_save 1.51, shape 1.29, airwave 0.67, bin 0.63, splat_blast 0.58, circuit 0.55, splat_air 0.55, sleep 0.53, gas_block 0.52, fx 0.43, world 0.37, air 0.08, grid_clear 0.08, pre 0.02, fx_end 0.01, spawns 0.01
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 1.39 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 26.2 ms · 전체 26.2 ms GPU 14.81 ms/프레임: phys 4.56, gsum 2.37, armor+gas_save 1.49, shape 1.30, airwave 0.70, bin 0.64, splat_blast 0.59, splat_air 0.57, circuit 0.55, gas_block 0.52, sleep 0.52, fx 0.42, world 0.38, grid_clear 0.07, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 1.41 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 26.8 ms · 전체 26.8 ms GPU 14.99 ms/프레임: phys 4.63, gsum 2.39, armor+gas_save 1.48, shape 1.30, airwave 0.71, bin 0.65, splat_blast 0.61, splat_air 0.59, circuit 0.56, sleep 0.54, gas_block 0.53, fx 0.43, world 0.39, grid_clear 0.08, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 1.44 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 26.5 ms · 전체 26.5 ms GPU 14.68 ms/프레임: phys 4.49, gsum 2.37, armor+gas_save 1.46, shape 1.30, airwave 0.69, bin 0.63, splat_blast 0.59, circuit 0.55, splat_air 0.55, gas_block 0.52, sleep 0.52, fx 0.43, world 0.37, grid_clear 0.07, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 1.68 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 25.7 ms · 전체 25.7 ms GPU 14.61 ms/프레임: phys 4.53, gsum 2.37, armor+gas_save 1.44, shape 1.28, airwave 0.68, bin 0.62, splat_blast 0.59, splat_air 0.55, circuit 0.54, sleep 0.52, gas_block 0.50, fx 0.42, world 0.37, air 0.08, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 1.45 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 1.45 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 1.48 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 48 · 전역 0 · 작은 단계 합 576 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함
+##### pp_lead_p1.log
+PLATE_FT 읽기 f3: 앞 0.00 · find_splits 0.42 · gs_pick 0.00 · auto_cluster 0.14 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f4: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f9: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f12: 앞 0.00 · find_splits 0.33 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f18: 앞 0.00 · find_splits 0.41 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f21: 앞 0.00 · find_splits 0.38 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f23: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f32: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.34 ms
+  시간 f0: 쪼갬 23 세부 1104 · CPU 574.4 ms · 전체 574.4 ms GPU 413.92 ms/프레임: phys 171.49, gsum 75.18, armor+gas_save 47.39, air 24.93, shape 24.43, bin 20.45, sleep 16.45, airwave 6.08, gas_block 4.71, circuit 4.50, splat_air 4.37, fx 3.87, world 3.55, splat_blast 2.89, grid_clear 2.10, pre 0.97, fx_end 0.47, spawns 0.07
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 1.53 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 25.7 ms · 전체 25.7 ms GPU 14.50 ms/프레임: phys 4.94, gsum 2.38, armor+gas_save 1.46, shape 0.71, airwave 0.68, bin 0.62, splat_blast 0.59, circuit 0.55, splat_air 0.55, sleep 0.53, gas_block 0.51, fx 0.43, world 0.37, air 0.08, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 1.50 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 25.8 ms · 전체 25.9 ms GPU 14.39 ms/프레임: phys 4.60, gsum 2.37, armor+gas_save 1.50, shape 0.74, airwave 0.71, bin 0.65, splat_blast 0.60, splat_air 0.59, circuit 0.57, sleep 0.54, gas_block 0.52, fx 0.43, world 0.39, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 1.48 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 25.9 ms · 전체 25.9 ms GPU 13.99 ms/프레임: phys 4.40, gsum 2.37, armor+gas_save 1.46, shape 0.73, airwave 0.69, bin 0.63, splat_blast 0.59, splat_air 0.57, circuit 0.55, sleep 0.52, gas_block 0.51, fx 0.43, world 0.37, air 0.07, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 1.49 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 25.6 ms · 전체 25.6 ms GPU 14.01 ms/프레임: phys 4.44, gsum 2.37, armor+gas_save 1.46, shape 0.72, airwave 0.69, bin 0.63, splat_blast 0.59, splat_air 0.55, circuit 0.54, sleep 0.52, gas_block 0.51, fx 0.43, world 0.37, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 1.42 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 26.0 ms · 전체 26.0 ms GPU 14.09 ms/프레임: phys 4.52, gsum 2.37, armor+gas_save 1.45, shape 0.74, airwave 0.69, bin 0.62, splat_blast 0.58, splat_air 0.55, circuit 0.54, sleep 0.54, gas_block 0.51, fx 0.44, world 0.36, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 1.49 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 1.45 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 1.47 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.01 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함
+##### pp_lead_p2.log
+PLATE_FT 읽기 f10: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 쏠 때 plate_aim 0.31 ms
+  시간 f0: 쪼갬 23 세부 1104 · CPU 598.1 ms · 전체 598.1 ms GPU 441.47 ms/프레임: phys 180.93, gsum 76.66, armor+gas_save 49.21, shape 39.35, air 24.54, bin 20.50, sleep 16.18, airwave 6.07, splat_air 4.73, gas_block 4.69, circuit 4.55, fx 3.96, world 3.56, splat_blast 2.92, grid_clear 2.10, pre 0.99, fx_end 0.46, spawns 0.07
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 1.45 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f1: 쪼갬 1 세부 48 · CPU 26.7 ms · 전체 26.7 ms GPU 15.38 ms/프레임: phys 4.89, gsum 2.37, armor+gas_save 1.67, shape 1.29, airwave 0.71, bin 0.63, splat_blast 0.61, circuit 0.56, splat_air 0.56, sleep 0.55, gas_block 0.53, fx 0.44, world 0.38, air 0.08, grid_clear 0.08, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 1.50 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f2: 쪼갬 1 세부 48 · CPU 25.8 ms · 전체 25.8 ms GPU 14.89 ms/프레임: phys 4.33, gsum 2.38, armor+gas_save 1.47, shape 1.30, circuit 0.78, airwave 0.72, bin 0.65, splat_blast 0.63, splat_air 0.58, sleep 0.53, gas_block 0.52, fx 0.43, world 0.38, air 0.07, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 1.49 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f3: 쪼갬 1 세부 48 · CPU 26.3 ms · 전체 26.3 ms GPU 14.62 ms/프레임: phys 4.29, gsum 2.37, armor+gas_save 1.48, shape 1.30, airwave 0.72, bin 0.64, splat_blast 0.61, circuit 0.57, splat_air 0.57, sleep 0.54, gas_block 0.53, fx 0.44, world 0.39, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 1.67 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f4: 쪼갬 1 세부 48 · CPU 27.1 ms · 전체 27.1 ms GPU 15.13 ms/프레임: phys 4.51, gsum 2.37, armor+gas_save 1.47, shape 1.33, splat_blast 0.85, airwave 0.71, bin 0.65, splat_air 0.59, circuit 0.58, sleep 0.54, gas_block 0.52, fx 0.44, world 0.38, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 1.47 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.05 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+  시간 f5: 쪼갬 1 세부 48 · CPU 26.9 ms · 전체 26.9 ms GPU 14.79 ms/프레임: phys 4.41, gsum 2.38, armor+gas_save 1.45, shape 1.28, airwave 0.69, bin 0.62, fx 0.61, splat_blast 0.61, circuit 0.56, splat_air 0.55, gas_block 0.54, sleep 0.53, world 0.38, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 1.52 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 1.59 · gs_pick 0.00 · auto_cluster 0.15 · auto_aim 0.07 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 1.50 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함

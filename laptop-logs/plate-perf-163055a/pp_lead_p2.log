@@ -1,0 +1,59 @@
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU (Vulkan, DiscreteGpu)
+GPU 단계 시간: 켬
+PLATE_FT 읽기 f10: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f14: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f15: 앞 0.00 · find_splits 0.31 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f16: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f25: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f29: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.02 · mpm_detach 0.00 · crater_check 0.00
+PLATE_FT 읽기 f30: 앞 0.00 · find_splits 0.30 · gs_pick 0.00 · auto_cluster 0.07 · auto_aim 0.01 · mpm_detach 0.00 · crater_check 0.00
+world 480x208
+case=lead plate=STEEL t=3 ang=0 v=11.149 plate particles=1937
+슬로모션 dt=1.0000 (프레임당 16.67 ms)
+무거운 표적 깊이 비: 표적 깊이 151칸 / 탄 깊이 6칸
+무거운 표적: 덩어리 11 ×25.2
+판 휨: 두꺼운 판(시선 3.0칸 / 탄 폭 6.0칸) 중간안
+판 휨: 중간안 마개 27입자(닻 15)를 강체 덩어리 14로 (큰 구조 경로)
+판 휨: 덩어리 11의 맞을 자리 둘레 60입자(닻 23)를 판 입자로
+PLATE_FT 쏠 때 plate_aim 0.31 ms
+  시간 f0: 쪼갬 23 세부 1104 · CPU 598.1 ms · 전체 598.1 ms GPU 441.47 ms/프레임: phys 180.93, gsum 76.66, armor+gas_save 49.21, shape 39.35, air 24.54, bin 20.50, sleep 16.18, airwave 6.07, splat_air 4.73, gas_block 4.69, circuit 4.55, fx 3.96, world 3.56, splat_blast 2.92, grid_clear 2.10, pre 0.99, fx_end 0.46, spawns 0.07
+PLATE_FT 읽기 f37: 앞 0.00 · find_splits 1.45 · gs_pick 0.00 · auto_cluster 0.00 · auto_aim 0.00 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  0 tan n= 96 c=(189.3,113.4) v=(-0.158,+0.066) |v|=0.172 깊이= +0.5 최고1798°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 5 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 407°C 60°C 넘음 24
+  시간 f1: 쪼갬 1 세부 48 · CPU 26.7 ms · 전체 26.7 ms GPU 15.38 ms/프레임: phys 4.89, gsum 2.37, armor+gas_save 1.67, shape 1.29, airwave 0.71, bin 0.63, splat_blast 0.61, circuit 0.56, splat_air 0.56, sleep 0.55, gas_block 0.53, fx 0.44, world 0.38, air 0.08, grid_clear 0.08, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f38: 앞 0.00 · find_splits 1.50 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  1 tan n= 96 c=(182.1,116.7) v=(-0.137,+0.069) |v|=0.153 깊이= +0.5 최고1798°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 5 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 388°C 60°C 넘음 24
+  시간 f2: 쪼갬 1 세부 48 · CPU 25.8 ms · 전체 25.8 ms GPU 14.89 ms/프레임: phys 4.33, gsum 2.38, armor+gas_save 1.47, shape 1.30, circuit 0.78, airwave 0.72, bin 0.65, splat_blast 0.63, splat_air 0.58, sleep 0.53, gas_block 0.52, fx 0.43, world 0.38, air 0.07, grid_clear 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f39: 앞 0.00 · find_splits 1.49 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  2 tan n= 96 c=(177.3,119.4) v=(-0.077,+0.047) |v|=0.090 깊이= +0.5 최고1798°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 5 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 387°C 60°C 넘음 24
+  시간 f3: 쪼갬 1 세부 48 · CPU 26.3 ms · 전체 26.3 ms GPU 14.62 ms/프레임: phys 4.29, gsum 2.37, armor+gas_save 1.48, shape 1.30, airwave 0.72, bin 0.64, splat_blast 0.61, circuit 0.57, splat_air 0.57, sleep 0.54, gas_block 0.53, fx 0.44, world 0.39, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f40: 앞 0.00 · find_splits 1.67 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  3 tan n= 96 c=(173.7,121.3) v=(-0.076,+0.040) |v|=0.086 깊이= +0.5 최고1797°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 5 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 386°C 60°C 넘음 24
+  시간 f4: 쪼갬 1 세부 48 · CPU 27.1 ms · 전체 27.1 ms GPU 15.13 ms/프레임: phys 4.51, gsum 2.37, armor+gas_save 1.47, shape 1.33, splat_blast 0.85, airwave 0.71, bin 0.65, splat_air 0.59, circuit 0.58, sleep 0.54, gas_block 0.52, fx 0.44, world 0.38, air 0.07, grid_clear 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f41: 앞 0.00 · find_splits 1.47 · gs_pick 0.00 · auto_cluster 0.10 · auto_aim 0.05 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  4 tan n= 96 c=(170.2,123.0) v=(-0.053,+0.037) |v|=0.065 깊이= +0.5 최고1797°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 5 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 386°C 60°C 넘음 24
+  시간 f5: 쪼갬 1 세부 48 · CPU 26.9 ms · 전체 26.9 ms GPU 14.79 ms/프레임: phys 4.41, gsum 2.38, armor+gas_save 1.45, shape 1.28, airwave 0.69, bin 0.62, fx 0.61, splat_blast 0.61, circuit 0.56, splat_air 0.55, gas_block 0.54, sleep 0.53, world 0.38, grid_clear 0.08, air 0.07, pre 0.02, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f42: 앞 0.00 · find_splits 1.52 · gs_pick 0.00 · auto_cluster 0.09 · auto_aim 0.04 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  5 tan n= 96 c=(167.9,124.9) v=(-0.045,+0.042) |v|=0.061 깊이= +0.5 최고1797°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 5 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 385°C 60°C 넘음 24
+  시간 f6: 쪼갬 1 세부 48 · CPU 26.7 ms · 전체 26.7 ms GPU 14.77 ms/프레임: phys 4.56, gsum 2.37, armor+gas_save 1.45, shape 1.30, airwave 0.70, bin 0.64, splat_blast 0.60, circuit 0.56, splat_air 0.56, sleep 0.53, gas_block 0.52, fx 0.42, world 0.37, grid_clear 0.07, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f43: 앞 0.00 · find_splits 1.59 · gs_pick 0.00 · auto_cluster 0.15 · auto_aim 0.07 · mpm_detach 0.05 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  6 tan n= 96 c=(165.8,127.1) v=(-0.046,+0.042) |v|=0.063 깊이= +0.5 최고1797°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 4 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 385°C 60°C 넘음 24
+  시간 f7: 쪼갬 1 세부 48 · CPU 26.1 ms · 전체 26.1 ms GPU 14.77 ms/프레임: phys 4.37, gsum 2.37, armor+gas_save 1.43, shape 1.30, airwave 0.69, bin 0.64, fx 0.61, splat_blast 0.59, splat_air 0.57, circuit 0.56, sleep 0.55, gas_block 0.52, world 0.37, grid_clear 0.07, air 0.07, pre 0.03, fx_end 0.01, spawns 0.00
+PLATE_FT 읽기 f44: 앞 0.00 · find_splits 1.50 · gs_pick 0.00 · auto_cluster 0.08 · auto_aim 0.04 · mpm_detach 0.04 · crater_check 0.00
+    MPM 길: 빠른 0 · 전역 0 · 작은 단계 합 0 · 공유 마디 2709
+f  7 tan n= 96 c=(163.6,129.2) v=(-0.046,+0.047) |v|=0.065 깊이= +0.5 최고1796°C | 판 부서짐 0 뒤로 나감 1570 (빠름 0) 파편표시 0 | 판 뒤 탄 4 파고듦 0 분류 0(앞끝 x 0) 구리 0 | 표적 최고 384°C 60°C 넘음 24
+남은 표적 재질 입자 1937 / 1937
+기록: 입사각 0° · 강철 시선 두께 3칸(수직 3칸) · 관통 못 함
+화학: 금속 가루 연소 열 0.0 J (발사부터 3288.9 J) · 아래 '늘어난 열'·'끝 열'은 이 몫을 뺀 값
+보존: 입자 3953→3953 · 질량 92993.40→92993.40 (+0.00%) · 운동량 x -171.610→-49.488 · 운동 에너지 149.9436→12.4406 · 질량×온도 2457827→2456570
+절대: 처음 운동 에너지(발사 직후 추정) 66444.0 J · 끝 열 66091.8 J (주변 기준)
+에너지: 잃은 운동 에너지 135.5 J · 늘어난 열 87.8 J · 비율 0.65
+장부: 잃은 운동 에너지 135.5 J = 늘어난 열 87.8 J + 빠져나간 열(벽) 11.7 J + 안 맞은 몫 36.0 J · 합 비율 0.73
+탄 온도: 최고 1796°C · 평균 354°C · 1000°C 넘음 4/96
+  가장 뜨거운 탄 입자 #754: 증기 (207.5,99.3) 0 m/s 덩어리 0 깃발 8388608 · 탄 입자 재질별 {"납": 45, "용암": 48, "증기": 3}

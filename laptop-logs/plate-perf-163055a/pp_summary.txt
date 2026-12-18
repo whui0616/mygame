@@ -1,0 +1,51 @@
+== shell
+on      전체합  1170.5 f0  851.1 | GPU합  791.2 f0  626.9 | 쪼갬 [51, 5, 3, 1, 1, 1] 세부합 2064
+off     전체합  1066.4 f0  865.1 | GPU합  748.4 f0  642.5 | 쪼갬 [51, 1, 4, 1, 1, 1] 세부합 1920
+p2      전체합   874.7 f0  715.0 | GPU합  592.0 f0  500.5 | 쪼갬 [51, 1, 2, 1, 1, 1] 세부합 1824
+p1      전체합  1100.8 f0  872.4 | GPU합  787.4 f0  655.8 | 쪼갬 [51, 2, 2, 2, 2, 1] 세부합 1968
+np_on   전체합   813.8 f0  495.2 | GPU합    0.0 f0    0.0 | 쪼갬 [51, 11, 2, 2, 1, 1] 세부합 2352
+np_off  전체합   764.2 f0  508.1 | GPU합    0.0 f0    0.0 | 쪼갬 [51, 11, 1, 2, 1, 1] 세부합 2304
+  켬-off f0~5: 합 42.8 | shape +41.9, phys -16.2, gsum +6.4, armor+gas_save -5.2, bin +2.7, sleep +2.1, splat_blast +1.9
+  켬-off f0: 합 -15.5 | phys -38.5, shape +33.6, armor+gas_save -12.1, bin +0.6, sleep +0.4, world +0.4, gsum -0.3
+  켬-p2 f0~5: 합 199.1 | phys +116.0, armor+gas_save +28.6, shape +19.5, gsum +9.9, bin +6.1, splat_blast +3.1, circuit +2.9
+  켬-p2 f0: 합 126.4 | phys +93.9, armor+gas_save +20.2, shape +12.0, bin +2.7, gsum -2.0, sleep -0.8, world +0.4
+  켬-p1 f0~5: 합 3.8 | phys -43.6, shape +41.0, armor+gas_save -8.3, gsum +4.9, bin +1.5, world +1.4, splat_blast +1.3
+  켬-p1 f0: 합 -28.9 | phys -50.4, shape +33.2, armor+gas_save -12.6, gsum +0.4, world +0.4, air -0.2, sleep +0.1
+  shape on [64.57, 6.54, 3.94, 1.32, 1.33, 1.31]
+  shape off [31.0, 0.75, 2.94, 0.95, 0.75, 0.72]
+  shape p2 [52.58, 1.14, 2.21, 1.37, 1.13, 1.11]
+  shape p1 [31.35, 1.47, 1.46, 1.48, 1.48, 0.73]
+== steelrod
+on      전체합   732.6 f0  513.4 | GPU합  501.1 f0  379.5 | 쪼갬 [20, 3, 3, 1, 1, 1] 세부합 1392
+off     전체합   727.3 f0  538.3 | GPU합  502.1 f0  394.0 | 쪼갬 [20, 4, 1, 1, 1, 1] 세부합 1344
+p2      전체합   642.1 f0  517.3 | GPU합  438.4 f0  371.6 | 쪼갬 [20, 1, 1, 1, 1, 1] 세부합 1200
+p1      전체합   633.2 f0  508.6 | GPU합  434.8 f0  370.6 | 쪼갬 [20, 1, 1, 1, 1, 1] 세부합 1200
+np_on   전체합   532.6 f0  286.7 | GPU합    0.0 f0    0.0 | 쪼갬 [20, 10, 3, 1, 1, 1] 세부합 1728
+np_off  전체합   457.0 f0  309.7 | GPU합    0.0 f0    0.0 | 쪼갬 [20, 5, 1, 1, 1, 1] 세부합 1392
+  켬-off f0~5: 합 -1.0 | phys -33.6, shape +27.0, armor+gas_save -8.8, circuit +4.4, gsum +3.0, world +2.8, splat_blast +1.0
+  켬-off f0: 합 -14.5 | phys -29.2, shape +21.1, armor+gas_save -7.6, gsum +1.0, sleep +0.2, airwave -0.2, air -0.1
+  켬-p2 f0~5: 합 62.7 | phys +17.5, shape +12.0, gsum +10.0, armor+gas_save +5.1, bin +3.0, splat_blast +2.4, splat_air +2.2
+  켬-p2 f0: 합 7.9 | shape +6.6, phys +1.1, bin +0.4, gsum +0.3, circuit -0.3, armor+gas_save -0.1, airwave -0.1
+  켬-p1 f0~5: 합 66.3 | shape +28.9, phys +11.3, gsum +7.5, bin +2.8, splat_blast +2.4, circuit +2.2, splat_air +2.1
+  켬-p1 f0: 합 8.9 | shape +20.5, phys -5.1, armor+gas_save -3.4, gsum -2.2, sleep -0.7, gas_block -0.6, bin +0.1
+  shape on [42.77, 3.92, 4.16, 1.32, 1.3, 1.3]
+  shape off [21.66, 2.94, 0.73, 0.72, 0.73, 0.96]
+  shape p2 [36.22, 1.32, 1.29, 1.3, 1.32, 1.31]
+  shape p1 [22.25, 0.73, 0.74, 0.73, 0.74, 0.71]
+== lead
+on      전체합   738.0 f0  605.8 | GPU합  505.4 f0  430.7 | 쪼갬 [23, 1, 1, 1, 1, 1] 세부합 1344
+off     전체합   723.8 f0  585.6 | GPU합  491.2 f0  412.2 | 쪼갬 [23, 2, 1, 1, 1, 1] 세부합 1392
+p2      전체합   730.9 f0  598.1 | GPU합  516.3 f0  441.5 | 쪼갬 [23, 1, 1, 1, 1, 1] 세부합 1344
+p1      전체합   703.5 f0  574.4 | GPU합  484.9 f0  413.9 | 쪼갬 [23, 1, 1, 1, 1, 1] 세부합 1344
+np_on   전체합   532.5 f0  327.0 | GPU합    0.0 f0    0.0 | 쪼갬 [23, 7, 1, 2, 1, 1] 세부합 1680
+np_off  전체합   464.6 f0  311.1 | GPU합    0.0 f0    0.0 | 쪼갬 [23, 6, 1, 1, 1, 1] 세부합 1584
+  켬-off f0~5: 합 14.1 | shape +18.9, gsum -7.9, phys +4.3, circuit +2.4, world +1.4, sleep -1.3, bin -1.2
+  켬-off f0: 합 18.5 | shape +16.8, phys +6.7, gsum -5.0, armor+gas_save +1.2, sleep -0.8, bin -0.5, air -0.1
+  켬-p2 f0~5: 합 -10.9 | phys -5.1, gsum -2.6, armor+gas_save -2.3, shape +1.9, bin -0.9, sleep -0.5, splat_air -0.4
+  켬-p2 f0: 합 -10.8 | phys -6.3, gsum -2.6, armor+gas_save -2.1, shape +2.0, bin -0.9, sleep -0.4, splat_air -0.4
+  켬-p1 f0~5: 합 20.5 | shape +19.7, phys +3.9, gsum -1.1, bin -0.9, sleep -0.7, air -0.3, armor+gas_save -0.2
+  켬-p1 f0: 합 16.8 | shape +16.9, phys +3.1, gsum -1.1, bin -0.9, sleep -0.7, air -0.3, armor+gas_save -0.3
+  shape on [41.31, 1.29, 1.3, 1.3, 1.3, 1.28]
+  shape off [24.47, 1.43, 0.76, 0.76, 0.71, 0.73]
+  shape p2 [39.35, 1.29, 1.3, 1.3, 1.33, 1.28]
+  shape p1 [24.43, 0.71, 0.74, 0.73, 0.72, 0.74]
