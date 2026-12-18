@@ -186,6 +186,7 @@ pub struct Engine {
     phys_u: wgpu::Buffer, shape_u: wgpu::Buffer, gsum_u: [wgpu::Buffer; 2], splat_u: [wgpu::Buffer; 4], field_u: wgpu::Buffer, draw_u: wgpu::Buffer, canvas_u: wgpu::Buffer,
     gs: Vec<Tex>, blast: Tex, air: [Tex; 2], air_src: Tex, nuc: [Tex; 2], n_src: Tex, n_abs: Tex,
     pub target: Tex, fire: [Tex; 2], fire_cur: usize, imp: wgpu::Buffer, slp: wgpu::Buffer, lst: wgpu::Buffer, nb: u32, p_wake: wgpu::ComputePipeline, g_wake: Vec<wgpu::BindGroup>, p_solo: wgpu::ComputePipeline, g_solo: Vec<wgpu::BindGroup>, _sol: wgpu::Buffer, solo_on: bool, solo_live: bool, solo_go: bool,
+    p_glow_now: Option<wgpu::RenderPipeline>, g_glow_now: wgpu::BindGroup, glow_now: Tex,
     p_glow: wgpu::RenderPipeline, p_fade: wgpu::RenderPipeline, p_comp: wgpu::RenderPipeline, g_glow: wgpu::BindGroup, g_fade: [wgpu::BindGroup; 2], g_comp: [wgpu::BindGroup; 2],
     p_bin: wgpu::ComputePipeline, p_bsort: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, p_bovf: Option<(wgpu::ComputePipeline, wgpu::BindGroup)>, _bdrop: wgpu::Buffer, p_phys: wgpu::ComputePipeline, p_phys_lite: Option<(wgpu::ComputePipeline, Vec<wgpu::BindGroup>)>, p_shape: wgpu::ComputePipeline, p_spawn: wgpu::ComputePipeline,
     p_sclr: wgpu::ComputePipeline, p_scpy: wgpu::ComputePipeline, g_sclr: wgpu::BindGroup, g_scpy: wgpu::BindGroup, sclr_u: wgpu::Buffer,
@@ -445,6 +446,7 @@ impl Engine {
         let n_abs = mk_tex(d, aw, ah, RF, "n_abs");
         let target = mk_tex(d, w * DRAW_S, h * DRAW_S, wgpu::TextureFormat::Rgba8Unorm, "target");
         let fire = [mk_tex(d, w * DRAW_S / 2, h * DRAW_S / 2, RF, "fire0"), mk_tex(d, w * DRAW_S / 2, h * DRAW_S / 2, RF, "fire1")];
+        let glow_now = mk_tex(d, w * DRAW_S / 2, h * DRAW_S / 2, RF, "glow_now");
         let lin = d.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("lin"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
             address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
@@ -498,7 +500,9 @@ impl Engine {
         let p_air2 = rp(&m_field, "vs", "air2", &[(RF, None)], TriangleList, "air2");
         let p_nuc = rp(&m_field, "vs", "nuc", &[(RF, None)], TriangleList, "nuc");
         let p_nsplat = rp(&m_nsplat, "vs", "fs", &[(RF, add), (RF, add)], PointList, "nsplat");
-        let p_glow = rp(&m_draw, "vs_glow", "fs_glow", &[(RF, add)], TriangleList, "glow");
+        let glow_trail = std::env::var("GLOW_TRAIL").map(|v| v != "0").unwrap_or(false);
+        let p_glow = rp(&m_draw, if glow_trail { "vs_glow" } else { "vs_glow_keep" }, "fs_glow", &[(RF, add)], TriangleList, "glow");
+        let p_glow_now = rp(&m_draw, "vs_glow_now", "fs_glow", &[(RF, add)], TriangleList, "glow_now");
         let p_fade = rp(&m_draw, "vs_full", "fs_fade", &[(RF, None)], TriangleList, "fade");
         let p_comp = rp(&m_draw, "vs_full", "fs_comp", &[(wgpu::TextureFormat::Rgba8Unorm, add)], TriangleList, "comp");
         let p_bg = rp(&m_draw, "vs_full", "fs_bg", &[(wgpu::TextureFormat::Rgba8Unorm, None)], TriangleList, "bg");
@@ -563,8 +567,9 @@ impl Engine {
         let g_nsplat = bg(p_nsplat.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding())]);
         let g_bg = bg(p_bg.get_bind_group_layout(0), &[bge(2, tv(&air[0])), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(8, at_bufs.3.as_entire_binding())]);
         let g_glow = bg(p_glow.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(5, draw_u.as_entire_binding())]);
+        let g_glow_now = bg(p_glow_now.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(5, draw_u.as_entire_binding())]);
         let g_fade = [0, 1].map(|k| bg(p_fade.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
-        let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k]))]));
+        let g_comp = [0, 1].map(|k| bg(p_comp.get_bind_group_layout(0), &[bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(6, tv(&fire[k])), bge(9, tv(&glow_now))]));
         let g_draw = bg(p_draw.get_bind_group_layout(0), &[bge(0, mat_buf.as_entire_binding()), bge(1, st[0].as_entire_binding()), bge(3, tv(&nuc[0])), bge(4, BR::Sampler(&lin)), bge(5, draw_u.as_entire_binding()), bge(7, imp.as_entire_binding())]);
 
         let world = crate::world::World::new(d, queue, &consts, &db, MAX_SUB, crate::world::Bufs { mats: &mat_buf, st_a: &st[0], grid: &grid, air: &air[0].view });
@@ -591,7 +596,7 @@ impl Engine {
             world,
             device: d.clone(), queue: queue.clone(), phys: Phys::default(), w, h, aw, ah, bw, bh,
             st, grid, relab, spawn_buf, spawn_cap, cnt_u, spawn_cnt_u, phys_u, shape_u, gsum_u, splat_u, field_u, draw_u, canvas_u,
-            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_solo, g_solo, _sol: sol, solo_on: std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), solo_live: false, solo_go: false, p_glow, p_fade, p_comp, g_glow, g_fade, g_comp,
+            gs, blast, air, air_src, nuc, n_src, n_abs, target, fire, fire_cur: 0, imp, slp, lst, nb: nb as u32, p_wake, g_wake, p_solo, g_solo, _sol: sol, solo_on: std::env::var("SOLO_MARCH").map(|v| v != "0").unwrap_or(true), solo_live: false, solo_go: false, p_glow, p_glow_now: if glow_trail { None } else { Some(p_glow_now) }, g_glow_now, glow_now, p_fade, p_comp, g_glow, g_fade, g_comp,
             p_sclr, p_scpy, g_sclr, g_scpy, sclr_u,
             p_bin, p_bsort, p_bovf, _bdrop: bdrop, p_phys, p_phys_lite, p_shape, p_spawn, p_gsum0, p_gsum1, p_gsum1b, g_gsum1b, p_gclr, p_splat_blast, p_splat_air, p_air2, p_nuc, p_nsplat, p_bg, p_draw,
             g_bin, g_phys, g_shape, g_spawn, g_gsum0, g_gsum1, g_splat, g_air2, g_nuc, g_nsplat, g_bg, g_draw,
@@ -1156,6 +1161,10 @@ impl Engine {
             let mut rp = begin(&mut enc, &[&self.fire[n].view], true);
             rp.set_pipeline(&self.p_fade); rp.set_bind_group(0, &self.g_fade[c], &[]); rp.draw(0..3, 0..1);
             if self.high_water > 0 { rp.set_pipeline(&self.p_glow); rp.set_bind_group(0, &self.g_glow, &[]); rp.draw(0..6, 0..self.high_water); }
+        }
+        {
+            let mut rp = begin(&mut enc, &[&self.glow_now.view], true);
+            if let Some(pg) = self.p_glow_now.as_ref() { if self.high_water > 0 { rp.set_pipeline(pg); rp.set_bind_group(0, &self.g_glow_now, &[]); rp.draw(0..6, 0..self.high_water); } }
         }
         self.fire_cur = n;
         mk!("draw_glow");
