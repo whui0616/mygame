@@ -1775,7 +1775,7 @@ impl Engine {
             if tk_los > tw * wd { return Err(format!("센 탄(받을 일의 {:.1}배)에 두꺼운 판(시선 {tk_los:.1}칸 > 탄 폭 {wd:.1}칸 × {tw}), 구멍 모델로 둠", ke_j / (cap2 / 2.0))); }
             // 시험 PLATE_PLUG_TD(기본 끔): 판 두께/탄 폭이 이 값을 넘으면 마개 뚫림(plugging) 영역으로 보고 구멍 모델로. 실제 판은 t/d가 약 0.3 넘으면
             // 꽃잎으로 말리지 않고 탄 지름만 한 마개가 밀려 나간다(구멍 ≈ 탄 지름). 포탄 800 → 6칸 판(t/d 0.46)이 U자로 말려 구멍이 탄의 2배 넘던 것
-            if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준: 시선 두께 {tk_los:.1}칸, 탄 폭 {wd:.1}칸, 에너지 {ke_j:.0} J / 문턱 {cap2:.0}"); }
+            if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준: 시선 두께 {tk_los:.1}칸, 탄 폭 {wd:.1}칸, 에너지 {ke_j:.0} J / 문턱 {cap2:.0} (빠른 길 마디 {})", self.mpm.nodes()); }
             let td = std::env::var("PLATE_PLUG_TD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9);
             if tk_los > td * wd { return Err(format!("센 탄에 마개 뚫림 두께(시선 {tk_los:.1}칸 > 탄 폭 {wd:.1}칸 × {td}), 구멍 모델로 둠")); }
             if let Some(mt) = mid_td { if tk_los > mt * wd { let bc = 0.5 * (lo + hi); mid = Some([tk_los, wd, org[0] - dir[1] * bc, org[1] + dir[0] * bc]); } }
