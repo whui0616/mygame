@@ -12,6 +12,7 @@ fn envf(k: &str) -> Option<Vec<f32>> { std::env::var(k).ok().map(|v| v.split(','
 
 pub fn probe(e: &mut Engine, key: &str) {
     if key == "edge" { return edge(e); }
+    if key == "vblob" { return vblob(e); }
     let s = crate::scenes::build(&e.db, key).expect("장면");
     crate::scenes::commit(e, &s);
     // 막는 것: 그린 고정 벽(WALL), 고정 강철, 고정 안 한 두꺼운 강철 블록(바닥 위)
@@ -96,6 +97,18 @@ pub fn probe(e: &mut Engine, key: &str) {
         tc.run(e, n, dt); subs += n as u64; f += 1;
         if !e.trace_out.is_empty() { let nsub = e.trace_out.iter().filter(|l| l.contains(" 세부") && !l.contains("개 (")).count(); println!("  trace 시험 프레임 f{f} (세부 단계 {nsub}개, 이 시험 프레임에 엔진 프레임 {}개):", e.trace_out.iter().filter(|l| l.contains("개 (")).count()); let mut sk = 0; for l in e.trace_out.drain(..) { if l.contains("개 (") || ["장갑뒤", "물리뒤", "맞춤뒤", "끝"].iter().any(|k| l.contains(k)) { println!("{l}"); } else { sk += 1; } } println!("    (바뀐 것 없는 세부 단계 {sk}개 생략)"); }
         e.read_sync();
+        // BS_BOX=x0,y0,x1,y1: 10프레임마다 그 상자 안 입자의 재질·덩어리 여부·온도 범위 (이상한 빛·가루 정체 찾기)
+        if let Some(bx) = envf("BS_BOX") { if f % 10 == 0 && bx.len() == 4 {
+            let mut h: std::collections::BTreeMap<String, (usize, f32, f32, f32)> = Default::default();
+            for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[i * 8]; if p[0] < bx[0] || p[0] > bx[2] || p[1] < bx[1] || p[1] > bx[3] { continue; }
+                let r = e.rb.data[i * 8 + 2]; let k = format!("{}/{}{}/fl{}", e.db.mats[q[0] as usize].name, if r[0] > 0.5 { "g" } else { "낱" }, if q[3] > 0.5 { format!("(aux {})", e.db.mats.get(q[3] as usize).map(|m| m.name.clone()).unwrap_or_default()) } else { String::new() }, (r[1] as i32) & !(524288 | 4));
+                let sp = cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt()); let t = h.entry(k).or_insert((0, 1e9, -1e9, 0.0)); t.0 += 1; t.1 = t.1.min(q[1]); t.2 = t.2.max(q[1]); t.3 = t.3.max(sp); }
+            let mut v: Vec<_> = h.into_iter().collect(); v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+            let tt = e.totals(); println!("  전체 f{f}: 운동 에너지 {:.0} J · 열 {:.0} J", tt.ke_j, tt.heat_j);
+            let mut tot: std::collections::BTreeMap<String, usize> = Default::default(); for (k, t) in &v { *tot.entry(k.split('/').next().unwrap_or("").to_string()).or_insert(0) += t.0; }
+            println!("  상자 재질 합 f{f}: {:?}", tot);
+            println!("  상자 f{f}: {}", v.iter().take(10).map(|(k, t)| format!("{k} {}개 {:.0}~{:.0}°C 최고 {:.0} m/s", t.0, t.1, t.2, t.3)).collect::<Vec<_>>().join(" · "));
+        } }
         // BS_BODY=1: 10프레임마다 인체 조직 입자가 10개 넘는 덩어리(개수·평균 높이·위아래 끝)를 찍는다 (잘린 인형이 나뉘는지)
         if std::env::var("BS_BODY").is_ok() && f % 10 == 0 {
             let mut gm: std::collections::BTreeMap<i64, (usize, f32, f32, f32)> = Default::default();
@@ -202,4 +215,26 @@ fn edge(e: &mut Engine) {
         for (r, &i) in ids.iter().enumerate() { if i >= e.rb.n { continue; } let q = e.rb.data[i * 8 + 1]; let p = e.rb.data[i * 8];
             { { worst[r] = worst[r].max(-cells_to_ms(p[2])); fin[r] = format!("{} T{:.0} x{:.1} vx{:.0}", e.db.mats[(q[0] as usize).min(e.db.mats.len() - 1)].name, q[1], p[0], cells_to_ms(p[2])); } } } }
     for (r, row) in rows.iter().enumerate() { println!("  {} {} m/s → 되튐 최고 {:.0} m/s (e={:.2}) · 끝 {}", row.0, row.1, worst[r], worst[r] / row.1, fin[r]); }
+}
+
+/// PROBE_SCENE=bounce:vblob: 공중에 금속 증기 덩이(VB_N×VB_N칸, VB_MAT 기본 STEEL, VB_T °C 기본 4000)를 두고 퍼짐(평균 반지름)·속도·온도·재질을 찍는다.
+/// BS_TIME=재생 속도 %(기본 1), VB_FR 프레임(기본 40). 금속 증기가 실제처럼 부풀어 퍼지는지 (1 cm³ 강철 증기는 1기압 4000 K에서 ~46 L)
+fn vblob(e: &mut Engine) {
+    let n = std::env::var("VB_N").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(7);
+    let m = e.db.id(&std::env::var("VB_MAT").unwrap_or("STEEL".into())); let vap = e.db.id("VAPOR");
+    let t = std::env::var("VB_T").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(4000.0);
+    let (cx, cy) = (e.w as f32 * 0.5, e.h as f32 * 0.5);
+    for y in 0..n { for x in 0..n { e.spawn(cx + (x - n / 2) as f32 + 0.5, cy + (y - n / 2) as f32 + 0.5, vap, SpawnOpt { aux: Some(m as f32), temp: Some(t), ..Default::default() }); } }
+    let mut tc = crate::snapshot::TimeCtl::default(); tc.set(envf("BS_TIME").map(|v| v[0]).unwrap_or(1.0));
+    let base = e.sub_steps.max(1); let fr = std::env::var("VB_FR").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(40);
+    let png = std::env::var("BS_PNG").ok(); let mut f = 0; let mut simt = 0.0f64;
+    while f < fr { let (k, dt) = tc.steps(base, true); if k == 0 { continue; } tc.run(e, k, dt); f += 1; simt += (k as f64) * dt as f64 * crate::engine::sub_s(e.db.sub) as f64; e.read_sync();
+        if let Some(d) = &png { let _ = std::fs::create_dir_all(d); crate::capture::save_png(e, std::path::Path::new(&format!("{d}/f{f:04}.png")), simt as f32); }
+        if f % 5 != 0 && f != 1 { continue; }
+        let (mut c, mut sx, mut sy, mut tsum, mut vmax) = (0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); let mut mats: std::collections::BTreeMap<String, usize> = Default::default(); let mut pts = Vec::new();
+        for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 { continue; } let qm = q[0] as usize; let base_m = if qm == vap || qm == e.db.id("MOLTEN") || qm == e.db.id("PLASMA") { q[3] as usize } else { qm }; if base_m != m && qm != m { continue; }
+            let p = e.rb.data[i * 8]; c += 1; sx += p[0]; sy += p[1]; tsum += q[1]; vmax = vmax.max(cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt())); pts.push((p[0], p[1])); *mats.entry(e.db.mats[qm].name.clone()).or_insert(0) += 1; }
+        let (mx, my) = (sx / c.max(1) as f32, sy / c.max(1) as f32); let r = (pts.iter().map(|(x, y)| (x - mx).powi(2) + (y - my).powi(2)).sum::<f32>() / c.max(1) as f32).sqrt();
+        println!("  vblob f{f} t={:.2} ms: {c}개 평균 반지름 {r:.1}칸 · 평균 {:.0}°C · 최고 {vmax:.0} m/s · {:?}", simt * 1e3, tsum / c.max(1) as f32, mats);
+    }
 }
