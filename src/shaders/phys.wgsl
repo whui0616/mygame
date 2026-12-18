@@ -131,6 +131,10 @@ fn heatC(m: i32, kind: i32, mass: f32, aux: f32) -> f32 {
 }
 // 잠열 (J, 입자 하나): 물 1 g 기화 2257 J, 얼음 1 cm³(0.917 g) 융해 306 J
 const L_VAP: f32 = 2257.0; const L_FUS: f32 = 306.0;
+// VAP_LAT: 기화 잠열을 받는 재질 (고체였고 녹는점·끓는점이 있는 것) 과 잠열 (J, 입자 하나). 트루턴 규칙 ΔS ≈ 88 J/(mol·K)와 뒬롱-프티 3R로
+// L/C ≈ VL_K·T_b(K) (VL_K 3.5: 강철 약 47 kJ/cm³·실제 48, 구리 41·실제 42, 납 9.4·실제 9.8)
+fn vlMat(o: i32) -> bool { return o > 0 && o < NM && ri(MT(o, 0).x) <= 2 && MT(o, 2).x > 0.0 && MT(o, 10).x > 0.0; }
+fn vlL(o: i32, bp: f32, Ci: f32) -> f32 { return VL_K * (bp + 273.0) * Ci; }
 // 끓는 물 종류의 끓는점 (0 = 해당 없음)
 fn boilW(m: i32) -> f32 { if (m == M_WATER || m == M_BLOOD) { return 100.0; } if (m == M_BRINE) { return 102.0; } return 0.0; }
 // SPH 밀도 커널 (반지름 h)
@@ -1556,6 +1560,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (T < 100.0) { aux += (100.0 - T) * Ci; T = 100.0; } else if (aux > 0.0) { let g = min(aux, (T - 100.0) * Ci); aux -= g; T -= g / Ci; }
       if (aux >= L_VAP && !die) { newMat = M_WATER; T = 100.0 - (aux - L_VAP) / heatC0(M_WATER, 3, 0.0); aux = 0.0; }
     }
+    // VAP_LAT: 충격 녹임(shockMelt)이 바로 만든 증기는 이미 플라스마가 됐을 수도 있다(fx가 먼저 돎). 둘 다 잠열 안 낸 표시(aux 소수 0.2)
+    if (VAP_LAT && !VL_SHOCK && (fl0 & F_VAPOR) != 0 && (mat == M_VAPOR || mat == M_PLASMA) && vlMat(ri(aux)) && abs(aux - f32(ri(aux))) < 0.1) { aux = f32(ri(aux)) + 0.2; }
     if (mat == M_FIRE) { aux -= dt; if (aux <= 0.0) { newMat = M_SMOKE; aux = (40.0 + h1(fi + 3.0) * 100.0) * u.sub; } }
     else if (mat == M_SMOKE) { aux -= select(dt, dt / (60.0 * u.sub), (fl & F_PSMOKE) != 0); if (aux <= 0.0) { die = true; } }
     else if (mat == M_BLOOD) { if (T < -2.0) { newMat = M_ICE; } }
@@ -1569,7 +1575,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     else if (mat == M_MOLTEN) {
       var o = ri(aux); if (o <= 0) { o = M_STONE; } let ok = ri(MT(o, 0).x); var mt = MT(o, 2).x; let bp = MT(o, 10).x;
       // 액화 기체: 끓는점 위면 다시 기체, 녹는점(표 2번 칸 x) 아래면 언다
+      // VAP_LAT(시험, 기본 끔): 끓는점에서 기화 잠열을 다 받아야 증기가 된다. 받은 몫은 aux 소수 부분(0~VL_F = 0~1)에 든다 (원래 재질 번호는 그대로 반올림으로 읽힘).
+      // 예전에는 금속 기화 잠열이 없어 강철이 끓는점만 넘으면 바로 증기가 됐다 (실제 강철 1 cm³ 약 48 kJ = 3.9 J/K로 약 12000 K어치)
+      let vlOn = VAP_LAT && vlMat(o);
+      if (vlOn) {
+        let Lv = vlL(o, bp, Ci); let a0 = f32(o); var f = clamp((aux - a0) / VL_F, 0.0, 1.0);
+        // 끓는점 위로 받은 열은 잠열로, 아래로 내려가면 든 잠열을 먼저 내놓는다 (온도는 끓는점에 머문다). 저장된 몫은 f32로 반올림된 값에서 다시 읽어 열이 새지 않게
+        if (T > bp) { let want = min(1.0, f + (T - bp) * Ci / Lv); let na = a0 + want * VL_F; let got = (clamp((na - a0) / VL_F, 0.0, 1.0) - f) * Lv; aux = na; T -= got / Ci; f = (na - a0) / VL_F; }
+        else if (f > 0.0) { let want = max(0.0, f - (bp - T) * Ci / Lv); let na = select(a0 + want * VL_F, a0, want <= 0.0); let rel = (f - clamp((na - a0) / VL_F, 0.0, 1.0)) * Lv; aux = na; T += rel / Ci; f = clamp((na - a0) / VL_F, 0.0, 1.0); }
+        if (f >= 1.0 && T >= bp) { newMat = M_VAPOR; aux = a0; }
+      }
       if (ok == 4) { if (T > bp + 2.0) { newMat = o; } else if (mt != 0.0 && T < mt - 1.0) { newMat = M_FROZEN; aux = f32(o); } }
+      else if (vlOn && (newMat >= 0 || T >= bp)) { }
       else if (bp != 0.0 && T > bp) { newMat = M_VAPOR; aux = f32(o); }
       else if (ok == 3) { newMat = o; }
       // 굳는 온도는 녹는점보다 조금 아래(녹는점에 비례, 최대 60°C): 갈륨·세슘처럼 녹는점 낮은 금속이 상온에서 액체로 남지 않게
@@ -1580,7 +1597,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (o <= 0) { die = true; } else {
         let bp = MT(o, 10).x; let ok = ri(MT(o, 0).x);
         // 승화 물질(녹는점 없음: 흑연, 다이아몬드, 비소)은 액체를 거치지 않고 바로 고체로
-        if (T < bp - 20.0) { if (ok == 3 || (ok <= 2 && MT(o, 2).x <= 0.0)) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } }
+        // VAP_LAT: 금속 증기는 기화 잠열을 든 셈이다. 다른 길(armor 충격 녹임 shockMelt)로 잠열 없이 바로 증기가 된 것은 처음 볼 때 잠열을 낸다(모자라면 곧 다시 맺힌다).
+        // 맺힐 때는 잠열을 다 든 녹은 금속(aux 소수 VL_F)이 되어 끓는점에 머물며 내놓는다
+        let vlOn = VAP_LAT && vlMat(o);
+        // VL_SHOCK=0(기본): 충격으로 바로 증기가 된 것은 잠열을 내지 않은 증기로 둔다 (aux 소수 0.2 표시: 장부는 잠열을 안 세고, 맺힐 때도 잠열을 안 낸다).
+        // 탄 앞 구멍 재료가 증기로 비켜 주는 길이라, 잠열을 물리면 텅스텐 1700 55° → 10칸이 녹은 쇠에 막혀 못 뚫었다
+        if (vlOn && (fl0 & F_VAPOR) != 0 && VL_SHOCK) { T -= vlL(o, bp, Ci) / Ci; }
+        let paid = vlOn && aux - f32(o) < 0.1;
+        if (T < bp - 20.0) { if (ok == 3 || (ok <= 2 && MT(o, 2).x <= 0.0)) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o) + select(0.0, VL_F, paid); } }
       }
     }
     else if (mat == M_FROZEN) {

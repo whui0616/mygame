@@ -33,6 +33,9 @@ pub fn plug_noaim() -> bool { std::env::var("PLUG_NOAIM").map(|v| v != "0").unwr
 /// 자동 조준(auto_aim)이 판 휨 표적에서 나온 덩어리(날아가는 마개·조각·맞은 차체)를 탄으로 보지 않음 (기본 켬, AIM_STRUCK=1이면 예전)
 pub fn aim_struck_off() -> bool { std::env::var("AIM_STRUCK").map(|v| v == "0").unwrap_or(true) }
 pub fn mpm_one() -> bool { std::env::var("MPM_ONE").map(|v| v != "0").unwrap_or(false) }
+/// VAP_LAT=1(시험): 기화 잠열. 장부(totals_of)는 증기·플라스마가 든 잠열과 녹은 금속이 받는 중인 몫(aux 소수)을 열로 센다
+pub fn vap_lat() -> bool { std::env::var("VAP_LAT").map(|v| v != "0").unwrap_or(false) }
+pub fn vl_k() -> f32 { std::env::var("VL_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.5) }
 pub fn vap_hc() -> bool { std::env::var("VAP_HC").map(|v| v != "0").unwrap_or(true) }
 /// BIO_BURN(기본 켬, =0 끔): 인체 조직 연소 (마름 잠열, 불길 번짐)
 pub fn bio_burn() -> bool { std::env::var("BIO_BURN").map(|v| v != "0").unwrap_or(true) }
@@ -397,6 +400,8 @@ impl Engine {
         let consts = consts + &format!("const GLASS_SPLIT: bool = {};\n", std::env::var("GLASS_CRACK").map(|v| v != "0").unwrap_or(true));
         let consts = consts + &format!("const MW_POSV: f32 = {:.1};\n", std::env::var("MW_POSV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0));
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
+        // VAP_LAT(시험, 기본 끔 VAP_LAT=1로 켬): 금속 등 고체 재질 기화 잠열 (L/C = VL_K·끓는점 K). 녹은 금속이 끓는점에서 잠열을 다 받아야 증기가 된다
+        let consts = consts + &format!("const VAP_LAT: bool = {};\nconst VL_K: f32 = {:.3};\nconst VL_F: f32 = 0.4;\nconst VL_SHOCK: bool = {};\n", vap_lat(), vl_k(), std::env::var("VL_SHOCK").map(|v| v != "0").unwrap_or(false));
         let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
         let consts = consts + &format!("const PHYS_SPLIT_ACC: bool = {};\nconst FRIC_LED: bool = {};\nconst FRIC_LED_V: f32 = {:.3};\n", std::env::var("PHYS_SPLIT_ACC").is_ok(), std::env::var("FRIC_LED_OFF").is_err(), std::env::var("FRIC_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0)) + &format!("const PHYS_SPLIT: bool = {};\nconst PAIR_CAP_OLD: bool = {};\nconst REL_LED: bool = {};\nconst KDT_BODY: bool = {};\n", std::env::var("PHYS_SPLIT").is_ok(), std::env::var("PAIR_CAP_OLD").is_ok(), std::env::var("REL_LED_OFF").is_err(), std::env::var("KDT_BODY_OLD").is_err());
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
@@ -1492,6 +1497,13 @@ impl Engine {
     }
     pub fn totals(&self) -> Totals { self.totals_of(&self.rb.data, self.rb.n) }
     /// 입자 버퍼(8 vec4/입자) 하나의 합계 (시험용: LED_DBG 패스별 에너지)
+    /// VAP_LAT 잠열 (J, 입자 하나): phys vlMat·vlL과 같은 셈
+    pub fn vl_j(&self, o: usize) -> Option<f32> {
+        if o == 0 || o >= self.db.mats.len() || self.db.mats[o].kind > 2 { return None; }
+        let (mp, bp) = (self.db.table[(o * self.db.mtw + 2) * 4], self.db.table[(o * self.db.mtw + 10) * 4]);
+        if mp <= 0.0 || bp <= 0.0 { return None; }
+        Some(vl_k() * (bp + 273.0) * self.heat_c(o, o))
+    }
     pub fn totals_of(&self, data: &[[f32; 4]], n: usize) -> Totals {
         let mut t = Totals::default();
         let (mo, va, fr) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.id("FROZEN"));
@@ -1517,9 +1529,17 @@ impl Engine {
             // VAP_HC: 금속 플라스마(원래 재질이 고체·액체)는 kind 5여도 열을 센다 (phys·fx가 원래 재질 열용량으로 다룸)
             let metal_pl = vap_hc() && q0 == pl && m != q0 && m < self.db.mats.len() && self.db.mats[m].kind <= 3;
             if (kind != 5 || metal_pl) && !fixed_t { t.heat_j += self.heat_c(q0, m) as f64 * (q[1] as f64 - self.db.amb as f64); }
+            // VAP_LAT: 증기·플라스마는 기화 잠열을 든 셈, 녹은 것은 받은 몫(aux 소수 / 0.4)만큼
+            if vap_lat() && (q0 == va || q0 == pl || q0 == mo) && m != q0 { if let Some(lv) = self.vl_j(m) { t.heat_j += if q0 == mo { (((q[3] - m as f32) / 0.4).clamp(0.0, 1.0) * lv) as f64 } else if q[3] - (m as f32) < 0.1 { lv as f64 } else { 0.0 }; } }
             // BIO_BURN: 마르는 중인 인체 조직은 받은 잠열을 aux에 들고 있다 (타는 중이면 aux는 남은 타는 시간)
             // 타는 중인 조직은 다 마른 뒤에야 붙으니 마를 열 전부를 든 채로 센다 (다 타면 그 몫이 김이 된다)
             if bio_burn() { let dj = self.bio_dry_j(q0); if dj > 0.0 { if (data[s * 8 + 2][1] as i32) & 2 != 0 { t.heat_j += dj as f64; } else if q[3] > 0.0 { t.heat_j += q[3].min(dj) as f64; } } }
+        }
+        if vap_lat() && std::env::var("VL_DBG").is_ok() {
+            let (mo, va, pl) = (self.db.id("MOLTEN"), self.db.id("VAPOR"), self.db.ids.get("PLASMA").copied().unwrap_or(usize::MAX));
+            let mut h: std::collections::BTreeMap<String, (usize, f64, f32)> = Default::default();
+            for s in 0..n.min(data.len() / 8) { let q = data[s * 8 + 1]; let q0 = q[0] as usize; if !(q0 == mo || q0 == va || q0 == pl) || q[3] < 0.5 { continue; } let m = q[3] as usize; if let Some(lv) = self.vl_j(m) { let fr = q[3] - m as f32; let l = if q0 == mo { (fr / 0.4).clamp(0.0, 1.0) * lv } else if fr < 0.1 { lv } else { 0.0 }; let e = h.entry(format!("{}/{}", self.db.mats[q0].name, self.db.mats[m].name)).or_default(); e.0 += 1; e.1 += l as f64; e.2 = e.2.max(q[1]); } }
+            eprintln!("VL_DBG {:?}", h);
         }
         // 공기가 주변보다 더 가진 열 (같은 때 읽은 공기 마당)
         t.heat_j += self.rb.air_heat_j;
