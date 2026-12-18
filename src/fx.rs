@@ -147,7 +147,7 @@ pub struct Fx {
     flash_prev: std::collections::HashSet<u32>, dust: Vec<(f32, f32, f32, f32, u32)>,
     /// FINE_SPARK(화면만, 기본 끔): 판 뒤로 튄 뜨거운 금속 조각(1칸 = 1 cm) 하나가 실제로는 mm 크기 파편 여럿이다. 그 잔 파편을 빛나는 줄로 그린다
     /// (x0, y0, 방향 x, 방향 y, 처음 속도 칸/s, 공기 감속 k 1/칸, 지난 시간 s, 온도 °C). 물리 입자가 아니라 질량·운동량·에너지에 안 들어감
-    spark_prev: std::collections::HashSet<u32>, sparks: Vec<[f32; 8]>, spark_fs: f32,
+    spark_prev: std::collections::HashSet<u32>, sparks: Vec<[f32; 9]>, spark_fs: f32,
     /// 검사용 누계: 탄 연료(입자 개수 단위)와 그 연료로 만든 불꽃 입자 수
     pub fuel_burned: f64, pub flames_made: u64,
     /// 검사용 누계: 테슬라 불꽃 수, 물체에 닿은 수, 닿은 불꽃 길이 합(칸), 마지막 도달 거리(칸)
@@ -906,14 +906,16 @@ pub fn tesla_arc(e: &mut Engine, x: f32, y: f32) {
 pub fn fine_spark() -> bool { std::env::var("FINE_SPARK").map(|v| v != "0").unwrap_or(true) }
 fn fine_streak() -> f32 { std::env::var("FINE_STREAK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(160.0) }
 /// 잔 파편 자리: 공기 저항 ½ρC_dA v²로 느려지는 구(v = v0/(1+k·v0·t), 간 거리 ln(1+k·v0·t)/k)
-fn spark_at(k: &[f32; 8], t: f32) -> (f32, f32) { let d = (1.0 + k[5] * k[4] * t).ln() / k[5]; (k[0] + k[2] * d, k[1] + k[3] * d) }
+/// k[8]: 처음 자리에서 진행 방향으로 벽(덩어리·고정 고체)까지 거리. 줄이 벽을 뚫고 그려지지 않게 그 앞에서 멈춘다 (SPARK_WALL=0이면 예전)
+fn spark_d(k: &[f32; 9], t: f32) -> f32 { (1.0 + k[5] * k[4] * t).ln() / k[5] }
+fn spark_at(k: &[f32; 9], t: f32) -> (f32, f32) { let d = spark_d(k, t).min(k[8]); (k[0] + k[2] * d, k[1] + k[3] * d) }
 /// FINE_SPARK: 이번 읽기에 새로 후면 파편(F_SPALL, 덩어리 밖)이 된 뜨겁고 빠른 금속 입자마다 잔 파편 FINE_N개를 그 자리에서 낸다.
 /// 크기 0.5~2 mm 구(공기 감속 k = 0.9/(ρ_금속·d) 1/m), 방향은 입자 진행 방향 ±FINE_CONE°, 속도 0.7~1.05배, 온도는 입자 온도. 복사 냉각은 mm 쇠구슬이 수백 K/s라 무시
 fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
     e.fx.spark_fs = fs;
     for k in e.fx.sparks.iter_mut() { k[6] += fs; }
     let (w, h) = (e.w as f32, e.h as f32);
-    e.fx.sparks.retain(|k| { let (x, y) = spark_at(k, k[6]); let v = k[4] / (1.0 + k[5] * k[4] * k[6]); x > -2.0 && y > -2.0 && x < w + 2.0 && y < h + 2.0 && v * crate::engine::CELL_M > 30.0 && k[6] < 2.0 });
+    e.fx.sparks.retain(|k| { let (x, y) = spark_at(k, k[6]); let v = k[4] / (1.0 + k[5] * k[4] * k[6]); x > -2.0 && y > -2.0 && x < w + 2.0 && y < h + 2.0 && v * crate::engine::CELL_M > 30.0 && k[6] < 2.0 && spark_d(k, (k[6] - fs).max(0.0)) < k[8] });
     let nk = std::env::var("FINE_N").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(8);
     let cone = std::env::var("FINE_CONE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(15.0).to_radians();
     let tmin = std::env::var("FINE_TMIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(450.0);
@@ -921,6 +923,7 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
     let molten = e.db.id("MOLTEN");
     let cs = crate::engine::CELL_M / crate::engine::sub_s(e.db.sub);   // 칸/세부단계 → m/s
     let mut now = std::collections::HashSet::new();
+    let wall_clip = std::env::var("SPARK_WALL").map(|v| v != "0").unwrap_or(true);
     // 덩어리·고정에 붙은 고체 칸 (잔 파편이 나온 판 뒷면을 거슬러 찾을 때). 처음 필요할 때 한 번 만든다
     let (wi, hi) = (e.w as usize, e.h as usize); let mut body: Vec<u8> = Vec::new();
     for s in 0..n {
@@ -946,7 +949,11 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
             let v0 = vms * (0.7 + 0.35 * e.fx.rand()) / crate::engine::CELL_M;
             let (ox, oy) = (e.fx.rand() - 0.5, e.fx.rand() - 0.5);
             let t0 = if back > 0.0 { ((kc * back).exp() - 1.0) / (kc * v0) } else { 0.0 };
-            e.fx.sparks.push([bx + ox, by + oy, ux * ca - uy * sa, ux * sa + uy * ca, v0, kc, t0, q[1]]);
+            let (sx, sy, dx, dy) = (bx + ox, by + oy, ux * ca - uy * sa, ux * sa + uy * ca);
+            // 벽까지 거리: 1칸부터 반 칸씩 걸어 덩어리·고정 고체 칸을 만나면 그 앞까지 (나온 판 바로 옆에서 시작하니 첫 칸은 건너뜀)
+            let mut dm = f32::MAX;
+            if wall_clip { let mut t = 1.0f32; while t < 900.0 { let (x, y) = (sx + dx * t, sy + dy * t); if x < 0.0 || y < 0.0 || x >= wi as f32 || y >= hi as f32 { break; } if body[y as usize * wi + x as usize] != 0 { dm = (t - 0.5).max(0.0); break; } t += 0.5; } }
+            e.fx.sparks.push([sx, sy, dx, dy, v0, kc, t0, q[1], dm]);
         }
     }
     e.fx.spark_prev = now;
