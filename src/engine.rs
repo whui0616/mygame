@@ -268,7 +268,7 @@ pub struct Engine {
     /// MPM_ONE: 맞을 자리 둘레만 판 입자로 바꾼 적 있는 덩어리
     mpm_part: std::collections::HashSet<i64>,
     /// PLATE_REST: 판 입자 덩어리(맞을 자리 둘레) → 원래 덩어리, 잠잠한 시간(초), 되돌리는 중(그때 프레임, (판 덩어리, 원래 덩어리)들)
-    plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_ref: std::collections::HashMap<usize, [f32; 2]>, plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>,
+    plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_ref: std::collections::HashMap<usize, [f32; 2]>, lsm_was: std::collections::HashSet<usize>, plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>,
     /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·마개·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
     struck: std::collections::HashSet<i64>,
     /// 분화구 팽창(CRATER, 시험): 지켜보는 마개 (덩어리, 탄 방향, 판 뒷면 축 좌표, 마개 반폭, 만든 프레임)
@@ -625,7 +625,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -2679,16 +2679,46 @@ impl Engine {
     fn drop_plate_state(&mut self) {
         if std::env::var("UNDO_PLATE_OLD").is_ok() { return; }
         self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
-        let mut n = 0;
+        let mut n = 0; self.lsm_was.clear();
         for s in 0..self.rb.n {
             let r = self.rb.data[s * 8 + 2]; let fl = r[1] as i32;
             if self.rb.data[s * 8 + 1][0] < 0.5 || fl & F_LSM == 0 { continue; }
             let p = self.rb.data[s * 8];
             self.queue.write_buffer(&self.st[0], (s * 128 + 32) as u64, bytemuck::cast_slice(&[r[0], (fl & !F_LSM) as f32, r[2], r[3]]));
             self.queue.write_buffer(&self.st[0], (s * 128 + 112) as u64, bytemuck::cast_slice(&[p[0], p[1], 0.0f32, 0.0]));
-            self.rb.data[s * 8 + 2][1] = (fl & !F_LSM) as f32; n += 1;
+            self.rb.data[s * 8 + 2][1] = (fl & !F_LSM) as f32; n += 1; self.lsm_was.insert(s);
         }
         if n > 0 && std::env::var("PLATE_DBG").is_ok() { eprintln!("되돌리기: 판 입자 {n}개를 강체로"); }
+        // 큰 구조 둘레를 판 입자로 바꾼 뒤 찍은 상태로 되돌리면 그 고리는 판 덩어리 번호로 따로 남아 핀 없는 덩어리가 된다(노트북 3차 H: 고리 68입자가
+        // 따로 떨어져 다음 탄에 구멍 사이 조각이 기욺). 판 잠잠 되돌림(plate_rest)과 같게 고리 입자를 6칸 안 가장 큰 이웃 강체 덩어리로 붙이고
+        // F_FRESH로 결합을 다시 맺는다(멀리 찢겨 나간 조각은 결합을 못 맺어 find_splits가 다시 뗀다). 붙을 덩어리가 쉼 자세에서 움직였으면 안 함.
+        // DROP_PLATE_JOIN=0이면 예전
+        if n == 0 || !std::env::var("DROP_PLATE_JOIN").map(|v| v != "0").unwrap_or(true) { return; }
+        let lim = self.rb.n.min(self.rb.data.len() / 8); let d = &self.rb.data;
+        let mut size: std::collections::HashMap<i64, usize> = Default::default(); let mut moved: std::collections::HashMap<i64, f32> = Default::default();
+        for s in 0..lim { let r = d[s * 8 + 2]; if d[s * 8 + 1][0] < 0.5 || r[0] < 0.5 { continue; } let g = r[0].round() as i64; *size.entry(g).or_default() += 1;
+            let (a, b) = (d[s * 8], d[s * 8 + 7]); let m = moved.entry(g).or_default(); *m = m.max((a[0] - b[0]).abs().max((a[1] - b[1]).abs())); }
+        let was: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && d[s * 8 + 2][0] > 0.5 && self.lsm_was.contains(&s)).collect();
+        let mut cell: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+        for s in 0..lim { let r = d[s * 8 + 2]; if d[s * 8 + 1][0] < 0.5 || r[0] < 0.5 || self.lsm_was.contains(&s) || self.db.mats[d[s * 8 + 1][0] as usize].kind != K_SOLID { continue; } let p = d[s * 8]; cell.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default().push(s); }
+        let mut by_g: std::collections::HashMap<i64, Vec<usize>> = Default::default(); for &s in &was { by_g.entry(d[s * 8 + 2][0].round() as i64).or_default().push(s); }
+        let mut nj = 0; let mut log = Vec::new(); let mut upd: Vec<(usize, f32)> = Vec::new();
+        for (g, ms) in by_g {
+            // 이 고리 6칸 안에 닿는 덩어리 중 가장 큰 것
+            let mut best: Option<(usize, i64)> = None;
+            for &s in &ms { let p = d[s * 8]; let (cx, cy) = (p[0].floor() as i32, p[1].floor() as i32);
+                for dy in -6..=6 { for dx in -6..=6 { if let Some(v) = cell.get(&(cx + dx, cy + dy)) { for &j in v { let gj = d[j * 8 + 2][0].round() as i64; if gj == g { continue; }
+                    let n = size.get(&gj).copied().unwrap_or(0); if best.is_none_or(|b| n > b.0) { best = Some((n, gj)); } } } } } }
+            let Some((bn, to)) = best else { continue; };
+            if bn <= ms.len() || moved.get(&to).copied().unwrap_or(0.0) > 0.05 { log.push((g, to, 0)); continue; }
+            let mut k = 0;
+            for &s in &ms { let r = d[s * 8 + 2]; let fl = (r[1] as i32) | F_FRESH;
+                self.queue.write_buffer(&self.st[0], (s * 128 + 32) as u64, bytemuck::cast_slice(&[to as f32, fl as f32, r[2], r[3]])); k += 1; }
+            for &s in &ms { upd.push((s, to as f32)); }
+            nj += k; log.push((g, to, k));
+        }
+        for (s, to) in upd { self.rb.data[s * 8 + 2][0] = to; self.rb.data[s * 8 + 2][1] = ((self.rb.data[s * 8 + 2][1] as i32) | F_FRESH) as f32; }
+        if std::env::var("PLATE_DBG").is_ok() { eprintln!("되돌리기: 판이던 입자 {nj}개를 이웃 덩어리에 다시 붙임 (판 덩어리, 붙을 덩어리, 입자) {log:?}"); }
     }
 
     /// 읽어 온 상태에서 한 칸에 있는 입자 (고체 우선)
