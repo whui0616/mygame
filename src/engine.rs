@@ -2416,7 +2416,11 @@ impl Engine {
             for (j, &s) in out.iter().enumerate() { let s = s as usize; dl += (nv[j][0] - d[s * 8][2]) * n[0] + (nv[j][1] - d[s * 8][3]) * n[1]; }
             dl /= k; if out.len() > 1 { for v in nv.iter_mut() { v[0] -= dl * n[0]; v[1] -= dl * n[1]; } } else { nv[0] = [d[out[0] as usize * 8][2], d[out[0] as usize * 8][3]]; let a = thv(nv[0]) * ((lat(out[0] as usize) - lc) / r).clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); let v = nv[0]; nv[0] = [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs]; }
             if rel.is_empty() { rel = vec![[0.0f32; 4]; lim]; }
-            for (j, &s) in out.iter().enumerate() { let s = s as usize; self.queue.write_buffer(&self.st[0], (s * 128 + 8) as u64, bytemuck::cast_slice(&nv[j])); let g = d[s * 8 + 2][0]; if g > 0.5 { rel[s] = [g, 0.25, 0.0, 0.0]; } }
+            // 푼 입자에 후면 파편 표시(F_SPALL 512)를 단다: 화면의 잔 파편 빛 줄(FINE_SPARK, 뜨겁고 빠른 금속만)이 여기서도 나온다. 물리에서 F_SPALL을 읽는 곳은
+            // armor.wgsl PLUG(F_BROKEN과 함께일 때)뿐이라 동작은 그대로. CRATER_SPALL=0이면 안 담
+            let fsp = if std::env::var("CRATER_SPALL").map(|v| v == "0").unwrap_or(false) { 0.0 } else { 512.0 };
+            for (j, &s) in out.iter().enumerate() { let s = s as usize; self.queue.write_buffer(&self.st[0], (s * 128 + 8) as u64, bytemuck::cast_slice(&nv[j])); let r = d[s * 8 + 2];
+                if r[0] > 0.5 { rel[s] = [r[0], 0.25, fsp, 0.0]; } else if fsp > 0.0 && (r[1] as i32) & 512 == 0 { let w = [r[0], ((r[1] as i32) | 512) as f32]; self.queue.write_buffer(&self.st[0], (s * 128 + 32) as u64, bytemuck::cast_slice(&w)); } }
             if std::env::var("PLATE_DBG").is_ok() { let vm = out.iter().map(|&s| { let s = s as usize; (d[s * 8][2].powi(2) + d[s * 8][3].powi(2)).sqrt() }).sum::<f32>() / k; eprintln!("분화구: 마개 입자 {}개를 낱개로 풀고 바깥으로 최대 {:.0}° (f{frame}, 평균 속도 {:.0} m/s)", out.len(), th.to_degrees(), cells_to_ms(vm, self.db.sub)); }
         }
         self.crater = keep;
