@@ -1,0 +1,18 @@
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU (Vulkan, DiscreteGpu)
+GPU 단계 시간: 켬
+49: GPU 66.46 ms/프레임: phys 36.59, gsum 6.33, armor+gas_save 4.77, shape 2.40, world 2.30, bin 2.09, circuit 1.97, splat_blast 1.73, airwave 1.70, sleep 1.62, splat_air 1.51, fx 1.47, gas_block 1.32, air 0.24, grid_clear 0.13, draw_main 0.13, draw_glow 0.08, pre 0.07, fx_end 0.02, spawns 0.00
+용암 49: 통 x 120~360 위 148 | 물 안 4517 밖 106(공중 106) 증기 828(밖 0) 얼음·눈 738 | 공기 수증기 326.0 g, 물 합(입자+수증기) 6515.0, 전체 질량 167359.4 g
+99: GPU 56.03 ms/프레임: phys 31.14, armor+gas_save 4.57, gsum 4.00, shape 2.13, world 2.00, bin 1.84, circuit 1.72, airwave 1.66, sleep 1.37, fx 1.31, splat_blast 1.28, gas_block 1.25, splat_air 1.09, air 0.24, draw_main 0.13, grid_clear 0.12, pre 0.08, draw_glow 0.07, fx_end 0.03, spawns 0.00
+용암 99: 통 x 120~360 위 148 | 물 안 3757 밖 986(공중 175) 증기 262(밖 0) 얼음·눈 567 | 공기 수증기 943.0 g, 물 합(입자+수증기) 6515.0, 전체 질량 167359.4 g
+== frame 99 (10s)
+149: GPU 56.90 ms/프레임: phys 32.70, armor+gas_save 4.57, gsum 3.60, shape 2.11, world 1.97, bin 1.84, circuit 1.70, airwave 1.64, fx 1.31, gas_block 1.26, splat_blast 1.26, sleep 1.20, splat_air 1.09, air 0.24, draw_main 0.13, grid_clear 0.12, draw_glow 0.07, pre 0.06, fx_end 0.02, spawns 0.00
+용암 149: 통 x 120~360 위 148 | 물 안 3831 밖 1142(공중 82) 증기 259(밖 0) 얼음·눈 413 | 공기 수증기 870.0 g, 물 합(입자+수증기) 6515.0, 전체 질량 167359.4 g
+199: GPU 57.29 ms/프레임: phys 33.32, armor+gas_save 4.58, gsum 3.57, shape 2.08, world 1.95, bin 1.84, circuit 1.71, airwave 1.64, fx 1.31, gas_block 1.22, splat_blast 1.22, sleep 1.16, splat_air 1.06, air 0.25, draw_main 0.13, grid_clear 0.12, draw_glow 0.07, pre 0.05, fx_end 0.02, spawns 0.00
+용암 199: 통 x 120~360 위 148 | 물 안 4202 밖 1208(공중 87) 증기 40(밖 0) 얼음·눈 347 | 공기 수증기 718.0 g, 물 합(입자+수증기) 6515.0, 전체 질량 167359.4 g
+== frame 199 (19s)
+249: GPU 56.94 ms/프레임: phys 33.07, armor+gas_save 4.65, gsum 3.57, shape 2.01, world 1.96, bin 1.85, circuit 1.72, airwave 1.66, fx 1.28, splat_blast 1.22, sleep 1.19, gas_block 1.11, splat_air 1.04, air 0.23, draw_main 0.13, grid_clear 0.12, draw_glow 0.07, pre 0.05, fx_end 0.02, spawns 0.00
+용암 249: 통 x 120~360 위 148 | 물 안 4334 밖 1250(공중 87) 증기 1(밖 0) 얼음·눈 305 | 공기 수증기 625.0 g, 물 합(입자+수증기) 6515.0, 전체 질량 167359.4 g
+299: GPU 56.99 ms/프레임: phys 32.82, armor+gas_save 4.61, gsum 3.50, shape 2.11, world 2.01, bin 1.88, circuit 1.72, airwave 1.65, fx 1.30, splat_blast 1.25, gas_block 1.20, sleep 1.19, splat_air 1.08, air 0.26, draw_main 0.13, grid_clear 0.12, draw_glow 0.07, pre 0.05, fx_end 0.03, spawns 0.00
+용암 299: 통 x 120~360 위 148 | 물 안 4455 밖 1281(공중 91) 증기 1(밖 0) 얼음·눈 274 | 공기 수증기 504.0 g, 물 합(입자+수증기) 6515.0, 전체 질량 167359.4 g
+== frame 299 (28s)
+== frame 300 (28s)

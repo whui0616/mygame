@@ -1,0 +1,11 @@
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU (Vulkan, DiscreteGpu)
+GPU 단계 시간: 켬
+49: GPU 39.49 ms/프레임: phys 15.79, gsum 5.16, armor+gas_save 3.06, shape 1.99, world 1.91, bin 1.74, airwave 1.66, circuit 1.63, sleep 1.50, fx 1.31, splat_blast 1.24, gas_block 1.07, splat_air 1.03, air 0.23, grid_clear 0.12, pre 0.05, fx_end 0.02, spawns 0.00
+99: GPU 36.51 ms/프레임: phys 15.86, armor+gas_save 3.06, gsum 2.12, shape 1.96, world 1.93, bin 1.75, airwave 1.66, circuit 1.64, sleep 1.53, fx 1.24, splat_blast 1.22, gas_block 1.08, splat_air 1.04, air 0.24, grid_clear 0.12, pre 0.05, fx_end 0.02, spawns 0.00
+== frame 99 (5s)
+149: GPU 29.45 ms/프레임: phys 15.87, gsum 2.13, shape 1.96, bin 1.75, airwave 1.63, gas_block 1.55, sleep 1.51, splat_blast 1.09, splat_air 1.04, air 0.23, armor+gas_save 0.17, grid_clear 0.11, fx 0.11, world 0.11, circuit 0.11, pre 0.05, fx_end 0.02, spawns 0.00
+199: GPU 29.34 ms/프레임: phys 15.75, gsum 2.14, shape 1.94, bin 1.77, airwave 1.63, gas_block 1.56, sleep 1.51, splat_blast 1.08, splat_air 1.03, air 0.23, armor+gas_save 0.19, grid_clear 0.12, circuit 0.11, world 0.11, fx 0.11, pre 0.05, fx_end 0.02, spawns 0.00
+== frame 199 (9s)
+249: GPU 26.92 ms/프레임: phys 13.39, shape 1.95, gsum 1.89, bin 1.78, airwave 1.67, gas_block 1.59, sleep 1.56, splat_blast 1.10, splat_air 1.05, air 0.26, armor+gas_save 0.17, grid_clear 0.11, world 0.11, circuit 0.11, fx 0.11, pre 0.05, fx_end 0.02, spawns 0.00
+299: GPU 20.36 ms/프레임: phys 6.94, shape 1.94, gsum 1.89, bin 1.80, airwave 1.64, gas_block 1.59, sleep 1.51, splat_blast 1.09, splat_air 1.04, air 0.23, armor+gas_save 0.17, grid_clear 0.11, world 0.11, circuit 0.11, fx 0.11, pre 0.05, fx_end 0.02, spawns 0.00
+== frame 299 (12s)
