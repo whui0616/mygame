@@ -749,6 +749,8 @@ fn probe_scene(e: &mut Engine, sc: &str) {
         }
         let tf = std::time::Instant::now();
         e.frame(true, false);
+        // PROBE_SUBS=1: 프레임마다 쪼갬·세부 단계 수와 GPU 끝까지 기다린 프레임 시간 (렉 원인 훑기, 세부 단계 수는 장치와 무관)
+        if std::env::var("PROBE_SUBS").is_ok() { let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("subs f{k} 쪼갬 {} 세부 {} · {:.1} ms (기록 {:.1} 제출 {:.1})", e.split, e.split * e.sub_steps, tf.elapsed().as_secs_f64() * 1e3, e.t_enc * 1e3, e.t_submit * 1e3); e.t_enc = 0.0; e.t_submit = 0.0; }
         if sc == "creep" && k % 100 == 99 { e.read_sync(); let (stone, wood, sand) = (e.db.id("STONE") as f32, e.db.id("WOOD") as f32, e.db.id("SAND") as f32);
             let (mut sx, mut sn, mut wtop, mut wty, mut s0, mut s1, mut sy, mut wa0, mut wa1) = (0f64, 0, 0f32, 1e9f32, 1e9f32, -1e9f32, 1e9f32, 1e9f32, -1e9f32);
             for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1][0]; let p = e.rb.data[i * 8];
