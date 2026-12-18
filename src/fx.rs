@@ -938,7 +938,9 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
         // 읽기 사이(실시간 한 프레임 17 ms면 수십 m)에 조각이 이미 멀리 갔을 수 있다: 진행 방향 반대로 거슬러 판(덩어리·고정 고체)에 닿는 데까지가
         // 잔 파편이 나온 자리. 거기서부터 그만큼 날아온 시간으로 시작한다 (곧게 난다고 봄, 600칸까지)
         if body.is_empty() { body = vec![0u8; wi * hi]; for j in 0..n { let qj = e.rb.data[j * 8 + 1]; let tj = qj[0].round() as usize; if tj == 0 || e.db.mats[tj].kind != 1 { continue; }
-            let rj = e.rb.data[j * 8 + 2]; if rj[0] < 0.5 && (rj[1] as i32) & 1 == 0 { continue; } let pj = e.rb.data[j * 8]; let (x, y) = (pj[0] as usize, pj[1] as usize); if x < wi && y < hi { body[y * wi + x] = 1; } } }
+            let rj = e.rb.data[j * 8 + 2]; if rj[0] < 0.5 && (rj[1] as i32) & 1 == 0 { continue; } let pj = e.rb.data[j * 8]; let (x, y) = (pj[0] as usize, pj[1] as usize);
+            // 2 = 빠르게 움직이는 덩어리(구멍을 막 빠져나가는 탄 등): 뒤로 거슬러 찾을 때는 벽이지만 빛 줄을 자르지는 않는다 (뒷벽 구멍 밖 부채꼴이 바로 앞 탄에 막혀 사라졌었음)
+            if x < wi && y < hi { body[y * wi + x] = if (pj[2] * pj[2] + pj[3] * pj[3]).sqrt() * cs > 50.0 { 2 } else { 1 }; } } }
         let mut back = 0.0f32;
         for k in 0..600 { let (x, y) = (p[0] - ux * k as f32, p[1] - uy * k as f32); if x < 0.0 || y < 0.0 || x >= wi as f32 || y >= hi as f32 { break; } if body[y as usize * wi + x as usize] != 0 { back = (k as f32 - 1.0).max(0.0); break; } }
         let (bx, by) = (p[0] - ux * back, p[1] - uy * back);
@@ -952,7 +954,7 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
             let (sx, sy, dx, dy) = (bx + ox, by + oy, ux * ca - uy * sa, ux * sa + uy * ca);
             // 벽까지 거리: 1칸부터 반 칸씩 걸어 덩어리·고정 고체 칸을 만나면 그 앞까지 (나온 판 바로 옆에서 시작하니 첫 칸은 건너뜀)
             let mut dm = f32::MAX;
-            if wall_clip { let mut t = 1.0f32; while t < 900.0 { let (x, y) = (sx + dx * t, sy + dy * t); if x < 0.0 || y < 0.0 || x >= wi as f32 || y >= hi as f32 { break; } if body[y as usize * wi + x as usize] != 0 { dm = (t - 0.5).max(0.0); break; } t += 0.5; } }
+            if wall_clip { let mut t = 1.0f32; while t < 900.0 { let (x, y) = (sx + dx * t, sy + dy * t); if x < 0.0 || y < 0.0 || x >= wi as f32 || y >= hi as f32 { break; } if body[y as usize * wi + x as usize] == 1 { dm = (t - 0.5).max(0.0); break; } t += 0.5; } }
             e.fx.sparks.push([sx, sy, dx, dy, v0, kc, t0, q[1], dm]);
         }
     }

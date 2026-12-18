@@ -2421,7 +2421,8 @@ impl Engine {
             let fsp = if std::env::var("CRATER_SPALL").map(|v| v == "0").unwrap_or(false) { 0.0 } else { 512.0 };
             for (j, &s) in out.iter().enumerate() { let s = s as usize; self.queue.write_buffer(&self.st[0], (s * 128 + 8) as u64, bytemuck::cast_slice(&nv[j])); let r = d[s * 8 + 2];
                 if r[0] > 0.5 { rel[s] = [r[0], 0.25, fsp, 0.0]; } else if fsp > 0.0 && (r[1] as i32) & 512 == 0 { let w = [r[0], ((r[1] as i32) | 512) as f32]; self.queue.write_buffer(&self.st[0], (s * 128 + 32) as u64, bytemuck::cast_slice(&w)); } }
-            if std::env::var("PLATE_DBG").is_ok() { let vm = out.iter().map(|&s| { let s = s as usize; (d[s * 8][2].powi(2) + d[s * 8][3].powi(2)).sqrt() }).sum::<f32>() / k; eprintln!("분화구: 마개 입자 {}개를 낱개로 풀고 바깥으로 최대 {:.0}° (f{frame}, 평균 속도 {:.0} m/s)", out.len(), th.to_degrees(), cells_to_ms(vm, self.db.sub)); }
+            if std::env::var("PLATE_DBG").is_ok() { let vm = out.iter().map(|&s| { let s = s as usize; (d[s * 8][2].powi(2) + d[s * 8][3].powi(2)).sqrt() }).sum::<f32>() / k; let tm = out.iter().map(|&s| d[s as usize * 8 + 1][1]).sum::<f32>() / k; let th450 = out.iter().filter(|&&s| d[s as usize * 8 + 1][1] >= 450.0).count();
+                eprintln!("분화구: 마개 입자 {}개를 낱개로 풀고 바깥으로 최대 {:.0}° (f{frame}, 평균 속도 {:.0} m/s, 평균 {tm:.0}°C, 450°C 넘음 {th450})", out.len(), th.to_degrees(), cells_to_ms(vm, self.db.sub)); }
         }
         self.crater = keep;
         if !rel.is_empty() { self.relab_put(&rel); }
