@@ -561,6 +561,7 @@ fn crawl_load(e: &mut crate::engine::Engine, path: &str) {
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
             if (r[0] - g).abs() < 0.5 { m += 1.0; sx += p[0] as f64; sy += p[1] as f64; vx += p[2] as f64; vy += p[3] as f64; }
             else if r[0] < 0.5 { loose.push(format!("({:.1},{:.1}) v({:+.2},{:+.2}) fl{}", p[0], p[1], p[2] * kk, p[3] * kk, r[1] as i32)); } }
+        if std::env::var("CRAWL_SPLIT").is_ok() { pass_split(e, g, &format!("f{f:03}")); }   // +LED_DBG=1 PHYS_SPLIT=1: 패스별·힘 종류별 Δp (dance DANCE_SPLIT과 같음)
         let m = m.max(1.0);
         println!("f{f:03} 덩어리 {m} 중심 ({:.2},{:.2}) v ({:+.3},{:+.3}) m/s | 풀림 {}: {}", sx / m, sy / m, vx / m * kk as f64, vy / m * kk as f64, loose.len(), loose.join(" "));
     }
