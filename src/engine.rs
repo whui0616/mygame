@@ -268,7 +268,7 @@ pub struct Engine {
     /// MPM_ONE: 맞을 자리 둘레만 판 입자로 바꾼 적 있는 덩어리
     mpm_part: std::collections::HashSet<i64>,
     /// PLATE_REST: 판 입자 덩어리(맞을 자리 둘레) → 원래 덩어리, 잠잠한 시간(초), 되돌리는 중(그때 프레임, (판 덩어리, 원래 덩어리)들)
-    plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>,
+    plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_ref: std::collections::HashMap<usize, [f32; 2]>, plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>,
     /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·마개·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
     struck: std::collections::HashSet<i64>,
     /// 분화구 팽창(CRATER, 시험): 지켜보는 마개 (덩어리, 탄 방향, 판 뒷면 축 좌표, 마개 반폭, 만든 프레임)
@@ -625,7 +625,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -703,7 +703,7 @@ impl Engine {
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
         self.det_w = (self.frame_no, Vec::new(), 0);
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -1683,20 +1683,28 @@ impl Engine {
             for &(ng, p) in &gs { self.lsm_done.remove(&ng); self.plate_parent.remove(&ng); self.mpm_part.remove(&p); }
             if self.lsm_done.is_empty() { self.mpm.reset(); }
             if dbg { eprintln!("판 휨: 잠잠한 판 {:?}을 강체로 되돌림 (번호 되돌림 {nr}입자){}", gs, if self.lsm_done.is_empty() { ", 판 계산 끔" } else { "" }); }
-            self.plate_rest_pend = None; self.plate_quiet = (0, 0.0); return;
+            self.plate_rest_pend = None; self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); return;
         }
-        if !self.mpm.live() || self.lsm_done.is_empty() || self.relab_on { self.plate_quiet = (0, 0.0); return; }
+        if !self.mpm.live() || self.lsm_done.is_empty() || self.relab_on { self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); return; }
         let d = &self.rb.data; let ms = |v: [f32; 4]| cells_to_ms((v[2] * v[2] + v[3] * v[3]).sqrt(), self.db.sub);
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN); let mut vp = 0.0f32; let mut np = 0;
         for it in &self.mpm.items { if it.1 & 0x8000_0000 != 0 { continue; } let s = it.0 as usize; if s >= lim || d[s * 8 + 1][0] < 0.5 || (d[s * 8 + 2][1] as i32) & F_LSM == 0 { continue; }
             let p = d[s * 8]; x0 = x0.min(p[0]); y0 = y0.min(p[1]); x1 = x1.max(p[0]); y1 = y1.max(p[1]); vp = vp.max(ms(p)); np += 1; }
         let mut vn = 0.0f32; let mut mn = 0usize;
         if x0 <= x1 { for s in 0..lim { if d[s * 8 + 1][0] < 0.5 { continue; } let p = d[s * 8]; if p[0] > x0 - 12.0 && p[0] < x1 + 12.0 && p[1] > y0 - 12.0 && p[1] < y1 + 12.0 { let v = ms(p); if v > vn { vn = v; mn = d[s * 8 + 1][0] as usize; } } } }
-        let quiet = vp <= 0.3 && vn <= 30.0;
-        if dbg && std::env::var("PLATE_REST_DBG").is_ok() { eprintln!("판 휨 잠잠: 판 입자 {np} 최고 {vp:.2} m/s · 둘레 최고 {vn:.0} m/s({}) · {:.2} s", self.db.mats.get(mn).map(|m| m.name.as_str()).unwrap_or("?"), self.plate_quiet.1); }
+        // 판 입자가 제자리에서 떨기만 하는 경우(노트북 전차: 최고 0.44 m/s에서 안 내려감): 최고 PLATE_REST_VJ(2 m/s) 아래이고 잠잠 창 시작 뒤
+        // 어느 판 입자도 PLATE_REST_DJ칸(0.3) 넘게 옮기지 않았으면 잠잠으로 본다 (천천히 흘러내리는 판은 곧 0.3칸을 넘어 창이 다시 시작)
+        let vj = std::env::var("PLATE_REST_VJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0);
+        let dj = std::env::var("PLATE_REST_DJ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3);
+        let mut disp = 0.0f32;
+        for (&s, r) in &self.plate_rest_ref { if s < lim && d[s * 8 + 1][0] > 0.5 { let p = d[s * 8]; disp = disp.max((p[0] - r[0]).abs().max((p[1] - r[1]).abs())); } }
+        let v0 = std::env::var("PLATE_REST_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3);   // 0이면 떨림 길(이동 거리)만으로 시험
+        let quiet = vn <= 30.0 && (vp <= v0 || (vp <= vj && disp <= dj));
+        if dbg && std::env::var("PLATE_REST_DBG").is_ok() { eprintln!("판 휨 잠잠: 판 입자 {np} 최고 {vp:.2} m/s · 창 시작 뒤 최대 이동 {disp:.2}칸 · 둘레 최고 {vn:.0} m/s({}) · {:.2} s", self.db.mats.get(mn).map(|m| m.name.as_str()).unwrap_or("?"), self.plate_quiet.1); }
         // 잠잠한 시간: 읽기 사이 프레임 수 × 프레임 게임 시간 (읽기가 매 프레임이 아닐 수 있다)
         let fr = self.rb.frame;
-        if !quiet { self.plate_quiet = (fr, 0.0); return; }
+        if !quiet { self.plate_quiet = (fr, 0.0); self.plate_rest_ref.clear(); return; }
+        if self.plate_rest_ref.is_empty() { for it in &self.mpm.items { if it.1 & 0x8000_0000 != 0 { continue; } let s = it.0 as usize; if s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0 { self.plate_rest_ref.insert(s, [d[s * 8][0], d[s * 8][1]]); } } }
         let df = if self.plate_quiet.0 == 0 { 1.0 } else { fr.saturating_sub(self.plate_quiet.0).max(1) as f32 }; self.plate_quiet = (fr, self.plate_quiet.1 + df * (if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 }) / 60.0);
         if self.plate_quiet.1 < thr { return; }
         let mut gs = Vec::new();
@@ -1708,7 +1716,7 @@ impl Engine {
                 if dbg { eprintln!("판 휨: 잠잠한 판 {ng} 붙을 덩어리 {tg:?} 쉼 자세 어긋남 {mv:.3}칸"); }
                 if mv > 0.05 { if dbg { eprintln!("판 휨: 잠잠한 판 {ng}의 붙을 덩어리 {tg:?}가 쉼 자세에서 {mv:.2}칸 움직여 안 되돌림"); } continue; } }
             gs.push((ng, p)); }
-        self.plate_quiet = (fr, 0.0);
+        self.plate_quiet = (fr, 0.0); self.plate_rest_ref.clear();
         if gs.is_empty() { return; }
         for &(ng, _) in &gs { self.mpm.remove(&self.queue, Some(ng as u32)); }
         self.plate_rest_pend = Some((self.rb.frame, gs));
@@ -2670,7 +2678,7 @@ impl Engine {
     /// 강체 맞춤도 안 받아 흐물거린다. UNDO_PLATE_OLD=1이면 예전(장부·표시 그대로)
     fn drop_plate_state(&mut self) {
         if std::env::var("UNDO_PLATE_OLD").is_ok() { return; }
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
         let mut n = 0;
         for s in 0..self.rb.n {
             let r = self.rb.data[s * 8 + 2]; let fl = r[1] as i32;
