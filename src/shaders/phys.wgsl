@@ -450,7 +450,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let inBody = Mme > mass * 1.5; let edM0 = EDIAG && !inBody && metalLike2(mat, aux); let edN = EDIAG && !inBody && !metalLike2(mat, aux) && kind <= 2 && !pinned && !fixedMat; let edM = edM0 || edN; let edB = select(48u, 40u, edM0);
   let psepI = PSEP && !inBody && !pinned && kind <= 3 && metalLike(mat, aux);   // 이웃 고리 밖에서 한 번만
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
-  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var pairEx = false; var gImpBn = vec2<f32>(0.0); var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0); var accDE = vec2<f32>(0.0);
+  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var tlN = vec2<f32>(0.0); var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var pairEx = false; var gImpBn = vec2<f32>(0.0); var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0); var accDE = vec2<f32>(0.0);
   // YH_WALLN: 덩어리가 고정 입자(벽)를 칠 때 벽 쪽 닻 하중의 다가옴 속도를 구슬 하나의 법선이 아니라 맞닿은 고정 입자(또는 덩어리 입자)들 법선 합(벽 면 법선)으로 잰다
   var awOld = vec2<f32>(0.0); var awV = vec2<f32>(0.0);   // 가장 센 얕은 접촉의 쌍 하중(-n·jn)과 그 쌍의 상대 속도만 들고 간다(레지스터 줄임)
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
@@ -925,7 +925,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                   // TOUCH_LOOSE (TOUCH_LOOSE=0이면 예전): 느린 낱개·깨진 조각과 맞닿은 덩어리 입자도 닿음으로 센다(화면 끝 받침과 같이 1e-6 몫만, 충격량은 그대로 0).
                   // 예전엔 깨진 뇌·피·뼛조각 더미에만 얹힌 탄은 접촉이 하나도 안 세어져 쉬는 접촉의 잠들기 감쇠를 전혀 못 받았고, 낱개 쪽 한쪽 힘(깨진 조각 마찰·피 속 부력의 반작용 없음)이
                   // 쌓여 멈춘 탄이 바닥에서 0.2~0.3 m/s로 혼자 기어갔다 (노트북 dance 저장 판)
-                  if (TOUCH_LOOSE && !freeFast && -vn * CELL_M * 60.0 * u.sub < SLOW_EXJ && length(vel) * CELL_M * 60.0 * u.sub < SLOW_EXJ) { dpSum += -n * 1e-6; dpN += 1.0; }
+                  if (TOUCH_LOOSE && !freeFast && -vn * CELL_M * 60.0 * u.sub < SLOW_EXJ && length(vel) * CELL_M * 60.0 * u.sub < SLOW_EXJ) { if (TL_AVG) { dpSum += -n * 1e-6; dpN += 1.0; } else { tlN -= n; } }
                 } else if (crushed && !freeFast) { dpCr += dp; } else if (!freeFast) {
                   if (pinj && !xo(4u)) { dpSumW += dp; dpNW += 1.0; } else { dpSum += dp; dpN += 1.0; } }
               }
@@ -1884,6 +1884,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (die) { imp[i] = 0.0; slp[SLP_Q0 + i] = SLP_DIED; writeAll(i, vec4<f32>(pos, 0.0, 0.0), Z, Z, Z, Z, Z, Z, Z); return; }
   if (mat != ri(Q.x)) { imp[i] = impE; } else { imp[i] = max(imp[i] * 0.99, impE); }
   var dpW = vec2<f32>(0.0); if (dpNW > 0.0) { dpW = dpSumW / dpNW; }
+  // TOUCH_LOOSE: 느린 부스러기와만 맞닿은 입자는 실제 충격량 통로(dpE, gsum이 나누지 않고 더함)에 아주 작은 표시만 남겨 shape가 '닿음'으로 알게 한다.
+  // 평균 통로(dpo)에 넣으면 gsum 접촉 수 nC가 늘어 덩어리끼리 실제 충격량(s2c/nC)이 묽어져, 뼈 상자에 맞은 탄이 덜 서고 바닥을 화면 끝까지 미끄러졌다 (TL_AVG=1이면 그 방식)
+  if (TOUCH_LOOSE && !TL_AVG && inBody && !pinned && dot(tlN, tlN) > 0.0 && dot(dpE, dpE) == 0.0 && dpN == 0.0 && dpNW == 0.0) { dpE = normalize(tlN) * 1e-9; }
   if (inBody && !pinned && (dot(dpE, dpE) > 0.0 || dpNW > 0.0)) { xfer[3 * XNP() + i] = vec4<f32>(dpE, dpW); fl |= F_DPX; }
   if (pinned) { dpo = ancA; }   // 고정된 입자: S.zw = 덩어리 하중 누적 (gsum은 고정 입자의 dp를 세지 않는다)
   var sxy = S.xy; if (resetS) { sxy = pos; }
