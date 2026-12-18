@@ -63,6 +63,8 @@ pub const F_WELD: i32 = 8;
 pub const T_WELD_CODE: i32 = 15;
 pub const F_BROKEN: i32 = 32;
 pub const F_LSM: i32 = 32768;
+/// 무거운 표적 입자 (heavy.wgsl F_HEAVY와 같은 값)
+pub const F_HEAVY: i32 = 524288;
 
 pub struct Phys {
     pub kc: f32, pub kb: f32, pub cd: f32, pub cb: f32, pub heat: f32, pub dmg: f32, pub blast: f32, pub impd: f32,
@@ -2221,6 +2223,20 @@ impl Engine {
                 if !oks[s] { continue; }
                 let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32);
                 *groups.entry(g).or_default().entry(r).or_default() += 1;
+            }
+        }
+        // 무거운 표적(숨은 깊이 무게, F_HEAVY가 붙은 인체 조직 아닌 입자가 있는 덩어리)의 큰 조각끼리는 나누지 않는다: 깊이 비만큼 화면 앞뒤로 이어진
+        // 물체라서 탄 지름만 한 구멍으로는 깊이 쪽 구조가 끊기지 않는다. 판 휨이 앞 경사판을 통째로 찢으면 HOLE_BRIDGE(쉼 자세 5칸)로도 못 이어
+        // 위 차체(지붕·포탑)가 따로 무거운 덩어리가 돼, 숨은 무게(중력 안 받음)를 들고 앞이 들린 채 기울어 떠 있었다. HEAVY_SPLIT=1이면 예전
+        if br_gap > 0.0 && std::env::var("HEAVY_SPLIT").is_err() {
+            let mut hv_g: std::collections::HashSet<u32> = Default::default();
+            for s in 0..lim { if oks[s] && (d[s * 8 + 2][1] as i32 & F_HEAVY) != 0 && self.bio_dry_j(d[s * 8 + 1][0] as usize) <= 0.0 { hv_g.insert(d[s * 8 + 2][0].to_bits()); } }
+            let mut join: Vec<(u32, u32)> = Vec::new();
+            for (g, m) in &groups { if !hv_g.contains(g) { continue; } let bigs: Vec<u32> = m.iter().filter(|(_, c)| **c >= br_min).map(|(r, _)| *r).collect(); for w in bigs.windows(2) { join.push((w[0], w[1])); } }
+            if !join.is_empty() {
+                for (a, b) in join { let a = find(&mut par, a); let b = find(&mut par, b); if a != b { par[a as usize] = b; } }
+                groups.clear();
+                for s in 0..lim { if !oks[s] { continue; } let g = d[s * 8 + 2][0].to_bits(); let r = find(&mut par, s as u32); *groups.entry(g).or_default().entry(r).or_default() += 1; }
             }
         }
         // 붙이기가 걸린 덩어리는 아직 나누지 않는다: 용접 표시(F_WELD)가 남은 입자가 있거나(일시정지 중엔 결합을 안 맺고 기다림)
