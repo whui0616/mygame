@@ -121,6 +121,10 @@ pub struct Op {
     pub brush_shape: i32,
     pub grab_idx: i32, pub grab_t: [f32; 2], pub grab_group: f32,
 }
+/// 판 휨 중간안 마개는 무거운 표적(숨은 깊이 무게)을 물려받지 않는다: 마개는 탄 깊이만큼만 뚫려 나온 조각이라 제 질량뿐이다.
+/// 예전엔 쏘는 순간 표적 입자에 F_HEAVY가 먼저 달린 뒤 마개로 떼어져 마개도 깊이 비(전차 ×23)만큼 무거웠다: 실시간 강철막대 300 → 3칸판 잔여 29%(슬로 67%, 끔 82%).
+/// PLUG_HEAVY=1이면 예전
+fn plug_light() -> f32 { if std::env::var("PLUG_HEAVY").is_ok() { 0.0 } else { 1.0 } }
 /// 판 휨이 탄 하나에 바꿀 것 (plate_plan): 덩어리 g를 통째로(whole) 또는 맞을 자리 hit 둘레 반지름 rad칸(reg)만
 #[derive(Clone, Debug)]
 pub struct PlatePlan { pub g: i64, pub whole: bool, pub hit: [f32; 2], pub rad: f32, pub reg: Vec<u32>, pub mem: Vec<usize>, pub width: f32, pub mid: Option<[f32; 4]> }
@@ -1952,7 +1956,7 @@ impl Engine {
         let mut rel = vec![[0.0f32; 4]; lim];
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
         if !plug.is_empty() { self.group_seq += 1.0; let pg = self.group_seq; self.joint_never.insert(pg as i64); self.struck.insert(pg as i64); self.struck.insert(g);
-            for &(s, pin) in &plug { rel[s as usize] = [g as f32, pg, if pin { F_PIN as f32 } else { 0.0 }, 0.0]; }
+            for &(s, pin) in &plug { rel[s as usize] = [g as f32, pg, if pin { F_PIN as f32 } else { 0.0 }, plug_light()]; }
             eprintln!("판 휨: 중간안 마개 {}입자(닻 {})를 강체 덩어리 {pg}로 (큰 구조 경로)", plug.len(), plug.iter().filter(|p| p.1).count()); }
         let was = self.relab_on;
         self.relab_put(&rel);
@@ -2012,7 +2016,7 @@ impl Engine {
         let pw = if anc_on { env("PLATE_MID_PIN").unwrap_or(2.5) } else { 0.0 };
         self.group_seq += 1.0; let ng = self.group_seq; self.struck.insert(ng as i64); self.struck.insert(g);
         let mut rel = vec![[0.0f32; 4]; lim]; let mut npin = 0;
-        for &k in &ks { let s = self.mpm.items[k].0 as usize; let pin = lat(s) > r0 - pw; if pin { npin += 1; } rel[s] = [g as f32, ng, if pin { F_PIN as f32 } else { 0.0 }, 0.0]; }
+        for &k in &ks { let s = self.mpm.items[k].0 as usize; let pin = lat(s) > r0 - pw; if pin { npin += 1; } rel[s] = [g as f32, ng, if pin { F_PIN as f32 } else { 0.0 }, plug_light()]; }
         self.mpm.detach(&self.queue, &ks);
         let was = self.relab_on; self.relab_put(&rel); if !was && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
         self.joint_never.insert(ng as i64);
