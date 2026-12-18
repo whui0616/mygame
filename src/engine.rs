@@ -126,6 +126,11 @@ pub struct Op {
 /// 판 휨 중간안 마개는 무거운 표적(숨은 깊이 무게)을 물려받지 않는다: 마개는 탄 깊이만큼만 뚫려 나온 조각이라 제 질량뿐이다.
 /// 예전엔 쏘는 순간 표적 입자에 F_HEAVY가 먼저 달린 뒤 마개로 떼어져 마개도 깊이 비(전차 ×23)만큼 무거웠다: 실시간 강철막대 300 → 3칸판 잔여 29%(슬로 67%, 끔 82%).
 /// PLUG_HEAVY=1이면 예전
+/// 분화구 팽창(시험, 기본 끔): CRATER=각(도). 중간안 마개가 판 뒷면을 다 빠져나가면 낱개 조각으로 풀고, 탄 축에서 옆 거리(마개 반폭 비)에 비례해
+/// 속도 방향을 바깥으로 최대 이 각만큼 돌린다(크기 그대로라 운동 에너지 같음, 옆 운동량 합은 0으로 맞춤). 실제 판 뒤 파편은 구멍이 벌어지며
+/// 반지름 방향 속도를 받아 수십 도 원뿔로 퍼지는데, 평평한 탄 머리가 마개를 축 방향으로만 밀어 원뿔이 1~6°였다
+fn envf(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d) }
+fn crater_deg() -> f32 { std::env::var("CRATER").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) }
 fn plug_light() -> f32 { if std::env::var("PLUG_HEAVY").is_ok() { 0.0 } else { 1.0 } }
 /// 판 휨이 탄 하나에 바꿀 것 (plate_plan): 덩어리 g를 통째로(whole) 또는 맞을 자리 hit 둘레 반지름 rad칸(reg)만
 #[derive(Clone, Debug)]
@@ -262,6 +267,8 @@ pub struct Engine {
     mpm_part: std::collections::HashSet<i64>,
     /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·마개·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
     struck: std::collections::HashSet<i64>,
+    /// 분화구 팽창(CRATER, 시험): 지켜보는 마개 (덩어리, 탄 방향, 판 뒷면 축 좌표, 마개 반폭, 만든 프레임)
+    crater: Vec<(Vec<u32>, [f32; 2], f32, f32, f32, u64)>,
     /// 판 입자 받침을 부른 쪽이 이미 정했는지 (plate_aim → lsm_convert)
     sup_l: f32,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
@@ -612,7 +619,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), crater: Vec::new(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -690,7 +697,7 @@ impl Engine {
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
         self.det_w = (self.frame_no, Vec::new(), 0);
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear(); self.crater.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -1572,6 +1579,7 @@ impl Engine {
         self.auto_cluster(lim);
         self.auto_aim(lim);
         self.mpm_detach(lim);
+        self.crater_check(lim);
     }
     /// 세부 단계 덩어리 나누기(GSPLIT)가 지켜볼 덩어리 고르기: 빠른 입자(GSPLIT_MS, 기본 80 m/s)가 앞으로 두 프레임 갈 길(8칸 격자)에 입자가 있는
     /// 다른 덩어리 중 많이 걸친 것 최대 4개. 고른 뒤 GSPLIT_HOLD(8) 읽기 동안 계속 본다. 판 입자(F_LSM)·붙이기 중(F_WELD)·너무 큰 덩어리는 뺀다
@@ -1968,6 +1976,7 @@ impl Engine {
         for &s in &reg { rel[s as usize] = [g as f32, ng, 0.0, 0.0]; }
         if !plug.is_empty() { self.group_seq += 1.0; let pg = self.group_seq; self.joint_never.insert(pg as i64); self.struck.insert(pg as i64); self.struck.insert(g);
             for &(s, pin) in &plug { rel[s as usize] = [g as f32, pg, if pin { F_PIN as f32 } else { 0.0 }, plug_light()]; }
+            if crater_deg() > 0.0 { if let Some(m) = plan.mid { let ps: Vec<u32> = plug.iter().filter(|p| !p.1).map(|p| p.0).collect(); self.crater_add(ps, dir, Self::mid_r0(m[1])); } }
             eprintln!("판 휨: 중간안 마개 {}입자(닻 {})를 강체 덩어리 {pg}로 (큰 구조 경로)", plug.len(), plug.iter().filter(|p| p.1).count()); }
         let was = self.relab_on;
         self.relab_put(&rel);
@@ -2031,6 +2040,7 @@ impl Engine {
         self.mpm.detach(&self.queue, &ks);
         let was = self.relab_on; self.relab_put(&rel); if !was && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
         self.joint_never.insert(ng as i64);
+        if crater_deg() > 0.0 { let ps: Vec<u32> = (0..rel.len()).filter(|&s| rel[s][1] == ng && rel[s][2] == 0.0).map(|s| s as u32).collect(); self.crater_add(ps, dir, r0); }
         eprintln!("판 휨: 중간안 마개 {}입자(닻 {npin})를 강체 덩어리 {ng}로 ({how} 경로, 탄 에너지 / 마개 전단 일 {kr:.1}, 탄 항복 / 판 항복 {:.2})", ks.len(), proj_y / plate_y.max(1e-9));
     }
     /// 구멍 둘레 입술 폭(칸): 환경 변수 PLATE_LIP가 먼저(0이면 끔), 없으면 게임 안 설정(plate_lip, 판 휨 켜면 기본 켬)이면 6칸
@@ -2319,6 +2329,44 @@ impl Engine {
     }
 
     /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
+    fn crater_add(&mut self, ps: Vec<u32>, dir: [f32; 2], r0: f32) {
+        if ps.is_empty() { return; }
+        let d = &self.rb.data; let n = [-dir[1], dir[0]];
+        let back = ps.iter().map(|&s| { let p = d[s as usize * 8]; p[0] * dir[0] + p[1] * dir[1] }).fold(f32::MIN, f32::max);
+        let lc = ps.iter().map(|&s| { let p = d[s as usize * 8]; p[0] * n[0] + p[1] * n[1] }).sum::<f32>() / ps.len() as f32;
+        self.crater.push((ps, dir, back, r0, lc, self.frame_no));
+    }
+    /// 분화구 팽창(CRATER): 마개였던 입자가 판 뒷면(만들 때 마개 뒤끝 축 좌표)을 지나면(덩어리가 그새 갈라졌어도 입자마다) 낱개 조각으로 풀고
+    /// 속도 방향을 바깥으로 돌린다. 한 번 돌린 입자는 목록에서 뺀다
+    fn crater_check(&mut self, lim: usize) {
+        if self.crater.is_empty() { return; }
+        let th = crater_deg().to_radians(); let frame = self.frame_no;
+        let mut keep = Vec::new(); let mut rel: Vec<[f32; 4]> = Vec::new();
+        for (ps, dir, back, r0, lc, f0) in std::mem::take(&mut self.crater) {
+            if frame > f0 + 600 { continue; }
+            let d = &self.rb.data;
+            let alive = |s: usize| s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_PIN == 0;
+            let ax = |s: usize| d[s * 8][0] * dir[0] + d[s * 8][1] * dir[1];
+            let (out, rest): (Vec<u32>, Vec<u32>) = ps.into_iter().filter(|&s| alive(s as usize)).partition(|&s| ax(s as usize) > back + 0.5);
+            if !rest.is_empty() { keep.push((rest, dir, back, r0, lc, f0)); }
+            if out.is_empty() { continue; }
+            let n = [-dir[1], dir[0]]; let r = r0.max(1.0);
+            let lat = |s: usize| d[s * 8][0] * n[0] + d[s * 8][1] * n[1];
+            let (v0, v1) = (envf("CRATER_V0", 300.0), envf("CRATER_V1", 1200.0)); let sub = self.db.sub;
+            // 빠를수록 넓게: 느린 마개(막는 판을 밀어낸 덩어리)는 거의 안 퍼지고 CRATER_V1(1200 m/s) 넘으면 최대 각. 실제로 빠른 탄일수록 마개가 부서져 파편 구름이 넓다
+            let thv = |v: [f32; 2]| th * ((cells_to_ms((v[0] * v[0] + v[1] * v[1]).sqrt(), sub) - v0) / (v1 - v0).max(1.0)).clamp(0.0, 1.0);
+            let mut nv: Vec<[f32; 2]> = out.iter().map(|&s| { let s = s as usize; let v = [d[s * 8][2], d[s * 8][3]]; let a = thv(v) * ((lat(s) - lc) / r).clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs] }).collect();
+            // 옆 운동량 합 0 (이번에 푸는 입자끼리): 돌리며 생긴 옆 속도 평균을 뺀다
+            let k = out.len() as f32; let mut dl = 0.0f32;
+            for (j, &s) in out.iter().enumerate() { let s = s as usize; dl += (nv[j][0] - d[s * 8][2]) * n[0] + (nv[j][1] - d[s * 8][3]) * n[1]; }
+            dl /= k; if out.len() > 1 { for v in nv.iter_mut() { v[0] -= dl * n[0]; v[1] -= dl * n[1]; } } else { nv[0] = [d[out[0] as usize * 8][2], d[out[0] as usize * 8][3]]; let a = thv(nv[0]) * ((lat(out[0] as usize) - lc) / r).clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); let v = nv[0]; nv[0] = [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs]; }
+            if rel.is_empty() { rel = vec![[0.0f32; 4]; lim]; }
+            for (j, &s) in out.iter().enumerate() { let s = s as usize; self.queue.write_buffer(&self.st[0], (s * 128 + 8) as u64, bytemuck::cast_slice(&nv[j])); let g = d[s * 8 + 2][0]; if g > 0.5 { rel[s] = [g, 0.25, 0.0, 0.0]; } }
+            if std::env::var("PLATE_DBG").is_ok() { let vm = out.iter().map(|&s| { let s = s as usize; (d[s * 8][2].powi(2) + d[s * 8][3].powi(2)).sqrt() }).sum::<f32>() / k; eprintln!("분화구: 마개 입자 {}개를 낱개로 풀고 바깥으로 최대 {:.0}° (f{frame}, 평균 속도 {:.0} m/s)", out.len(), th.to_degrees(), cells_to_ms(vm, self.db.sub)); }
+        }
+        self.crater = keep;
+        if !rel.is_empty() { self.relab_put(&rel); }
+    }
     fn relab_put(&mut self, rel: &[[f32; 4]]) {
         if !self.relab_on { self.relab_cpu.clear(); }
         if self.relab_cpu.len() < rel.len() { self.relab_cpu.resize(rel.len(), [0.0; 4]); }
@@ -2499,7 +2547,7 @@ impl Engine {
     /// 강체 맞춤도 안 받아 흐물거린다. UNDO_PLATE_OLD=1이면 예전(장부·표시 그대로)
     fn drop_plate_state(&mut self) {
         if std::env::var("UNDO_PLATE_OLD").is_ok() { return; }
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear(); self.crater.clear();
         let mut n = 0;
         for s in 0..self.rb.n {
             let r = self.rb.data[s * 8 + 2]; let fl = r[1] as i32;
