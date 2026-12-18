@@ -63,7 +63,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let Imax = Me * max(-vc, 0.0);
     if (iel > Imax) { s5 = vec4<f32>(s5.xyz * (Imax / iel), s5.w); }
   }
-  let Dp = s2c / nC + s5.xy + s6b.xy / nW; let touch = s2b.w > 0.5 || s6.w > 0.5; let hit = touch || dot(s5.xy, s5.xy) > 0.0;
+  let Dp = s2c / nC + s5.xy + s6b.xy / nW; let touch0 = s2b.w > 0.5 || s6.w > 0.5; let touch = touch0 || (TOUCH_LOOSE && !TL_AVG && s5r.w > 0.5 && length(V0) * CELL_M * 60.0 * max(u.sub, 1.0) < SLOW_EXJ); let hit = touch || dot(s5.xy, s5.xy) > 0.0;
   let M = s0.x; if (M < m0.y * 1.5) { return; }
   let ub = s0.yz / M; let rb = s1.xy / M; let c = rb + ub;
   let a00 = s2.x; let a01 = s2.y; let a10 = s2.z; let a11 = s2.w;
@@ -128,7 +128,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dVc = Dp / M;
   var nv = mix(P.zw + dVc + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }
   // 자세 보정을 속도로도 넘기는 건(velK) 닿아 있을 때만: 공중에서는 회전 추정 오차가 운동량을 갉아먹어 빠른 강체가 느려지거나 되돌아온다
-  let vk = select(0.0, u.velK, touch && ((u32(u.p1) / 4u) & 8u) == 0u);
+  // 느린 부스러기와만 닿은 것(TOUCH_LOOSE)은 잠들기 감쇠만 받고 자세 보정은 안 받는다: 받으면 dance에서 탄이 바닥을 2 m/s로 화면 끝까지 미끄러졌다 (TL_VK=1이면 받음)
+  let vk = select(0.0, u.velK, select(touch0, touch, TL_VK) && ((u32(u.p1) / 4u) & 8u) == 0u);
   // 자세 보정을 속도로 넘기는 몫은 항복으로 줄이기 전 벗어남(dev0)으로: 덩어리 전체 합이 0이라 운동량을 만들지 않는다.
   // 줄인 dev로 넘기면 맞닿아 항복한 앞면만 덜 당겨지고 나머지는 다 당겨져, 박힌 강철 공·탄이 몸 전체 속도를 얻어 뒤로 계속 밀려 나갔다
   let dvk = select(dev0, dev, ((u32(u.p1) / 4u) & 64u) != 0u);
