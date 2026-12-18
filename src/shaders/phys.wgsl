@@ -1415,10 +1415,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var rb = 1e30; if (EDGE_CAP && !inBody && (kind == 1 || kind == 2 || (kind == 3 && EDGE_LIQ) || edgeMetalGas)) { rb = max(1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)), velEl(mat)); }
       // EDGE_BODY: 덩어리 입자도 화면 끝에서 되튀는 속도는 약 1 m/s까지만 (EDGE_BODY_OLD=1이면 예전 30%)
       if (EDGE_BODY && inBody) { rb = 1.0 / (CELL_M * 60.0 * max(u.sub, 1.0)); }
-      if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * 0.3, rb); }
-      if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * 0.3, rb); }
-      if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * 0.3, rb); }
-      if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -min(abs(vel.y) * 0.3, rb); vel.x *= 0.9; }
+      // EDGE_REST(기본 켬, =0 예전): 느리게(EDGE_RV m/s 아래) 끝에 눌리는 고체·가루는 되튀지 않는다(완전 비탄성).
+      // 바닥(화면 아래 끝)에 놓인 탄 밑에 깔린 풀린 조각이 탄 무게에 눌려 세부 단계마다 끝에 꽂혔다가 30%로 튀어 올라 탄을 받침점처럼 흔들었고,
+      // 기운 탄이 그 떨림을 타고 한쪽으로 계속 기어갔다(노트북 dance 17칸, 고정 뼈 바닥 위에선 안 생김: 입자 바닥은 감쇠 용수철이라)
+      let rvE = select(0.3, 0.0, EDGE_REST && kind <= 2 && !inBody);
+      let slowE = ms2c(EDGE_RV);
+      if (pos.x < 0.5) { pos.x = 0.5; vel.x = min(abs(vel.x) * select(0.3, rvE, abs(vel.x) < slowE), rb); }
+      if (pos.x > f32(W) - 0.5) { pos.x = f32(W) - 0.5; vel.x = -min(abs(vel.x) * select(0.3, rvE, abs(vel.x) < slowE), rb); }
+      if (pos.y < 0.5) { pos.y = 0.5; vel.y = min(abs(vel.y) * select(0.3, rvE, abs(vel.y) < slowE), rb); }
+      if (pos.y > f32(H) - 0.5) { pos.y = f32(H) - 0.5; vel.y = -min(abs(vel.y) * select(0.3, rvE, abs(vel.y) < slowE), rb); vel.x *= 0.9; }
       if (EDIAG) { let cS = CELL_M * 60.0 * u.sub; edAdd(7u, 0.5 * mass * 1e-3 * cS * cS * (edV - dot(vel, vel))); }
       // EDGE_HEAT: 화면 끝은 세계의 끝에 선 강철 벽으로 본다. 되튐 상한으로 지운 운동 에너지는 부딪힌 두 쪽의 소성 일·마찰 열이다:
       // 입자는 벽과 항복 강도로 나눈 몫(덩어리 벽 열 WALL_YREF와 같은 규칙)을 dTe로 받고, 나머지는 벽으로 빠져나간 열 장부(LST_WQ)에 적는다.
