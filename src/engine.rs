@@ -1449,6 +1449,11 @@ impl Engine {
     pub fn pg_ledger(&self) -> [f64; 4] { self.propgas.ledger(&self.device, &self.queue) }
     pub fn bump_v(&mut self, v: f32) { if v > 0.3 { self.vbump = self.vbump.max(v); self.vbump_frame = self.frame_no; } self.vfast = self.vfast.max(v); }
     /// BIO_BURN: 인체 조직 입자 하나가 다 마를 때까지 받는 잠열 J (common.wgsl bioWaterF × 표 질량 × 2257). 인체 조직이 아니면 0
+    /// common.wgsl isBio와 같은 인체 조직 판정 (SKIN..BRAIN, BIO2_LO..BIO2_HI: 법랑질·유리체·뇌척수액 등 포함)
+    pub fn is_bio(&self, m: usize) -> bool {
+        let id = |k: &str| self.db.ids.get(k).copied().unwrap_or(usize::MAX);
+        (m >= id("SKIN") && m <= id("BRAIN")) || (m >= id("BIO2_LO") && m <= id("BIO2_HI"))
+    }
     pub fn bio_dry_j(&self, m: usize) -> f32 {
         let id = |k: &str| self.db.ids.get(k).copied().unwrap_or(usize::MAX);
         let tab: [(&[&str], f32); 11] = [(&["HAIR"], 0.10), (&["FAT"], 0.15), (&["SKIN"], 0.65), (&["MUSCLE", "TONGUE"], 0.75), (&["BRAIN", "CORD"], 0.77),
@@ -2239,7 +2244,12 @@ impl Engine {
         // 위 차체(지붕·포탑)가 따로 무거운 덩어리가 돼, 숨은 무게(중력 안 받음)를 들고 앞이 들린 채 기울어 떠 있었다. HEAVY_SPLIT=1이면 예전
         if br_gap > 0.0 && std::env::var("HEAVY_SPLIT").is_err() {
             let mut hv_g: std::collections::HashSet<u32> = Default::default();
-            for s in 0..lim { if oks[s] && (d[s * 8 + 2][1] as i32 & F_HEAVY) != 0 && self.bio_dry_j(d[s * 8 + 1][0] as usize) <= 0.0 { hv_g.insert(d[s * 8 + 2][0].to_bits()); } }
+            // 인체 조직이 하나라도 든 덩어리는 빼고 늘 나눈다: 쏜 인형이 무거운 표적이 되면 법랑질·유리체·뇌척수액(조직 표 bio_dry_j에 없는 것)도
+            // F_HEAVY를 받아, 반으로 잘린 인형의 발과 상체가 한 덩어리로 붙어 다녔다 (HEAVY_SPLIT_BIO=1 예전)
+            let keep_bio = std::env::var("HEAVY_SPLIT_BIO").is_ok();
+            let mut bio_g: std::collections::HashSet<u32> = Default::default();
+            if !keep_bio { for s in 0..lim { if oks[s] && self.is_bio(d[s * 8 + 1][0] as usize) { bio_g.insert(d[s * 8 + 2][0].to_bits()); } } }
+            for s in 0..lim { if oks[s] && (d[s * 8 + 2][1] as i32 & F_HEAVY) != 0 && self.bio_dry_j(d[s * 8 + 1][0] as usize) <= 0.0 { let g = d[s * 8 + 2][0].to_bits(); if !bio_g.contains(&g) { hv_g.insert(g); } } }
             let mut join: Vec<(u32, u32)> = Vec::new();
             for (g, m) in &groups { if !hv_g.contains(g) { continue; } let bigs: Vec<u32> = m.iter().filter(|(_, c)| **c >= br_min).map(|(r, _)| *r).collect(); for w in bigs.windows(2) { join.push((w[0], w[1])); } }
             if !join.is_empty() {

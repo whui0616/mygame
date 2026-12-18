@@ -96,6 +96,13 @@ pub fn probe(e: &mut Engine, key: &str) {
         tc.run(e, n, dt); subs += n as u64; f += 1;
         if !e.trace_out.is_empty() { let nsub = e.trace_out.iter().filter(|l| l.contains(" 세부") && !l.contains("개 (")).count(); println!("  trace 시험 프레임 f{f} (세부 단계 {nsub}개, 이 시험 프레임에 엔진 프레임 {}개):", e.trace_out.iter().filter(|l| l.contains("개 (")).count()); let mut sk = 0; for l in e.trace_out.drain(..) { if l.contains("개 (") || ["장갑뒤", "물리뒤", "맞춤뒤", "끝"].iter().any(|k| l.contains(k)) { println!("{l}"); } else { sk += 1; } } println!("    (바뀐 것 없는 세부 단계 {sk}개 생략)"); }
         e.read_sync();
+        // BS_BODY=1: 10프레임마다 인체 조직 입자가 10개 넘는 덩어리(개수·평균 높이·위아래 끝)를 찍는다 (잘린 인형이 나뉘는지)
+        if std::env::var("BS_BODY").is_ok() && f % 10 == 0 {
+            let mut gm: std::collections::BTreeMap<i64, (usize, f32, f32, f32)> = Default::default();
+            for i in 0..e.rb.n { let q = e.rb.data[i * 8 + 1]; if q[0] < 0.5 || !e.is_bio(q[0] as usize) { continue; } let g = e.rb.data[i * 8 + 2][0]; if g < 0.5 { continue; } let y = e.rb.data[i * 8][1]; let t = gm.entry(g.round() as i64).or_insert((0, 0.0, 1e9, -1e9)); t.0 += 1; t.1 += y; t.2 = t.2.min(y); t.3 = t.3.max(y); }
+            let v: Vec<String> = gm.iter().filter(|(_, t)| t.0 >= 10).map(|(g, t)| format!("g{g} {}개 y{:.0}({:.0}~{:.0})", t.0, t.1 / t.0 as f32, t.2, t.3)).collect();
+            println!("  인체 f{f}: {}", v.join(" · "));
+        }
         // 탄 = 쏜 덩어리이거나, 탄 재질이면서 선반(x<60) 밖에 있는 입자 (덩어리에서 풀려도 탄으로 센다)
         shot = (0..e.rb.n).map(|i| { let q = e.rb.data[i * 8 + 1]; q[0] > 0.5 && ((e.rb.data[i * 8 + 2][0] - g).abs() < 0.5 || (smat.contains(&(q[0] as usize)) && e.rb.data[i * 8][0] > 60.0)) }).collect();
         // 탄 덩어리 평균 속도(발사 방향 성분)와 거꾸로 빠른 입자
