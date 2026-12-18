@@ -924,6 +924,9 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
     let cs = crate::engine::CELL_M / crate::engine::sub_s(e.db.sub);   // 칸/세부단계 → m/s
     let mut now = std::collections::HashSet::new();
     let wall_clip = std::env::var("SPARK_WALL").map(|v| v != "0").unwrap_or(true);
+    let shear_on = std::env::var("SHEAR_BAND").map(|v| v != "0").unwrap_or(false);
+    let shear_w = std::env::var("SHEAR_W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0);
+    let shear_beta = std::env::var("SHEAR_BETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
     // 덩어리·고정에 붙은 고체 칸 (잔 파편이 나온 판 뒷면을 거슬러 찾을 때). 처음 필요할 때 한 번 만든다
     let (wi, hi) = (e.w as usize, e.h as usize); let mut body: Vec<u8> = Vec::new();
     for s in 0..n {
@@ -931,7 +934,12 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
         let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & 512 == 0 || r[0] > 0.5 { continue; }
         let bt = if t == molten { q[3].round() as usize } else { t }; if !metals.contains(&bt) { continue; }
         let p = e.rb.data[s * 8]; let vms = (p[2] * p[2] + p[3] * p[3]).sqrt() * cs;
-        if q[1] < tmin || vms < 150.0 { continue; }
+        // SHEAR_BAND(화면만, 기본 끔): 1칸(1 cm) 입자 온도는 그 안의 평균이다. 마개·구멍이 떨어져 나갈 때 소성 일은 얇은 단열 전단띠에 몰리고
+        // (Taylor–Quinney로 소성 일의 ~90%가 열, 그중 SHEAR_BETA 몫이 띠에서 남), 판 뒤로 쏟아지는 mm 잔 파편은 바로 그 띠가 부서진 것이다.
+        // 띠 두께 SHEAR_W mm가 입자 1 cm 중 차지하는 비율 f = w/10 이면 띠 온도 상승 = 평균 상승 × β / f (녹는점 1450°C에서 멈춤).
+        // 입자의 물리 온도·열 장부는 그대로 두고, 잔 파편 빛 줄의 문턱·색에만 띠 온도를 쓴다 (띠 열 β·Q + 나머지 (1−β)·Q = Q, 합은 같음)
+        let tb = if shear_on { let f = (shear_w / 10.0).clamp(0.01, 1.0); (20.0 + (q[1] - 20.0).max(0.0) * shear_beta / f).min(1450.0).max(q[1]) } else { q[1] };
+        if tb < tmin || vms < 150.0 { continue; }
         now.insert(s as u32);
         if e.fx.spark_prev.contains(&(s as u32)) || e.fx.sparks.len() + nk > 448 { continue; }
         let rho = e.db.table[bt * e.db.mtw * 4 + 1].max(1.0) * 1000.0; let (ux, uy) = (p[2] / (vms / cs), p[3] / (vms / cs));
@@ -955,7 +963,7 @@ fn fine_sparks(e: &mut Engine, n: usize, fs: f32) {
             // 벽까지 거리: 1칸부터 반 칸씩 걸어 덩어리·고정 고체 칸을 만나면 그 앞까지 (나온 판 바로 옆에서 시작하니 첫 칸은 건너뜀)
             let mut dm = f32::MAX;
             if wall_clip { let mut t = 1.0f32; while t < 900.0 { let (x, y) = (sx + dx * t, sy + dy * t); if x < 0.0 || y < 0.0 || x >= wi as f32 || y >= hi as f32 { break; } if body[y as usize * wi + x as usize] == 1 { dm = (t - 0.5).max(0.0); break; } t += 0.5; } }
-            e.fx.sparks.push([sx, sy, dx, dy, v0, kc, t0, q[1], dm]);
+            e.fx.sparks.push([sx, sy, dx, dy, v0, kc, t0, tb, dm]);
         }
     }
     e.fx.spark_prev = now;
