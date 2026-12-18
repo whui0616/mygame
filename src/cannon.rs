@@ -548,6 +548,14 @@ pub fn crawl(e: &mut crate::engine::Engine) {
 fn crawl_load(e: &mut crate::engine::Engine, path: &str) {
     let b = std::fs::read(path).expect("CRAWL_LOAD 파일"); if let Err(m) = crate::snapshot::decode(e, &b) { panic!("불러오기 실패 {m}"); }
     for _ in 0..2 { e.frame(false, false); } e.read_sync();
+    // CRAWL_ERASE=x,y,r: 불러온 뒤 멈춘 채 지우개로 그 둘레 입자를 지운다 (풀린 조각·깔린 부스러기가 기어감에 필요한지 보기)
+    if let Some(v) = std::env::var("CRAWL_ERASE").ok() { let a: Vec<f32> = v.split(',').filter_map(|t| t.parse().ok()).collect(); if a.len() == 3 { e.op.tool = 10; e.op.tp = [a[0], a[1]]; e.op.tr = a[2]; e.frame(false, false); e.op.tool = 0; e.frame(false, false); e.read_sync(); } }
+    // CRAWL_ZERO=1: 불러온 뒤 모든 입자 속도를 0으로 (멈춘 더미가 혼자 다시 움직이기 시작하는지 = 공짜 힘인지, 그냥 미끄러짐이 안 멈추는지 가르기)
+    if std::env::var("CRAWL_ZERO").is_ok() { let n = e.rb.n.min(e.high_water as usize); let mut d = e.rb.data[..n * 8].to_vec(); for s in 0..n { d[s * 8][2] = 0.0; d[s * 8][3] = 0.0; }
+        // CRAWL_DROP=재질,재질: 그 재질 입자를 뺀다 (CRAWL_DROP_BR=1이면 깨진 것만)
+        if let Ok(v) = std::env::var("CRAWL_DROP") { let ids: Vec<usize> = v.split(',').map(|t| e.db.id(t)).collect(); let br = std::env::var("CRAWL_DROP_BR").is_ok(); let mut k = 0;
+            for s in 0..n { let q = d[s * 8 + 1]; if ids.contains(&(q[0] as usize)) && (!br || (d[s * 8 + 2][1] as i32) & F_BROKEN != 0) { for j in 0..8 { d[s * 8 + j] = [0.0; 4]; } k += 1; } } println!("뺀 입자 {k}"); }
+        let gs = e.group_seq; e.load_state(&d, gs); e.frame(false, false); e.read_sync(); }
     let bm = e.db.id(&std::env::var("CRAWL_MAT").unwrap_or("COPPER".into()));
     let mut cnt: std::collections::BTreeMap<i64, usize> = Default::default();
     for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == bm { *cnt.entry(e.rb.data[s * 8 + 2][0].round() as i64).or_default() += 1; } }
@@ -555,13 +563,38 @@ fn crawl_load(e: &mut crate::engine::Engine, path: &str) {
     println!("불러옴 {path}: 탄 재질 덩어리별 수 {cnt:?}, 볼 덩어리 {g}");
     let nf = env("CRAWL_NF", 120.0) as i32; let kk = cells_to_ms(1.0, e.db.sub);
     for f in 1..=nf {
+        let acc = std::env::var("PHYS_SPLIT_ACC").is_ok(); let prev = if acc { e.clear_xfer_dbg(); e.rb.data.clone() } else { vec![] };
         e.frame(true, false); e.read_sync();
-        if f % 15 != 0 && f != 1 && f != 5 { continue; }
+        if acc { frame_split(e, g, &prev, &format!("f{f:03}")); }
+        // XO_DBG에 64: 덩어리↔낱개 쌍 운동량 장부 (덩어리 쪽 용수철 / 낱개 쪽 용수철 / 낱개 마찰 / 낱개 상한 줄임 / 덩어리로 보낸 장부 / 덩어리가 받은 장부 / 깨진 덩어리 입자가 받은 장부)
+        if std::env::var("XO_DBG").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) & 64 != 0 { let a = e.aud_take(); let kk2 = cells_to_ms(1.0, e.db.sub) as f64;
+            let nm = ["덩어리 용수철", "낱개 용수철", "낱개 마찰", "구역 낱개 phys Δp", "보낸 장부", "받은 장부", "구역 SPH 액체압", "구리 덩어리 phys Δp", "맞닿은 낱개 phys Δp", "구리 SPH(0이어야)", "구역 접촉 고리 합", "구리 dpE", "구역 낱개끼리 힘", "구역 낱개 충격량", "구역 부력(아르키메데스)", "구리 부력"];
+            println!("  f{f:03} 쌍 장부 g·m/s: {}", (0..16).filter(|&k| !nm[k].is_empty()).map(|k| format!("{} ({:+.3},{:+.3})", nm[k], a[k] * kk2, a[16 + k] * kk2)).collect::<Vec<_>>().join(" "));
+            println!("  f{f:03}   용수철 합 x {:+.3} · 마찰 {:+.3} · 보냄−받음 x {:+.3}", (a[0] + a[1]) * kk2, a[2] * kk2, (a[4] - a[5] - a[6]) * kk2); }
+        if f % 15 != 0 && f != 1 && f != 5 && std::env::var("CRAWL_P").is_err() { continue; }
         let (mut m, mut sx, mut sy, mut vx, mut vy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64); let mut loose: Vec<String> = Vec::new();
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
             if (r[0] - g).abs() < 0.5 { m += 1.0; sx += p[0] as f64; sy += p[1] as f64; vx += p[2] as f64; vy += p[3] as f64; }
             else if r[0] < 0.5 { loose.push(format!("({:.1},{:.1}) v({:+.2},{:+.2}) fl{}", p[0], p[1], p[2] * kk, p[3] * kk, r[1] as i32)); } }
-        if std::env::var("CRAWL_SPLIT").is_ok() { pass_split(e, g, &format!("f{f:03}")); }   // +LED_DBG=1 PHYS_SPLIT=1: 패스별·힘 종류별 Δp (dance DANCE_SPLIT과 같음)
+        if std::env::var("CRAWL_SPLIT").is_ok() { pass_split(e, g, &format!("f{f:03}")); }
+        // CRAWL_NEAR=1: 덩어리 입자에서 1.2칸 안 다른 입자(재질·깃발별 수, 평균 속도, 평균 y)와 덩어리 밑줄 아래 2칸
+        if std::env::var("CRAWL_NEAR").is_ok() { let bp: Vec<[f32; 2]> = (0..e.rb.n).filter(|&s| (e.rb.data[s * 8 + 2][0] - g).abs() < 0.5 && e.rb.data[s * 8 + 1][0] > 0.5).map(|s| [e.rb.data[s * 8][0], e.rb.data[s * 8][1]]).collect();
+            let mut by: std::collections::BTreeMap<String, (usize, f64, f64, f64)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; if (r[0] - g).abs() < 0.5 { continue; } let p = e.rb.data[s * 8];
+                if !bp.iter().any(|b| (b[0] - p[0]).powi(2) + (b[1] - p[1]).powi(2) < 1.44) { continue; }
+                let k = format!("{}{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else { "" }, if (r[1] as i32) & F_PIN != 0 { "(고정)" } else if r[0] > 0.5 { "(덩어리)" } else { "" });
+                let en = by.entry(k).or_default(); en.0 += 1; en.1 += (p[2] * kk) as f64; en.2 += (p[3] * kk) as f64; en.3 += p[1] as f64; }
+            println!("  닿은 것: {}", by.iter().map(|(k, v)| format!("{k}×{} v({:+.2},{:+.2}) y{:.1}", v.0, v.1 / v.0 as f64, v.2 / v.0 as f64, v.3 / v.0 as f64)).collect::<Vec<_>>().join(" · ")); }   // +LED_DBG=1 PHYS_SPLIT=1: 패스별·힘 종류별 Δp (dance DANCE_SPLIT과 같음)
+        // CRAWL_P=1: 탄 둘레(x ±15칸, y 190 아래) 고정 아닌 입자 전체 Σm·v.x와 탄·나머지 몫, 바닥 끝(y > H−1)에 닿은 수: 전체가 바깥 힘 없이 빨라지는지
+        if std::env::var("CRAWL_P").is_ok() { let cx = std::env::var("CRAWL_CX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or((sx / m.max(1.0)) as f32); let hh = e.h as f32; let (mut pb, mut po, mut mo, mut nb) = (0.0f64, 0.0f64, 0.0f64, 0usize); let mut byk: std::collections::BTreeMap<String, (usize, f64)> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & F_PIN != 0 { continue; } if (p[0] - cx).abs() > 15.0 || p[1] < 190.0 { continue; }
+                let mm = e.db.table_mass(q[0] as usize) as f64; let px = mm * (p[2] * kk) as f64; if (r[0] - g).abs() < 0.5 { pb += px; } else { po += px; mo += mm; let en = byk.entry(e.db.mats[q[0] as usize].name.clone()).or_default(); en.0 += 1; en.1 += px; } if p[1] > hh - 1.0 { nb += 1; let en = byk.entry(format!("바닥{}{}", e.db.mats[q[0] as usize].name, if (r[1] as i32) & F_BROKEN != 0 { "(깨짐)" } else { "" })).or_default(); en.0 += 1; en.1 += px; } }
+            let mut cc: std::collections::HashMap<(i32, i32), u32> = Default::default(); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; if (p[0] - cx).abs() > 15.0 || p[1] < 190.0 { continue; } *cc.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default() += 1; }
+            let (ovc, ovn) = cc.values().fold((0, 0), |a, &v| if v > 7 { (a.0 + 1, a.1 + v - 7) } else { a }); let mx = cc.values().max().copied().unwrap_or(0);
+            { let (mut gx, mut gpx, mut npin) = (0.0f64, 0.0f64, 0usize); for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; if (r[1] as i32) & F_PIN != 0 { if (p[0] - cx).abs() < 20.0 && p[1] > 185.0 { npin += 1; } continue; } let mm = e.db.table_mass(q[0] as usize) as f64; gx += mm * (p[2] * kk) as f64; if r[0] > 0.5 && (r[1] as i32) & F_BROKEN == 0 { gpx += mm * (p[2] * kk) as f64; } }
+              print!("  전체 Σmv.x {gx:+.2} (그중 덩어리 {gpx:+.2}), 둘레 고정 {npin} |"); }
+            print!("  넘친 칸 {ovc}(빠진 입자 {ovn}, 칸 최대 {mx}) ");
+            println!("  Σmv.x 탄 {pb:+.2} 나머지 {po:+.2} (질량 {mo:.0}) 합 {:+.2} | 바닥 닿음 {nb} (H {hh}) | {}", pb + po, byk.iter().map(|(k, v)| format!("{k}×{} {:+.2}", v.0, v.1)).collect::<Vec<_>>().join(" ")); }
         let m = m.max(1.0);
         println!("f{f:03} 덩어리 {m} 중심 ({:.2},{:.2}) v ({:+.3},{:+.3}) m/s | 풀림 {}: {}", sx / m, sy / m, vx / m * kk as f64, vy / m * kk as f64, loose.len(), loose.join(" "));
     }

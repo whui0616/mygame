@@ -404,7 +404,7 @@ impl Engine {
         let consts = consts + &format!("const MW_POSV: f32 = {:.1};\n", std::env::var("MW_POSV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0));
         // HEAT_SPREAD(시험, 기본 끔 HEAT_SPREAD=1로 켬): 장부 열이 한 입자를 HS_DT 넘게 데우면 같은 재질 이웃 HS_R칸 안과 나눔. 켜면 판 뒤 판 조각이 오히려 줄어(8칸 1700 12→3) 뺌
         let consts = consts + &format!("const HEAT_SPREAD: bool = {};\nconst HS_DT: f32 = {:.1};\nconst HS_R: f32 = {:.2};\n", std::env::var("HEAT_SPREAD").is_ok(), std::env::var("HS_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.0), std::env::var("HS_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0));
-        let consts = consts + &format!("const PHYS_SPLIT_ACC: bool = {};\nconst FRIC_LED: bool = {};\nconst FRIC_LED_V: f32 = {:.3};\n", std::env::var("PHYS_SPLIT_ACC").is_ok(), std::env::var("FRIC_LED_OFF").is_err(), std::env::var("FRIC_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0)) + &format!("const PHYS_SPLIT: bool = {};\nconst PAIR_CAP_OLD: bool = {};\nconst REL_LED: bool = {};\nconst KDT_BODY: bool = {};\n", std::env::var("PHYS_SPLIT").is_ok(), std::env::var("PAIR_CAP_OLD").is_ok(), std::env::var("REL_LED_OFF").is_err(), std::env::var("KDT_BODY_OLD").is_err());
+        let consts = consts + &format!("const XO_DBG: u32 = {}u;\nconst TOUCH_LOOSE: bool = {};\nconst XO_CX: f32 = {:.2};\nconst PHYS_SPLIT_ACC: bool = {};\nconst FRIC_LED: bool = {};\nconst FRIC_LED_V: f32 = {:.3};\n", std::env::var("XO_DBG").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0), std::env::var("TOUCH_LOOSE").map(|v| v != "0").unwrap_or(true), std::env::var("XO_CX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(380.0), std::env::var("PHYS_SPLIT_ACC").is_ok(), std::env::var("FRIC_LED_OFF").is_err(), std::env::var("FRIC_LED_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0)) + &format!("const PHYS_SPLIT: bool = {};\nconst PAIR_CAP_OLD: bool = {};\nconst REL_LED: bool = {};\nconst KDT_BODY: bool = {};\n", std::env::var("PHYS_SPLIT").is_ok(), std::env::var("PAIR_CAP_OLD").is_ok(), std::env::var("REL_LED_OFF").is_err(), std::env::var("KDT_BODY_OLD").is_err());
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{src}").into()) });
         let m_bin = module("bin", include_str!("shaders/bin.wgsl"));
         let m_phys = module("phys", include_str!("shaders/phys.wgsl"));
@@ -451,7 +451,7 @@ impl Engine {
         let xfer = buf("xfer", 9 * NP as u64 * 16, su | wgpu::BufferUsages::COPY_SRC);   // [0,NP) armor, [NP,3NP) phys 빠른 충돌 (단계 홀짝으로 번갈아), [3NP,4NP) 덩어리 입자의 실제 충격량(F_DPX, gsum이 읽음)
         let nb = (w.div_ceil(4) * h.div_ceil(4)) as u64;
         let slp = buf("sleep", (nb + 1 + NP as u64 + (GSW * GSW) as u64 + 1 + 2 * NP as u64 + 2 * (GSW * GSW) as u64) * 4, su);
-        let lst = buf("awake", (96 + 3 * NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
+        let lst = buf("awake", (96 + 3 * NP as u64 + 32) * 4, su | wgpu::BufferUsages::INDIRECT);
         let sol = buf("solo", (5 + NP as u64) * 4, su | wgpu::BufferUsages::INDIRECT);
         queue.write_buffer(&sol, 0, bytemuck::cast_slice(&[0u32, 0, 1, 1]));
         queue.write_buffer(&lst, (2 + NP as u64) * 4, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
@@ -1322,6 +1322,19 @@ impl Engine {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
         let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
         let w = bytemuck::cast_slice::<u8, u32>(&raw); let mut o = [0.0; 84]; for k in 0..84.min(w.len()) { o[k] = w[k] as f64 * 0.01; } o
+    }
+    /// 시험(XO_DBG 64): 덩어리↔낱개 쌍 운동량 장부 32칸(x 16, y 16)을 읽고 비운다 (질량×칸/세부단계)
+    pub fn aud_take(&self) -> [f64; 32] {
+        let off = (96 + 3 * NP as u64) * 4;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("aud_rb"), size: 128, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.lst, off, &buf, 0, 128);
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let raw = buf.slice(..).get_mapped_range().map(|v| v.to_vec()).unwrap_or_default();
+        let w = bytemuck::cast_slice::<u8, i32>(&raw); let mut o = [0.0; 32]; for k in 0..32.min(w.len()) { o[k] = w[k] as f64 * 1e-5; }
+        self.queue.write_buffer(&self.lst, off, &[0u8; 128]); o
     }
     /// FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 J (lst[LST_CHEM], 64비트 0.01 J)
     pub fn chem_j(&self) -> f64 {
