@@ -1926,7 +1926,20 @@ impl Engine {
         if crater_deg() > 0.0 { let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8); let (mut cx, mut cy, mut n) = (0.0f32, 0.0f32, 0.0f32);
             for s in 0..lim { let p = d[s * 8]; let shot = if l.kind == 1 { (d[s * 8 + 2][0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] };
                 if shot && d[s * 8 + 1][0] > 0.5 { cx += p[0]; cy += p[1]; n += 1.0; } }
-            if n > 0.0 { self.crater_ax.insert(g, (dir, [cx / n, cy / n], 0.5 * plan.width + 1.5)); } }
+            if n > 0.0 { self.crater_ax.insert(g, (dir, [cx / n, cy / n], 0.5 * plan.width + 1.5)); }
+            // 3단계: 중간안 마개가 없는 판(얇은 판 통째·큰 구조 둘레 판)도 탄 축 둘레(탄 폭 반 + 1.5칸) 첫 판 두께 입자를 마개처럼 적어 두고,
+            // 판 뒷면을 지나 빠르게 나가면 낱개로 풀고 바깥으로 돌린다 (판 입자로 남은 것은 판 계산이 맡아 건너뜀). 전차 3칸판 포탄 800은
+            // 구멍 재료 ~60입자가 탄 머리에 붙어 탄 속도 그대로 옆 속도 0으로 실려 가 차체 안에 파편이 안 보였다. CRATER_WHOLE=0이면 끔
+            if n > 0.0 && plan.mid.is_none() && std::env::var("CRATER_WHOLE").map(|v| v != "0").unwrap_or(true) {
+                let c = [cx / n, cy / n]; let nn = [-dir[1], dir[0]]; let r = 0.5 * plan.width + 1.5; let gf = g as f32;
+                let mut band: Vec<(f32, u32)> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - gf).abs() < 0.5).filter_map(|s| { let p = d[s * 8]; let (ex, ey) = (p[0] - c[0], p[1] - c[1]);
+                    let a = ex * dir[0] + ey * dir[1]; if a > 0.0 && (ex * nn[0] + ey * nn[1]).abs() <= r { Some((a, s as u32)) } else { None } }).collect();
+                band.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
+                let mut ps: Vec<u32> = Vec::new(); let mut last = f32::MIN;
+                for (a, s) in band { if last > f32::MIN && a - last > 1.5 { break; } ps.push(s); last = a; }
+                if std::env::var("PLATE_DBG").is_ok() { eprintln!("분화구: 마개 없는 판 구멍 자리 {}입자 적음 (반지름 {r:.1}칸)", ps.len()); }
+                self.crater_add(ps, dir, r);
+            } }
         // PLATE_MOVE_MS(기본 30 m/s, 0이면 예전): 이미 빠르게 움직이는 표적 덩어리(맞고 밀려 가는 차체 등)는 판 입자로 바꾸지 않는다.
         // 판 계산의 닻은 바꾼 순간 자리에 멈춘 고정점이라, 120 m/s로 밀려 가던 그린 전차(덩어리 11)에 날아간 제 조각이 맞아 둘째 영역을 바꾸면
         // 닻과 판이 서로 다른 속도로 찢겨 다음 프레임에 열·운동 에너지가 처음 KE의 2.5~9배로 터졌다 (큰 포탄 800 → 그린 전차 앞벽 4칸, 4번 중 2번)
@@ -2375,7 +2388,9 @@ impl Engine {
             let d = &self.rb.data;
             let alive = |s: usize| s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_PIN == 0;
             let ax = |s: usize| d[s * 8][0] * dir[0] + d[s * 8][1] * dir[1];
-            let (out, rest): (Vec<u32>, Vec<u32>) = ps.into_iter().filter(|&s| alive(s as usize)).partition(|&s| ax(s as usize) > back + 0.5);
+            // 아직 판 입자(F_LSM, 판 계산이 휘는 중)면 기다린다: 판에서 떨어져 강체·낱개가 된 뒤에만 푼다
+            let lsm = |s: usize| (d[s * 8 + 2][1] as i32) & F_LSM != 0;
+            let (out, rest): (Vec<u32>, Vec<u32>) = ps.into_iter().filter(|&s| alive(s as usize)).partition(|&s| ax(s as usize) > back + 0.5 && !lsm(s as usize));
             if !rest.is_empty() { keep.push((rest, dir, back, r0, lc, f0)); }
             if out.is_empty() { continue; }
             let n = [-dir[1], dir[0]]; let r = r0.max(1.0);
