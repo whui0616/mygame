@@ -6,6 +6,7 @@ use eframe::wgpu;
 
 /// 지금 상태를 그려서 PNG로 저장한다
 pub fn save_png(e: &mut Engine, path: &std::path::Path, time: f32) {
+    if let Some(v) = std::env::var("PROBE_PNG_VIEW").ok().and_then(|v| v.parse::<i32>().ok()) { e.view = v; }
     e.draw(time);
     let (w, h) = (e.w * DRAW_S, e.h * DRAW_S);
     let row = (w * 4).div_ceil(256) * 256;

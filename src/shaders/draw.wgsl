@@ -11,6 +11,7 @@ struct DU { view: i32, grid: i32, time: f32, half: f32, canvas: vec2<f32>, fire:
 @group(0) @binding(7) var<storage, read> imp: array<f32>;
 // 공기 온도 (airtemp.wgsl): (°C, 열용량)
 @group(0) @binding(8) var<storage, read> airTC: array<vec2<f32>>;
+@group(0) @binding(9) var tNow: texture_2d<f32>;
 fn MT(m: i32, k: i32) -> vec4<f32> { return matT[m * MTW + k]; }
 fn hh(a: f32) -> f32 { return fract(sin(a * 91.345) * 47453.5453); }
 
@@ -158,15 +159,19 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
 @fragment fn fs(i: VO) -> @location(0) vec4<f32> { return i.col; }
 
 // ---- 빛 번짐과 불꽃: 잔광 버퍼에 부드러운 빛 점을 더한다
-@vertex
-fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
+// 잔광 버퍼(식으며 남음)에는 불꽃·연기·포구 가스·타는 입자만, 달궈진 고체·액체의 열빛은 그 프레임 버퍼(tNow, 매번 지움)에.
+// 예전엔 열빛도 잔광 버퍼에 쌓여 빠르게 나는 달궈진 탄 머리가 화살 모양 빛 자국을 줄줄이 남겼다(실제 달궈진 쇠는 지나간 자리에 빛이 안 남는다). GLOW_TRAIL=1이면 예전
+@vertex fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO { return glowV(vi, ii, 0); }
+@vertex fn vs_glow_keep(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO { return glowV(vi, ii, 1); }
+@vertex fn vs_glow_now(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO { return glowV(vi, ii, 2); }
+fn glowV(vi: u32, ii: u32, mode: i32) -> VO {
   var o: VO; o.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0); o.col = vec4<f32>(0.0); o.d = vec2<f32>(0.0);
   if (u.view != 1) { return o; }
   let i = i32(ii); let b = i * 8;
   let Q = cur[b + 1]; let mat = ri(Q.x); if (mat == 0) { return o; }
   if (mat == M_PHOTON || mat == M_PLASMA) { return o; }
   let P = cur[b]; let R = cur[b + 2]; let fl = ri(R.y);
-  var g = vec3<f32>(0.0); var rad = 1.6;
+  var g = vec3<f32>(0.0); var rad = 1.6; var keep = true;
   let fl_ = hh(f32(i) * 1.7 + floor(u.time * 20.0));
   if (mat == M_FIRE) {
     // 불꽃: 그을음 알갱이의 흑체 빛(방사율 약 0.5) + 뜨거운 바닥의 파란 화학 발광
@@ -186,12 +191,15 @@ fn vs_glow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   } else if ((fl & F_BURN) != 0) {
     g = glowCol(max(Q.y, 900.0) + 200.0 * fl_, 0.6) * 0.25; rad = 2.0;
   } else {
+    keep = false;
     g = max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 0.06; rad = 1.6;
     // 달궈진 고체 한 칸(1 cm)은 화면에서 점 하나라 안 보였다: 실제 눈·카메라는 밝은 점 둘레가 번져 보이니 고체는 빛 번짐을 넓고 세게 (액체·기체는 예전대로, 용암이 하얗게 뜨지 않게)
     if (ri(MT(mat, 0).x) <= 2) { g *= 2.5; rad = 2.6; }
     if (R.z >= 16.5 && MT(mat, 0).x < 3.5) { g += vec3<f32>(0.04, 0.06, 0.1); rad = 1.6; } // 불꽃 튀는 전류
   }
   if (dot(g, g) < 1e-4) { return o; }
+  if ((mode == 1 && !keep) || (mode == 2 && keep)) { return o; }
+  if (mode == 2) { g *= 1.0 / (1.0 - 0.86); }   // 잔광 버퍼에서는 멈춘 빛이 프레임마다 쌓여 1/(1−0.86)배가 됐다: 멈춘 달궈진 쇠 밝기는 예전과 같게
   let c = corner(vi);
   o.pos = clip(P.xy + c * rad);
   o.col = vec4<f32>(g, 1.0); o.d = c;
@@ -213,7 +221,7 @@ fn fs_fade(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
 // 합성: 잔광 버퍼를 화면에 더한다 (너무 밝으면 부드럽게 눌러 흰색으로)
 @fragment
 fn fs_comp(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
-  let f = textureSampleLevel(tFire, sLin, fc.xy / u.canvas, 0.0).rgb;
+  let f = textureSampleLevel(tFire, sLin, fc.xy / u.canvas, 0.0).rgb + textureSampleLevel(tNow, sLin, fc.xy / u.canvas, 0.0).rgb;
   let m = vec3<f32>(1.0) - exp(-f * 1.3);
   return vec4<f32>(m, 1.0);
 }
