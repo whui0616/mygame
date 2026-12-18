@@ -65,6 +65,7 @@ const LST_WQ: u32 = 6u + 262144u;
 const LST_HNEG: u32 = 96u + 2u * 262144u;   // lst[LST_HNEG + i]: LED_LAG 장부 열 중 덩어리가 실제로 덜 잃어 되돌릴 몫 (0.01 J, 받는 덩어리 입자가 더하고 보낸 낱개가 다음 단계에 뺌)
 const LST_HACC: u32 = 96u + 262144u;   // lst[LST_HACC + i]: HEAT_RING 입자 i가 받을 열 (0.01 J, armor가 더하고 phys가 비움)
 const LST_CHEM: u32 = 92u + 262144u;   // lst[LST_CHEM..+1]: FLASH_BURN 금속 가루 연소로 생긴 화학 열 누적 (0.01 J, 64비트)
+const LST_AUD: u32 = 96u + 3u * 262144u;   // 시험(XO_DBG 64): 덩어리↔낱개 쌍 운동량 장부 (x 16칸, y 16칸, i32 1e-5)
 const LST_T: u32 = 88u + 262144u;   // TOUCH_SPLIT: 표적에 맞닿은 탄 입자의 가장 빠른 속도 (f32 비트, atomicMax, 묶음마다 비움)
 const LST_ED: u32 = 8u + 262144u;   // lst[LST_ED..+16]: EDIAG=1일 때 패스별 에너지 진단 (0.01 J, phys 잃음/얻음, shape 잃음/얻음, 맞춤이 지운 KE/그중 열, phys 속도 상한, 화면 끝 되튐)   // lst[LST_WQ..+1]: 덩어리가 벽에 서며 벽 쪽으로 빠져나간 열 누적 (shape.wgsl, 0.01 J 단위 64비트)
 const LST_A: u32 = 2u + 262144u;   // lst[LST_A..+4]: 폭풍·공기 뿌리기 간접 그리기 인자 [6, 인스턴스 수, 0, 0]. phys가 폭발(F_DET)·기화(F_VAPOR) 입자를 쓰면 인스턴스 수를 전체로, 없으면 0이라 그리지 않는다   // lst[LST_V]: 이 묶음 세부단계들에서 본 가장 빠른 입자 속도(f32 비트, atomicMax). 엔진이 매 묶음 비우고 읽어 세부단계 분할에 쓴다
