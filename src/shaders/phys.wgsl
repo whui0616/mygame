@@ -448,7 +448,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let inBody = Mme > mass * 1.5; let edM0 = EDIAG && !inBody && metalLike2(mat, aux); let edN = EDIAG && !inBody && !metalLike2(mat, aux) && kind <= 2 && !pinned && !fixedMat; let edM = edM0 || edN; let edB = select(48u, 40u, edM0);
   let psepI = PSEP && !inBody && !pinned && kind <= 3 && metalLike(mat, aux);   // 이웃 고리 밖에서 한 번만
   var cavDbg = vec4<f32>(0.0); var tearDv = vec2<f32>(0.0);
-  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var pairEx = false; var gImpBn = vec2<f32>(0.0); var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0); var accDE = vec2<f32>(0.0);
+  var dpSum = vec2<f32>(0.0); var dpN = 0.0; var dpCr = vec2<f32>(0.0); var dpCrMax = 0.0; var crV = 0.0; var crBoth = false; var yieldHit = false; var pairEx = false; var gImpBn = vec2<f32>(0.0); var yC = false; var yN = vec2<f32>(0.0); var yRv = vec2<f32>(0.0); var yDl = 0.0; var ledP = vec2<f32>(0.0); var ledH = 0.0; var gImpB = vec2<f32>(0.0); var gB = -1; var gBm = 0.0; var bodyNb = -1; var lbNear = false; var fwdNb = -1; var fwdNb2 = -1; var fwdG = 0.0; var fwdL = -1; var srcG = 0.0; var srcM = 0.0; var ebH = 0.0; var dpSumW = vec2<f32>(0.0); var dpNW = 0.0; var dpL = vec2<f32>(0.0); var ledA = vec2<f32>(0.0); var accDB = vec2<f32>(0.0); var accDL = vec2<f32>(0.0); var accDW = vec2<f32>(0.0); var accDE = vec2<f32>(0.0);
   // YH_WALLN: 덩어리가 고정 입자(벽)를 칠 때 벽 쪽 닻 하중의 다가옴 속도를 구슬 하나의 법선이 아니라 맞닿은 고정 입자(또는 덩어리 입자)들 법선 합(벽 면 법선)으로 잰다
   var awOld = vec2<f32>(0.0); var awV = vec2<f32>(0.0);   // 가장 센 얕은 접촉의 쌍 하중(-n·jn)과 그 쌍의 상대 속도만 들고 간다(레지스터 줄임)
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
@@ -550,6 +550,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 낱개가 판을 정말 뚫으면 armor가 판 입자를 깨고(F_BROKEN), 깨진 입자와는 예전처럼 건너뛴다
           let intI = kind == 1 && grp > 0.5 && !broken && (fl0 & F_JET) == 0;
           let intJ = kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_JET) == 0;
+          if (intJ && r < 1.2 && (LB_BIO || !isBio(mj))) { lbNear = true; }   // LOOSE_BODY 틈 막기 고리를 조직 아닌 멀쩡한 덩어리 곁에서만 돌린다(비용: 폭발로 깨진 조직 조각 수천 개가 매 단계 3×3 이웃을 다시 돌았다)
           let looseHit = LOOSE_HIT && ((intJ && !intI && (fl0 & F_JET) == 0 && (flj & F_PEN) == 0) || (intI && !intJ && (flj & F_JET) == 0 && (fl0 & F_PEN) == 0));
           let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)
             && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite && !stopT && !looseHit;
@@ -631,7 +632,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // 밀도 순서로 자리 바꾸기: 무거운 것이 가벼운 유체 위에 있으면 접촉을 무르게 하고 서로 비켜 지나가게 한다
             // BODY_LIQ(기본 켬, =0 예전): 멀쩡한 덩어리 입자(고정 안 된 판·전차·인체 덩어리)는 액체에게 고정 벽처럼 단단하다: 밀도 자리 바꾸기·무른 용수철에서 빼고
             // 빠르게 다가오는 액체는 아래 빠른 충돌(충격량, 장부로 덩어리에 넘김)로 막는다. 예전엔 고정 벽만 그래서, 핀 안 박은 전차 장갑을 피·뇌척수액이 50 m/s만 넘어도 그냥 지나갔다(사용자 신고 12-16)
-            let bodyLiq = BODY_LIQ && ((jBody && kind == 3 && mat != M_MOLTEN && dot(Pj.zw, Pj.zw) < ms2c(LB_V) * ms2c(LB_V)) || (inBody && kj == 3 && mj != M_MOLTEN && dot(P.zw, P.zw) < ms2c(LB_V) * ms2c(LB_V)));   // 피 같은 보통 액체만: 녹은 금속·증기·기체는 예전대로(포탄 30° 양끝고정 잔여 62→43 m/s가 이 쌍 탓이었다)   // 느린 덩어리(전차·상자, LB_V m/s 아래)만: 빠른 탄 몸·판 마개는 예전대로
+            let bodyLiq = BODY_LIQ && ((jBody && kind == 3 && mat != M_MOLTEN && (LB_BIO || !isBio(mj)) && dot(Pj.zw, Pj.zw) < ms2c(LB_V) * ms2c(LB_V)) || (inBody && kj == 3 && mj != M_MOLTEN && (LB_BIO || !isBio(mat)) && dot(P.zw, P.zw) < ms2c(LB_V) * ms2c(LB_V)));   // 비용(LB_BIO=1 예전): 인체 덩어리 조직은 빼다. 몸 속 피가 제 몸 조직과 매 세부 단계 빠른 충돌을 돌아 인체 폭발 phys +1.5 ms(노트북)였다. 새는 건 전차·상자 벽 쪽이라 조직 벽은 필요 없음   // 피 같은 보통 액체만: 녹은 금속·증기·기체는 예전대로(포탄 30° 양끝고정 잔여 62→43 m/s가 이 쌍 탓이었다)   // 느린 덩어리(전차·상자, LB_V m/s 아래)만: 빠른 탄 몸·판 마개는 예전대로
             let fluidPair = (kind >= 2 || kj >= 2) && (kind >= 3 || kj >= 3) && kind != 5 && kj != 5 && mat != mj && !pinned && !pinj && !fixedMat && !bodyLiq;
             if (fluidPair) { kc *= 0.5; }   // 유체와 알갱이는 서로 조금 물러서 깊이 겹쳐도 튀지 않게
             if (fluidPair && abs(mass - mjm) > 0.02 * max(mass, mjm)) {
@@ -1811,7 +1812,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // LOOSE_BODY(기본 켬, LOOSE_BODY=0이면 예전): 깨진 조직 조각·폭약 파편 같은 낱개 고체가 안 고정된 덩어리(그린 전차·상자) 입자 사이 틈을 기어 지나가 밖으로 새던 것(파편 폭약 → 핀 없는 강철 상자 안 인체: 조각 약 270개가 상자 밖으로).
     // 고정 벽은 그대로(LOOSE_WALL 열 겹침 문제는 고정 판에서 났다)
     var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
-    let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && !ductM(mat);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
+    let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && !ductM(mat) && lbNear;   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
     if (MOLTEN_WALL && !frozen && !inBody && (mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
       for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
@@ -1822,7 +1823,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let mj = ri(ld(j, 1).x); if (mj == 0 || mj == M_MOLTEN) { continue; } let n0 = MT(mj, 0); if (ri(n0.x) != 1) { continue; }
           let Rj = ld(j, 2); let flj = ri(Rj.y); if ((flj & F_BROKEN) != 0 || sameGrp(grp, Rj.x)) { continue; }
           let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5; let jBody = !pinj && Rj.x > 0.5;
-          let n = dd / r; if (!(jBody || pinj) || (lwB && (!jBody || (flj & F_PEN) != 0 || dot(Pj.zw, Pj.zw) >= ms2c(LB_V) * ms2c(LB_V) || dot(P.zw - Pj.zw, n) >= ms2c(LB_VR))) || dot(Pj.zw, -n) >= ms2c(5.0)) { continue; }
+          let n = dd / r; if (!(jBody || pinj) || (lwB && (!jBody || (!LB_BIO && isBio(mj)) || (flj & F_PEN) != 0 || dot(Pj.zw, Pj.zw) >= ms2c(LB_V) * ms2c(LB_V) || dot(P.zw - Pj.zw, n) >= ms2c(LB_VR))) || dot(Pj.zw, -n) >= ms2c(5.0)) { continue; }
           mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; if (jBody && r < mwR) { mwR = r; mwJ = j; }
         }
       } }
