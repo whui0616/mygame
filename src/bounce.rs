@@ -104,6 +104,9 @@ pub fn probe(e: &mut Engine, key: &str) {
                 let r = e.rb.data[i * 8 + 2]; let k = format!("{}/{}{}/fl{}", e.db.mats[q[0] as usize].name, if r[0] > 0.5 { "g" } else { "낱" }, if q[3] > 0.5 { format!("(aux {})", e.db.mats.get(q[3] as usize).map(|m| m.name.clone()).unwrap_or_default()) } else { String::new() }, (r[1] as i32) & !(524288 | 4));
                 let sp = cells_to_ms((p[2] * p[2] + p[3] * p[3]).sqrt()); let t = h.entry(k).or_insert((0, 1e9, -1e9, 0.0)); t.0 += 1; t.1 = t.1.min(q[1]); t.2 = t.2.max(q[1]); t.3 = t.3.max(sp); }
             let mut v: Vec<_> = h.into_iter().collect(); v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+            let tt = e.totals(); println!("  전체 f{f}: 운동 에너지 {:.0} J · 열 {:.0} J", tt.ke_j, tt.heat_j);
+            let mut tot: std::collections::BTreeMap<String, usize> = Default::default(); for (k, t) in &v { *tot.entry(k.split('/').next().unwrap_or("").to_string()).or_insert(0) += t.0; }
+            println!("  상자 재질 합 f{f}: {:?}", tot);
             println!("  상자 f{f}: {}", v.iter().take(10).map(|(k, t)| format!("{k} {}개 {:.0}~{:.0}°C 최고 {:.0} m/s", t.0, t.1, t.2, t.3)).collect::<Vec<_>>().join(" · "));
         } }
         // BS_BODY=1: 10프레임마다 인체 조직 입자가 10개 넘는 덩어리(개수·평균 높이·위아래 끝)를 찍는다 (잘린 인형이 나뉘는지)
