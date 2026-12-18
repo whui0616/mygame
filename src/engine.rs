@@ -269,6 +269,8 @@ pub struct Engine {
     struck: std::collections::HashSet<i64>,
     /// 분화구 팽창(CRATER, 시험): 지켜보는 마개 (덩어리, 탄 방향, 판 뒷면 축 좌표, 마개 반폭, 만든 프레임)
     crater: Vec<(Vec<u32>, [f32; 2], f32, f32, f32, u64)>,
+    /// 분화구 팽창: 판 휨 표적 덩어리마다 탄 축 (방향, 탄 가운데 자리, 반폭). 판 계산이 떼어 낸 조각(mpm_detach)에 쓴다
+    crater_ax: std::collections::HashMap<i64, ([f32; 2], [f32; 2], f32)>,
     /// 판 입자 받침을 부른 쪽이 이미 정했는지 (plate_aim → lsm_convert)
     sup_l: f32,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
@@ -619,7 +621,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), crater: Vec::new(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -697,7 +699,7 @@ impl Engine {
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
         self.det_w = (self.frame_no, Vec::new(), 0);
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear(); self.crater.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -1669,6 +1671,7 @@ impl Engine {
         let gm = |k: usize| self.mpm.items[k].1 & 0x0fff_ffff;
         let held: std::collections::HashSet<u32> = (0..self.mpm.items.len()).filter(|&k| seen[k]).map(gm).collect();
         let (free, det): (Vec<usize>, Vec<usize>) = off.into_iter().partition(|&k| !held.contains(&gm(k)));
+        if !det.is_empty() && crater_deg() > 0.0 && !self.crater_ax.is_empty() { self.crater_det(&det); }
         if !det.is_empty() { self.mpm.detach(&self.queue, &det); }
         if !free.is_empty() { self.mpm.mark_free(&self.queue, &free); }
     }
@@ -1920,6 +1923,10 @@ impl Engine {
             if std::env::var("PLATE_DBG").is_ok() || why.starts_with("탄 에너지") { eprintln!("판 휨 조준: {why}"); } return; } };
         let (g, whole, hp, rad, mut reg, mem) = (plan.g, plan.whole, plan.hit, plan.rad, plan.reg, plan.mem);
         self.struck.insert(g);
+        if crater_deg() > 0.0 { let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8); let (mut cx, mut cy, mut n) = (0.0f32, 0.0f32, 0.0f32);
+            for s in 0..lim { let p = d[s * 8]; let shot = if l.kind == 1 { (d[s * 8 + 2][0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] };
+                if shot && d[s * 8 + 1][0] > 0.5 { cx += p[0]; cy += p[1]; n += 1.0; } }
+            if n > 0.0 { self.crater_ax.insert(g, (dir, [cx / n, cy / n], 0.5 * plan.width + 1.5)); } }
         // PLATE_MOVE_MS(기본 30 m/s, 0이면 예전): 이미 빠르게 움직이는 표적 덩어리(맞고 밀려 가는 차체 등)는 판 입자로 바꾸지 않는다.
         // 판 계산의 닻은 바꾼 순간 자리에 멈춘 고정점이라, 120 m/s로 밀려 가던 그린 전차(덩어리 11)에 날아간 제 조각이 맞아 둘째 영역을 바꾸면
         // 닻과 판이 서로 다른 속도로 찢겨 다음 프레임에 열·운동 에너지가 처음 KE의 2.5~9배로 터졌다 (큰 포탄 800 → 그린 전차 앞벽 4칸, 4번 중 2번)
@@ -2329,6 +2336,27 @@ impl Engine {
     }
 
     /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
+    /// 분화구 팽창(CRATER): 판 계산이 떼어 낸 조각(얇은 판이 찢겨 나간 것) 중 탄 쪽으로 빠르게 나가는 입자의 속도 방향을 탄 축에서 옆 거리에 비례해 바깥으로 돌린다
+    fn crater_det(&mut self, det: &[usize]) {
+        let th = crater_deg().to_radians(); let (v0, v1) = (envf("CRATER_V0", 300.0), envf("CRATER_V1", 1200.0)); let sub = self.db.sub;
+        let d = &self.rb.data; let mut by: std::collections::HashMap<i64, Vec<usize>> = Default::default();
+        for &k in det { let s = self.mpm.items[k].0 as usize; let g = (self.mpm.items[k].1 & 0x0fff_ffff) as i64; if self.crater_ax.contains_key(&g) { by.entry(g).or_default().push(s); } }
+        let mut n_all = 0;
+        for (g, ss) in by {
+            let (dir, c, r) = self.crater_ax[&g]; let n = [-dir[1], dir[0]];
+            let mut out: Vec<(usize, [f32; 2])> = Vec::new(); let mut dl = 0.0f32;
+            for s in ss { let v = [d[s * 8][2], d[s * 8][3]]; let sp = (v[0] * v[0] + v[1] * v[1]).sqrt(); if sp < 1e-6 || (v[0] * dir[0] + v[1] * dir[1]) < 0.5 * sp { continue; }
+                let t = th * ((cells_to_ms(sp, sub) - v0) / (v1 - v0).max(1.0)).clamp(0.0, 1.0); if t <= 0.0 { continue; }
+                let p = d[s * 8]; let b = ((p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1]) / r.max(1.0);
+                let a = t * b.clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); let w = [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs];
+                dl += (w[0] - v[0]) * n[0] + (w[1] - v[1]) * n[1]; out.push((s, w)); }
+            if out.len() < 2 { continue; }
+            dl /= out.len() as f32;
+            for (s, w) in &out { let w = [w[0] - dl * n[0], w[1] - dl * n[1]]; self.queue.write_buffer(&self.st[0], (*s * 128 + 8) as u64, bytemuck::cast_slice(&w)); }
+            n_all += out.len();
+        }
+        if n_all > 0 && std::env::var("PLATE_DBG").is_ok() { eprintln!("분화구: 판이 떼어 낸 조각 {n_all}입자 바깥으로 (f{})", self.frame_no); }
+    }
     fn crater_add(&mut self, ps: Vec<u32>, dir: [f32; 2], r0: f32) {
         if ps.is_empty() { return; }
         let d = &self.rb.data; let n = [-dir[1], dir[0]];
@@ -2547,7 +2575,7 @@ impl Engine {
     /// 강체 맞춤도 안 받아 흐물거린다. UNDO_PLATE_OLD=1이면 예전(장부·표시 그대로)
     fn drop_plate_state(&mut self) {
         if std::env::var("UNDO_PLATE_OLD").is_ok() { return; }
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear(); self.crater.clear();
+        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
         let mut n = 0;
         for s in 0..self.rb.n {
             let r = self.rb.data[s * 8 + 2]; let fl = r[1] as i32;
