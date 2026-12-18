@@ -34,7 +34,7 @@
 - 큰 납·강철 탄이 고정된 살을 지날 때는 살의 관성 저항(½ρv²)으로. 큰 납탄이 근육·두개골을 뚫어도 된다.
 - 납탄이 뼈에서 뭉개지면 **뭉개짐 그대로 (멈춤)**.
 - 탄 구멍: **작은 구멍은 나누지 않는다.**
-- 판 휨: **판만 연속체(MPM)로** 다시 짰다 (조각 강체·LSM 방식은 경첩처럼만 꺾여서 버림). 아직 기본은 꺼짐(`JOINT_AUTO=1`로 켬). 판 휨 모양은 중간안(`PLATE_MID`)과 구멍 둘레 입술(`PLATE_LIP`)이 기본.
+- 판 휨: **판만 연속체(MPM)로** 다시 짰다 (조각 강체·LSM 방식은 경첩처럼만 꺾여서 버림). 기본 켬(`JOINT_AUTO=0`이면 끔, Esc 창 시뮬레이션 칸 '금속판 휨'으로도 끔). 판 휨 모양은 중간안(`PLATE_MID`)과 구멍 둘레 입술(`PLATE_LIP`)이 기본.
 - 전차 무게: **무겁게.** '무거운 표적'이 기본 켬 (쏘는 순간 탄 길에서 처음 맞는 덩어리를 깊이 비만큼 무겁게. 2D 한 장이라 전차가 포탄에 뒤집혀 날아가던 것을 막음).
 - 입구 섬광은 **금속 미세 가루가 타는 빛**으로 (`FLASH_BURN`).
 - 판 뒤 잔 파편 빛 줄 표현: **켜기 (화면만, 물리 그대로)** (`FINE_SPARK`).
@@ -104,7 +104,7 @@
   - `PROBE=1 PROBE_SCENE=bounce:mbt BS_SRC=x,y BS_AT=x,y BS_V=m/s BS_TIME=% BS_SHELL=HEATC+PETN BS_ELEC=1 BS_PNG=폴더`: 사용자 장면에서 발사 도구처럼 쏘기 (거꾸로 튀는 탄, 폭발 전기 표시 등). `bounce:mbt`는 장면 속 폭발물이 터지면 결과가 갈리니 '폭발 전:' 줄로 판정.
   - `LABTEST=all|burn|burnbody|alkali|...`: 화학·방사능·연소 시험 (`src/labtest.rs`). **LABTEST는 `PROBE=1`/`ARMOR_PROBE=1` 없이** 돌린다(있으면 그쪽이 먼저 잡는다).
   - `WELD_PROBE=1`, `GRAB_PROBE=1`, `SHOOT_PROBE=1`, `SHOOT_SCENES=1` 등 도구 시험.
-- **관통 통과 기준: `scripts/pen_suite.sh [실행 파일]`** (14줄, 지금 main 14/14). 각 줄의 기대(뚫음/막힘)와 열/잃은 운동 에너지 ≤ 1을 본다. 판 휨 켬 시험은 `JOINT_AUTO=1 scripts/pen_suite.sh`.
+- **관통 통과 기준: `scripts/pen_suite.sh [실행 파일]`** (14줄, 지금 main 14/14). 각 줄의 기대(뚫음/막힘)와 열/잃은 운동 에너지 ≤ 1을 본다. 판 휨 끔 비교는 `JOINT_AUTO=0 scripts/pen_suite.sh`.
 - **프레임 시간 기준: `s:range`** (`PROBE=1 PROBE_SCENE=s:range PROBE_PROF=1 PROBE_N=300`). GPU 전체와 phys 패스 시간을 main과 비교한다. 비용이 몇 % 오르면 보류 사유가 된다.
 - 창 띄워 UI 시험: `apt-get install mesa-vulkan-drivers xvfb xdotool imagemagick libxkbcommon-x11-0` → `Xvfb :99 &` → `DISPLAY=:99 WGPU_BACKEND=vulkan ./target/release/shardlab` (`START_PAUSED=1` 권장). 스크린샷 `import -window root`. 달릴 때 1fps라 클릭은 일시정지 중에. egui 버튼 클릭은 `--window` 없이 mousemove→mousedown→mouseup, 키는 `xdotool windowfocus <id>` 뒤 `xdotool key`. 창 크기가 바뀌면 버튼 위치도 바뀌니 매번 스크린샷을 보고 누른다.
 
@@ -130,7 +130,7 @@
 
 | 스위치 | 기본 | 뜻 |
 |---|---|---|
-| `JOINT_AUTO=1` | 꺼짐 | 판 휨(MPM) 켜기. Esc 창의 체크박스는 없앴다 |
+| `JOINT_AUTO=0` | 켬 | 판 휨(MPM) 끄기 (끔과 비교할 때). Esc 창 '금속판 휨' 체크박스 |
 | `PLATE_MID`, `PLATE_LIP`, `PLATE_R` | 켬(0.3, 6칸, 16) | 판 휨 모양 중간안, 구멍 둘레 입술, 반경 |
 | `HEAVY_TARGET` | 켬 | 무거운 표적 (Esc 창에도 체크박스) |
 | `HEAVY_TISSUE` | 켬 | 인체 조직 숨은 깊이 무게 (폭발 탄에 몸이 통째 날아가던 것 막음) |

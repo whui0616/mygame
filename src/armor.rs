@@ -386,6 +386,10 @@ pub fn probe(e: &mut Engine) {
         println!("  hlog 질량: 탄 {mb:.0} (운동량 {p0:.0}), 핀 없는 고체 {mh:.0} (무게중심 {cx:.1},{cy:.1}, I {ii:.3e}), 탄 높이-무게중심 {b:.1}칸 | 다 박히면 v' {:.3}칸/프레임({:.0} m/s) ω {:.4} rad/프레임",
             p0 / (mb + mh), cells_to_ms((p0 / (mb + mh)) as f32), p0 * b / ii.max(1e-9));
     }
+    // PROBE_UNDO=n: 쏘기 직전 상태를 되돌리기 기록처럼 찍어 두고, n프레임째에 그 상태로 되돌린 뒤 같은 탄을 다시 쏜다 (되돌리기 뒤 판 휨 장부가 남는지)
+    // PROBE_UNDO_AT=k: 찍기를 k프레임째(판 입자가 생긴 뒤)에 하고 n프레임째에 그리로 되돌린다 (다시 쏘지 않음)
+    let undo_at = std::env::var("PROBE_UNDO_AT").ok().and_then(|x| x.parse::<i32>().ok());
+    let mut undo = std::env::var("PROBE_UNDO").ok().and_then(|x| x.parse::<i32>().ok()).filter(|_| undo_at.is_none()).map(|n| (n, e.snap_gpu(), e.launch.clone()));
     shot_start(e, g, [v, 0.0]);
     println!("world {}x{}", e.w, e.h);
     if std::env::var("PROBE_NOG").is_ok() { e.world.env.grav_k = 0.0; }
@@ -416,6 +420,8 @@ pub fn probe(e: &mut Engine) {
         if std::env::var("LED_DBG").is_ok() { e.clear_xfer_dbg(); }
         // BS_TRACE=번호 PROBE_TF=첫,끝: 그 시험 프레임들 동안 입자 하나를 세부 단계·패스마다 찍기 (bounce 장면과 같은 엔진 trace)
         if let Ok(tf) = std::env::var("PROBE_TF") { let v: Vec<i32> = tf.split(',').filter_map(|x| x.parse().ok()).collect(); e.trace_on = e.trace.is_some() && f as i32 >= v[0] && f as i32 <= *v.get(1).unwrap_or(&v[0]); }
+        if undo_at == Some(f) { e.read_sync(); let n = std::env::var("PROBE_UNDO").ok().and_then(|x| x.parse::<i32>().ok()).unwrap_or(f + 5); undo = Some((n, e.snap_gpu(), None)); println!("되돌리기 찍기: f{f}"); }
+        if let Some((n, sn, l)) = undo.as_ref() { if f == *n && undo_at.is_some() { e.restore_gpu(sn); e.read_sync(); println!("되돌리기: f{f}에 f{} 상태로", undo_at.unwrap()); } else if f == *n { e.restore_gpu(sn); e.read_sync(); e.launch = l.clone(); shot_start(e, g, [v, 0.0]); first_hit = None; println!("되돌리기: f{f}에 쏘기 전으로 돌리고 다시 쏨"); } }
         e.frame(true, false);
         if !e.trace_out.is_empty() { e.read_sync(); println!("  trace f{f}:"); for l in e.trace_out.drain(..) { println!("{l}"); } }
         if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
