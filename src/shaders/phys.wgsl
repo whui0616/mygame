@@ -1583,7 +1583,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 끓는점 위로 받은 열은 잠열로, 아래로 내려가면 든 잠열을 먼저 내놓는다 (온도는 끓는점에 머문다). 저장된 몫은 f32로 반올림된 값에서 다시 읽어 열이 새지 않게
         if (T > bp) { let want = min(1.0, f + (T - bp) * Ci / Lv); let na = a0 + want * VL_F; let got = (clamp((na - a0) / VL_F, 0.0, 1.0) - f) * Lv; aux = na; T -= got / Ci; f = (na - a0) / VL_F; }
         else if (f > 0.0) { let want = max(0.0, f - (bp - T) * Ci / Lv); let na = select(a0 + want * VL_F, a0, want <= 0.0); let rel = (f - clamp((na - a0) / VL_F, 0.0, 1.0)) * Lv; aux = na; T += rel / Ci; f = clamp((na - a0) / VL_F, 0.0, 1.0); }
-        if (f >= 1.0 && T >= bp) { newMat = M_VAPOR; aux = a0; }
+        if (f >= 0.999 && T >= bp) { newMat = M_VAPOR; aux = a0; T -= (1.0 - f) * Lv / Ci; }
       }
       if (ok == 4) { if (T > bp + 2.0) { newMat = o; } else if (mt != 0.0 && T < mt - 1.0) { newMat = M_FROZEN; aux = f32(o); } }
       else if (vlOn && (newMat >= 0 || T >= bp)) { }
