@@ -390,6 +390,8 @@ pub fn dance(e: &mut crate::engine::Engine) {
     while f < nf {
         let (n, dt) = tc.steps(base, true); if n == 0 { continue; }
         tc.run(e, n, dt); f += 1; e.read_sync();
+        // DANCE_SAVE=파일 DANCE_SAVE_F=프레임(기본 150): 그 프레임 상태를 저장 파일로 (기어가는 판을 클라우드에서 PROBE_SCENE=crawl CRAWL_LOAD=파일로 다시 돌린다)
+        if let Ok(path) = std::env::var("DANCE_SAVE") { if f == env("DANCE_SAVE_F", 150.0) as i32 { let b = crate::snapshot::encode_cpu(e, 1.0); let _ = std::fs::write(&path, &b); println!("저장 f{f} → {path} ({} 바이트, 탄 덩어리 번호 {g})", b.len()); } }
         if let Ok(dir) = std::env::var("PROBE_PNG") { if f % env("DANCE_PNGK", 10.0) as i32 == 0 { let _ = std::fs::create_dir_all(&dir); crate::capture::save_png(e, &std::path::Path::new(&dir).join(format!("f{f:03}.png")), f as f32 / 60.0); } }
         let (mut m, mut px, mut py, mut sx, mut sy, mut ng, mut nl, mut nt) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0, 0, 0);
         let mut tmax = -300.0f32;
@@ -507,4 +509,59 @@ pub fn frame_split(e: &crate::engine::Engine, g: f32, prev: &[[f32; 4]], tag: &s
     let s: Vec<String> = (0..3).map(|k| { let v = &t[k]; let rest = |a: usize| v[a] - v[2 + a] - v[4 + a] - v[6 + a] - v[8 + a];
         format!("{}×{} 실제 ({:+.4},{:+.4}) 결합 ({:+.4},{:+.4}) 고정 ({:+.4},{:+.4}) 낱개 ({:+.4},{:+.4}) 덩어리 접촉+줄임 ({:+.4},{:+.4}) 나머지 ({:+.4},{:+.4})", nm[k], cnt[k], v[0] * kk, v[1] * kk, v[2] * kk, v[3] * kk, v[4] * kk, v[5] * kk, v[6] * kk, v[7] * kk, v[8] * kk, v[9] * kk, rest(0) * kk, rest(1) * kk) }).collect();
     println!("  {tag} 프레임 합 kg·m/s{}: {}", if bad > 0 { format!(" (번호 바뀜 {bad})") } else { String::new() }, s.join(" | "));
+}
+
+/// 바닥에 놓인 탄이 혼자 기어가는지 (PROBE=1 PROBE_SCENE=crawl): dance 노트북 켬 1번째처럼 구리 탄(덩어리 22×6, CRAWL_MAT)이 화면 아래 끝에
+/// 놓이고 그 밑에 풀린(덩어리 0) 같은 재질 조각 CRAWL_N개(기본 1)가 깔린 상태를 처음부터 만든다. 조각 자리: 탄 왼끝에서 CRAWL_X칸(기본 5), CRAWL_DY(기본 0)
+/// CRAWL_BR=1이면 조각에 깨짐 표시(F_BROKEN). CRAWL_FLOOR=재질이면 화면 끝 대신 고정 바닥 3줄. 15프레임마다 덩어리 중심·속도, 풀린 조각 자리
+pub fn crawl(e: &mut crate::engine::Engine) {
+    e.reset();
+    // CRAWL_LOAD=파일(dance DANCE_SAVE로 저장한 것): 그 상태에서 이어 돌리며 탄 재질 덩어리(CRAWL_G, 없으면 가장 큰 탄 재질 덩어리)를 본다
+    if let Ok(path) = std::env::var("CRAWL_LOAD") { return crawl_load(e, &path); }
+    let (h, w) = (e.h as i32, e.w as i32);
+    let bm = e.db.id(&std::env::var("CRAWL_MAT").unwrap_or("COPPER".into()));
+    let mut ybot = h as f32;
+    if let Ok(fm) = std::env::var("CRAWL_FLOOR") { let f = e.db.id(&fm); let gf = e.new_group(); for x in 0..w { for y in h - 3..h { e.spawn(x as f32 + 0.5, y as f32 + 0.5, f, SpawnOpt { group: gf, flags: F_PIN, ..Default::default() }); } } ybot = (h - 3) as f32; }
+    let n = env("CRAWL_N", 1.0) as i32; let lx = env("CRAWL_X", 5.0); let dy = env("CRAWL_DY", 0.0);
+    let x0 = (w / 2 - 11) as f32;
+    // 풀린 조각: 바닥 바로 위. 탄은 그 위에 한 칸 떠서(조각 높이만큼) 놓인다
+    let fl = if std::env::var("CRAWL_BR").is_ok() { F_BROKEN } else { 0 };
+    for k in 0..n { e.spawn(x0 + lx + k as f32 + 0.5, ybot - 0.5 + dy, bm, SpawnOpt { group: 0.0, flags: fl, ..Default::default() }); }
+    let lift = if n > 0 { 1.0 } else { 0.0 };
+    let g = e.new_group();
+    for i in 0..22 { for j in 0..6 { e.spawn(x0 + i as f32 + 0.5, ybot - lift - 6.0 + j as f32 + 0.5, bm, SpawnOpt { group: g, ..Default::default() }); } }
+    let nf = env("CRAWL_NF", 240.0) as i32;
+    let kk = cells_to_ms(1.0, e.db.sub);
+    for f in 1..=nf {
+        e.frame(true, false); e.read_sync();
+        if f % 15 != 0 && f != 1 && f != 5 { continue; }
+        let (mut m, mut sx, mut sy, mut vx, mut vy, mut ng) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0);
+        let mut loose: Vec<String> = Vec::new();
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+            if (r[0] - g).abs() < 0.5 { m += 1.0; sx += p[0] as f64; sy += p[1] as f64; vx += p[2] as f64; vy += p[3] as f64; ng += 1; }
+            else { loose.push(format!("({:.1},{:.1}) v({:+.2},{:+.2}) fl{}", p[0], p[1], p[2] * kk, p[3] * kk, r[1] as i32)); } }
+        let m = m.max(1.0);
+        println!("f{f:03} 덩어리 {ng} 중심 ({:.2},{:.2}) v ({:+.3},{:+.3}) m/s | 풀림 {}: {}", sx / m, sy / m, vx / m * kk as f64, vy / m * kk as f64, loose.len(), loose.join(" "));
+    }
+}
+
+fn crawl_load(e: &mut crate::engine::Engine, path: &str) {
+    let b = std::fs::read(path).expect("CRAWL_LOAD 파일"); if let Err(m) = crate::snapshot::decode(e, &b) { panic!("불러오기 실패 {m}"); }
+    for _ in 0..2 { e.frame(false, false); } e.read_sync();
+    let bm = e.db.id(&std::env::var("CRAWL_MAT").unwrap_or("COPPER".into()));
+    let mut cnt: std::collections::BTreeMap<i64, usize> = Default::default();
+    for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == bm { *cnt.entry(e.rb.data[s * 8 + 2][0].round() as i64).or_default() += 1; } }
+    let g = std::env::var("CRAWL_G").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or_else(|| cnt.iter().filter(|(k, _)| **k > 0).max_by_key(|(_, v)| **v).map(|(k, _)| *k).unwrap_or(0)) as f32;
+    println!("불러옴 {path}: 탄 재질 덩어리별 수 {cnt:?}, 볼 덩어리 {g}");
+    let nf = env("CRAWL_NF", 120.0) as i32; let kk = cells_to_ms(1.0, e.db.sub);
+    for f in 1..=nf {
+        e.frame(true, false); e.read_sync();
+        if f % 15 != 0 && f != 1 && f != 5 { continue; }
+        let (mut m, mut sx, mut sy, mut vx, mut vy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64); let mut loose: Vec<String> = Vec::new();
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] as usize != bm { continue; } let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2];
+            if (r[0] - g).abs() < 0.5 { m += 1.0; sx += p[0] as f64; sy += p[1] as f64; vx += p[2] as f64; vy += p[3] as f64; }
+            else if r[0] < 0.5 { loose.push(format!("({:.1},{:.1}) v({:+.2},{:+.2}) fl{}", p[0], p[1], p[2] * kk, p[3] * kk, r[1] as i32)); } }
+        let m = m.max(1.0);
+        println!("f{f:03} 덩어리 {m} 중심 ({:.2},{:.2}) v ({:+.3},{:+.3}) m/s | 풀림 {}: {}", sx / m, sy / m, vx / m * kk as f64, vy / m * kk as f64, loose.len(), loose.join(" "));
+    }
 }
