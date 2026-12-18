@@ -130,7 +130,9 @@ pub struct Op {
 /// 속도 방향을 바깥으로 최대 이 각만큼 돌린다(크기 그대로라 운동 에너지 같음, 옆 운동량 합은 0으로 맞춤). 실제 판 뒤 파편은 구멍이 벌어지며
 /// 반지름 방향 속도를 받아 수십 도 원뿔로 퍼지는데, 평평한 탄 머리가 마개를 축 방향으로만 밀어 원뿔이 1~6°였다
 fn envf(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d) }
-fn crater_deg() -> f32 { std::env::var("CRATER").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) }
+/// 분화구 팽창 최대 각(도). 기본 30, CRATER=0이면 끔. 속도 비례 문턱은 CRATER_SV0·CRATER_SV1 m/s
+/// (CRATER_V0·CRATER_V1은 armor.wgsl 빠른 탄 구멍 넓히기 CRATER_W의 km/s 값이라 이름을 나눔)
+fn crater_deg() -> f32 { std::env::var("CRATER").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(30.0) }
 fn plug_light() -> f32 { if std::env::var("PLUG_HEAVY").is_ok() { 0.0 } else { 1.0 } }
 /// 판 휨이 탄 하나에 바꿀 것 (plate_plan): 덩어리 g를 통째로(whole) 또는 맞을 자리 hit 둘레 반지름 rad칸(reg)만
 #[derive(Clone, Debug)]
@@ -2361,7 +2363,7 @@ impl Engine {
     /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
     /// 분화구 팽창(CRATER): 판 계산이 떼어 낸 조각(얇은 판이 찢겨 나간 것) 중 탄 쪽으로 빠르게 나가는 입자의 속도 방향을 탄 축에서 옆 거리에 비례해 바깥으로 돌린다
     fn crater_det(&mut self, det: &[usize]) {
-        let th = crater_deg().to_radians(); let (v0, v1) = (envf("CRATER_V0", 300.0), envf("CRATER_V1", 1200.0)); let sub = self.db.sub;
+        let th = crater_deg().to_radians(); let (v0, v1) = (envf("CRATER_SV0", 300.0), envf("CRATER_SV1", 1200.0)); let sub = self.db.sub;
         let d = &self.rb.data; let mut by: std::collections::HashMap<i64, Vec<usize>> = Default::default();
         for &k in det { let s = self.mpm.items[k].0 as usize; let g = (self.mpm.items[k].1 & 0x0fff_ffff) as i64; if self.crater_ax.contains_key(&g) { by.entry(g).or_default().push(s); } }
         let mut n_all = 0;
@@ -2405,7 +2407,7 @@ impl Engine {
             if out.is_empty() { continue; }
             let n = [-dir[1], dir[0]]; let r = r0.max(1.0);
             let lat = |s: usize| d[s * 8][0] * n[0] + d[s * 8][1] * n[1];
-            let (v0, v1) = (envf("CRATER_V0", 300.0), envf("CRATER_V1", 1200.0)); let sub = self.db.sub;
+            let (v0, v1) = (envf("CRATER_SV0", 300.0), envf("CRATER_SV1", 1200.0)); let sub = self.db.sub;
             // 빠를수록 넓게: 느린 마개(막는 판을 밀어낸 덩어리)는 거의 안 퍼지고 CRATER_V1(1200 m/s) 넘으면 최대 각. 실제로 빠른 탄일수록 마개가 부서져 파편 구름이 넓다
             let thv = |v: [f32; 2]| th * ((cells_to_ms((v[0] * v[0] + v[1] * v[1]).sqrt(), sub) - v0) / (v1 - v0).max(1.0)).clamp(0.0, 1.0);
             let mut nv: Vec<[f32; 2]> = out.iter().map(|&s| { let s = s as usize; let v = [d[s * 8][2], d[s * 8][3]]; let a = thv(v) * ((lat(s) - lc) / r).clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs] }).collect();

@@ -140,6 +140,7 @@
 | `MPM_BAND`, `BAND_TAIL` | 켬 | 찢긴 가장자리 빛 |
 | `MW_ROUTE` | 켬 | 납탄 열 과다(판 틈 막기 반작용 오배달) 고침 |
 | `VAP_HC`, `PLUG`, `SPLAT`, `MOLT_HEAT`, `LED_LAG`, `GLASS_CRACK`, `LJ_CAP`, `CRATER_SPLASH` | 켬 | 관통 에너지 장부·마개·뭉개짐·유리 금·파편 상한 등 |
+| `CRATER` (분화구 팽창, 판 뒤 파편 원뿔) | 30(도) | 판 뒤로 빠져나간 마개·구멍 재료를 낱개로 풀고 탄 축에서 바깥으로 돌림. 0이면 끔, 속도 문턱 `CRATER_SV0`/`CRATER_SV1` m/s, `CRATER_WHOLE=0`이면 마개 없는 판 몫만 끔 |
 | `COLL_EX_PV` | 600 | 낱개 금속 조각 충돌 열 문턱 |
 | `BOND_QX`, `TOUCH_SPLIT`, `MUSH_DUCT`, `GAS_WORK`, `LIQ_FLOW` | 꺼짐 | 시험 중이거나 비용 때문에 보류된 것 |
 | `SOLO_MARCH` | 켬 | 빠른 낱개 파편 행진 |
