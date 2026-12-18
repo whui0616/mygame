@@ -741,7 +741,7 @@ impl Engine {
         // 세부 단계 덩어리 나누기(GSPLIT): 쏘는 순간 탄 길의 덩어리를 바로 지켜본다 (보통 속도에선 첫 프레임 안에 다 맞고 끝난다)
         if self.gsplit.is_some() && self.rigid && !self.launch_hold { if let Some(l) = self.launch.clone() { let lim = self.rb.n.min(self.rb.data.len() / 8); self.gs_pick(lim, Some(&l)); } }
         if !self.launch_hold { if let Some(l) = self.launch.clone() { self.shatter_aim(&l); } }
-        if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold && launch_aim() { if let Some(l) = self.launch.clone() { self.plate_aim(&l); } }
+        if self.joint_auto && self.plate_mpm && self.rigid && !self.launch_hold && launch_aim() { if let Some(l) = self.launch.clone() { let t = std::time::Instant::now(); self.plate_aim(&l); if std::env::var("PLATE_FT").is_ok() { eprintln!("PLATE_FT 쏠 때 plate_aim {:.2} ms", t.elapsed().as_secs_f64() * 1e3); } } }
         else if self.launch.is_some() && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준 안 함: auto {} mpm {} rigid {} hold {}", self.joint_auto, self.plate_mpm, self.rigid, self.launch_hold); }
         let dt0 = if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 };
         self.glow_age += dt0;
@@ -1582,13 +1582,18 @@ impl Engine {
         if !pg_keep() && ((self.need.he_live && !need.he_live) || (!self.need.he && need.he)) { let mut enc = self.device.create_command_encoder(&Default::default()); self.clear_pg(&mut enc); self.queue.submit([enc.finish()]); self.pg_clears += 1; if std::env::var("PGCLR_DBG").is_ok() { eprintln!("pg 비움 f{} he {}→{} live {}→{}", self.frame_no, self.need.he, need.he, self.need.he_live, need.he_live); } }
         self.rb.n = lim; self.rb.alive = alive; self.rb.moving = moving; self.devs_live = devs; self.need = need;
         self.det_watch();
-        self.find_splits(lim);
+        // PLATE_FT=1(시험): 읽은 뒤 CPU 일(덩어리 나누기·판 변환 등)이 0.3 ms 넘으면 찍기
+        let pft = std::env::var("PLATE_FT").is_ok(); let mut tl: Vec<(&str, f64)> = Vec::new(); let mut tk = std::time::Instant::now();
+        macro_rules! tm { ($n:expr) => { if pft { let d = tk.elapsed().as_secs_f64() * 1e3; tl.push(($n, d)); tk = std::time::Instant::now(); } } }
+        tm!("앞");
+        self.find_splits(lim); tm!("find_splits");
         for c in crate::armor::take_cracks(self) { self.glass_crack(&c, lim); }
-        self.gs_pick(lim, None);
-        self.auto_cluster(lim);
-        self.auto_aim(lim);
-        self.mpm_detach(lim);
-        self.crater_check(lim);
+        self.gs_pick(lim, None); tm!("gs_pick");
+        self.auto_cluster(lim); tm!("auto_cluster");
+        self.auto_aim(lim); tm!("auto_aim");
+        self.mpm_detach(lim); tm!("mpm_detach");
+        self.crater_check(lim); tm!("crater_check");
+        if pft && tl.iter().any(|x| x.1 > 0.3) { eprintln!("PLATE_FT 읽기 f{}: {}", self.rb.frame, tl.iter().map(|(n, d)| format!("{n} {d:.2}")).collect::<Vec<_>>().join(" · ")); }
     }
     /// 세부 단계 덩어리 나누기(GSPLIT)가 지켜볼 덩어리 고르기: 빠른 입자(GSPLIT_MS, 기본 80 m/s)가 앞으로 두 프레임 갈 길(8칸 격자)에 입자가 있는
     /// 다른 덩어리 중 많이 걸친 것 최대 4개. 고른 뒤 GSPLIT_HOLD(8) 읽기 동안 계속 본다. 판 입자(F_LSM)·붙이기 중(F_WELD)·너무 큰 덩어리는 뺀다
