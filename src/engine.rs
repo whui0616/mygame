@@ -1669,9 +1669,16 @@ impl Engine {
             if self.rb.frame <= f0 || self.relab_on { return; }
             let d = &self.rb.data; let mut rel = vec![[0.0f32; 4]; lim]; let mut nr = 0;
             let mut nl = 0;
-            for &(ng, p) in &gs { if ng != p { for s in 0..lim { if d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - ng as f32).abs() < 0.25 { if (d[s * 8 + 2][1] as i32) & F_LSM != 0 { nl += 1; } rel[s] = [ng as f32, p as f32, 0.0, 0.0]; nr += 1; } } } }
             for &(ng, _) in &gs { for it in &self.mpm.items { if (it.1 & 0x0fff_ffff) as i64 == ng && it.1 & 0x8000_0000 == 0 { let s2 = it.0 as usize; if s2 < lim && d[s2 * 8 + 1][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM != 0 { nl += 1; } } } }
             if nl > 0 { if dbg { eprintln!("판 휨: 되돌릴 판 입자 {nl}개가 아직 판 입자라 한 번 더 기다림"); } return; }
+            // 둘레만 바꾼 판: 입자마다 가장 가까운 닻(둘레 강체 입자)의 지금 덩어리로 (구멍으로 판이 위아래 조각으로 나뉘었으면 각자 가까운 쪽으로)
+            for &(ng, p) in &gs { if ng == p { continue; }
+                let anc: Vec<([f32; 2], f32)> = self.mpm.items.iter().filter(|it| it.1 & 0x8000_0000 != 0 && (it.1 & 0x0fff_ffff) as i64 == ng).filter_map(|it| { let s2 = it.0 as usize; (s2 < lim && d[s2 * 8 + 1][0] > 0.5 && d[s2 * 8 + 2][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM == 0 && (d[s2 * 8 + 2][0] - ng as f32).abs() > 0.25).then(|| ([d[s2 * 8][0], d[s2 * 8][1]], d[s2 * 8 + 2][0])) }).collect();
+                let has_p = (0..lim).any(|s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - p as f32).abs() < 0.25);
+                for s in 0..lim { if d[s * 8 + 1][0] < 0.5 || (d[s * 8 + 2][0] - ng as f32).abs() > 0.25 { continue; } let q = d[s * 8];
+                    let near = anc.iter().map(|(a, g)| ((a[0] - q[0]).powi(2) + (a[1] - q[1]).powi(2), *g)).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                    let to = match near { Some((r2, g)) if r2 < 36.0 => g, _ if has_p => p as f32, _ => continue };
+                    rel[s] = [ng as f32, to, 4.0, 0.0]; nr += 1; } }   // F_FRESH(4): 붙을 덩어리 이웃과 첫 단계에 결합을 다시 맺는다 (판 입자로 있는 동안 둘레와 결합이 없어 붙여도 find_splits가 떼어 냈다)
             if nr > 0 { let was = self.relab_on; self.relab_put(&rel); if !was { self.relab_quiet = true; } }
             for &(ng, p) in &gs { self.lsm_done.remove(&ng); self.plate_parent.remove(&ng); self.mpm_part.remove(&p); }
             if self.lsm_done.is_empty() { self.mpm.reset(); }
@@ -1694,8 +1701,12 @@ impl Engine {
         if self.plate_quiet.1 < thr { return; }
         let mut gs = Vec::new();
         for &ng in self.lsm_done.keys() { let p = self.plate_parent.get(&ng).copied().unwrap_or(ng);
-            if p != ng { let mut mv = 0.0f32; for s in 0..lim { if d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - p as f32).abs() < 0.25 { let (a, b) = (d[s * 8], d[s * 8 + 7]); mv = mv.max((a[0] - b[0]).abs().max((a[1] - b[1]).abs())); } }
-                if mv > 0.05 { if dbg { eprintln!("판 휨: 잠잠한 판 {ng}의 원래 덩어리 {p}가 쉼 자세에서 {mv:.2}칸 움직여 안 되돌림"); } continue; } }
+            // 붙을 덩어리(닻들의 지금 덩어리, 없으면 원래 덩어리)가 쉼 자세에서 움직였으면 안 함 (지금 자리를 쉼 자세로 붙이면 어긋나 끌려감)
+            if p != ng { let mut tg: std::collections::HashSet<i64> = self.mpm.items.iter().filter(|it| it.1 & 0x8000_0000 != 0 && (it.1 & 0x0fff_ffff) as i64 == ng).filter_map(|it| { let s2 = it.0 as usize; (s2 < lim && d[s2 * 8 + 1][0] > 0.5 && d[s2 * 8 + 2][0] > 0.5).then(|| d[s2 * 8 + 2][0].round() as i64) }).collect();
+                if tg.is_empty() { tg.insert(p); }
+                let mut mv = 0.0f32; for s in 0..lim { if d[s * 8 + 1][0] > 0.5 && tg.contains(&(d[s * 8 + 2][0].round() as i64)) && (d[s * 8 + 2][0] - d[s * 8 + 2][0].round()).abs() < 0.25 { let (a, b) = (d[s * 8], d[s * 8 + 7]); mv = mv.max((a[0] - b[0]).abs().max((a[1] - b[1]).abs())); } }
+                if dbg { eprintln!("판 휨: 잠잠한 판 {ng} 붙을 덩어리 {tg:?} 쉼 자세 어긋남 {mv:.3}칸"); }
+                if mv > 0.05 { if dbg { eprintln!("판 휨: 잠잠한 판 {ng}의 붙을 덩어리 {tg:?}가 쉼 자세에서 {mv:.2}칸 움직여 안 되돌림"); } continue; } }
             gs.push((ng, p)); }
         self.plate_quiet = (fr, 0.0);
         if gs.is_empty() { return; }

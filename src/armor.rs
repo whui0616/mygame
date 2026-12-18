@@ -389,6 +389,8 @@ pub fn probe(e: &mut Engine) {
     // PROBE_UNDO=n: 쏘기 직전 상태를 되돌리기 기록처럼 찍어 두고, n프레임째에 그 상태로 되돌린 뒤 같은 탄을 다시 쏜다 (되돌리기 뒤 판 휨 장부가 남는지)
     // PROBE_UNDO_AT=k: 찍기를 k프레임째(판 입자가 생긴 뒤)에 하고 n프레임째에 그리로 되돌린다 (다시 쏘지 않음)
     let undo_at = std::env::var("PROBE_UNDO_AT").ok().and_then(|x| x.parse::<i32>().ok());
+    let shot2_at = std::env::var("PROBE_SHOT2").ok().and_then(|x| x.parse::<i32>().ok()); let save_at = std::env::var("PROBE_SAVEAT").ok().and_then(|x| x.parse::<i32>().ok());
+    let mut shot2: Option<f32> = None;
     let mut undo = std::env::var("PROBE_UNDO").ok().and_then(|x| x.parse::<i32>().ok()).filter(|_| undo_at.is_none()).map(|n| (n, e.snap_gpu(), e.launch.clone()));
     shot_start(e, g, [v, 0.0]);
     println!("world {}x{}", e.w, e.h);
@@ -422,6 +424,32 @@ pub fn probe(e: &mut Engine) {
         if let Ok(tf) = std::env::var("PROBE_TF") { let v: Vec<i32> = tf.split(',').filter_map(|x| x.parse().ok()).collect(); e.trace_on = e.trace.is_some() && f as i32 >= v[0] && f as i32 <= *v.get(1).unwrap_or(&v[0]); }
         if undo_at == Some(f) { e.read_sync(); let n = std::env::var("PROBE_UNDO").ok().and_then(|x| x.parse::<i32>().ok()).unwrap_or(f + 5); undo = Some((n, e.snap_gpu(), None)); println!("되돌리기 찍기: f{f}"); }
         if let Some((n, sn, l)) = undo.as_ref() { if f == *n && undo_at.is_some() { e.restore_gpu(sn); e.read_sync(); println!("되돌리기: f{f}에 f{} 상태로", undo_at.unwrap()); } else if f == *n { e.restore_gpu(sn); e.read_sync(); e.launch = l.clone(); shot_start(e, g, [v, 0.0]); first_hit = None; println!("되돌리기: f{f}에 쏘기 전으로 돌리고 다시 쏨"); } }
+        // PROBE_SHOT2=k: k프레임째에 같은 탄을 PROBE_SHOT2_DY칸 위아래로 옮겨 한 번 더 그려 쏜다 (되돌린 판·맞은 판에 둘째 탄: 연사)
+        // PROBE_SAVEAT=k: k프레임째에 저장 파일로 쓰고 바로 다시 불러온다 (판 입자·판 휨 장부가 불러오기 뒤 괜찮은지)
+        if shot2_at == Some(f) {
+            e.read_sync();
+            { let mut gm: std::collections::BTreeMap<i64, (usize, usize)> = Default::default(); for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if e.rb.data[s * 8 + 1][0] > 0.5 && r[0] > 0.5 { let en = gm.entry(r[0].round() as i64).or_default(); en.0 += 1; if (r[1] as i32) & F_PIN != 0 { en.1 += 1; } } }
+              println!("둘째 탄 전 덩어리(입자, 핀): {:?}", gm.iter().filter(|x| x.1 .0 >= 10).collect::<Vec<_>>()); }
+            let pin0: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][1] as i32) & F_PIN != 0 && e.rb.data[s * 8 + 2][0] > 0.5).collect();
+            let dy = env("PROBE_SHOT2_DY", 0.0) as i32; let y2 = y0 + dy; let mut cv = Canvas::default();
+            let g2 = match case.as_str() {
+                "shell" => { let g = cv.rect(e, 130, y2 - 6, 160, y2 + 5, "STEEL", true, None); for k in 0..6 { cv.rect(e, 161 + k, y2 - 5 + k, 161 + k, y2 + 4 - k, "STEEL", true, Some(g)); } g }
+                "steelrod" => cv.rect(e, 134, y2 - 1, 167, y2 + 1, "STEEL", true, None),
+                "lead" => cv.rect(e, 150, y2 - 3, 165, y2 + 2, "LEAD", true, None),
+                _ => cv.rect(e, 134, y2 - 1, 167, y2 + 1, "TUNG", true, None),
+            };
+            // 게임에서 멈춘 채 그리기처럼 frame(false): 시간은 안 흐른다 (dt=0으로 frame(true)를 부르면 0으로 나눠 고정 덩어리가 풀렸다, 시험 도구 함정). PROBE_SHOT2_RUN=1이면 두 프레임 흐르게
+            cv.finish(e); let run = std::env::var("PROBE_SHOT2_RUN").is_ok(); e.frame(run, false); e.read_sync(); e.frame(run, false); e.read_sync();
+            { let mut gm: std::collections::BTreeMap<i64, (usize, usize)> = Default::default(); for s in 0..e.rb.n { let r = e.rb.data[s * 8 + 2]; if e.rb.data[s * 8 + 1][0] > 0.5 && r[0] > 0.5 { let en = gm.entry(r[0].round() as i64).or_default(); en.0 += 1; if (r[1] as i32) & F_PIN != 0 { en.1 += 1; } } }
+              let sm: Vec<_> = gm.iter().filter(|x| x.1 .0 < 10).collect(); let (sn, sp) = sm.iter().fold((0, 0), |a, x| (a.0 + x.1 .0, a.1 + x.1 .1));
+              println!("둘째 탄 그린 뒤 덩어리(입자, 핀): {:?} · 작은 덩어리 {}개 {sn}입자(핀 {sp})", gm.iter().filter(|x| x.1 .0 >= 10).collect::<Vec<_>>(), sm.len()); }
+            { let mut h: std::collections::BTreeMap<(i64, i64, i32), usize> = Default::default(); for &s in &pin0 { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; *h.entry((q[0].round() as i64, r[0].round() as i64, (r[1] as i32) & F_PIN)).or_default() += 1; }
+              println!("둘째 탄 그린 뒤 예전 핀 입자 (재질, 덩어리, 핀): {:?}", h); }
+            let g2 = e.particle_at(160.5, y2 as f32 + 0.5).map(|s| e.rb.data[s * 8 + 2][0]).unwrap_or(g2);
+            e.launch = Some(crate::engine::Launch { kind: 1, rect: [0.0; 4], group: g2, new_group: 0.0, vel: [v, 0.0] });
+            shot_start(e, g2, [v, 0.0]); shot2 = Some(g2); println!("둘째 탄: f{f} 덩어리 {g2} 높이 {y2}");
+        }
+        if save_at == Some(f) { e.read_sync(); let b = crate::snapshot::encode(e, 1.0); match crate::snapshot::decode(e, &b) { Ok(_) => println!("저장·불러오기: f{f} {} 바이트", b.len()), Err(er) => println!("저장·불러오기 실패: {er}") } }
         e.frame(true, false);
         if !e.trace_out.is_empty() { e.read_sync(); println!("  trace f{f}:"); for l in e.trace_out.drain(..) { println!("{l}"); } }
         if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
@@ -433,6 +461,9 @@ pub fn probe(e: &mut Engine) {
         }
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
+        if let Some(g2) = shot2 { let (mut n2, mut vx, mut fx) = (0, 0.0f32, f32::MIN); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g2).abs() < 0.5 { n2 += 1; vx += e.rb.data[s * 8][2]; fx = fx.max(e.rb.data[s * 8][0]); } }
+            let nl = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][1] as i32) & 32768 != 0).count();
+            println!("  둘째 탄 f{f}: {n2}입자 평균 {:.0} m/s 앞 x {fx:.0} · 판 입자 {nl}", cells_to_ms(vx / n2.max(1) as f32)); }
         if tot0.is_none() { tot0 = Some(e.totals()); wq0 = e.wall_out_j(); ch0 = e.chem_j(); if std::env::var("EDIAG").is_ok() && std::env::var("PROBE_ED0").is_err() { ed0 = e.ediag(); } }
         if std::env::var("PROBE_TDIFF").is_ok() {
             static PREV: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
