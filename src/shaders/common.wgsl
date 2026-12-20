@@ -52,9 +52,11 @@ fn btAdd(rw: f32, q: f32, r: f32) -> f32 { let Q0 = btQ(rw); let w0 = btWof(rw);
 fn btStep(rw: f32, dts: f32, r: f32) -> f32 { let Q = btQ(rw); if (Q <= 0.0) { return 0.0; } let x = btWof(rw) - BT_D0; return btPack(Q, BT_D0 + sqrt(x * x + 4.0 * BT_ALPHA * dts), r); }
 fn gIdx(g: f32) -> i32 { return ri(g) % (GSW * GSW); }
 
-// 속도 상한 (칸/dt=1 세부단계, sub=48이면 약 5,340 m/s). 한 세부단계 이동은 0.5칸까지, 엔진이 세부단계를 쪼갠다 (engine.rs VCAP과 같은 값)
+// 평소 속도 상한 (칸/dt=1 세부단계, sub=48이면 약 5,340 m/s, 더 빠르게 쏘면 엔진이 u.vcap으로 올린다). 한 세부단계 이동은 0.5칸까지, 엔진이 세부단계를 쪼갠다 (engine.rs VCAP과 같은 값)
 // 실제 척도: 칸 = 0.0109 m (중력 9.81 m/s²가 원래 g0와 맞는 크기), dt=1 세부단계 = 1/(60·sub) 초 (engine.rs CELL_M, FRAME_S)
 const VCAP: f32 = 170.0;
+// 항복(재질 표 1행 x, 강철 0.27)이 이보다 크면 지구에 없는 금속(아다만티움): 휘지 않는 강체로 두고(engine.rs bends) 낱개가 틈으로 새지 못한다
+const HARD_Y: f32 = 4.0;
 const CELL_M: f32 = 0.0109;
 
 // 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,

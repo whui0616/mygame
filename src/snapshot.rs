@@ -233,7 +233,7 @@ impl History {
 }
 
 // ---- 시간 조절
-/// 속도 0.01~100% (1% 미만은 0.01% 단위, 그 위는 0.1% 단위). 100%보다 빠른 재생은 없다 (단계가 거칠어지므로).
+/// 속도 0.001~100% (0.1% 미만은 0.001% 단위, 1% 미만은 0.01% 단위, 그 위는 0.1% 단위). 100%보다 빠른 재생은 없다 (단계가 거칠어지므로).
 /// - 100% 미만(슬로모션): 화면 프레임마다 세부 단계 수는 그대로 두고 세부 단계 하나의 시간 간격 dt를 속도만큼 줄인다.
 ///   같은 게임 시간을 100/속도 배 많은 단계로 계산하므로 느리게 볼수록 더 정밀해진다 (10%면 10배, 1%면 100배).
 ///   1%보다 느리면 단계 간격은 1%의 것으로 두고 화면 프레임당 단계 수를 줄인다 (f32 정밀도 한계, slow 참고).
@@ -243,18 +243,22 @@ impl History {
 /// gate_*: 느린 속도(SPEED_GATE 미만)에서 손으로 한 번에 SPEED_GATE 이상으로 올리지 못하게 막는 잠금.
 /// 막히면 바로 아래(9.9%)에서 멈추고, 손을 뗀 뒤 GATE_WIN초 안에 한 번 더 올리면 그때 넘어간다
 /// (실수로 바를 건드려 100%로 뛰면 부하가 몰려 그래픽 장치가 끊겼음, 사용자 요청 12-16)
-pub struct TimeCtl { pub speed: f32, pub step_speed: f32, acc: f32, air_acc: f32, gate_pending: bool, gate_armed: Option<std::time::Instant> }
-impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, step_speed: 1.0, acc: 0.0, air_acc: 0.0, gate_pending: false, gate_armed: None } } }
-pub const SPEED_MIN: f32 = 0.01;
+pub struct TimeCtl { pub speed: f32, pub step_speed: f32, acc: f32, air_acc: f32, gate_pending: bool, gate_armed: Option<std::time::Instant>,
+    /// 빠른 탄 때문에 엔진이 DT_MIN 한 단계를 몇으로 쪼갤지 (Engine::fine_split). slow가 쪼갠 조각을 여러 화면 프레임에 나눠 돌린다
+    pub fine: u32 }
+impl Default for TimeCtl { fn default() -> Self { TimeCtl { speed: 100.0, step_speed: 1.0, acc: 0.0, air_acc: 0.0, gate_pending: false, gate_armed: None, fine: 1 } } }
+pub const SPEED_MIN: f32 = 0.001;
+/// 위 막대의 미세 슬라이드(SPEED_MIN~이 값 %)와 보통 슬라이드(0~100%)의 경계
+pub const SPEED_FINE: f32 = 0.1;
 /// 이 속도(%) 미만에서 이 이상으로 올리려면 한 번 더 눌러야 한다
 pub const SPEED_GATE: f32 = 10.0;
 /// 막힌 뒤 손을 떼고 다시 누르면 넘어가는 시간(초)
 const GATE_WIN: f32 = 4.0;
 /// 세부 단계 시간 간격의 하한 (속도 1%에 해당)
-const DT_MIN: f32 = 0.01;
-/// 1% 미만은 0.01% 단위, 그 위는 0.1% 단위로 반올림
-fn snap_speed(v: f32) -> f32 { if v < 0.995 { (v * 100.0).round() / 100.0 } else { (v * 10.0).round() / 10.0 } }
-const LADDER: [f32; 16] = [0.0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0];
+pub const DT_MIN: f32 = 0.01;
+/// 0.1% 미만은 0.001% 단위, 1% 미만은 0.01% 단위, 그 위는 0.1% 단위로 반올림
+fn snap_speed(v: f32) -> f32 { if v < 0.0995 { (v * 1000.0).round() / 1000.0 } else if v < 0.995 { (v * 100.0).round() / 100.0 } else { (v * 10.0).round() / 10.0 } }
+const LADDER: [f32; 19] = [0.0, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0];
 impl TimeCtl {
     pub fn set(&mut self, v: f32) { self.speed = if v <= 0.0 { 0.0 } else { snap_speed(v).clamp(SPEED_MIN, 100.0) }; }
     /// 손으로 바꾸는 속도(바·숫자 칸·100% 버튼·= 키): SPEED_GATE 미만에서 그 이상으로 가려면 한 번 더.
@@ -303,10 +307,14 @@ impl TimeCtl {
     fn slow(&mut self, base: u32, sp: f32) -> (u32, f32) {
         let r = (sp / 100.0).clamp(SPEED_MIN / 100.0, 1.0);
         if r >= DT_MIN { self.acc = 0.0; return (base, r); }
-        self.acc += base as f32 * r / DT_MIN;
-        let n = self.acc.floor();
-        self.acc -= n;
-        (n as u32, DT_MIN)
+        // 한 화면에 한 단계도 안 되는 아주 느린 속도(0.001%면 약 20~40프레임에 한 단계): 빠른 탄이 있으면 엔진이 그 한 단계를 어차피 fine개로 쪼개므로,
+        // 몰아서 돌리지 않고 쪼갠 조각을 화면마다 나눠 돌린다 (계산 간격은 같고 화면만 부드러워진다)
+        let rate = base as f32 * r / DT_MIN;
+        let f = if rate < 1.0 { self.fine.max(1) as f32 } else { 1.0 };
+        self.acc += rate;
+        let n = (self.acc * f + 1e-3).floor();
+        self.acc = (self.acc - n / f).max(0.0);
+        (n as u32, DT_MIN / f)
     }
     /// - / = 키: 눈금 사다리를 한 칸씩
     pub fn nudge(&mut self, up: bool) {
@@ -417,23 +425,32 @@ impl SaveLab {
 
     /// 위 막대의 재생 속도 칸 (되돌리기·저장은 단축키로: Ctrl+Z · Ctrl+Y · Ctrl+S · Ctrl+O)
     pub fn speed_bar(&mut self, ui: &mut egui::Ui) {
-        // 낮은 구간이 넓은 로그 눈금 + 숫자 직접 입력 (1% 미만은 0.01% 단위)
-        let tip = "슬로모션은 느릴수록 계산을 더 잘게 나눠서 더 정밀해져요 (10%면 10배, 1% 이하는 100배 촘촘히).\n- / = 키: 0.01·0.02·0.05·0.1·0.2·0.5·1·2·5·10·20·30·50·75·100%";
-        let mut v = self.time.speed.max(SPEED_MIN);
-        // 0.01%~100% 로그 눈금이라 기본 폭(100px)으로는 세밀하게 맞추기 어려워서 길게
-        ui.spacing_mut().slider_width = 420.0;
-        let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=100.0).logarithmic(true).show_value(false).text("속도")).on_hover_text(tip);
+        let tip = "슬로모션은 느릴수록 계산을 더 잘게 나눠서 더 정밀해져요 (10%면 10배, 1% 이하는 100배 촘촘히).\n- / = 키: 0.001·0.002·0.005·0.01·0.02·0.05·0.1·0.2·0.5·1·2·5·10·20·30·50·75·100%";
+        // 슬라이드 둘이 같은 속도 하나를 바꾼다: 미세(0.001~0.1%)와 보통(0~100%). 둘 다 낮은 쪽이 넓은 로그 눈금이고, 지금 속도가 들어 있는 쪽 이름이 밝다
+        let s = self.time.speed; let in_fine = s > 0.0 && s <= SPEED_FINE;
+        let name = |t: &str, on: bool| egui::RichText::new(t).size(12.0).color(if on { egui::Color32::from_rgb(120, 200, 255) } else { egui::Color32::from_gray(140) });
+        ui.label(name("0.001~0.1%", in_fine)).on_hover_text(tip);
+        ui.spacing_mut().slider_width = 170.0;
+        let mut v = s.clamp(SPEED_MIN, SPEED_FINE);
+        let r = ui.add(egui::Slider::new(&mut v, SPEED_MIN..=SPEED_FINE).logarithmic(true).show_value(false)).on_hover_text(tip);
+        // 범위 밖(더 빠름·멈춤)일 때는 손잡이가 끝에 있어서, 그 자리를 그대로 눌러도 먹게 한다
+        if r.changed() || (r.is_pointer_button_down_on() && !in_fine) { self.time.ui_set(v); }
+        ui.label(name("0~100%", !in_fine)).on_hover_text(tip);
+        ui.spacing_mut().slider_width = 260.0;
+        let mut v = self.time.speed;
+        let r = ui.add(egui::Slider::new(&mut v, 0.0..=100.0).logarithmic(true).smallest_positive(SPEED_FINE as f64).show_value(false)).on_hover_text(tip);
         if r.changed() { self.time.ui_set(v); }
-        let mut d = self.time.speed; let (ds, dd) = if d < 1.0 { (0.01, 2) } else { (0.1, 1) };
-        if ui.add(egui::DragValue::new(&mut d).range(0.0..=100.0).speed(ds).max_decimals(2).min_decimals(dd).suffix("%")).on_hover_text(tip).changed() { self.time.ui_set(d); }
+        let dec = |x: f32| if x < SPEED_FINE { (0.001, 3) } else if x < 1.0 { (0.01, 2) } else { (0.1, 1) };
+        let mut d = self.time.speed; let (ds, dd) = dec(d);
+        if ui.add(egui::DragValue::new(&mut d).range(0.0..=100.0).speed(ds).max_decimals(3).min_decimals(dd).suffix("%")).on_hover_text(tip).changed() { self.time.ui_set(d); }
         if ui.small_button("100%").clicked() { self.time.ui_set(100.0); }
         self.gate_ui(ui, &r);
         // 맵 재시작: Ctrl+R / F5와 같다 (마지막으로 불러오거나 저장한 상태로)
         if ui.button("재시작").on_hover_text("마지막으로 불러오거나 저장한 상태로 되돌려요 (Ctrl+R / F5). Ctrl+Z로 다시 돌아갈 수 있어요.").clicked() { self.acts.push(Act::Reset); }
         // 저장 창 (Ctrl+S와 같다): 이름 붙여 저장, 내 저장 목록, 기본 장면, 파일 열기
         if ui.button("저장").on_hover_text("저장·불러오기 창 (Ctrl+S): 이름 적고 Enter로 저장, 내 저장 목록, 기본 장면, 파일 열기").clicked() { if self.open { self.open = false; } else { self.open_win(); } }
-        let mut f = self.time.step_speed; let (fs, fd) = if f < 1.0 { (0.01, 2) } else { (0.1, 1) };
-        if ui.add(egui::DragValue::new(&mut f).range(SPEED_MIN..=100.0).speed(fs).max_decimals(2).min_decimals(fd).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = snap_speed(f).clamp(SPEED_MIN, 100.0); }
+        let mut f = self.time.step_speed; let (fs, fd) = dec(f);
+        if ui.add(egui::DragValue::new(&mut f).range(SPEED_MIN..=100.0).speed(fs).max_decimals(3).min_decimals(fd).prefix("F ").suffix("%")).on_hover_text("F(한 칸)를 누르고 있는 동안의 속도. 누르는 동안 매 프레임 이 속도로 부드럽게 이어서 가고, 떼면 멈춰요. 지금 속도가 더 느리면 그 속도를 써요.").changed() { self.time.step_speed = snap_speed(f).clamp(SPEED_MIN, 100.0); }
     }
 
     /// 10% 잠금 표시: 느린 속도일 때 바 위 10% 자리에 주황 금, 막히면 안내 글
@@ -442,10 +459,10 @@ impl SaveLab {
         self.time.gate_tick(down);
         if self.time.speed >= SPEED_GATE { return; }
         let orange = egui::Color32::from_rgb(255, 170, 60);
-        // 바의 10% 자리 (로그 눈금 0.01~100%: 손잡이 반지름만큼 안쪽에서 비례)
+        // 보통 슬라이드의 10% 자리 (로그 눈금 0.1~100%, 왼쪽 끝은 0: 손잡이 반지름만큼 안쪽에서 비례)
         let h = ui.spacing().interact_size.y; let rad = h / 2.5;
         let (x0, x1) = (bar.rect.left() + rad, bar.rect.left() + ui.spacing().slider_width - rad);
-        let t = ((SPEED_GATE / SPEED_MIN).ln() / (100.0 / SPEED_MIN).ln()).clamp(0.0, 1.0);
+        let t = ((SPEED_GATE / SPEED_FINE).ln() / (100.0 / SPEED_FINE).ln()).clamp(0.0, 1.0);
         let x = x0 + (x1 - x0) * t; let cy = bar.rect.top() + h / 2.0;
         let (pending, open) = self.time.gate_state();
         let col = if open.is_some() { egui::Color32::from_rgb(120, 220, 120) } else { orange };
@@ -787,6 +804,17 @@ pub fn probe(e: &mut Engine) {
         for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == stone { y += e.rb.data[s * 8][1]; vy += e.rb.data[s * 8][3]; c += 1; } }
         println!("속도 {sp}%: 게임 {gf}프레임 ({frames} 화면 프레임, {:.1}s) 뒤 돌 y={:.3} vy={:.5}", t0.elapsed().as_secs_f32(), y / c as f32, vy / c as f32);
     }
+    // 아주 느린 속도에서 빠른 탄(10,000 m/s)이 화면마다 고르게 움직이는지: 쪼갬 나눠 돌리기(fine) 끔·켬
+    let steel = e.db.id("STEEL"); let v = 10_000.0 / 31.392;
+    for (sp, on) in [(0.001, false), (0.001, true), (0.01, true)] {
+        e.reset(); e.shoot.aero = 0.0; let g = e.new_group();
+        for x in 0..3 { for y in 0..3 { e.spawn(60.5 + x as f32, 100.5 + y as f32, steel, crate::engine::SpawnOpt { group: g, vx: v, ..Default::default() }); } }
+        e.frame(false, false); e.read_sync(); let mut t = TimeCtl::default(); t.set(sp);
+        let mx = |e: &Engine| { let (mut x, mut c) = (0.0, 0); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] as usize == steel { x += e.rb.data[s * 8][0]; c += 1; } } x / c.max(1) as f32 };
+        let x0 = mx(e); let (mut last, mut moved, mut big) = (x0, 0, 0.0f32); let nf = 200;
+        for _ in 0..nf { t.fine = if on { e.fine_split(DT_MIN) } else { 1 }; let (n, dt) = t.steps(e.sub_steps, true); t.run(e, n, dt); e.read_sync(); let x = mx(e); if x != last { moved += 1; } big = big.max(x - last); last = x; }
+        println!("빠른 탄 속도 {sp}% 나눠 돌리기 {}: {nf}화면 중 {moved}번 움직임, 한 화면 최대 {big:.3}칸, 간 거리 {:.2}칸 (기대 {:.2})", if on { "켬" } else { "끔" }, last - x0, v * e.sub_steps as f32 * sp / 100.0 * nf as f32);
+    }
 }
 
 /// 헤드리스 시험 (PROBE=1 PROBE_SCENE=undoair): 기록 → 폭약 터뜨리기 → 되돌리기 전후 공기 상태.
@@ -860,6 +888,20 @@ mod save_name_tests {
 #[cfg(test)]
 mod gate_tests {
     use super::*;
+    /// 0.001%까지 내려가고, 화면에 나눠 돌려도 흐른 게임 시간이 속도와 맞는다 (빠른 탄이 있을 때·없을 때)
+    #[test]
+    fn slowest_speed_keeps_game_time() {
+        let mut t = TimeCtl::default();
+        t.set(0.001); assert_eq!(t.speed, 0.001); t.set(0.0374); assert_eq!(t.speed, 0.037); t.set(0.0001); assert_eq!(t.speed, 0.001);
+        t.nudge(true); assert_eq!(t.speed, 0.002); t.nudge(false); t.nudge(false); assert_eq!(t.speed, 0.0);
+        for sp in [0.001, 0.005, 0.02, 0.1, 0.5] { for fine in [1, 7, 300] { for base in [24u32, 48] {
+            let mut t = TimeCtl::default(); t.set(sp); t.fine = fine;
+            let nf = 60_000; let (mut gt, mut moved) = (0.0f64, 0);
+            for _ in 0..nf { let (n, dt) = t.steps(base, true); gt += n as f64 * dt as f64 / base as f64; moved += (n > 0) as u32; }
+            let want = nf as f64 * sp as f64 / 100.0; assert!((gt / want - 1.0).abs() < 0.01, "속도 {sp} 쪼갬 {fine} 기본 {base}: {gt} / {want}");
+            if fine == 300 { assert_eq!(moved, nf, "빠른 탄이 있으면 매 화면 움직여야 한다"); }
+        } } }
+    }
     #[test]
     fn slow_speed_needs_second_press_to_pass_10() {
         let mut t = TimeCtl::default();

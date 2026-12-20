@@ -26,12 +26,13 @@ const out = {
   mats: MATS.map((m, t) => ({ id: t, name: m.name, desc: m.d || '', kind: m.kind, c: m.c, sym: m.sym || null, z: m.Z || null, iso: !!m.iso, pin: ALWAYS_PIN(t), hp: m.hp === Infinity ? 1e6 : (m.hp || 1), t0: m.t0 != null ? m.t0 : AMB })),
   tools: Object.fromEntries(Object.entries(TOOLS).map(([k, v]) => [k, { name: v.name, c: v.c, desc: v.d, brush: !!v.brush }])),
   cats: CATS.map(([n, list]) => ({ name: n, items: list.map(e => e.k === 'm' ? { m: e.id } : { t: e.id }) })),
-  ids: { WALL, SAND, WATER, OIL, STONE, STEEL, WOOD, GLASS, GRAVEL, SAWDUST, SHARD, SMOKE, STEAM, FIRE, TNT, METAL, GUNPOW, ICE, MOLTEN, CLONE, VOID, ACID, SALT, BRINE, SNOW, FGAS, NITRO, VINE, RUBBER, COPPER, COAL, TUNG, CRYO, CELL, TITAN, CERAMIC, CONCRETE, LEAD, ALUM, ARAMID, PLASTIC, HEX, FRAG, THERMITE, CRYOB, EMPB, HEATER, COOLER, PUMP, SUCK, FAN, ERA, HEATC, SKIN, FAT, MUSCLE, BONE, CART, TENDON, ORGAN, BRAIN, BLOOD, BONEFRAG, GEL, VAPOR, MAGNET, FROZEN: ICED, SCLERA, CORNEA, LENS, VITREOUS, ENAMEL, DENTIN, VESSEL, NERVE, CORD, CSF, MARROW, TONGUE, MUCOSA, LUNG, HAIR, BIO2_LO: SCLERA, BIO2_HI: HAIR, PGAS, PRIMER, SPOW, C4, COMPB, HMX, PETN, SEMTEX, DETCORD },
+  ids: { WALL, SAND, WATER, OIL, STONE, STEEL, WOOD, GLASS, GRAVEL, SAWDUST, SHARD, SMOKE, STEAM, FIRE, TNT, METAL, GUNPOW, ICE, MOLTEN, CLONE, VOID, ACID, SALT, BRINE, SNOW, FGAS, NITRO, VINE, RUBBER, COPPER, COAL, TUNG, CRYO, CELL, TITAN, CERAMIC, CONCRETE, LEAD, ALUM, ARAMID, PLASTIC, HEX, FRAG, THERMITE, CRYOB, EMPB, HEATER, COOLER, PUMP, SUCK, FAN, ERA, HEATC, SKIN, FAT, MUSCLE, BONE, CART, TENDON, ORGAN, BRAIN, BLOOD, BONEFRAG, GEL, VAPOR, MAGNET, FROZEN: ICED, SCLERA, CORNEA, LENS, VITREOUS, ENAMEL, DENTIN, VESSEL, NERVE, CORD, CSF, MARROW, TONGUE, MUCOSA, LUNG, HAIR, BIO2_LO: SCLERA, BIO2_HI: HAIR, PGAS, PRIMER, SPOW, C4, COMPB, HMX, PETN, SEMTEX, DETCORD, ADAMANT },
   el: EL,
 };
 require('fs').writeFileSync(process.argv[2], JSON.stringify(out));
 console.log('mats', MATS.length, 'table', table.length);
 })();
 `;
-fs.writeFileSync('/tmp/claude-0/exp.js', src);
-require('child_process').execFileSync('node', ['/tmp/claude-0/exp.js', path.join(__dirname, '..', 'assets', 'mats.json')], { stdio: 'inherit' });
+const tmp = path.join(require('os').tmpdir(), 'shardlab_exp.js');
+fs.writeFileSync(tmp, src);
+require('child_process').execFileSync(process.execPath, [tmp, path.join(__dirname, '..', 'assets', 'mats.json')], { stdio: 'inherit' });

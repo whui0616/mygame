@@ -661,9 +661,11 @@ impl Shooter {
         ui.label(egui::RichText::new("발사 설정").strong());
         ui.horizontal_wrapped(|ui| {
             ui.label("탄 속도 (초속)");
-            ui.add(egui::DragValue::new(&mut self.speed_ms).range(10.0..=crate::armor::MAX_MS).speed(10.0).suffix(" m/s"));
+            let step = (self.speed_ms as f64 * 0.01).max(10.0);
+            ui.add(egui::DragValue::new(&mut self.speed_ms).range(10.0..=crate::armor::MAX_MS).speed(step).suffix(" m/s"))
+                .on_hover_text("제한이 없어요. 눌러서 숫자를 직접 적으면 막대 끝(100,000 m/s)보다 빠르게도 쏴요. 아주 빠르면 탄이 지나가는 동안 게임 시간이 저절로 느려져요.");
         });
-        ui.add(egui::Slider::new(&mut self.speed_ms, 10.0..=crate::armor::MAX_MS).logarithmic(true).show_value(false));
+        ui.add(egui::Slider::new(&mut self.speed_ms, 10.0..=100_000.0).logarithmic(true).clamping(egui::SliderClamping::Never).show_value(false));
         ui.horizontal_wrapped(|ui| {
             for (name, v) in [("권총탄", 350.0), ("소총탄", 850.0), ("전차 철갑탄", 1000.0), ("날개안정 관통자", 1700.0), ("레일건", 3000.0)] {
                 if ui.small_button(name).on_hover_text(format!("{v:.0} m/s")).clicked() { self.speed_ms = v; }

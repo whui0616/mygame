@@ -17,7 +17,8 @@ pub const GSW: u32 = 256;
 pub const MAX_SUB: usize = 256;
 /// 판 휨 자동 조각내기: 고정된 채 가만히 있는 걸 이만큼 읽은 뒤에 나눈다
 const JOINT_WAIT: u32 = 20;
-/// 속도 상한 (칸/dt=1 세부단계, sub=48에서 약 5,340 m/s). 한 세부단계 이동은 phys가 0.5칸으로 막고, 엔진이 세부단계를 쪼갠다.
+/// 평소 속도 상한 (칸/dt=1 세부단계, sub=48에서 약 5,340 m/s): 폭발·성형작약 분류가 여기서 잘린다. 한 세부단계 이동은 phys가 0.5칸으로 막고, 엔진이 세부단계를 쪼갠다.
+/// 이보다 빠르게 쏘면 그 탄이 있는 동안만 Engine::vcap이 탄 속도까지 올라간다
 pub const VCAP: f32 = 170.0;
 /// 실제 척도: 칸 하나의 길이(m)와 화면 프레임(초). 세부단계 dt=1 = FRAME_S / sub 초. 모든 힘이 이 척도를 쓴다
 pub const CELL_M: f32 = 0.0109;
@@ -316,6 +317,8 @@ pub struct Engine {
     /// 한 화면 프레임에 돌릴 수 있는 세부단계 최대 수 (성능 예산). 넘으면 게임 시간이 느려진다
     pub sub_budget: u32,
     vbump: f32, vbump_frame: u64,
+    /// 지금 속도 상한 (VCAP 이상)
+    pub vcap: f32, vcap_frame: u64,
     /// 지난 프레임 게임 시간 / 실제 시간 (1이면 실제 속도, 계산 한계로 느려지면 1보다 작다. 슬로모션은 따로)
     pub time_scale: f32,
     pub pg_clears: u32,
@@ -356,6 +359,7 @@ impl Engine {
         crate::du::add_mats(&mut db);
         // 재질을 다 붙인 다음 마지막에: 표 끝에 폭약 자료(EX)를 덧붙인다
         crate::explosives::apply(&mut db);
+        crate::matlist::fill(&mut db);   // 고르기 목록만 바꾼다 (재질 표는 그대로)
         let (w, h) = (db.w, db.h);
         let (aw, ah, bw, bh) = (w / 4, h / 4, w / 2, h / 2);
         let d = device;
@@ -625,7 +629,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, plate_mid: true, plate_lip: true, plate_r: std::env::var("PLATE_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(16.0), heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, vcap: VCAP, vcap_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -717,6 +721,12 @@ impl Engine {
         self.pending_air = None; self.rb.air.clear(); self.rb.air_heat_j = 0.0; self.rb.hum.clear(); self.rb.air_vapor_g = 0.0;
     }
 
+    /// 시간 간격 dt0인 세부 단계 하나를 빠른 입자(막 쏘려는 것 포함) 때문에 몇으로 쪼개게 되는지. frame의 need와 같은 식, 예산까지만
+    pub fn fine_split(&self, dt0: f32) -> u32 {
+        let lv = self.launch.as_ref().map_or(0.0, |l| (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt());
+        ((self.vfast.max(lv) * dt0) / split_cell() - 1e-3).ceil().clamp(1.0, self.sub_budget.max(1) as f32) as u32
+    }
+
     // ---- 한 프레임: 세부 단계 여러 번 + 공기·방사선
     /// 한 화면 프레임. 모든 힘이 같은 실제 시간을 쓴다 (세부단계 dt=1 = 1/(60·sub)초, 칸 = CELL_M).
     /// 빠른 입자가 있으면 한 세부단계에 0.45칸 넘게 움직이지 않도록 세부단계를 필요한 만큼 쪼갠다 (게임 시간은 그대로).
@@ -753,7 +763,7 @@ impl Engine {
         let sc = if touch { touch_cell() } else { split_cell() };
         // VFAST_MIN(시험): 세부 단계 쪼갬을 이 빠르기(칸/프레임) 이상으로 강제 (다른 빠른 것 — 화약 가스 등 — 이 있는 장면 흉내)
         let vf_min = std::env::var("VFAST_MIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        let need = ((self.vfast.max(vf_min).min(VCAP) * dt0) / sc - 1e-3).ceil().max(1.0) as usize;
+        let need = ((self.vfast.max(vf_min).min(self.vcap) * dt0) / sc - 1e-3).ceil().clamp(1.0, 1e9) as usize;
         let mut total = base * need;
         let mut sdt = dt0 / need as f32;
         // 고폭약이 터지는 동안(폭굉 대기·생성 가스가 있을 때)은 세부 단계 예산을 HE_BUDGET배(기본 8)로: 폭발 첫 몇 프레임이 예산(32배)을 꽉 채워
@@ -958,7 +968,7 @@ impl Engine {
         let tools_pending = self.op.tool != 0 || !self.tool_q.is_empty() || self.shoot.orient.is_some() || !self.shoot.pin_ops.is_empty();
         if nv > 0 && (run || freeze_once || tools_pending) {
             let subs = if run { nsub.clamp(1, MAX_SUB) } else if freeze_once { 1 } else { self.tool_q.len().clamp(1, MAX_SUB) };
-            let vcap = VCAP;
+            let vcap = self.vcap;
             // 홀로 나기 패스를 이 묶음에 돌릴지: 후보가 있던 묶음 뒤나 쪼갬을 부를 빠른 입자가 있을 때. phys도 같은 값(pad3 32)을 봐서, 패스가 안 도는 묶음엔 후보를 안 모으고 금속 낱개 속도 상한도 예전대로 건다
             // 패스 자체는 지난 읽기에 후보가 있었을 때만 (26d2f7d는 빠른 입자만 있어도 빈 간접 디스패치를 세부 단계마다 돌려 데스크탑 gsum +0.57 ms)
             let solo_go = self.solo_on && (self.solo_live || self.vfast > 0.45); self.solo_go = solo_go;
@@ -974,7 +984,7 @@ impl Engine {
                 self.group_seq += (gs.nres * gs.nw) as f32; self.gs_live = gs.nw > 0; } } }
             let mut pus = vec![0u8; self.pu_stride as usize * subs];
             let mut sus = vec![0u8; self.su_stride as usize * subs];
-            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt);
+            self.fx.prepare(&mut enc, subs, self.db.sub as f32, self.step_count, self.db.amb, nv, freeze, pdt, vcap);
             // 화약 가스 압력: 읽어 온 상태에 화약·화약 가스가 없으면 propgas 패스(간접 디스패치 9개, 인자 0이어도 실제 GPU에선 세부 단계마다 ~1 ms)와
             // phys·sleep의 화약 가스 갈래를 건너뛴다 (pad3 4). 사건 뒤 '모두 켬'에는 넣지 않는다: 발사·충돌마다 켜져 화약 없는 장면도 비용을 냈다.
             // 새로 그린 화약은 다음 읽기(1~2 프레임)부터 보인다
@@ -1460,7 +1470,7 @@ impl Engine {
     /// 새로 만든·발사한 입자 속도를 바로 세부단계 분할에 반영 (다음 읽기가 그 입자를 볼 때까지 유지)
     /// 화약 가스 시험 장부 (propgas::ledger)
     pub fn pg_ledger(&self) -> [f64; 4] { self.propgas.ledger(&self.device, &self.queue) }
-    pub fn bump_v(&mut self, v: f32) { if v > 0.3 { self.vbump = self.vbump.max(v); self.vbump_frame = self.frame_no; } self.vfast = self.vfast.max(v); }
+    pub fn bump_v(&mut self, v: f32) { if v > VCAP { self.vcap = self.vcap.max(v); self.vcap_frame = self.frame_no; } if v > 0.3 { self.vbump = self.vbump.max(v); self.vbump_frame = self.frame_no; } self.vfast = self.vfast.max(v); }
     /// BIO_BURN: 인체 조직 입자 하나가 다 마를 때까지 받는 잠열 J (common.wgsl bioWaterF × 표 질량 × 2257). 인체 조직이 아니면 0
     /// common.wgsl isBio와 같은 인체 조직 판정 (SKIN..BRAIN, BIO2_LO..BIO2_HI: 법랑질·유리체·뇌척수액 등 포함)
     pub fn is_bio(&self, m: usize) -> bool {
@@ -1567,6 +1577,7 @@ impl Engine {
         if std::env::var("SPLIT_DBG").is_ok() && hdbg[3] > 0.0 { eprintln!("  고폭약 가스 {} 개: vsig 최고 {:.2} 속도 최고 {:.2} 칸/단계, 압력 최고 {:.0} bar", hdbg[3], hdbg[0], hdbg[1], hdbg[2]); }
         if std::env::var("SPLIT_DBG").is_ok() && vfs < self.rb.n { let r = self.rb.data[vfs * 8 + 2]; let p = self.rb.data[vfs * 8]; let ns = (0..self.rb.n).filter(|&k| (self.rb.data[k * 8 + 2][1] as i32) & 2097152 != 0).count(); eprintln!("홀로 {ns} 가장 빠른 입자 #{vfs} 재질 {} 깃발 {:x} 덩어리 {} 속도 {vfa:.3} (홀로 뺀 최고 {vf:.3}) 자리 ({:.1},{:.1})", self.rb.data[vfs * 8 + 1][0], r[1] as i32, r[0], p[0], p[1]);  if vfn < self.rb.n { let r = self.rb.data[vfn * 8 + 2]; let p = self.rb.data[vfn * 8]; let q = self.rb.data[vfn * 8 + 1]; let nb = (0..self.rb.n).filter(|&k| k != vfn && self.rb.data[k * 8 + 1][0] > 0.5 && { let o = self.rb.data[k * 8]; (o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) < 1.69 }).count(); eprintln!("  홀로 아닌 가장 빠른 #{vfn} 재질 {} 깃발 {:x} 덩어리 {} v({:.2},{:.2}) 자리 ({:.1},{:.1}) 1.3칸 이웃 {nb}", q[0], r[1] as i32, r[0], p[2], p[3], p[0], p[1]); }}
         // 세부단계 자동 분할용: 읽은 시점의 최고 속도. 읽기를 시작한 뒤에 만든·발사한 빠른 입자(vbump)는 그 읽기에 안 보이니 남겨 둔다
+        if self.rb.frame > self.vcap_frame { self.vcap = vfa.max(VCAP); }
         if self.rb.frame > self.vbump_frame { self.vbump = 0.0; }
         if self.rb.frame >= self.vfast_frame { self.vfast = vf.max(self.vbump); self.vfast_frame = self.rb.frame; }
         // 비어 있는 꼬리는 잘라서 계산을 줄인다
@@ -1796,7 +1807,7 @@ impl Engine {
     pub fn plate_plan(&self, org: [f32; 2], dir: [f32; 2], lo: f32, hi: f32, ke_j: f64, shot: &dyn Fn(usize) -> bool) -> Result<PlatePlan, String> {
         let lim = self.rb.n.min(self.rb.data.len() / 8); if lim == 0 { return Err("입자 없음".into()); }
         let mtw = self.db.mtw * 4;
-        let duct = |m: usize| self.db.table.get(m * mtw + 4).copied().unwrap_or(0.0) > 0.0 && self.db.table.get(m * mtw + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69;
+        let duct = |m: usize| self.bends(m);
         let d = &self.rb.data;
         let mut cell: std::collections::HashMap<(i32, i32), usize> = Default::default();
         for s in 0..lim { let q = d[s * 8 + 1]; let r = d[s * 8 + 2]; if q[0] < 0.5 || r[0] < 0.5 || shot(s) || self.db.table_kind(q[0] as usize) != 1 { continue; }
@@ -2219,10 +2230,16 @@ impl Engine {
         if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 자동 조준: 덩어리 {g} 속도 {:.0} m/s", cells_to_ms((vm[0] * vm[0] + vm[1] * vm[1]).sqrt(), self.db.sub)); }
         self.plate_aim(&l);
     }
+    /// 판 휨 계산으로 바꿀 수 있는 연성 금속인지. 항복이 강철(0.27)의 약 15배(4)를 넘는 금속(아다만티움)은 강체로 둔다:
+    /// 판 휨은 모든 금속을 강철의 탄성으로 풀어서, 항복만 높으면 판이 고무처럼 늘어나다 격자에서 끊어졌다 (3칸 판이 강철 포탄 800 m/s에 찢어짐)
+    fn bends(&self, m: usize) -> bool {
+        let w = self.db.mtw * 4; let y = self.db.table.get(m * w + 4).copied().unwrap_or(0.0);
+        y > 0.0 && y < 4.0 && self.db.table.get(m * w + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69
+    }
     fn auto_cluster(&mut self, lim: usize) {
         if !self.joint_auto || (!self.lsm_mode && !self.joint.on()) || !self.rigid || self.relab_on { return; }
         let d = &self.rb.data; let mtw = self.db.mtw * 4;
-        let duct = |m: usize| self.db.table.get(m * mtw + 4).copied().unwrap_or(0.0) > 0.0 && self.db.table.get(m * mtw + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69;
+        let duct = |m: usize| self.bends(m);
         let csz = if self.lsm_mode { 2.0 } else { self.joint.csz.max(2.0) };
         let mut info: std::collections::HashMap<i64, (usize, bool, bool)> = Default::default();
         let mut moving: std::collections::HashSet<i64> = Default::default();
@@ -2663,7 +2680,7 @@ impl Engine {
         self.free_list.clear(); self.in_free.fill(false);
         self.spawned_at[..hw as usize].fill(0); self.spawned_at[hw as usize..].fill(u64::MAX);
         self.relab_on = false; self.relab_quiet = false; self.relab_cpu.clear(); self.merged.clear(); self.pending_rb = None; self.fiss_clear = true;
-        self.launch = None; self.rel = None; self.booms.clear();
+        self.launch = None; self.rel = None; self.booms.clear(); self.vcap_frame = 0;
         self.group_seq = self.group_seq.max(group_seq);
         if hw == 0 { self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0; self.rb.moving = 0; }
         self.read_sync();

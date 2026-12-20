@@ -9,6 +9,7 @@ struct FxU {
   sub: f32, step: i32, seed: f32, flags: i32,
   nbolt: i32, amb: f32, count: u32, c: f32,
   aw: i32, ah: i32, dt: f32, p1: f32,
+  vcap: f32, pad0: f32, pad1: f32, pad2: f32,
 };
 @group(0) @binding(0) var<storage, read> matT: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> st: array<vec4<f32>>;
@@ -270,7 +271,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   if (die) { st[b] = vec4<f32>(pos, 0.0, 0.0); st[b + 1] = vec4<f32>(0.0); st[b + 2] = vec4<f32>(0.0); st[b + 7] = vec4<f32>(0.0); return; }
-  let sp = length(vel); if (sp > VCAP) { vel *= VCAP / sp; }   // 물리 코어 속도 상한 (세부단계 자동 분할)
+  let sp = length(vel); if (sp > u.vcap) { vel *= u.vcap / sp; }   // 물리 코어 속도 상한 (세부단계 자동 분할)
   st[b] = vec4<f32>(pos, vel);
   st[b + 1] = vec4<f32>(Q.x, clamp(T, -273.0, 9000.0), Q.z, aux);
   st[b + 2] = vec4<f32>(R.x, f32(fl), R.z, R.w);

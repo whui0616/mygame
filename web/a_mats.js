@@ -378,6 +378,11 @@ def(SEMTEX,  { name: '셈텍스', kind: K_SOLID, dens: 1.55, hp: 20, c: [214, 10
 def(DETCORD, { name: '도폭선', kind: K_SOLID, dens: 1.2, hp: 15, c: [226, 196, 40], v: 3, blast: { r: 4, P: 60 }, ign: 200, cond: .03, d: 'PETN 심지를 플라스틱으로 싼 줄. 한쪽 끝을 터뜨리면 약 7,000 m/s로 줄을 따라 번져 다른 폭약을 한꺼번에 터뜨려요. 한 칸 굵기라 실제보다 굵은 줄(심지 약 40 g/m)이에요.' });
 MECH_X[C4] = { st: .35, y: .06, soft: .6 }; MECH_X[SEMTEX] = { st: .35, y: .06, soft: .6 };
 MECH_X[COMPB] = { st: .1 }; MECH_X[HMX] = { st: .1 }; MECH_X[PETN] = { st: .1 }; MECH_X[DETCORD] = { st: .4, y: .1, soft: .5 };
+// ── 190: 아다만티움 (설치형 전용, 지어낸 금속). 강도는 src/armor.rs STRENGTH. hp를 1e5 넘게 두면 셰이더가 '벽'처럼 무적으로 본다
+const ADAMANT = 190;
+def(ADAMANT, { name: '아다만티움', kind: K_SOLID, dens: 12, hp: 50000, c: [126, 148, 176], v: 5, ric: .95, spark: 1, cond: .1, melt: 6000, elec: 1, eheat: 3, d: '지구에는 없는, 말도 안 되게 튼튼한 금속. 강철보다 60배 넘게 질겨서 보통 탄과 폭약으로는 뚫리지 않아요. 텅스텐 탄도 초속 5,600 m쯤은 돼야 파고들기 시작해요. 밀도 12, 녹는점 6000°C.' });
+MATS[ADAMANT].boil = 8500;
+MECH_X[ADAMANT] = { st: .3, y: 6, re: .3 };
 const NM = MATS.length;
 const KIND = new Uint8Array(NM); for (let t = 0; t < NM; t++) KIND[t] = MATS[t].kind;
 const ALWAYS_PIN = t => t === WALL || t === CLONE || t === VOID || t === CELL || !!MATS[t].fixed;

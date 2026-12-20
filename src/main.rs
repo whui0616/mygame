@@ -25,6 +25,8 @@ mod explosives;
 mod fx;
 mod labtest;
 mod mats;
+mod matlist;
+mod uishot;
 mod prop;
 mod tools;
 mod vecimg;
@@ -49,6 +51,9 @@ struct App {
     eng: Engine,
     tex_id: egui::TextureId,
     cat: usize,
+    /// 재질 목록 정렬 (기준, 내림차순). None이면 기본 순서
+    sort: Option<(matlist::Key, bool)>,
+    props: matlist::Props,
     /// 붓·도구·도장·확대 (tools.rs)
     tools: Tools,
     running: bool,
@@ -101,7 +106,8 @@ impl App {
         // exe에 SVG·그림 파일을 끌어다 놓거나 "연결 프로그램"으로 열면 벡터 그림 놓기·밑그림으로 시작
         save.vec_in = std::env::args_os().skip(1).map(std::path::PathBuf::from)
             .find(|p| p.exists() && p.extension().is_some_and(|e| ["svg", "svgz", "png", "jpg", "jpeg", "bmp", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x))));
-        Self { eng, tex_id, cat: 0, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false, prefs: false }.start_paused()
+        let props = matlist::Props::new(&eng.db);
+        Self { eng, tex_id, cat: 0, sort: None, props, tools, running: true, step_once: false, start: now, last_frame: now, fps: 0.0, hover: None, read_every: 0, ptable: Default::default(), scene, shooter: shoot::Shooter::default(), grabber: Default::default(), grab_prev: None, save, dock_open: true, help: false, prefs: false }.start_paused()
     }
 }
 
@@ -193,11 +199,26 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (k, c) in self.eng.db.cats.iter().enumerate() { ui.selectable_value(&mut self.cat, k, &c.name); }
         });
+        // 특성별 정렬: 한 번 누르면 오름차순(↑), 같은 것을 또 누르면 내림차순(↓)
+        let keys = self.props.keys(&self.eng.db.cats[self.cat].items);
+        let sort = self.sort.filter(|s| keys.contains(&s.0));
+        if !keys.is_empty() {
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.selectable_label(sort.is_none(), "기본순").clicked() { self.sort = None; }
+                for k in keys {
+                    let on = sort.filter(|s| s.0 == k).map(|s| s.1);
+                    let t = match on { Some(false) => format!("{} ↑", k.label()), Some(true) => format!("{} ↓", k.label()), None => k.label().into() };
+                    if ui.selectable_label(on.is_some(), t).on_hover_text(format!("{}\n한 번 더 누르면 거꾸로 정렬해요.", k.tip())).clicked() { self.sort = Some((k, on == Some(false))); }
+                }
+            });
+        }
         ui.separator();
         egui::ScrollArea::vertical().id_salt("items").auto_shrink([false, true]).show(ui, |ui| {
-            let cat = self.eng.db.cats[self.cat].clone();
+            let sort = self.sort.filter(|s| self.props.keys(&self.eng.db.cats[self.cat].items).contains(&s.0));
+            let items = match sort { Some((k, desc)) => self.props.sorted(&self.eng.db.cats[self.cat].items, k, desc), None => self.eng.db.cats[self.cat].items.clone() };
             ui.horizontal_wrapped(|ui| {
-                for it in &cat.items {
+                for it in &items {
                     let (label, col, sel, tip) = if let Some(m) = it.m {
                         let mm = &self.eng.db.mats[m];
                         (mm.sym.clone().map(|s| format!("{} {}", s, mm.name)).unwrap_or(mm.name.clone()), mm.c, Sel::Mat(m), mm.desc.clone())
@@ -209,6 +230,8 @@ impl App {
                     // 칸은 재질 색 그대로(불투명), 글씨는 밝은 칸이면 검정·어두운 칸이면 흰색 (WCAG 대비 기준)
                     let c = egui::Color32::from_rgb(col[0], col[1], col[2]);
                     let b = egui::Button::new(egui::RichText::new(label).color(label_color(col)).strong()).fill(c).selected(self.tools.sel == sel);
+                    // 정렬 중이면 한 줄에 하나씩, 오른쪽에 그 값
+                    let b = match (sort, it.m) { (Some((k, _)), Some(m)) => b.min_size(egui::vec2(ui.max_rect().width(), 0.0)).right_text(egui::RichText::new(self.props.text(m, k)).color(label_color(col))), _ => b };
                     // 왼쪽 버튼에 지정된 칸은 흰 테두리, 오른쪽 버튼은 파란 테두리
                     let b = if self.tools.sel == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::WHITE)) }
                         else if self.tools.sel_r == sel { b.stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 180, 255))) } else { b };
@@ -483,6 +506,7 @@ impl eframe::App for App {
 
         // 속도(0.1~100%): 느리면 세부 단계의 시간 간격을 줄여 더 촘촘히. F를 누르고 있으면 F 속도로 매 프레임 이어서
         let once = std::mem::take(&mut self.step_once);
+        self.save.time.fine = self.eng.fine_split(snapshot::DT_MIN);
         let (n, dt) = if once { self.save.time.step_frame(self.eng.sub_steps) } else { self.save.time.steps(self.eng.sub_steps, self.running) };
         self.save.time.run(&mut self.eng, n, dt);
         self.eng.draw(self.start.elapsed().as_secs_f32());
@@ -977,6 +1001,7 @@ fn main() -> eframe::Result {
         let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_features: ad.features() & want, required_limits: ad.limits(), ..Default::default() })).expect("device");
         let mut e = Engine::new(&dev, &q); weldtest::probe(&mut e); return Ok(());
     }
+    if let Ok(d) = std::env::var("UI_SHOT") { uishot::run(&d); return Ok(()); }
     if let Ok(w) = std::env::var("LABTEST") { labtest::run_all(&w); return Ok(()); }
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut c) = wgpu_options.wgpu_setup {
