@@ -21,6 +21,7 @@ pub fn probe(e: &mut Engine) {
     let ey = y1 - t - n;
     for x in 0..n { for y in 0..n { let hot = x == 0 && y == 0; e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, ex, SpawnOpt { temp: if hot { Some(3000.0) } else { None }, ..Default::default() }); } }
     if let Some(m) = frag { for x in -2..n + 2 { for y in -2..n { if x < 0 || x >= n || y < 0 { e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, m, SpawnOpt { flags: crate::engine::F_BROKEN, ..Default::default() }); } } } }
+    let rr = env("COOK_R", 0.9);   // 강철 중심에서 이 안은 막힘. 1.0이면 한 줄이 빠진 틈(중심 사이 2칸)도 막혔다고 세고, 0.8이면 기울어진 멀쩡한 차체를 구멍 났다고 센다
     let mut worst = 0usize; let mut opened = None;
     let speed = env("COOK_DT", 0.0);
     let who = std::env::var("COOK_WHO").is_ok(); let mut prev: Vec<([f32; 4], bool)> = Vec::new();
@@ -36,13 +37,21 @@ pub fn probe(e: &mut Engine) {
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let m = q[0] as usize; if m != st && m != wall { continue; } let p = e.rb.data[s * 8];
             if m == st { let r = e.rb.data[s * 8 + 2]; sm += 1.0; sx += p[0] as f64; sy += p[1] as f64; sv[0] += p[2] as f64; sv[1] += p[3] as f64; if (r[0] - hull).abs() < 0.5 { nh += 1; } }
             for dy in -1..=1 { for dx in -1..=1 { let (cx, cy) = (p[0] as i32 + dx, p[1] as i32 + dy); if cx < 0 || cy < 0 || cx >= w || cy >= h { continue; }
-                if (cx as f32 + 0.5 - p[0]).hypot(cy as f32 + 0.5 - p[1]) < 1.0 { solid[cy as usize * wu + cx as usize] = true; } } } }
+                if (cx as f32 + 0.5 - p[0]).hypot(cy as f32 + 0.5 - p[1]) < rr { solid[cy as usize * wu + cx as usize] = true; } } } }
         let mut out = vec![false; wu * hu]; let mut q = vec![0usize]; out[0] = true;
         while let Some(c) = q.pop() { let (x, y) = (c % wu, c / wu);
             for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] { if nx < wu && ny < hu { let d = ny * wu + nx; if !out[d] && !solid[d] { out[d] = true; q.push(d); } } } }
         let (mx, my) = ((sx / sm.max(1.0)) as f32, (sy / sm.max(1.0)) as f32);
         let open = (-3..=3).any(|d| out[((my as i32 + d).clamp(0, h - 1) * w + (mx as i32).clamp(0, w - 1)) as usize]);
         if open && opened.is_none() { opened = Some(k); }
+        // COOK_MAP=x0,y0,x1,y1: 그 칸 범위를 글자로 찍는다 (#=멀쩡한 강철, %=깨진 강철, l=휨 계산 강철, W=바닥, o=조직, *=밖으로 센 조직, .=빈 칸이고 밖)
+        if let Ok(v) = std::env::var("COOK_MAP") { let b: Vec<i32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); if b.len() == 4 && k >= 1 {
+            let mut g = vec![vec![' '; (b[2] - b[0]) as usize]; (b[3] - b[1]) as usize];
+            for (j, r) in g.iter_mut().enumerate() { for (i, c) in r.iter_mut().enumerate() { if out[((b[1] + j as i32) * w + b[0] + i as i32) as usize] { *c = '.'; } } }
+            for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] < 0.5 { continue; } let (x, y) = (p[0] as i32, p[1] as i32); if x < b[0] || y < b[1] || x >= b[2] || y >= b[3] { continue; }
+                let m = q[0] as usize; let f = r[1] as i32; let c = &mut g[(y - b[1]) as usize][(x - b[0]) as usize];
+                if m == st { *c = if f & crate::engine::F_BROKEN != 0 { '%' } else if f & crate::engine::F_LSM != 0 { 'l' } else { '#' }; } else if m == wall { *c = 'W'; } else if ids.contains(&m) && !"#%lW".contains(*c) { *c = if out[(y * w + x) as usize] { '*' } else { 'o' }; } }
+            println!("지도 f{k}"); for r in g { println!("{}", r.into_iter().collect::<String>()); } } }
         let mut leak: std::collections::BTreeMap<String, usize> = Default::default(); let (mut nout, mut ntis, mut exl) = (0, 0, 0); let mut fast = 0f32;
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = q[0] as usize; if m == ex { exl += 1; }
             let base = if e.db.mats[m].kind >= 3 && q[3] > 0.5 { q[3] as usize } else { m }; if !ids.contains(&base) && !ids.contains(&m) { continue; } ntis += 1;

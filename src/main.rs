@@ -13,7 +13,7 @@ mod airwave;
 mod armor;
 mod bounce;
 mod cannon;
-mod cookoff;
+mod cookoff; mod depthtest;
 mod capture;
 mod propgas;
 mod circuit;
@@ -290,7 +290,6 @@ impl App {
                 ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
                 let mut pb = self.eng.joint_auto;
                 if ui.checkbox(&mut pb, "금속판 휨").on_hover_text("탄에 맞은 연성 금속(강철·알루미늄·구리 등)이 휘고 찢어져요.\n범위는 정해 두지 않아요: 탄이 닿은 데서 시작해 힘이 항복에 가까운 데까지 번져요.\n끄면 예전처럼 구멍만 나요").changed() { self.eng.set_plate_bend(pb); }
-                ui.checkbox(&mut self.eng.heavy_target, "무거운 표적").on_hover_text("쏘는 순간 탄 길에서 처음 맞는 고체 덩어리를 무겁게 해요. 배수는 깊이 비(표적 가장 긴 쪽 ÷ 탄 지름): 앞뒤 깊이가 있는 진짜 전차처럼.\n2D 한 장이라 가벼운 전차가 포탄에 뒤집혀 날아가던 것을 막아요. 쪼개진 조각도 무거운 채로 남아요.\n한 번 무거워진 덩어리는 장면을 다시 불러올 때까지 무거워요");
                 ui.separator();
                 self.eng.circuit.ui(ui);
                 self.eng.world.ui(ui);
@@ -875,6 +874,7 @@ fn probe() {
     }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if sc == "undoair" { snapshot::probe_air(&mut e); return; } if sc == "det" { detspread::probe(&mut e); return; } if sc == "cannon" { cannon::probe(&mut e); return; }
+        if sc == "depth" { depthtest::probe(&mut e); return; }
         if sc == "cook" { cookoff::probe(&mut e); return; }
         if sc == "slide" { cannon::slide(&mut e); return; }
         if sc == "climb" { cannon::climb(&mut e); return; }
