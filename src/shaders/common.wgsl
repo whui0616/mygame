@@ -15,7 +15,7 @@ const F_LSM: i32 = 32768;   // 판 입자 (lsm.wgsl: 입자 단위 겹침 영역
 const F_HARDC: i32 = 65536;
 // phys: 이 덩어리 입자가 xfer[3NP+i]에 (실제로 주고받은 충격량 xy, 벽·고정 입자와의 접촉 dp 평균 zw)를 썼다. gsum이 읽어
 // 실제 충격량은 나누지 않고 더하고, 벽 접촉 몫은 벽 접촉 입자 수로 따로 나눈다 (덩어리끼리 맞닿은 몫(S.zw)과 섞어 평균하면 서로 묽어져 운동량이 샜다)
-const F_DPX: i32 = 131072;
+const F_DPX: i32 = 131072; const F_ANCF: i32 = 524288;   // F_ANCF: 이번 단계에 휘는 판이 닻으로 힘을 넘김 (heavy.wgsl이 판을 때린 깊이로 센다)
 // phys: 화약 가스(M_PGAS)가 다 타고 퍼져 된 연기. 흑색화약 찌꺼기(탄산·황산칼륨 알갱이)라 희고 짙으며 오래 떠 있다 (fxdraw가 희고 퍼지는 구름으로 그린다)
 const F_PSMOKE: i32 = 262144;
 // 화약 가스(M_PGAS) 중 무연화약(M_SPOW)에서 온 것: 연소 값을 EX(M_SPOW)에서 읽고, 다 타면 흰 화약 연기 대신 옅은 연기가 된다
@@ -23,7 +23,7 @@ const F_SPG: i32 = 1048576;
 // 홀로 나는 빠른 낱개 조각(이웃 없음): phys가 이번 단계에 칸 격자를 보며 여러 걸음 나아갔다. 세부 단계 쪼갬 속도(sleep)에서 뺀다
 const F_FLASH: i32 = 8388608;   // FLASH_BURN: 이 금속 조각에 섞인 미세 가루가 이미 불붙어 탔다 (한 번만)
 const F_MUSH: i32 = 4194304;   // MUSH_DUCT: 단단한 금속판에 버섯처럼 퍼져 덩어리에서 빠진 무른 탄 입자 (SPLASH_DBG 표시와 같은 비트, 시험 스위치끼리라 같이 안 씀)
-const F_SOLO: i32 = 2097152;   // 262144는 화약 연기(F_PSMOKE), 524288은 무거운 표적(F_HEAVY), 1048576은 무연화약 가스(F_SPG)
+const F_SOLO: i32 = 2097152;   // 262144는 화약 연기(F_PSMOKE), 524288은 F_ANCF, 1048576은 무연화약 가스(F_SPG)
 const T_NONE: i32 = 0; const T_HEAT: i32 = 1; const T_COOL: i32 = 2; const T_SETT: i32 = 3; const T_PIN: i32 = 4; const T_UNPIN: i32 = 5;
 const T_PAINT: i32 = 6; const T_UNPAINT: i32 = 7; const T_ZAP: i32 = 8; const T_FIRE: i32 = 9; const T_ERASE: i32 = 10;
 const T_ATTRACT: i32 = 11; const T_REPEL: i32 = 12; const T_VORTEX: i32 = 13; const T_MIX: i32 = 14; const T_WELD: i32 = 15; const T_REPLACE: i32 = 16;

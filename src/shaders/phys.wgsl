@@ -300,7 +300,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 새 입자(F_FRESH)·용접(F_WELD)은 첫 단계에 옆 입자와 결합을 맺는다. 일시정지 중(도구만 먹는 멈춘 단계)에는 결합을 찾지 않으니 표시를 지우지 않고
   // 재생할 때까지 둔다 (멈춘 채 그리고 도구를 쓰면 결합 없이 표시만 지워져, 핀을 뽑으면 낱알로 흩어졌다)
   let keepNew = select(0, F_FRESH | F_WELD, u.freeze > 0.5);
-  var fl = fl0 & ~F_SOLO & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | F_XFER | F_XFER2 | F_DETGO | F_HARDC | F_DPX | select(0, F_FISS, u.fs == 1)) & ~keepNew);
+  var fl = fl0 & ~F_SOLO & ~((F_FRESH | F_DET | F_FUSE | F_WELD | F_VAPOR | F_XFER | F_XFER2 | F_DETGO | F_HARDC | F_DPX | F_ANCF | select(0, F_FISS, u.fs == 1)) & ~keepNew);
   var pinned = (fl & F_PIN) != 0; let broken = (fl & F_BROKEN) != 0;
   let fixedMat = m7.y > 0.5; let infinite = HD > 1e5;
   var pos = P.xy; var vel = P.zw;
@@ -1716,7 +1716,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (dot(dpL, dpL) > 0.0) { if (grp > 0.5 && inBody && LSM_FULL) { dpLE = dpL; dpo += dpL * 1e-6; } else if (grp > 0.5 && inBody && LSM_EXACT) { dpLE = dpL / max(textureLoad(tGS2, gTex(grp), 0).w, 1.0); dpo += dpL * 1e-6; } else { dpo += dpL; } }
   var dpE = dpLE;
   // 판 계산(mpm.wgsl)이 닻 입자에 남긴 판 하중: 실제 충격량으로 덩어리에 (표시 z = 1e30)
-  if ((fl0 & F_DPX) != 0) { let xm = xfer[3 * XNP() + i]; if (xm.z > 1e29) { dpE += xm.xy; } }
+  if ((fl0 & F_DPX) != 0) { let xm = xfer[3 * XNP() + i]; if (xm.z > 1e29) { dpE += xm.xy; fl |= F_ANCF; } }
   // 덩어리 쌍 열(ebH)·짓누르는 일은 위에서 T에 dTe를 더한 뒤라 따로 모아 끝에서 더한다
   var lateQ = 0.0;
   if (ebH > 0.0) { let q = ebH / max(dpN, 1.0) / max(Ci, 0.1); if (LATE_HEAT) { lateQ += q; } edAdd(17u, ebH / max(dpN, 1.0)); }

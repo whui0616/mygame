@@ -1,44 +1,42 @@
-//! 무거운 덩어리 시험 (shaders/heavy.wgsl): HEAVY_G=덩어리 번호, HEAVY_K=배수. 그 덩어리 뒤에 질량 (K−1)배의 숨은 무게가 붙어
-//! 같이 움직인다고 보고 세부 단계마다 덩어리 속도 변화를 1/K로 줄인다 (gsum 다음, shape 앞). 없으면 아무것도 안 한다.
+//! 깊이 무게 (shaders/heavy.wgsl): 모든 덩어리는 자기 모양의 짧은 쪽 폭만큼 화면 앞뒤로 이어져 있다고 보고, 부딪힌 충격을 겹친 깊이만큼만
+//! 몸 전체 운동으로 받는다 (gsum 다음, shape 앞). 쏠 때 표적을 고르지 않는다. DEPTH_MASS=0이면 끔(비교용)
 use eframe::wgpu;
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct HU { ngroups: u32, jon: u32, k: f32, gdt: f32, hg: f32, count: u32, p1: f32, p2: f32, kt: f32, q1: f32, q2: f32, q3: f32 }
+struct HU { ngroups: u32, on: u32, k: f32, gdt: f32, jon: u32, count: u32, dv0: f32, tis: f32 }
 
-pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, pub k: f32, pub kt: f32, pub hg: f32, pub active: bool }
+pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, ld: wgpu::Buffer, n: usize, k: f32, on: bool }
 impl Heavy {
-    pub fn new(d: &wgpu::Device, consts: &str, gs: [&wgpu::TextureView; 6], jd: &wgpu::Buffer, st: [&wgpu::Buffer; 2], gsw: u32) -> Option<Self> {
-        // HEAVY_G가 없으면 꺼진 채(active false, 돌지 않음)로 만들어 두고, 게임 안 "무거운 표적"이 덩어리를 고르면 켠다
-        let env_g = std::env::var("HEAVY_G").ok().and_then(|v| v.parse::<f32>().ok());
-        // HEAVY_TISSUE=1: 인체 조직 입자를 늘 무겁게(배수 HEAVY_TK, 기본 25 = 몸 깊이 약 25 cm / 2D 한 장 1 cm)
-        let tissue = tissue_on();
-        let hg = env_g.unwrap_or(0.0);
-        let k = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if tissue && env_g.is_none() { std::env::var("HEAVY_TK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(25.0) } else { 100.0 }).max(1.0);
+    /// gs: 덩어리 합 0~6, st: shape가 읽는 입자 버퍼
+    pub fn new(d: &wgpu::Device, consts: &str, gs: [&wgpu::TextureView; 7], jd: &wgpu::Buffer, st: &wgpu::Buffer, grid: &wgpu::Buffer, gsw: u32) -> Self {
+        let n = (gsw * gsw) as usize;
+        let k = std::env::var("HEAVY_TK").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(25.0).max(1.0);
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("heavy"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\n{}", include_str!("shaders/heavy.wgsl")).into()) });
-        let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy"), layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
-        let pm = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy_mark"), layout: None, module: &m, entry_point: Some("mark"), compilation_options: Default::default(), cache: None });
-        let hflag = d.create_buffer(&wgpu::BufferDescriptor { label: Some("heavy_flag"), size: (gsw * gsw) as u64 * 4, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
-        let hv = d.create_buffer(&wgpu::BufferDescriptor { label: Some("heavy_hv"), size: (gsw * gsw) as u64 * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let cp = |e: &str| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("heavy"), layout: None, module: &m, entry_point: Some(e), compilation_options: Default::default(), cache: None });
+        let (p, pm) = (cp("main"), cp("mark"));
+        let sb = |l: &str, sz: usize| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: sz as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let (hf, hv) = (sb("heavy_hf", n * 12), sb("heavy_hv", n * 16)); let ld = sb("heavy_ld", (n + crate::engine::NP as usize) * 4);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("heavy_u"), size: std::mem::size_of::<HU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let tv = |i: usize| wgpu::BindingResource::TextureView(gs[i]);
         let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("heavy"), layout: &p.get_bind_group_layout(0), entries: &[
-            be(0, wgpu::BindingResource::TextureView(gs[0])), be(1, wgpu::BindingResource::TextureView(gs[1])), be(2, wgpu::BindingResource::TextureView(gs[2])),
-            be(3, wgpu::BindingResource::TextureView(gs[3])), be(4, wgpu::BindingResource::TextureView(gs[4])), be(5, wgpu::BindingResource::TextureView(gs[5])),
-            be(6, jd.as_entire_binding()), be(7, hv.as_entire_binding()), be(8, ub.as_entire_binding()), be(11, hflag.as_entire_binding()) ] });
+            be(0, tv(0)), be(1, tv(1)), be(2, tv(2)), be(3, tv(4)), be(4, tv(5)), be(5, tv(6)), be(12, tv(3)),
+            be(6, jd.as_entire_binding()), be(7, hv.as_entire_binding()), be(8, ub.as_entire_binding()), be(11, hf.as_entire_binding()), be(13, ld.as_entire_binding()) ] });
         let gm = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("heavy_mark"), layout: &pm.get_bind_group_layout(0), entries: &[
-            be(8, ub.as_entire_binding()), be(9, st[1].as_entire_binding()), be(10, st[0].as_entire_binding()), be(11, hflag.as_entire_binding()) ] });
-        if env_g.is_some() { eprintln!("무거운 덩어리 시험: 덩어리 {hg} ×{k}"); }
-        // 표적 배수(kt): HEAVY_G·HEAVY_K로 고른 덩어리와 게임 안 "무거운 표적". 몸 조직 배수(k, HEAVY_TK 25)와 따로 (예전엔 하나를 같이 써서 무거운 표적이 25배였다)
-        let kt = std::env::var("HEAVY_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(100.0).max(1.0);
-        Some(Self { p, pm, gm, g, ub, hv, k, kt, hg, active: env_g.is_some() || tissue })
+            be(7, hv.as_entire_binding()), be(8, ub.as_entire_binding()), be(9, st.as_entire_binding()), be(10, grid.as_entire_binding()), be(11, hf.as_entire_binding()), be(13, ld.as_entire_binding()) ] });
+        Self { p, pm, gm, g, ub, hv, ld, n, k, on: std::env::var("DEPTH_MASS").map(|v| v != "0").unwrap_or(true) }
     }
-    pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32) {
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, jon: jon as u32, k: self.k, gdt, hg: self.hg, count, p1: if std::env::var("HEAVY_FALL").is_ok() { 1.0 } else { 0.0 }, p2: if tissue_on() { 1.0 } else { 0.0 }, kt: self.kt, ..Default::default() }));
+    /// dv0: 접촉 충격량 없이도 맞은 것으로 볼 입자 속도 차이 (칸/세부 단계)
+    pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32, dv0: f32) {
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, on: self.on as u32, k: self.k, gdt, jon: jon as u32, count, dv0, tis: if tissue_on() { 1.0 } else { 0.0 } }));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         cp.set_pipeline(&self.pm); cp.set_bind_group(0, &self.gm, &[]); cp.dispatch_workgroups(wg.max(1), 1, 1);
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(wgg.max(1), 1, 1);
     }
-    #[allow(dead_code)] pub fn hv(&self) -> &wgpu::Buffer { &self.hv }
+    /// 장면을 지우거나 되돌릴 때: 지난 속도를 잊는다
+    pub fn reset(&self, q: &wgpu::Queue) { q.write_buffer(&self.hv, 0, &vec![0u8; self.n * 16]); q.write_buffer(&self.ld, 0, &vec![0u8; (self.n + crate::engine::NP as usize) * 4]); }
+    /// 덩어리 g의 속도를 밖에서 바꿀 때(발사): 지난 속도를 잊는다
+    pub fn forget(&self, q: &wgpu::Queue, g: f32) { q.write_buffer(&self.hv, (g.round().max(0.0) as u64 % self.n as u64) * 16, &[0u8; 16]); }
 }
 
 pub fn tissue_on() -> bool { std::env::var("HEAVY_TISSUE").map(|v| v != "0").unwrap_or(true) }
