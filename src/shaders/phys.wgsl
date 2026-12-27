@@ -1590,11 +1590,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let o = ri(aux);
       if (o <= 0) { die = true; } else if (T > MT(o, 2).x + 1.0) { if (ri(MT(o, 0).x) == 3) { newMat = o; } else { newMat = M_MOLTEN; aux = f32(o); } }
     }
+    let hyperB = HYPER_V > 0.0 && kind == 1 && grp > 0.5 && (fl & F_BROKEN) == 0 && max(length(P.zw), length(vel)) >= ms2c(HYPER_V);   // 초고속 탄 몸 (common.wgsl HYPER_V)
     if (newMat < 0 && m10.w > 0.0 && mat != M_MOLTEN && mat != M_VAPOR && aux > 6.0) { die = true; }
     if (newMat < 0 && m10.x != 0.0) {
       if (kind == 3 && mat != M_MOLTEN && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
       else if (kind == 4 && mat != M_VAPOR && T < m10.x - 2.0) { newMat = M_MOLTEN; aux = f32(mat); }
-      else if (kind <= 2 && m2.x <= 0.0 && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
+      else if (kind <= 2 && !hyperB && m2.x <= 0.0 && T > m10.x) { newMat = M_VAPOR; aux = f32(mat); }
     }
     // 액체 원소(수은, 브로민)는 녹는점 아래에서 언다
     if (newMat < 0 && kind == 3 && mat != M_MOLTEN && m2.x != 0.0 && T < m2.x - 1.0) { newMat = M_FROZEN; aux = f32(mat); }
@@ -1606,7 +1607,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (newMat < 0 && mat == M_MOLTEN && baseMat == M_DU && !wetNear && hq(i, 29) < select(0.0003, 0.03, length(vel) > 0.05) * dt) { newMat = M_DUFRAG; }
     if (wreact && newMat < 0) { fl |= F_DET; aux = 1000.0 + f32(baseMat); newMat = M_FIRE; T = max(T, 900.0); }
     // 성형 작약 분류(F_JET)는 녹는점 근처에서도 늘어나는 금속 줄기로 남는다
-    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
+    if (newMat < 0 && kind <= 2 && m2.x > 0.0 && T > m2.x && mat != M_MOLTEN && mat != M_FROZEN && (fl & F_JET) == 0 && !hyperB) { newMat = M_MOLTEN; aux = select(f32(mat), m2.y, m2.y > 0.5); }
     if (mat == M_CELL && (u.step % 32) == 0) { elec = 20.0; }
     if (m3.w > 0.5) {
       if (elec >= 16.5) { T += m4.x; }
