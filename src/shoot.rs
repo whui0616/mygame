@@ -817,8 +817,8 @@ impl Shooter {
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, gold)));
             let dir = if deg.abs() < 0.5 { "수평".to_string() } else if deg > 0.0 { format!("+{:.1}° 위로", deg) } else { format!("{:.1}° 아래로", deg) };
             p.text(to(x, y) + egui::vec2(side * 14.0, 6.0), al_t, format!("각도 {dir} · {}쪽", if side > 0.0 { "오른" } else { "왼" }), egui::FontId::monospace(16.0), gold);
-            // 판 휨이 켜져 있으면 이 탄이 맞을 판 중 휘게 바꿀 자리를 하늘색으로 미리 보여 준다 (쏠 때 plate_aim과 같은 규칙)
-            if e.plate_bend_live() { self.plate_preview(p, &to, e, dx / l, dy / l, sp, scale); }
+            // 시험(PLATE_SHOW): 판 계산으로 바꿀 자리를 하늘색으로 미리 보여 준다
+            if e.plate_bend_live() && std::env::var("PLATE_SHOW").is_ok() { self.plate_preview(p, &to, e, dx / l, dy / l, sp, scale); }
         }
     }
 }

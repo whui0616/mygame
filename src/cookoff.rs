@@ -12,13 +12,15 @@ pub fn probe(e: &mut Engine) {
     let (x0, x1, y1) = (w / 2 - 60, w / 2 + 60, h - 5); let y0 = y1 - 60;
     let hull = e.new_group();
     for y in y0..=y1 { for x in x0..=x1 { if x < x0 + t || x > x1 - t || y < y0 + t || y > y1 - t { e.spawn(x as f32 + 0.5, y as f32 + 0.5, st, SpawnOpt { group: hull, ..Default::default() }); } } }
-    let ids: Vec<usize> = TISSUE.iter().map(|k| e.db.id(k)).collect();
+    let mut ids: Vec<usize> = TISSUE.iter().map(|k| e.db.id(k)).collect();
+    let frag = std::env::var("COOK_SHOT").ok().map(|k| e.db.id(&k)); if let Some(m) = frag { if m != st { ids.push(m); } }
     for cx in [w / 2 - 30, w / 2 + 30] { let g = e.new_group();
         for y in y1 - t - 40..=y1 - t { for dx in -7i32..=7 { let a = dx.abs().max(7 - (y - (y1 - t - 40)).min(7)); // 겉부터 피부 지방 근육, 속에 피와 뼈
             let m = match a { 7 => ids[0], 6 => ids[1], 1 | 2 => ids[5], 0 => ids[3], _ => ids[2] };
             e.spawn((cx + dx) as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt { group: g, ..Default::default() }); } } }
     let ey = y1 - t - n;
     for x in 0..n { for y in 0..n { let hot = x == 0 && y == 0; e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, ex, SpawnOpt { temp: if hot { Some(3000.0) } else { None }, ..Default::default() }); } }
+    if let Some(m) = frag { for x in -2..n + 2 { for y in -2..n { if x < 0 || x >= n || y < 0 { e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, m, SpawnOpt { flags: crate::engine::F_BROKEN, ..Default::default() }); } } } }
     let mut worst = 0usize; let mut opened = None;
     let speed = env("COOK_DT", 0.0);
     let who = std::env::var("COOK_WHO").is_ok(); let mut prev: Vec<([f32; 4], bool)> = Vec::new();

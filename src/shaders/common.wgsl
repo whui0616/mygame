@@ -71,6 +71,8 @@ const WT_LV: f32 = 2.0;
 const WT_ALL: bool = true;
 const WT_PENOK: bool = true;
 const WT_FAST: bool = true;
+// 시험(기본 끔): 금속 파편·녹은 금속까지. 금속은 이 규칙 없이도 유폭 차체 밖 0알이고, 켜면 탄 앞 부스러기가 판과 탄 사이에 끼어 포탄 800이 강철 8칸을 못 뚫는다
+const WT_ALLMAT: bool = false;
 const CELL_M: f32 = 0.0109;
 
 // 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,
