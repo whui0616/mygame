@@ -14,6 +14,8 @@ const RHO: f64 = 7.85e-3 / (CELL_M * CELL_M * CELL_M);
 
 pub struct Mpm {
     ctr: wgpu::Buffer, nw: u64, pub prof: u32,
+    /// 번지기 앞 단계 [near, grow] (mpm.wgsl)
+    pg: [(wgpu::ComputePipeline, wgpu::BindGroup); 2], al: wgpu::Buffer, fresh: bool,
     p: wgpu::ComputePipeline, g: wgpu::BindGroup, ub: wgpu::Buffer, lst: wgpu::Buffer, ms: wgpu::Buffer,
     /// 판으로 바꾼 입자 (번호, 덩어리). 목록에서 빼지 않고 되돌린 것은 GPU 상태로 끈다 (장면을 지울 때 비움)
     pub items: Vec<(u32, u32)>,
@@ -35,7 +37,10 @@ impl Mpm {
         let dev = ((d.limits().max_compute_workgroup_storage_size as u64).saturating_sub(256) / 12).clamp(64, 8192);
         let cap = std::env::var("MPM_NW").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or((32768 - 256) / 12);
         let nw = if cap == 0 { dev } else { dev.min(cap) };
-        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\nconst NW: u32 = {nw}u;\nconst SUP_ZETA: f32 = {:.4};\nconst SUP_HARD: f32 = {:.4};\nconst SUP_TEAR: f32 = {:.4};\n{}", std::env::var("PLATE_ZETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("PLATE_HARD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(10.0), std::env::var("PLATE_TEAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9), include_str!("shaders/mpm.wgsl")).into()) });
+        // 번지기: YV = 닿은 금속이 항복하는 충돌 속도(항복 변형률 × 탄성파 속도, 기본 25 m/s, 칸/초로). YK = 가장자리 강체 입자가 받은 응력이 항복의 이 배수를 넘으면 그 입자도 휜다
+        let ev = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(v);
+        let (yv, yk) = (ev("MPM_YSTRAIN", 0.005) * ev("MPM_C", 5000.0) / CELL_M, ev("PLATE_YK", 0.5));
+        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\nconst NW: u32 = {nw}u;\nconst YV: f32 = {:.1};\nconst YK: f32 = {:.4};\nconst SUP_ZETA: f32 = {:.4};\nconst SUP_HARD: f32 = {:.4};\nconst SUP_TEAR: f32 = {:.4};\n{}", yv, yk, std::env::var("PLATE_ZETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("PLATE_HARD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(10.0), std::env::var("PLATE_TEAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9), include_str!("shaders/mpm.wgsl")).into()) });
         let sb = |l: &str, n: u64, extra: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: n.max(16), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra, mapped_at_creation: false });
         let nodes = w as u64 * h as u64;
         let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::empty());
@@ -46,11 +51,15 @@ impl Mpm {
         let ctr = sb("mpm_ctr", 256, wgpu::BufferUsages::COPY_SRC);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("mpm_u"), size: std::mem::size_of::<MU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("mpm"), layout: None, module: &m, entry_point: Some("step"), compilation_options: Default::default(), cache: None });
+        let al = sb("mpm_al", MAXP as u64 * 4 + 64, wgpu::BufferUsages::COPY_SRC); let mk = sb("mpm_mk", nodes * 8, wgpu::BufferUsages::empty());
         let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mpm"), layout: &p.get_bind_group_layout(0), entries: &[
-            ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(4, &gr), ent(5, &stp), ent(6, &nl), ent(7, &ctr), ent(8, &ub), ent(9, xfer),
+            ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(4, &gr), ent(5, &stp), ent(6, &nl), ent(7, &ctr), ent(8, &ub), ent(9, xfer), ent(10, &al),
         ] });
+        let pre = |n: &str, es: &[wgpu::BindGroupEntry<'_>]| { let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(n), layout: None, module: &m, entry_point: Some(n), compilation_options: Default::default(), cache: None });
+            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(n), layout: &p.get_bind_group_layout(0), entries: es }); (p, g) };
+        let pg = [pre("near", &[ent(1, st), ent(2, &lst), ent(3, &ms), ent(8, &ub), ent(11, &mk)]), pre("grow", &[ent(1, st), ent(2, &lst), ent(3, &ms), ent(8, &ub), ent(10, &al), ent(11, &mk)])];
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
-        Self { ctr, nw, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+        Self { ctr, nw, pg, al, fresh: true, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 0.35) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
             heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default(), sup: [0.0; 2], sup_t: 0.0 }
     }
@@ -88,17 +97,22 @@ impl Mpm {
     }
     pub fn live(&self) -> bool { !self.items.is_empty() }
     /// 장면을 지울 때
-    pub fn reset(&mut self) { self.items.clear(); }
+    pub fn reset(&mut self) { self.items.clear(); self.fresh = true; }
     /// 판 하나(입자 번호들, 덩어리 번호)를 판 입자로. 자리가 없으면 false
     pub fn add(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add_graded(q, mem, g, &[]) }
     /// add와 같되 자리마다 깊이 받침(굳기 κ·탄성 한계 w_y)에 배수 gr[j]를 곱한다 (비면 1): 닻 고리 쪽으로 갈수록 서서히 굳게 해 고리에서 꺾이지 않게
-    pub fn add_graded(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32]) -> bool {
+    pub fn add_graded(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32]) -> bool { self.add_state(q, mem, g, gr, 0.0) }
+    /// 표적의 연성 금속 입자를 '대기'로 올린다: 강체 그대로 있다가 날아온 것이 닿거나 이웃 판 입자가 준 응력이 항복에 가까워지면 셰이더(grow)가 판 입자로 바꾼다
+    pub fn add_waiting(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32]) -> bool { self.add_state(q, mem, g | 0x4800_0000, gr, 4.0) }
+    /// 날아가는 것(탄)의 입자: 판 입자가 되지 않고, 덩어리 g의 대기 입자를 닿는 자리에서 깨우기만 한다
+    pub fn add_strikers(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add_state(q, mem, g, &[], 5.0) }
+    fn add_state(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32], w: f32) -> bool {
         if self.items.len() + mem.len() > MAXP as usize { return false; }
         let k0 = self.items.len();
         let l: Vec<[u32; 2]> = mem.iter().map(|&s| [s, g]).collect();
         q.write_buffer(&self.lst, k0 as u64 * 8, bytemuck::cast_slice(&l));
         // 자리마다 7칸: F, C, x·v, 적은 속도·εp·상태, 세부 단계 시작 자리, 깊이 방향 받침(쉼 자리 xy, κ, 탄성 한계 w_y), 잠든 자리
-        let mut z = vec![[0.0f32; 4]; mem.len() * 7]; for j in 0..mem.len() { z[j * 7 + 4] = [0.0, 0.0, self.sup_t, 0.0]; let f = gr.get(j).copied().unwrap_or(1.0); z[j * 7 + 5] = [0.0, 0.0, self.sup[0] * f, self.sup[1] * f]; }
+        let mut z = vec![[0.0f32; 4]; mem.len() * 7]; for j in 0..mem.len() { z[j * 7 + 3] = [0.0, 0.0, 0.0, w]; z[j * 7 + 4] = [0.0, 0.0, self.sup_t, 0.0]; let f = gr.get(j).copied().unwrap_or(1.0); z[j * 7 + 5] = [0.0, 0.0, self.sup[0] * f, self.sup[1] * f]; }
         q.write_buffer(&self.ms, k0 as u64 * 112, bytemuck::cast_slice(&z));
         self.items.extend(mem.iter().map(|&s| (s, g)));
         true
@@ -106,16 +120,14 @@ impl Mpm {
     /// 이미 판 입자인 덩어리 g의 깊이 받침(κ·w_y)을 지금 받침값(set_support) × f(입자 번호)로 다시 쓴다 (쉼 자리 xy는 그대로)
     pub fn regrade(&self, q: &wgpu::Queue, g: u32, f: &dyn Fn(u32) -> f32) {
         for (k, it) in self.items.iter().enumerate() {
-            if it.1 & 0x8000_0000 != 0 || it.1 & 0x0fff_ffff != g { continue; }
+            if it.1 & 0x8000_0000 != 0 || it.1 & 0x07ff_ffff != g { continue; }
             let m = f(it.0); q.write_buffer(&self.ms, k as u64 * 112 + 5 * 16 + 8, bytemuck::cast_slice(&[self.sup[0] * m, self.sup[1] * m]));
         }
     }
     /// 덩어리 g(None이면 모두)를 다시 강체로
-    /// 큰 구조의 맞는 자리 둘레만 판으로 바꿀 때: 둘레 고리의 강체 입자를 닻으로 (판 덩어리 g에 딸림, 맨 위 비트로 표시)
-    pub fn add_anchors(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add(q, mem, g | 0x8000_0000) }
     pub fn remove(&mut self, q: &wgpu::Queue, g: Option<u32>) {
         for (k, it) in self.items.iter().enumerate() {
-            if g.is_none_or(|x| x == it.1 & 0x0fff_ffff) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
+            if g.is_none_or(|x| x == it.1 & 0x07ff_ffff) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
         }
     }
     /// 목록 자리 ks를 자유 판으로 표시한다 (맞은 뒤 잠들면 셰이더가 강체로 되돌림)
@@ -130,6 +142,7 @@ impl Mpm {
     /// sub_dt: 세부 단계 시간 비율(슬로모션·쪼갬), sub: 초당 세부 단계 기준(60·sub)
     pub fn prepare(&mut self, q: &wgpu::Queue, sub_dt: f32, sub: f32) {
         if !self.live() { return; }
+        if self.fresh { self.fresh = false; q.write_buffer(&self.al, 0, &[0u8; 16]); }
         let sdt = if sub_dt <= 0.0 || sub_dt >= 1.0 { 1.0 } else { sub_dt } as f64;
         let vs = 60.0 * sub as f64;
         let t = sdt / vs;   // 세부 단계 하나의 실제 시간 (초)
@@ -154,6 +167,7 @@ impl Mpm {
         if !self.live() { return; }
         // 시간 재기용 MPM_PROF: 1 = 판 계산을 아예 안 돌림, 2 = 돌리되 작은 단계 0번 (고정 비용만)
         if self.prof == 1 { return; }
+        for (p, g) in &self.pg { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups((self.items.len() as u32).div_ceil(64), 1, 1); }
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(1, 1, 1);
     }
 }

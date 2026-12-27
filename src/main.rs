@@ -289,7 +289,7 @@ impl App {
                 ui.add(egui::Slider::new(&mut self.eng.sub_steps, 4..=64).text("세부 단계"));
                 ui.checkbox(&mut self.eng.rigid, "강체 덩어리");
                 let mut pb = self.eng.joint_auto;
-                if ui.checkbox(&mut pb, "금속판 휨").on_hover_text("쏠 때 탄 길에서 처음 맞는 연성 금속(강철·알루미늄·구리 등)을 연속체(MPM)로 바꿔 휘고 찢어지게 해요.\n곧은 판은 통째로, 전차처럼 큰 구조는 맞을 자리 둘레만. 두꺼운 판은 탄 크기 마개가 빠지고 둘레가 말려요.\n끄면 예전처럼 구멍만 나요").changed() { self.eng.set_plate_bend(pb); }
+                if ui.checkbox(&mut pb, "금속판 휨").on_hover_text("탄에 맞은 연성 금속(강철·알루미늄·구리 등)이 휘고 찢어져요.\n범위는 정해 두지 않아요: 탄이 닿은 데서 시작해 힘이 항복에 가까운 데까지 번져요. 두꺼운 판은 탄 크기 마개가 빠지고 둘레가 말려요.\n끄면 예전처럼 구멍만 나요").changed() { self.eng.set_plate_bend(pb); }
                 ui.checkbox(&mut self.eng.heavy_target, "무거운 표적").on_hover_text("쏘는 순간 탄 길에서 처음 맞는 고체 덩어리를 무겁게 해요. 배수는 깊이 비(표적 가장 긴 쪽 ÷ 탄 지름): 앞뒤 깊이가 있는 진짜 전차처럼.\n2D 한 장이라 가벼운 전차가 포탄에 뒤집혀 날아가던 것을 막아요. 쪼개진 조각도 무거운 채로 남아요.\n한 번 무거워진 덩어리는 장면을 다시 불러올 때까지 무거워요");
                 ui.separator();
                 self.eng.circuit.ui(ui);
