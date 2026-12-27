@@ -7,7 +7,7 @@ use eframe::wgpu;
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct MU { n: u32, iters: u32, dti: f32, vs: f32, mu: f32, la: f32, ys: f32, fail: f32, sdt: f32, stamp: u32, heat: f32, pinf: f32, vol: f32, q1: f32, q2: f32, q3: f32 }
 /// 판 입자 최대 수
-pub const MAXP: u32 = 32768;
+pub const MAXP: u32 = 131072;
 const CELL_M: f64 = 0.0109;
 /// 강철 한 칸 질량(7.85 g)을 칸 부피로 나눈 밀도 (kg/m³)
 const RHO: f64 = 7.85e-3 / (CELL_M * CELL_M * CELL_M);
@@ -23,10 +23,6 @@ pub struct Mpm {
     pub c: f64, pub nu: f64, pub ystr: f64, pub wake: f64, pub fail: f32, pub maxit: u32, pub cfl: f64, pub heat: f32, pub pinf: f32,
     /// 이번 세부 단계 MPM 작은 단계 수 (확인용)
     pub last_iters: std::cell::Cell<u32>,
-    /// 다음에 넣는 판 입자의 깊이 방향 받침 [κ (1/s²), 탄성 한계 w_y (칸)]. 0이면 없음 (set_support)
-    pub sup: [f32; 2],
-    /// 받침 판 두께 (칸)
-    pub sup_t: f32,
 }
 
 impl Mpm {
@@ -61,7 +57,7 @@ impl Mpm {
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { ctr, nw, pg, al, fresh: true, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 0.35) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
-            heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default(), sup: [0.0; 2], sup_t: 0.0 }
+            heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default() }
     }
     /// 확인용: 판 입자 몇 개의 상태 (F, C, x·v, 적은 속도·εp·상태)
     pub fn dump(&self, d: &wgpu::Device, q: &wgpu::Queue, ks: &[usize]) {
@@ -84,45 +80,32 @@ impl Mpm {
         let r = { let mr = sl.get_mapped_range().unwrap(); let v: &[u32] = bytemuck::cast_slice(&mr); [v[2] as u64, v[3] as u64, v[4] as u64, self.nw] }; if std::env::var("MPM_DBGB").is_ok() { let mr = sl.get_mapped_range().unwrap(); let v: &[u32] = bytemuck::cast_slice(&mr); eprintln!("    깨움 {} 마지막 입자 {} 이유 {} 조용 {} 옮김 {} 큰깨움 {} 잠든 단계 {} 받침열 {} J 소성열 {} J 소산열 {} J 맞음 {} 탄성 {} J 운동 {} J 끌기끔 {}", v[8], v[9], v[10], v[5], v[7], v[11], v[6], v[13] / 1000, v[14] / 1000, v[26] / 1000, v[15], v[27] / 1000, v[28] / 1000, v[29]); let f = |k: usize| v[k] as i32 as f32 / 256.0; eprintln!("    판 계산 에너지 사라짐 누적(음수면 생김) {} J", v[31] as i32); eprintln!("    장부x: 시작(phys) {:.1} 시작(판) {:.1} 끝(평균) {:.1} 끝(판) {:.1} 닻 {:.1}", f(16), f(18), f(20), f(22), f(24)); }
         rb.unmap(); r
     }
-    /// 깊이 방향 받침: 2D 칸 한 줄은 깊이 1 cm 조각이라, 탄 폭만 한 자리를 누르면 실제 판(깊이 방향으로도 이어짐)이 받쳐 주는 몫이 빠진다.
-    /// 그 몫을 판 두께 t, 눌린 자리 크기 ℓ(칸)인 판의 굽힘으로 어림한다: κ = c²t²/(4ℓ⁴) (깊이 방향 굽힘 D·w/ℓ⁴ ÷ ρt),
-    /// 탄성 한계 처짐 w_y = 2·ε_y·ℓ²/t. 넘으면 쉼 자리가 따라가며(소성) 그 일은 열이 된다
-    pub fn set_support(&mut self, t: f32, l: f32) {
-        let kf = std::env::var("PLATE_KF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
-        let wf = std::env::var("PLATE_WF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
-        self.sup_t = t;
-        if kf <= 0.0 || t <= 0.0 || l <= 0.0 { self.sup = [0.0; 2]; return; }
-        let cc = (self.c / CELL_M) as f32;
-        self.sup = [kf * cc * cc * t * t / (4.0 * l.powi(4)), wf * 2.0 * self.ystr as f32 * l * l / t];
-    }
     pub fn live(&self) -> bool { !self.items.is_empty() }
     /// 장면을 지울 때
     pub fn reset(&mut self) { self.items.clear(); self.fresh = true; }
-    /// 판 하나(입자 번호들, 덩어리 번호)를 판 입자로. 자리가 없으면 false
-    pub fn add(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add_graded(q, mem, g, &[]) }
-    /// add와 같되 자리마다 깊이 받침(굳기 κ·탄성 한계 w_y)에 배수 gr[j]를 곱한다 (비면 1): 닻 고리 쪽으로 갈수록 서서히 굳게 해 고리에서 꺾이지 않게
-    pub fn add_graded(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32]) -> bool { self.add_state(q, mem, g, gr, 0.0) }
     /// 표적의 연성 금속 입자를 '대기'로 올린다: 강체 그대로 있다가 날아온 것이 닿거나 이웃 판 입자가 준 응력이 항복에 가까워지면 셰이더(grow)가 판 입자로 바꾼다
-    pub fn add_waiting(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32]) -> bool { self.add_state(q, mem, g | 0x4800_0000, gr, 4.0) }
-    /// 날아가는 것(탄)의 입자: 판 입자가 되지 않고, 덩어리 g의 대기 입자를 닿는 자리에서 깨우기만 한다
-    pub fn add_strikers(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32) -> bool { self.add_state(q, mem, g, &[], 5.0) }
-    fn add_state(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, gr: &[f32], w: f32) -> bool {
+    pub fn add_waiting(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, th: &[f32]) -> bool { self.add_state(q, mem, g | 0x4800_0000, th, 4.0) }
+    /// 날아가는 것(탄)의 입자: 판 입자가 되지 않고, 다른 덩어리의 대기 입자를 닿는 자리에서 깨우기만 한다
+    pub fn add_strikers(&mut self, q: &wgpu::Queue, mem: &[u32]) -> bool { self.add_state(q, mem, 0, &[], 5.0) }
+    /// 깊이 방향 받침: 화면은 깊이 1 cm 조각이라 실제 판이 깊이 방향으로도 이어져 받쳐 주는 몫이 빠진다. 그 몫을 그 자리 판 두께 t(칸)만으로 정한다
+    /// (탄·맞을 자리는 안 봄, 모든 금속 같은 식): 눌린 자리 크기 ℓ = PLATE_SL(2)·t인 판의 굽힘 κ = c²t²/(4ℓ⁴), 탄성 한계 처짐 w_y = 2·ε_y·ℓ²/t. 넘으면 소성(열).
+    /// 크기 PLATE_KF 0.1은 실제 강철판 관통 한계(BRL 식 E = 1.4e9·(지름·두께)^1.5 J, 3칸 판에 납 덩어리·강철막대 약 200 m/s)에 맞춘 값 하나를 모든 금속에 쓴다
+    fn support(&self, t: f32) -> [f32; 2] {
+        let ev = |k: &str, v: f32| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(v);
+        let (kf, l) = (ev("PLATE_KF", 0.1), ev("PLATE_SL", 2.0) * t); if kf <= 0.0 || t <= 0.0 || l <= 0.0 { return [0.0; 2]; }
+        let cc = (self.c / CELL_M) as f32; [kf * cc * cc * t * t / (4.0 * l.powi(4)), ev("PLATE_WF", 1.0) * 2.0 * self.ystr as f32 * l * l / t]
+    }
+    fn add_state(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, th: &[f32], w: f32) -> bool {
         if self.items.len() + mem.len() > MAXP as usize { return false; }
         let k0 = self.items.len();
         let l: Vec<[u32; 2]> = mem.iter().map(|&s| [s, g]).collect();
         q.write_buffer(&self.lst, k0 as u64 * 8, bytemuck::cast_slice(&l));
         // 자리마다 7칸: F, C, x·v, 적은 속도·εp·상태, 세부 단계 시작 자리, 깊이 방향 받침(쉼 자리 xy, κ, 탄성 한계 w_y), 잠든 자리
-        let mut z = vec![[0.0f32; 4]; mem.len() * 7]; for j in 0..mem.len() { z[j * 7 + 3] = [0.0, 0.0, 0.0, w]; z[j * 7 + 4] = [0.0, 0.0, self.sup_t, 0.0]; let f = gr.get(j).copied().unwrap_or(1.0); z[j * 7 + 5] = [0.0, 0.0, self.sup[0] * f, self.sup[1] * f]; }
+        let mut z = vec![[0.0f32; 4]; mem.len() * 7]; let mut memo: std::collections::HashMap<u32, [f32; 2]> = Default::default();
+        for j in 0..mem.len() { z[j * 7 + 3] = [0.0, 0.0, 0.0, w]; if let Some(&t) = th.get(j) { let s = *memo.entry(t.to_bits()).or_insert_with(|| self.support(t)); z[j * 7 + 4] = [0.0, 0.0, t, 0.0]; z[j * 7 + 5] = [0.0, 0.0, s[0], s[1]]; } }
         q.write_buffer(&self.ms, k0 as u64 * 112, bytemuck::cast_slice(&z));
         self.items.extend(mem.iter().map(|&s| (s, g)));
         true
-    }
-    /// 이미 판 입자인 덩어리 g의 깊이 받침(κ·w_y)을 지금 받침값(set_support) × f(입자 번호)로 다시 쓴다 (쉼 자리 xy는 그대로)
-    pub fn regrade(&self, q: &wgpu::Queue, g: u32, f: &dyn Fn(u32) -> f32) {
-        for (k, it) in self.items.iter().enumerate() {
-            if it.1 & 0x8000_0000 != 0 || it.1 & 0x07ff_ffff != g { continue; }
-            let m = f(it.0); q.write_buffer(&self.ms, k as u64 * 112 + 5 * 16 + 8, bytemuck::cast_slice(&[self.sup[0] * m, self.sup[1] * m]));
-        }
     }
     /// 덩어리 g(None이면 모두)를 다시 강체로
     pub fn remove(&mut self, q: &wgpu::Queue, g: Option<u32>) {

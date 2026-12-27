@@ -30,10 +30,8 @@ pub fn sub_s(sub: u32) -> f32 { FRAME_S / sub.max(1) as f32 }
 fn envf0(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 /// FLASH_BURN(기본 켬, =0 끔): 튀어 나간 뜨거운 금속 조각의 미세 가루 연소 (입구 섬광)
 /// VAP_HC=1(시험): 금속 증기·플라스마 열용량을 원래 재질 것으로 (phys heatC와 같게)
-pub fn plug_noaim() -> bool { std::env::var("PLUG_NOAIM").map(|v| v != "0").unwrap_or(false) }
 /// 자동 조준(auto_aim)이 판 휨 표적에서 나온 덩어리(날아가는 마개·조각·맞은 차체)를 탄으로 보지 않음 (기본 켬, AIM_STRUCK=1이면 예전)
 pub fn aim_struck_off() -> bool { std::env::var("AIM_STRUCK").map(|v| v == "0").unwrap_or(true) }
-pub fn mpm_one() -> bool { std::env::var("MPM_ONE").map(|v| v != "0").unwrap_or(false) }
 pub fn vap_hc() -> bool { std::env::var("VAP_HC").map(|v| v != "0").unwrap_or(true) }
 /// BIO_BURN(기본 켬, =0 끔): 인체 조직 연소 (마름 잠열, 불길 번짐)
 pub fn bio_burn() -> bool { std::env::var("BIO_BURN").map(|v| v != "0").unwrap_or(true) }
@@ -131,20 +129,16 @@ pub struct Op {
     pub brush_shape: i32,
     pub grab_idx: i32, pub grab_t: [f32; 2], pub grab_group: f32,
 }
-/// 판 휨 중간안 마개는 무거운 표적(숨은 깊이 무게)을 물려받지 않는다: 마개는 탄 깊이만큼만 뚫려 나온 조각이라 제 질량뿐이다.
-/// 예전엔 쏘는 순간 표적 입자에 F_HEAVY가 먼저 달린 뒤 마개로 떼어져 마개도 깊이 비(전차 ×23)만큼 무거웠다: 실시간 강철막대 300 → 3칸판 잔여 29%(슬로 67%, 끔 82%).
-/// PLUG_HEAVY=1이면 예전
-/// 분화구 팽창(시험, 기본 끔): CRATER=각(도). 중간안 마개가 판 뒷면을 다 빠져나가면 낱개 조각으로 풀고, 탄 축에서 옆 거리(마개 반폭 비)에 비례해
-/// 속도 방향을 바깥으로 최대 이 각만큼 돌린다(크기 그대로라 운동 에너지 같음, 옆 운동량 합은 0으로 맞춤). 실제 판 뒤 파편은 구멍이 벌어지며
-/// 반지름 방향 속도를 받아 수십 도 원뿔로 퍼지는데, 평평한 탄 머리가 마개를 축 방향으로만 밀어 원뿔이 1~6°였다
 fn envf(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d) }
-/// 분화구 팽창 최대 각(도). 기본 30, CRATER=0이면 끔. 속도 비례 문턱은 CRATER_SV0·CRATER_SV1 m/s
-/// (CRATER_V0·CRATER_V1은 armor.wgsl 빠른 탄 구멍 넓히기 CRATER_W의 km/s 값이라 이름을 나눔)
-fn crater_deg() -> f32 { std::env::var("CRATER").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(30.0) }
-fn plug_light() -> f32 { if std::env::var("PLUG_HEAVY").is_ok() { 0.0 } else { 1.0 } }
-/// 판 휨이 탄 하나에 바꿀 것 (plate_plan): 덩어리 g를 통째로(whole), 아니면 대기 입자로 두고 힘을 받은 데부터 휘게
-#[derive(Clone, Debug)]
-pub struct PlatePlan { pub g: i64, pub whole: bool, pub hit: [f32; 2], pub mem: Vec<usize>, pub width: f32, pub mid: Option<[f32; 4]> }
+/// 입자마다 그 자리 금속 두께(칸): 가로·세로·두 대각선으로 이어진 길이 중 가장 짧은 것
+fn thick_at(d: &[[f32; 4]], mem: &[u32]) -> Vec<f32> {
+    let c = |s: u32| { let p = d[s as usize * 8]; (p[0].floor() as i32, p[1].floor() as i32) };
+    let cell: std::collections::HashSet<(i32, i32)> = mem.iter().map(|&s| c(s)).collect();
+    mem.iter().map(|&s| { let (x, y) = c(s);
+        [(1, 0, 1.0f32), (0, 1, 1.0), (1, 1, 1.4142), (1, -1, 1.4142)].iter().map(|&(a, b, l)| {
+            let run = |g: i32| (1..64).take_while(|k| cell.contains(&(x + g * a * k, y + g * b * k))).count() as f32;
+            (run(1) + run(-1) + 1.0) * l }).fold(f32::MAX, f32::min).max(1.0) }).collect()
+}
 #[derive(Clone)]
 pub struct Launch { pub kind: i32, pub rect: [f32; 4], pub group: f32, pub new_group: f32, pub vel: [f32; 2] }
 #[derive(Clone, Copy)]
@@ -273,18 +267,12 @@ pub struct Engine {
     joint_never: std::collections::HashSet<i64>,
     /// 판 휨: 발사 도구 말고 빠르게 날아가는 덩어리(대포 포탄·던진 물체)도 한 번씩 조준해 둔 덩어리 번호 (auto_aim)
     aimed: std::collections::HashSet<i64>,
-    /// MPM_ONE: 맞을 자리 둘레만 판 입자로 바꾼 적 있는 덩어리
-    mpm_part: std::collections::HashSet<i64>,
     /// PLATE_REST: 판 입자 덩어리(맞을 자리 둘레) → 원래 덩어리, 잠잠한 시간(초), 되돌리는 중(그때 프레임, (판 덩어리, 원래 덩어리)들)
     plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_ref: std::collections::HashMap<usize, [f32; 2]>, lsm_was: std::collections::HashSet<usize>, plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>,
-    /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·마개·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
+    /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
     struck: std::collections::HashSet<i64>,
-    /// 분화구 팽창(CRATER, 시험): 지켜보는 마개 (덩어리, 탄 방향, 판 뒷면 축 좌표, 마개 반폭, 만든 프레임)
-    crater: Vec<(Vec<u32>, [f32; 2], f32, f32, f32, u64)>,
-    /// 분화구 팽창: 판 휨 표적 덩어리마다 탄 축 (방향, 탄 가운데 자리, 반폭). 판 계산이 떼어 낸 조각(mpm_detach)에 쓴다
-    crater_ax: std::collections::HashMap<i64, ([f32; 2], [f32; 2], f32)>,
-    /// 판 입자 받침을 부른 쪽이 이미 정했는지 (plate_aim → lsm_convert)
-    sup_l: f32,
+    /// 판 휨에 알린 날아가는 입자 (mpm.rs add_strikers)
+    strikers: std::collections::HashSet<u32>,
     launch_hold: bool,   // 조각 덩어리 번호 → 원래 덩어리 번호
     /// 판 휨 입자 단위 영역 맞추기 (lsm.rs). PLATE_MODE=joint이면 예전 조각 강체+관절 방식
     pub lsm: crate::lsm::Lsm,
@@ -353,8 +341,8 @@ pub struct Engine {
     pub joint: crate::joint::Joint,
     heavy: Option<crate::heavy::Heavy>,
     gsplit: Option<crate::gsplit::Gsplit>, gs_live: bool,
-    /// 게임 안 실험 설정: 두꺼운 판 중간안(PLATE_MID 0.3 + 마개 + 덤), 쏘는 표적을 무겁게(숨은 깊이 무게 ×HEAVY_K)
-    pub plate_mid: bool, pub plate_lip: bool, pub heavy_target: bool,
+    /// 게임 안 실험 설정: 쏘는 표적을 무겁게(숨은 깊이 무게 ×HEAVY_K)
+    pub heavy_target: bool,
 }
 
 fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: b, resource: r } }
@@ -640,7 +628,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, plate_mid: true, plate_lip: true, heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), mpm_part: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, struck: Default::default(), crater: Vec::new(), crater_ax: Default::default(), gsplit, gs_live: false, sup_l: 0.0, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, vf_gpu: f32::NAN, vlast: usize::MAX, hyper_left: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, vcap: VCAP, vcap_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, heavy_target: std::env::var("HEAVY_TARGET").map(|v| v != "0").unwrap_or(true), rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, struck: Default::default(), strikers: Default::default(), gsplit, gs_live: false, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, vf_gpu: f32::NAN, vlast: usize::MAX, hyper_left: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, vcap: VCAP, vcap_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -718,7 +706,7 @@ impl Engine {
         self.queue.submit([enc.finish()]);
         self.sim_t = 0.0;
         self.det_w = (self.frame_no, Vec::new(), 0);
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
+        self.lsm.reset(); self.mpm.reset(); self.strikers.clear(); self.lsm_done.clear(); self.struck.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear();
         self.high_water = 0; self.free_list.clear(); self.in_free.fill(false); self.spawned_at.fill(u64::MAX); self.spawn_recs.clear();
         self.rb.data.iter_mut().for_each(|v| *v = [0.0; 4]); self.rb.n = 0; self.rb.alive = 0;
         self.pending_rb = None;
@@ -1663,7 +1651,6 @@ impl Engine {
         self.auto_cluster(lim); tm!("auto_cluster");
         self.auto_aim(lim); tm!("auto_aim");
         self.mpm_detach(lim); tm!("mpm_detach");
-        self.crater_check(lim); tm!("crater_check");
         self.plate_rest(lim); tm!("plate_rest");
         if pft && tl.iter().any(|x| x.1 > 0.3) { eprintln!("PLATE_FT 읽기 f{}: {}", self.rb.frame, tl.iter().map(|(n, d)| format!("{n} {d:.2}")).collect::<Vec<_>>().join(" · ")); }
     }
@@ -1748,9 +1735,11 @@ impl Engine {
                     let near = anc.iter().map(|(a, g)| ((a[0] - q[0]).powi(2) + (a[1] - q[1]).powi(2), *g)).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
                     let to = match near { Some((r2, g)) if r2 < 36.0 => g, _ if has_p => p as f32, _ => continue };
                     rel[s] = [ng as f32, to, 4.0, 0.0]; nr += 1; } }   // F_FRESH(4): 붙을 덩어리 이웃과 첫 단계에 결합을 다시 맺는다 (판 입자로 있는 동안 둘레와 결합이 없어 붙여도 find_splits가 떼어 냈다)
+            let more = (0..lim).any(|s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0);
             if nr > 0 { let was = self.relab_on; self.relab_put(&rel); if !was { self.relab_quiet = true; } }
-            for &(ng, p) in &gs { self.lsm_done.remove(&ng); self.plate_parent.remove(&ng); self.mpm_part.remove(&p); }
-            if self.lsm_done.is_empty() { self.mpm.reset(); }
+            for &(ng, _) in &gs { self.lsm_done.remove(&ng); self.plate_parent.remove(&ng); }
+            if !more { self.lsm_done.clear(); self.plate_parent.clear(); }
+            if self.lsm_done.is_empty() { self.mpm.reset(); self.strikers.clear(); }
             if dbg { eprintln!("판 휨: 잠잠한 판 {:?}을 강체로 되돌림 (번호 되돌림 {nr}입자){}", gs, if self.lsm_done.is_empty() { ", 판 계산 끔" } else { "" }); }
             self.plate_rest_pend = None; self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); return;
         }
@@ -1768,6 +1757,8 @@ impl Engine {
         let mut disp = 0.0f32;
         for (&s, r) in &self.plate_rest_ref { if s < lim && d[s * 8 + 1][0] > 0.5 { let p = d[s * 8]; disp = disp.max((p[0] - r[0]).abs().max((p[1] - r[1]).abs())); } }
         let v0 = std::env::var("PLATE_REST_V").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.3);   // 0이면 떨림 길(이동 거리)만으로 시험
+        // 날아가는 것이 아직 있으면 대기를 풀지 않는다 (멀리서 쏜 탄이 닿기 전에 풀리면 안 휜다)
+        if self.strikers.iter().any(|&s| { let s = s as usize; s < lim && d[s * 8 + 1][0] > 0.5 && ms(d[s * 8]) > 25.0 }) { vn = f32::MAX; }
         let quiet = vn <= 30.0 && (vp <= v0 || (vp <= vj && disp <= dj));
         if dbg && std::env::var("PLATE_REST_DBG").is_ok() { eprintln!("판 휨 잠잠: 판 입자 {np} 최고 {vp:.2} m/s · 창 시작 뒤 최대 이동 {disp:.2}칸 · 둘레 최고 {vn:.0} m/s({}) · {:.2} s", self.db.mats.get(mn).map(|m| m.name.as_str()).unwrap_or("?"), self.plate_quiet.1); }
         // 잠잠한 시간: 읽기 사이 프레임 수 × 프레임 게임 시간 (읽기가 매 프레임이 아닐 수 있다)
@@ -1776,8 +1767,11 @@ impl Engine {
         if self.plate_rest_ref.is_empty() { for it in &self.mpm.items { if it.1 & 0x8000_0000 != 0 { continue; } let s = it.0 as usize; if s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0 { self.plate_rest_ref.insert(s, [d[s * 8][0], d[s * 8][1]]); } } }
         let df = if self.plate_quiet.0 == 0 { 1.0 } else { fr.saturating_sub(self.plate_quiet.0).max(1) as f32 }; self.plate_quiet = (fr, self.plate_quiet.1 + df * (if self.dt > 0.0 && self.dt < 1.0 { self.dt } else { 1.0 }) / 60.0);
         if self.plate_quiet.1 < thr { return; }
+        let bent: std::collections::HashSet<i64> = self.mpm.items.iter().filter(|it| { let s = it.0 as usize; s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0 }).map(|it| (it.1 & 0x07ff_ffff) as i64).collect();
+        // 하나도 안 휘었으면(빗나감, 막힘) 대기만 풀면 끝
+        if bent.is_empty() { self.mpm.reset(); self.strikers.clear(); self.lsm_done.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); return; }
         let mut gs = Vec::new();
-        for &ng in self.lsm_done.keys() { let p = self.plate_parent.get(&ng).copied().unwrap_or(ng);
+        for &ng in self.lsm_done.keys() { if !bent.contains(&ng) { continue; } let p = self.plate_parent.get(&ng).copied().unwrap_or(ng);
             // 붙을 덩어리(닻들의 지금 덩어리, 없으면 원래 덩어리)가 쉼 자세에서 움직였으면 안 함 (지금 자리를 쉼 자세로 붙이면 어긋나 끌려감)
             if p != ng { let mut tg: std::collections::HashSet<i64> = self.mpm.items.iter().filter(|it| it.1 & 0x0800_0000 != 0 && (it.1 & 0x07ff_ffff) as i64 == ng).filter_map(|it| { let s2 = it.0 as usize; (s2 < lim && d[s2 * 8 + 1][0] > 0.5 && d[s2 * 8 + 2][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM == 0 && (d[s2 * 8 + 2][0] - ng as f32).abs() > 0.25).then(|| d[s2 * 8 + 2][0].round() as i64) }).collect();
                 if tg.is_empty() { tg.insert(p); }
@@ -1799,10 +1793,15 @@ impl Engine {
         // 닻(큰 구조에서 둘레만 바꾼 판을 붙잡는 강체 입자)도 이어짐의 시작점이다
         let anc = |k: usize| { let it = self.mpm.items[k]; let s = it.0 as usize; it.1 & 0x0800_0000 != 0 && s < lim && (d[s * 8 + 2][1] as i32) & F_LSM == 0 && d[s * 8 + 2][0] > 0.5 && (d[s * 8 + 2][0] - (it.1 & 0x07ff_ffff) as f32).abs() > 0.25 };
         let mut ancs: Vec<usize> = Vec::new();
-        for (k, it) in self.mpm.items.iter().enumerate() { let s = it.0 as usize; let a = anc(k);
+        // 휘는 입자 둘레의 강체만 본다 (대기 입자는 장면 금속 전부라 많다)
+        let mut bx = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for it in &self.mpm.items { let s = it.0 as usize; if on(s) { let p = d[s * 8]; bx = [bx[0].min(p[0] - 3.0), bx[1].min(p[1] - 3.0), bx[2].max(p[0] + 3.0), bx[3].max(p[1] + 3.0)]; } }
+        if bx[0] > bx[2] { return; }
+        for (k, it) in self.mpm.items.iter().enumerate() { let s = it.0 as usize; if s >= lim { continue; } { let p = d[s * 8]; if p[0] < bx[0] || p[0] > bx[2] || p[1] < bx[1] || p[1] > bx[3] { continue; } } let a = anc(k);
             if (a && s < lim && d[s * 8 + 1][0] > 0.5) || (!a && on(s)) { let p = d[s * 8]; cell.entry((p[0].floor() as i32, p[1].floor() as i32)).or_default().push(k); if a { ancs.push(k); } else { idx.push(k); } } }
         if idx.is_empty() { return; }
         if std::env::var("PLATE_DBG").is_ok() { let v = idx.iter().map(|&k| d[self.mpm.items[k].0 as usize * 8]); let b = v.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]); eprintln!("판 휨 번짐 f{}: 휘는 입자 {} · 크기 {:.0}×{:.0}칸", self.rb.frame, idx.len(), b[2] - b[0] + 1.0, b[3] - b[1] + 1.0); }
+        for &k in &idx { let ng = (self.mpm.items[k].1 & 0x07ff_ffff) as i64; if self.struck.insert(ng) { if let Some(&p) = self.plate_parent.get(&ng) { self.struck.insert(p); } } }
         let mut seen = vec![false; self.mpm.items.len()];
         let mut q: Vec<usize> = idx.iter().copied().filter(|&k| { let s = self.mpm.items[k].0 as usize; (d[s * 8 + 2][1] as i32) & F_PIN != 0 }).collect();
         q.extend(ancs);
@@ -1819,7 +1818,6 @@ impl Engine {
         let gm = |k: usize| self.mpm.items[k].1 & 0x07ff_ffff;
         let held: std::collections::HashSet<u32> = (0..self.mpm.items.len()).filter(|&k| seen[k]).map(gm).collect();
         let (free, det): (Vec<usize>, Vec<usize>) = off.into_iter().partition(|&k| !held.contains(&gm(k)));
-        if !det.is_empty() && crater_deg() > 0.0 && !self.crater_ax.is_empty() { self.crater_det(&det); }
         if !det.is_empty() { self.mpm.detach(&self.queue, &det); }
         if !free.is_empty() { self.mpm.mark_free(&self.queue, &free); }
     }
@@ -1858,99 +1856,6 @@ impl Engine {
         self.queue.write_buffer(&self.lsm.conv, lo as u64 * 16, bytemuck::cast_slice(&req));
         self.lsm.conv_on.store(true, std::sync::atomic::Ordering::Relaxed);
         if self.lsm_done.is_empty() { self.lsm.live = false; }
-    }
-    /// 판 휨이 이 탄에 무엇을 바꿀지 정한다 (부수 효과 없음, 조준 중 화면 표시와 실제 발사가 같이 쓴다).
-    /// org = 탄 앞끝, dir = 단위 방향, lo..hi = 앞끝 기준 옆 폭(칸), ke_j = 탄 운동 에너지(J), shot = 탄 입자인지
-    /// 판 휨이 켜져 있어 쏠 때 판을 바꿀 수 있는지 (조준 중 화면 표시용)
-    pub fn plate_bend_live(&self) -> bool { self.joint_auto && self.plate_mpm && self.rigid }
-    pub fn plate_plan(&self, org: [f32; 2], dir: [f32; 2], lo: f32, hi: f32, ke_j: f64, shot: &dyn Fn(usize) -> bool) -> Result<PlatePlan, String> {
-        let lim = self.rb.n.min(self.rb.data.len() / 8); if lim == 0 { return Err("입자 없음".into()); }
-        let mtw = self.db.mtw * 4;
-        let duct = |m: usize| self.bends(m);
-        let d = &self.rb.data;
-        let mut cell: std::collections::HashMap<(i32, i32), usize> = Default::default();
-        for s in 0..lim { let q = d[s * 8 + 1]; let r = d[s * 8 + 2]; if q[0] < 0.5 || r[0] < 0.5 || shot(s) || self.db.table_kind(q[0] as usize) != 1 { continue; }
-            let p = d[s * 8]; cell.insert((p[0].floor() as i32, p[1].floor() as i32), s); }
-        // 탄 길: 앞끝에서 2000칸까지 0.5칸씩, 옆으로는 탄 폭 안을 1칸씩 본다
-        let mut hit: Option<usize> = None;
-        let mut t = 0.0f32;
-        'm: while t < 2000.0 {
-            let mut bb = lo; while bb <= hi + 0.01 {
-                let x = org[0] + dir[0] * t - dir[1] * bb; let y = org[1] + dir[1] * t + dir[0] * bb;
-                if let Some(&s) = cell.get(&(x.floor() as i32, y.floor() as i32)) { hit = Some(s); break 'm; }
-                bb += 1.0; }
-            t += 0.5;
-        }
-        let Some(hs) = hit else { return Err(format!("탄 길에 고체 없음 (앞끝 {org:?} 방향 {dir:?} 폭 {lo:.1}~{hi:.1} 고체 칸 {} 입자 {lim})", cell.len())); };
-        // 시험 PLATE_PLUG_TD: 미리 판 입자로 바꿔 둔 곧은 판(쏘기 전 자동 변환)도 마개 뚫림 두께면 강체로 되돌려 구멍 모델로 (plate_aim이 '마개:' 를 보고 되돌림)
-        // 시험 PLATE_MID: 같은 경우 되돌리지 않고 '중간:g:시선두께:탄폭' 으로 plate_aim이 구멍 둘레 받침만 키운다 (mid_grade)
-        let mid_td = self.mid_td();
-        if (d[hs * 8 + 2][1] as i32) & F_LSM != 0 { if let Some(td) = std::env::var("PLATE_PLUG_TD").ok().and_then(|v| v.parse::<f32>().ok()).or(mid_td) {
-            let g = d[hs * 8 + 2][0].round() as i64; let hp = [d[hs * 8][0], d[hs * 8][1]];
-            let tk_los = { let mut k = 0.0f32; while k < 64.0 { let x = hp[0] + dir[0] * k; let y = hp[1] + dir[1] * k;
-                match cell.get(&(x.floor() as i32, y.floor() as i32)) { Some(&s) if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 => k += 0.5, _ => break } } k };
-            let wd = (hi - lo + 1.0).max(1.0);
-            if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준(이미 판): 시선 두께 {tk_los:.1}칸, 탄 폭 {wd:.1}칸"); }
-            if tk_los > td * wd && self.lsm_done.contains_key(&g) { return Err(if mid_td.is_some() { { let bc = 0.5 * (lo + hi); format!("중간:{g}:{tk_los}:{wd}:{}:{}", org[0] - dir[1] * bc, org[1] + dir[0] * bc) } } else { format!("마개:{g}") }); } } }
-        if !duct(d[hs * 8 + 1][0] as usize) || (d[hs * 8 + 2][1] as i32) & F_LSM != 0 { return Err(format!("맞을 입자 #{hs}가 연성 금속 아님 또는 이미 판")); }
-        let g = d[hs * 8 + 2][0].round() as i64; if self.joint_never.contains(&g) { return Err(format!("덩어리 {g}는 바꾸지 않기로 한 것")); }
-        let hp = [d[hs * 8][0], d[hs * 8][1]];
-        // PLATE_CTR(시험, 기본 끔): 원판 가운데를 탄 길에서 처음 닿은 칸(탄 폭의 한쪽 끝) 대신 탄 축이 그 덩어리에 닿는 칸으로.
-        // 큰 포탄(지름 24칸)은 끝 칸이 축에서 12칸 떨어져 원판이 구멍 한쪽(위)에만 걸려 위쪽만 꽃잎처럼 말리고 아래는 곧게 뚫렸다
-        let hp = if std::env::var("PLATE_CTR").map(|v| v != "0").unwrap_or(true) { let bc = 0.5 * (lo + hi); let mut k = 0.0f32; let mut c = hp;
-            while k < 2000.0 { let x = org[0] + dir[0] * k - dir[1] * bc; let y = org[1] + dir[1] * k + dir[0] * bc;
-                if let Some(&s) = cell.get(&(x.floor() as i32, y.floor() as i32)) { if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 { c = [d[s * 8][0], d[s * 8][1]]; break; } } k += 0.5; }
-            c } else { hp };
-        let mem: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).collect();
-        // MPM_ONE(시험, 기본 끔): 이미 판 입자 영역이 있는 덩어리에 둘째 영역을 또 바꾸지 않는다. 큰 포탄 → 그린 전차(한 덩어리)에서 앞벽 둘레를 판 입자로 바꾼 뒤
-        // 날아간 조각이 버팀대를 칠 때 같은 덩어리 11의 둘째 영역을 바꾸면 그다음 프레임에 끝 열·운동 에너지가 처음 KE의 4~6배로 터졌다(4번 중 2~3번)
-        if mpm_one() && (self.mpm_part.contains(&g) || mem.iter().any(|&s| (d[s * 8 + 2][1] as i32) & F_LSM != 0)) { return Err(format!("덩어리 {g}에 이미 판 입자 영역이 있음 (MPM_ONE)")); }
-        let mut mid: Option<[f32; 4]> = None;
-        if mem.iter().filter(|&&s| duct(d[s * 8 + 1][0] as usize)).count() < 12 { return Err(format!("덩어리 {g} 연성 금속 입자가 12개 미만")); }
-        // 판이 받아 낼 수 있는 일 = 항복 응력 × 부피 × 변형률 PLATE_EPS (기본 10, 예전 2. 재질 찢어짐(MPM_FAIL)을 넣은 뒤로는 텅스텐 1500·1700 55°(받을 일의 4.6~4.9배)가 판이 안으로 휘며 꽃잎처럼 찢긴다. 전차 3칸판 포탄 800(6.1배)은 판 자리가 차체를 밀어 전차가 뒤집혀 아직 구멍 모델. 끄면(∞) 포탄 800·텅스텐 1500처럼 판이 받을 일의 8~17배인 탄이 판 자리를 닻 고리째 뜯어 날리고
-        // 맞은 뒤 프레임이 +42% 느렸다(데스크탑). 납 350·강철막대 300·권총은 판 입자로)를 바꿀 입자 모두 더한 것. 탄 에너지가 이보다 크면 판이 뚫린다:
-        // 그때 판 입자로 바꾸면 3칸 두께 판이 탄 앞에 천처럼 감겨 바꾼 영역 둘레(닻 고리)에서 통째로 뜯겨 탄과 같이 날아가 구멍이 탄보다 몇 배 크고
-        // 그 원판이 뒤판까지 부쉈다 (납 350 m/s, 포탄 800 m/s). 뚫리는 탄은 판 휨을 끈 것처럼 구멍 모델로 둔다
-        // 기본은 에너지 문턱 없음(1e9): 탄 길 판 두께 문턱(PLATE_TW)이 1700 55° 두꺼운 판을 막아 준 뒤로는 문턱 10이 전차 3칸판의 포탄 800·텅스텐·열화우라늄 1500만
-        // 구멍 모델로 돌려 앞판이 곧은 구멍으로만 뚫렸다. 풀면 구멍 둘레가 안쪽으로 말리며 빛난다 (전차가 넘어지는 건 차체가 탄의 4.8배뿐이라 끔도 같음). PLATE_EPS=10이면 예전
-        let eps = std::env::var("PLATE_EPS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1e9);
-        let ycap = |ss: &mut dyn Iterator<Item = usize>| -> f64 { ss.map(|s| self.db.table_mass(d[s * 8 + 1][0] as usize) as f64 * 1e3 * (self.mpm.c as f64).powi(2) * self.mpm.ystr as f64 * 1e-6 * eps).sum() };
-        let cap_all = ycap(&mut mem.iter().copied());
-        // 곧은 판(연성 금속만, 1024입자 이하, 판 둘레 창에 들어감, 절반 넘게 고정되지 않음)이면 통째로 바꾼다
-        let npin = mem.iter().filter(|&&s| (d[s * 8 + 2][1] as i32) & F_PIN != 0).count();
-        let whole = mem.len() <= 1024 && npin * 2 < mem.len() && mem.iter().all(|&s| duct(d[s * 8 + 1][0] as usize)) && {
-            let (mut b, mut m) = ([f32::MAX, f32::MAX, f32::MIN, f32::MIN], [0.0f64; 5]);
-            for &s in &mem { let p = d[s * 8]; b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]); b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]);
-                let (x, y) = (p[0] as f64, p[1] as f64); m[0] += x; m[1] += y; m[2] += x * x; m[3] += y * y; m[4] += x * y; }
-            let k = mem.len() as f64; let (mx, my) = (m[0] / k, m[1] / k); let (a, bb, c) = (m[2] / k - mx * mx, m[3] / k - my * my, m[4] / k - mx * my);
-            let dt = ((a - bb) * (a - bb) / 4.0 + c * c).sqrt(); let (l1, l2) = ((a + bb) / 2.0 + dt, ((a + bb) / 2.0 - dt).max(0.0));
-            let len = (12.0 * l1).sqrt().max(1.0);
-            (12.0 * l2).sqrt() <= 2.0 * (k / len) + 2.0 && (((b[2] - b[0]) as f64 + 9.0) * ((b[3] - b[1]) as f64 + 9.0)) <= std::env::var("PLATE_WHOLE_NW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(self.mpm.nodes() as f64) };   // 시험: 통째 판 크기 문턱(그래픽카드 공유 메모리로 정해져 데스크탑과 클라우드가 갈림)
-        if whole && ke_j > cap_all { return Err(format!("탄 에너지 {ke_j:.0} J > 판이 받을 일 {cap_all:.0} J, 구멍 모델로 둠")); }
-        // 판이 받을 일의 2배(예전 문턱)를 넘는 센 탄은 탄 길로 본 판 두께가 탄 폭의 PLATE_TW배(기본 3) 이하일 때만 판 입자로: 얇은 판은 접시처럼 휘고 꽃잎으로
-        // 찢기지만, 두꺼운 판은 구멍 둘레만 깎여 나간다. 이게 없으면 1700 m/s 55° 막대가 10칸 고정판(시선 17칸)을 두 동강 내 반쪽씩 30° 넘게 꺾었다
-        let cap2 = cap_all * 2.0 / eps;
-        if !whole || ke_j > cap2 {   // 큰 구조는 탄 에너지와 상관없이 두께로만 가른다 (예전엔 맞을 자리 반지름 16칸이 받을 일로 갈랐다)
-            let tk_los = { let mut k = 0.0f32; while k < 64.0 { let x = hp[0] + dir[0] * k; let y = hp[1] + dir[1] * k;
-                match cell.get(&(x.floor() as i32, y.floor() as i32)) { Some(&s) if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 => k += 0.5, _ => break } } k };
-            let tw = std::env::var("PLATE_TW").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0);
-            let wd = (hi - lo + 1.0).max(1.0);
-            if tk_los > tw * wd { return Err(format!("두꺼운 판(시선 {tk_los:.1}칸 > 탄 폭 {wd:.1}칸 × {tw}), 구멍 모델로 둠")); }
-            // 시험 PLATE_PLUG_TD(기본 끔): 판 두께/탄 폭이 이 값을 넘으면 마개 뚫림(plugging) 영역으로 보고 구멍 모델로. 실제 판은 t/d가 약 0.3 넘으면
-            // 꽃잎으로 말리지 않고 탄 지름만 한 마개가 밀려 나간다(구멍 ≈ 탄 지름). 포탄 800 → 6칸 판(t/d 0.46)이 U자로 말려 구멍이 탄의 2배 넘던 것
-            if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준: 시선 두께 {tk_los:.1}칸, 탄 폭 {wd:.1}칸, 에너지 {ke_j:.0} J / 문턱 {cap2:.0} (빠른 길 마디 {})", self.mpm.nodes()); }
-            let td = std::env::var("PLATE_PLUG_TD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9);
-            if tk_los > td * wd { return Err(format!("센 탄에 마개 뚫림 두께(시선 {tk_los:.1}칸 > 탄 폭 {wd:.1}칸 × {td}), 구멍 모델로 둠")); }
-            if let Some(mt) = mid_td { if tk_los > mt * wd { let bc = 0.5 * (lo + hi); mid = Some([tk_los, wd, org[0] - dir[1] * bc, org[1] + dir[0] * bc]); } }
-        }
-        // 중간안은 센 탄(받을 일 2배 넘음)만이 아니라 판이 탄 폭에 비해 두꺼우면 늘 (PLATE_MID_ALL=0이면 센 탄만): 강철막대 300 → 전차 3칸판(두께/폭 1)은
-        // 센 탄이 아니라 중간안이 안 걸려 깊이 받침이 막대를 잡아 앞판에서 300 → 96 m/s (끔 237, 마개 뚫림 어림 Recht-Ipson 약 240)
-        if mid.is_none() && std::env::var("PLATE_MID_ALL").map(|v| v != "0").unwrap_or(true) { if let Some(mt) = mid_td {
-            let tk_los = { let mut k = 0.0f32; while k < 64.0 { let x = hp[0] + dir[0] * k; let y = hp[1] + dir[1] * k;
-                match cell.get(&(x.floor() as i32, y.floor() as i32)) { Some(&s) if (d[s * 8 + 2][0] - g as f32).abs() < 0.5 => k += 0.5, _ => break } } k };
-            let wd = (hi - lo + 1.0).max(1.0);
-            if tk_los > mt * wd { let bc = 0.5 * (lo + hi); mid = Some([tk_los, wd, org[0] - dir[1] * bc, org[1] + dir[0] * bc]); } } }
-        Ok(PlatePlan { g, whole, hit: hp, mem, width: hi - lo + 1.0, mid })
     }
     /// TOUCH_SPLIT: 쏘는 탄 앞끝에서 진행 방향으로 3프레임(TOUCH_LOOK) 거리 안, 탄 폭 안에 남의 고체 입자가 있으면 true (지난 읽기 기준)
     fn launch_touch(&self, l: &Launch) -> bool {
@@ -2030,216 +1935,39 @@ impl Engine {
                     eprintln!("무거운 표적: 덩어리 {} ×{:.1}", h.hg, h.kt); return; }
                 bb += 1.0; } t += 0.5; }
     }
-    /// 쏘는 탄의 길을 따라가며 처음 만나는 연성 금속 덩어리를 찾는다 (지난 읽기 기준). 그 덩어리가 곧은 판이면 통째로,
-    /// 아니면(전차 차체처럼 꺾이고 이어진 구조, 통째로 고정한 판) 금속 전부를 대기 입자로 올린다. 범위는 정하지 않는다:
-    /// 탄이 닿은 데서 시작해 전해진 응력이 항복에 가까운 데까지 스스로 번진다 (mpm.wgsl near·grow)
+    /// 날아가는 것이 생기면 부른다. 어디에 맞을지는 보지 않는다: 장면의 연성 금속 덩어리를 모두 같은 규칙으로 대기시키고 날아가는 입자를 알려 두면,
+    /// 실제로 닿은 순간부터 힘을 받은 데가 휘고 찢어지고 뚫린다 (mpm.wgsl near·grow)
     fn plate_aim(&mut self, l: &Launch) {
         if l.kind == 1 { self.aimed.insert(l.group.round() as i64); }
-        let lim = self.rb.n; if lim == 0 { return; }
-        let vl = (l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1]).sqrt(); if vl < 1e-4 { return; }
-        let dir = [l.vel[0] / vl, l.vel[1] / vl];
+        let lim = self.rb.n.min(self.rb.data.len() / 8); if lim == 0 { return; }
         let d = &self.rb.data;
         let shot = |s: usize| { let p = d[s * 8]; let r = d[s * 8 + 2];
             if l.kind == 1 { (r[0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] } };
-        // 탄 입자: 앞끝과 옆 폭
-        let (mut fr, mut lo, mut hi, mut any) = (f32::MIN, f32::MAX, f32::MIN, false); let mut org = [0.0f32; 2];
-        for s in 0..lim { if d[s * 8 + 1][0] < 0.5 || !shot(s) { continue; } let p = d[s * 8]; any = true;
-            let a = p[0] * dir[0] + p[1] * dir[1]; let b = -p[0] * dir[1] + p[1] * dir[0]; if a > fr { fr = a; org = [p[0], p[1]]; } lo = lo.min(b); hi = hi.max(b); }
-        if !any { return; }
-        // 탄 운동 에너지(J, 입자 하나 1 cm³ 약속): 판이 소성 흐름으로 받아 낼 수 있는 것보다 크면 판 입자로 바꾸지 않는다 (plate_plan)
-        let ke_j: f64 = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && shot(s)).map(|s| 0.5 * self.db.table_mass(d[s * 8 + 1][0] as usize) as f64 * 1e-3).sum::<f64>() * (cells_to_ms(vl, self.db.sub) as f64).powi(2);
-        // 탄 재질 항복(질량 가중 평균, 중간안 마개 닻을 가를 때)
-        let proj_y = { let (mut sy, mut sm) = (0.0f64, 0.0f64); for s in 0..lim { if d[s * 8 + 1][0] > 0.5 && shot(s) { let m = d[s * 8 + 1][0] as usize; let w = self.db.table_mass(m) as f64; sm += w; sy += w * self.db.table[m * self.db.mtw * 4 + 4] as f64; } } (sy / sm.max(1e-9)) as f32 };
-        let ob = -org[0] * dir[1] + org[1] * dir[0];
-        // 이미 대기 중인 구조들에 이 탄도 알린다 (어디에 맞을지는 정하지 않는다: 닿은 자리에서 스스로 깨어난다)
-        let striker: Vec<u32> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && shot(s)).map(|s| s as u32).collect();
-        { let live: Vec<i64> = self.lsm_done.keys().copied().filter(|n| self.plate_parent.contains_key(n)).collect(); for n in live { self.mpm.add_strikers(&self.queue, &striker, n as u32); } }
-        let plan = match self.plate_plan(org, dir, lo - ob, hi - ob, ke_j, &shot) { Ok(p) => p, Err(why) => {
-            if let Some(r) = why.strip_prefix("중간:") { let v: Vec<f32> = r.split(':').filter_map(|x| x.parse().ok()).collect();
-                if v.len() == 5 { let g = v[0] as i64; if let Some(mem) = self.lsm_done.get(&g).cloned() {
-                    let t = self.plate_thick(&mem); self.mpm.set_support(t, 4.0 * t);
-                    let f = Self::mid_grade([v[3], v[4]], dir, v[1], v[2], self.lip_w());
-                    let d = &self.rb.data; self.mpm.regrade(&self.queue, g as u32, &|s| f([d[s as usize * 8][0], d[s as usize * 8][1]]));
-                    eprintln!("판 휨: 두꺼운 판(시선 {:.1}칸 / 탄 폭 {:.1}칸) 중간안, 덩어리 {g} 구멍 둘레 받침 키움", v[1], v[2]);
-                    self.mid_plug(g, [v[3], v[4]], dir, v[2], v[1], ke_j, proj_y, "미리 바뀐 판"); } } return; }
-            if let Some(gs) = why.strip_prefix("마개:") { if let Ok(g) = gs.parse::<i64>() { self.mpm.remove(&self.queue, Some(g as u32)); self.lsm_done.remove(&g); self.joint_never.insert(g);
-                eprintln!("판 휨: 마개 뚫림 두께라 판 입자 덩어리 {g}를 강체로 되돌려 구멍 모델로"); } return; }
-            if std::env::var("PLATE_DBG").is_ok() || why.starts_with("탄 에너지") { eprintln!("판 휨 조준: {why}"); } return; } };
-        let (g, whole, hp, mem) = (plan.g, plan.whole, plan.hit, plan.mem);
-        self.struck.insert(g);
-        if crater_deg() > 0.0 { let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8); let (mut cx, mut cy, mut n) = (0.0f32, 0.0f32, 0.0f32);
-            for s in 0..lim { let p = d[s * 8]; let shot = if l.kind == 1 { (d[s * 8 + 2][0] - l.group).abs() < 0.5 } else { p[0] >= l.rect[0] && p[0] <= l.rect[2] && p[1] >= l.rect[1] && p[1] <= l.rect[3] };
-                if shot && d[s * 8 + 1][0] > 0.5 { cx += p[0]; cy += p[1]; n += 1.0; } }
-            if n > 0.0 { self.crater_ax.insert(g, (dir, [cx / n, cy / n], 0.5 * plan.width + 1.5)); }
-            // 3단계: 중간안 마개가 없는 판(얇은 판 통째·큰 구조 둘레 판)도 탄 축 둘레(탄 폭 반 + 1.5칸) 첫 판 두께 입자를 마개처럼 적어 두고,
-            // 판 뒷면을 지나 빠르게 나가면 낱개로 풀고 바깥으로 돌린다 (판 입자로 남은 것은 판 계산이 맡아 건너뜀). 전차 3칸판 포탄 800은
-            // 구멍 재료 ~60입자가 탄 머리에 붙어 탄 속도 그대로 옆 속도 0으로 실려 가 차체 안에 파편이 안 보였다. CRATER_WHOLE=0이면 끔
-            if n > 0.0 && plan.mid.is_none() && std::env::var("CRATER_WHOLE").map(|v| v != "0").unwrap_or(true) {
-                let c = [cx / n, cy / n]; let nn = [-dir[1], dir[0]]; let r = 0.5 * plan.width + 1.5; let gf = g as f32;
-                let mut band: Vec<(f32, u32)> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - gf).abs() < 0.5).filter_map(|s| { let p = d[s * 8]; let (ex, ey) = (p[0] - c[0], p[1] - c[1]);
-                    let a = ex * dir[0] + ey * dir[1]; if a > 0.0 && (ex * nn[0] + ey * nn[1]).abs() <= r { Some((a, s as u32)) } else { None } }).collect();
-                band.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
-                let mut ps: Vec<u32> = Vec::new(); let mut last = f32::MIN;
-                for (a, s) in band { if last > f32::MIN && a - last > 1.5 { break; } ps.push(s); last = a; }
-                if std::env::var("PLATE_DBG").is_ok() { eprintln!("분화구: 마개 없는 판 구멍 자리 {}입자 적음 (반지름 {r:.1}칸)", ps.len()); }
-                self.crater_add(ps, dir, r);
-            } }
-        // PLATE_MOVE_MS(기본 30 m/s, 0이면 예전): 이미 빠르게 움직이는 표적 덩어리(맞고 밀려 가는 차체 등)는 판 입자로 바꾸지 않는다.
-        // 판 계산의 닻은 바꾼 순간 자리에 멈춘 고정점이라, 120 m/s로 밀려 가던 그린 전차(덩어리 11)에 날아간 제 조각이 맞아 둘째 영역을 바꾸면
-        // 닻과 판이 서로 다른 속도로 찢겨 다음 프레임에 열·운동 에너지가 처음 KE의 2.5~9배로 터졌다 (큰 포탄 800 → 그린 전차 앞벽 4칸, 4번 중 2번)
-        { let thr = std::env::var("PLATE_MOVE_MS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(30.0);
-          if thr > 0.0 && !mem.is_empty() { let d = &self.rb.data; let (mut vx, mut vy) = (0.0f32, 0.0f32); for &s in &mem { vx += d[s * 8][2]; vy += d[s * 8][3]; }
-            let n = mem.len() as f32; let sp = cells_to_ms((vx * vx + vy * vy).sqrt() / n, self.db.sub);
-            if sp > thr { eprintln!("판 휨: 덩어리 {g}가 {sp:.0} m/s로 움직이는 중이라 판 입자로 안 바꿈 (PLATE_MOVE_MS {thr})"); return; } } }
-        let midf = plan.mid.map(|m| Self::mid_grade([m[2], m[3]], dir, m[0], m[1], self.lip_w()));   // 탄 폭 가운데 줄 기준 (hp는 탄 옆 끝일 수 있음)
-        if plan.mid.is_some() { eprintln!("판 휨: 두꺼운 판(시선 {:.1}칸 / 탄 폭 {:.1}칸) 중간안", plan.mid.unwrap()[0], plan.mid.unwrap()[1]); }
-        let d = &self.rb.data;
-        let dw = plan.width;
-        // 깊이 방향 받침: 눌린 자리 크기 ℓ = 탄 폭의 반 + 판 두께 (탄 폭만큼만 누르는 실제 둥근 탄)
-        let tk = if whole { self.plate_thick(&mem.iter().map(|&s| s as u32).collect::<Vec<_>>()) } else { self.local_thick(&mem, hp) };
-        self.mpm.set_support(tk, (0.5 * dw + tk).max(2.0 * tk)); self.sup_l = 1.0;
-        if whole { if self.lsm_convert(g, lim) { eprintln!("판 휨: 쏘는 길의 판 덩어리 {g}({}입자)를 통째로 판 입자로", mem.len());
-            if let Some(f) = &midf { let d = &self.rb.data; self.mpm.regrade(&self.queue, g as u32, &|s| f([d[s as usize * 8][0], d[s as usize * 8][1]])); }
-            if let Some(m) = plan.mid { self.mid_plug(g, [m[2], m[3]], dir, m[1], m[0], ke_j, proj_y, "통째"); } } return; }
-        // 중간안 마개(PLATE_MID_PLUG): 큰 구조의 맞을 자리에선 마개를 판 입자로 바꾸지 않고 원래 강체 구조에 남긴다 (끔처럼 구멍 모델)
-        let mut plug: Vec<(u32, bool)> = Vec::new();
-        if let Some(m) = plan.mid { if self.mid_plug_on() {
-            let r0 = Self::mid_r0(m[1]);
-            let lat = |s: u32| (-(d[s as usize * 8][0] - m[2]) * dir[1] + (d[s as usize * 8][1] - m[3]) * dir[0]).abs();
-            // 판보다 무른 탄(납, 탄 항복 < 판 항복 × PLATE_MID_SOFT 0.5)이면 통째 경로(mid_plug)처럼 둘레 PLATE_MID_PIN(2.5)칸 닻: 없으면 실시간 납 350이
-            // 전차 3칸 앞판 마개를 통째로 밀어내고 뒤판까지 갔다(끔은 앞판에서 멈춤). 단단한 탄은 예전처럼 닻 없음. PLATE_MID_PIN_R이 먼저
-            // 탄 길이 처음 지나는 판 두께만큼 (탄 축을 따라 이어진 입자)
-            let reg: Vec<u32> = { let mut b: Vec<(f32, u32)> = mem.iter().map(|&s| s as u32).filter(|&s| self.bends(d[s as usize * 8 + 1][0] as usize) && lat(s) <= r0).map(|s| ((d[s as usize * 8][0] - m[2]) * dir[0] + (d[s as usize * 8][1] - m[3]) * dir[1], s)).filter(|b| b.0 > 0.0).collect();
-                b.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap()); let mut o = Vec::new(); let mut last = f32::MIN; for (a, s) in b { if last > f32::MIN && a - last > 1.5 { break; } o.push(s); last = a; } o };
-            let pys: Vec<f32> = reg.iter().filter(|&&s| lat(s) <= r0).map(|&s| { let mm = d[s as usize * 8 + 1][0] as usize; self.db.table[mm * self.db.mtw * 4 + 4] }).collect();
-            let plate_y = pys.iter().sum::<f32>() / pys.len().max(1) as f32;
-            // 닻(F_PIN)은 세상에 붙은 점이라, 어디에도 고정되지 않은 덩어리(바닥에 놓인 상자·떠 있는 차체)에 걸면 탄 운동량이 세상으로 사라진다(핀 없는 상자 운동량 12095 → 0)
-            let pinned_g = mem.iter().any(|&s| (d[s * 8 + 2][1] as i32) & F_PIN != 0);
-            let soft = pinned_g && proj_y < plate_y * std::env::var("PLATE_MID_SOFT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
-            let pw = std::env::var("PLATE_MID_PIN_R").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(if soft { std::env::var("PLATE_MID_PIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.5) } else { 0.0 });
-            // 마개는 원래 덩어리에서 떼어 새 강체 덩어리로 (통째 판의 mid_plug와 같게). 예전엔 원래 덩어리에 남겨, 둘레가 판 입자로 빠진 뒤에도
-            // 마개가 멀리 양끝 핀과 한 강체로 이어져 있었다: 포탄 800 30° → 양끝고정 8칸이 데스크탑에서 막히고 클라우드도 슬로 0.05에서 32%(끔 64%)
-            // 큰 구조의 마개엔 닻을 안 둔다(PLATE_MID_PIN_R, 기본 0): 둘레 닻 2.5칸이면 30° 8칸에서 0.01·0.02·0.05가 18·21·33%로 막힐 듯했고, 닻 없이 58·59%(끔 64%)
-            if std::env::var("PLATE_MID_STAY").is_err() { for &s in reg.iter() { let b = lat(s); if b <= r0 { plug.push((s, b > r0 - pw)); } } }
-            } }
-        // 범위를 정하지 않는다: 구조의 연성 금속 전부를 '대기'로 올리고, 어디가 얼마나 휠지는 닿은 자리와 전해진 응력이 정한다 (mpm.wgsl near·grow)
-        let pset: std::collections::HashSet<u32> = plug.iter().map(|p| p.0).collect();
-        let reg: Vec<u32> = mem.iter().map(|&s| s as u32).filter(|s| !pset.contains(s) && self.bends(d[*s as usize * 8 + 1][0] as usize)).collect();
-        let grade: Vec<f32> = match &midf { Some(f) => reg.iter().map(|&s| { let p = d[s as usize * 8]; f([p[0], p[1]]) }).collect(), None => Vec::new() };
-        // 앞서 맞아 이미 대기 중인 구조면 그 판 번호를 그대로 쓴다
-        let old = self.plate_parent.iter().find(|(n, p)| **p == g && self.lsm_done.contains_key(n)).map(|(n, _)| *n);
-        let free = mem.iter().all(|&s| (d[s * 8 + 2][1] as i32) & F_PIN == 0);
-        let ng = match old { Some(n) => n as f32, None => { self.group_seq += 1.0; self.group_seq } };
-        let mut rel = vec![[0.0f32; 4]; lim];
-        if old.is_some() && !pset.is_empty() { let ks: Vec<usize> = (0..self.mpm.items.len()).filter(|&k| (self.mpm.items[k].1 & 0x07ff_ffff) as i64 == ng as i64 && self.mpm.items[k].1 & 0x0800_0000 != 0 && pset.contains(&self.mpm.items[k].0)).collect(); self.mpm.detach(&self.queue, &ks); }
-        if !plug.is_empty() { self.group_seq += 1.0; let pg = self.group_seq; self.joint_never.insert(pg as i64); self.struck.insert(pg as i64); self.struck.insert(g);
-            for &(s, pin) in &plug { rel[s as usize] = [g as f32, pg, if pin { F_PIN as f32 } else { 0.0 }, plug_light()]; }
-            if crater_deg() > 0.0 { if let Some(m) = plan.mid { let ps: Vec<u32> = plug.iter().filter(|p| !p.1).map(|p| p.0).collect(); self.crater_add(ps, dir, Self::mid_r0(m[1])); } }
-            eprintln!("판 휨: 중간안 마개 {}입자(닻 {})를 강체 덩어리 {pg}로 (큰 구조 경로)", plug.len(), plug.iter().filter(|p| p.1).count()); }
-        let was = self.relab_on;
-        if !plug.is_empty() { self.relab_put(&rel); }
-        // 판 입자 자리 덩어리 번호만 바꾸는 relab은 회로·세계·기체·폭발 패스가 필요 없다: 이것 때문에 "발사만" 판정이 깨져 쪼갠 세부 단계마다 모든 패스가 돌았다
-        // (켬일 때 맞은 첫 프레임 기록 시간 55→120 ms, 클라우드). PLATE_RELAB_ALL=1이면 예전
-        if !was && !plug.is_empty() && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
-        self.sup_l = 0.0;
-        if old.is_some() { self.struck.insert(g); return; }
-        if !self.mpm.add_waiting(&self.queue, &reg, ng as u32 | if free { 0x1000_0000 } else { 0 }, &grade) { eprintln!("판 휨: 판 입자 자리가 없음"); return; }
-        self.mpm.add_strikers(&self.queue, &striker, ng as u32);
-        // 떼어 낸 덩어리가 어디에도 고정되지 않았으면(바닥에 놓인 상자·떠 있는 차체) 닻 하중을 켠다: 안 켜면 판이 받은 운동량이 고정 마디로 사라져
-        // 핀 없는 강철 상자에 납 350을 쏘면 운동량 96%가 없어졌다. 고정된 덩어리는 핀이 받으니 끈다(켜면 45° 양끝 고정 판에서 열 폭주)
-        self.lsm_done.insert(ng as i64, reg.clone()); self.plate_parent.insert(ng as i64, g);
-        eprintln!("판 휨: 덩어리 {g}의 금속 {}입자 대기 (힘을 받은 데부터 휨)", reg.len());
-        self.mpm_part.insert(g); self.struck.insert(g); self.struck.insert(ng as i64);
-    }
-    /// 시험 PLATE_MID(두께/탄 폭 문턱): 두꺼운 판의 중간안. 실제 두꺼운 판은 판 전체가 U자로 말리지 않고 탄 크기 마개가 밀려 나가며
-    /// 구멍 둘레만 조금 부풀고 찢긴다 (깊이 쪽 재료가 둘레를 붙듦). 탄 길에서 옆 거리 b가 마개 반지름 r0 = 탄 폭의 반 × PLATE_MID_R(기본 1.0)
-    /// 안이면 받침 그대로, 그 바깥 PLATE_MID_B(기본 시선 두께의 반)칸에 걸쳐 1 → F배로 (smoothstep). F = 1 + PLATE_MID_G(기본 10) × (두께/탄 폭) / 문턱
-    fn mid_grade(hp: [f32; 2], dir: [f32; 2], tk: f32, wd: f32, lw: f32) -> impl Fn([f32; 2]) -> f32 {
-        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
-        let td = env("PLATE_MID").filter(|&v| v > 0.0).unwrap_or(0.3).max(1e-3);
-        let r0 = Self::mid_r0(wd);
-        let bw = env("PLATE_MID_B").unwrap_or(0.5 * tk).max(1.0);
-        let fin = env("PLATE_MID_IN").unwrap_or(1.0).max(0.0);   // 마개 안쪽 받침 배수 (0이면 마개가 깊이 받침 없이 밀려 나감)
-        let ff = 1.0 + env("PLATE_MID_G").unwrap_or(10.0) * (tk / wd) / td;
-        // 구멍 둘레 입술 lw(칸, lip_w: PLATE_LIP가 먼저, 없으면 게임 설정 plate_lip이면 6, 0=끔). 마개 바깥 w칸은 깊이 받침을 0에서 1로 서서히 (smoothstep), 굳힌 고리는 그 바깥부터.
-        // 실제 판에서 구멍 가장자리는 깊이 방향으로도 끊긴 자유 끝이라 받쳐 줄 재료가 없다. 받침이 끝까지 있으면 구멍이 탄 크기로 깔끔히 뚫리기만 하고
-        // 기준 영상의 뒤로 말린 입술(플랩)이 안 생겼다 (PLATE_KF=0이면 생김)
-        move |p: [f32; 2]| { let b = (-(p[0] - hp[0]) * dir[1] + (p[1] - hp[1]) * dir[0]).abs();
-            let t = ((b - r0 - lw) / bw).clamp(0.0, 1.0); let t = t * t * (3.0 - 2.0 * t);
-            let lip = if lw > 0.0 { let u = ((b - r0) / lw).clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) } else { 1.0 };
-            (fin + (ff - fin) * t) * lip }
-    }
-    /// 시험 PLATE_MID_PLUG=1 (PLATE_MID와 같이): 중간안에서 탄 길의 마개(탄 폭 가운데 줄에서 옆 거리 r0 안, 마개 반지름은 mid_grade와 같음)를
-    /// 판 입자에서 빼 새 강체 덩어리로 두고, 둘레 PLATE_MID_PIN(기본 2.5)칸 입자를 힘 한계 있는 닻(F_PIN)으로 묶는다.
-    /// 판 입자 마개는 강체 탄에 밀려도 탄 운동량을 거의 못 받아(접촉 몫이 작음) 잔여 속도가 켬과 같았다(포탄 800 → 6칸 79%, 끔 49%).
-    /// 강체 마개는 끔처럼 구멍 모델로 깎이고, 닻이 전단 강도를 넘으면 한 덩어리로 밀려 나가 탄 운동량을 가져간다
-    fn mid_plug(&mut self, g: i64, c: [f32; 2], dir: [f32; 2], wd: f32, tk: f32, ke_j: f64, proj_y: f32, how: &str) {
-        if !self.mid_plug_on() { return; }
-        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
-        // 둘레 닻(납 350 → 3칸이 막히게)을 언제 걸지. 처음엔 탄 에너지 / 마개 전단 일이 PLATE_MID_KE배 아래일 때만으로 봤다:
-        // 닻 46개가 포탄 800 30° → 양끝고정 8칸을 막았다(데스크탑, 통째 경로. 슬로 0.02 9%, 0.05 28%, 끔 64%). 전단 일 ≈ τ(PLATE_MID_TAU 500 MPa) × 옆면 2×두께×1칸 × 밀린 거리 두께/2
-        let cm = CELL_M as f64; let tkm = tk as f64 * cm;
-        let wsh = env("PLATE_MID_TAU").unwrap_or(5e8) as f64 * 2.0 * tkm * cm * tkm * 0.5;
-        let kr = ke_j / wsh.max(1.0);
-        // 하지만 탄 에너지 비는 납 350 → 3칸(16)과 포탄 800 30° → 8칸(17)이 같아 못 가른다. 가르는 건 탄의 무름: 판보다 무른 탄(납)은 뭉개지며 하중을 넓게 퍼뜨려
-        // 둘레가 같이 버티고(닻), 판만큼 단단한 탄(강철 포탄·텅스텐)은 마개만 깔끔히 밀어낸다. 탄 항복 < 판 항복 × PLATE_MID_SOFT(0.5)면 닻. PLATE_MID_KE를 주면 예전 에너지 비 기준
-        let r0 = Self::mid_r0(wd);
-        let d = &self.rb.data; let lim = self.rb.n.min(d.len() / 8);
-        let lat = |s: usize| (-(d[s * 8][0] - c[0]) * dir[1] + (d[s * 8][1] - c[1]) * dir[0]).abs();
-        let ks: Vec<usize> = self.mpm.items.iter().enumerate().filter(|(_, it)| (it.1 & 0x07ff_ffff) as i64 == g && (it.0 as usize) < lim && (d[it.0 as usize * 8 + 2][0] - g as f32).abs() < 0.25 && lat(it.0 as usize) <= r0).map(|(k, _)| k).collect();
-        if ks.is_empty() { return; }
-        let plate_y = ks.iter().map(|&k| { let m = d[self.mpm.items[k].0 as usize * 8 + 1][0] as usize; self.db.table[m * self.db.mtw * 4 + 4] }).sum::<f32>() / ks.len() as f32;
-        // 어디에도 고정되지 않은 판(덩어리에 F_PIN이 하나도 없음)엔 닻을 걸지 않는다: 닻은 세상에 붙은 점이라 탄 운동량이 세상으로 사라진다
-        let pinned_g = (0..lim).any(|s| (d[s * 8 + 2][0] - g as f32).abs() < 0.25 && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_PIN != 0);
-        let anc_on = pinned_g && match env("PLATE_MID_KE") { Some(k) => kr < k as f64, None => proj_y < plate_y * env("PLATE_MID_SOFT").unwrap_or(0.5) };
-        let pw = if anc_on { env("PLATE_MID_PIN").unwrap_or(2.5) } else { 0.0 };
-        self.group_seq += 1.0; let ng = self.group_seq; self.struck.insert(ng as i64); self.struck.insert(g);
-        let mut rel = vec![[0.0f32; 4]; lim]; let mut npin = 0;
-        for &k in &ks { let s = self.mpm.items[k].0 as usize; let pin = lat(s) > r0 - pw; if pin { npin += 1; } rel[s] = [g as f32, ng, if pin { F_PIN as f32 } else { 0.0 }, plug_light()]; }
-        self.mpm.detach(&self.queue, &ks);
-        let was = self.relab_on; self.relab_put(&rel); if !was && std::env::var("PLATE_RELAB_ALL").is_err() { self.relab_quiet = true; }
-        self.joint_never.insert(ng as i64);
-        if crater_deg() > 0.0 { let ps: Vec<u32> = (0..rel.len()).filter(|&s| rel[s][1] == ng && rel[s][2] == 0.0).map(|s| s as u32).collect(); self.crater_add(ps, dir, r0); }
-        eprintln!("판 휨: 중간안 마개 {}입자(닻 {npin})를 강체 덩어리 {ng}로 ({how} 경로, 탄 에너지 / 마개 전단 일 {kr:.1}, 탄 항복 / 판 항복 {:.2})", ks.len(), proj_y / plate_y.max(1e-9));
-    }
-    /// 구멍 둘레 입술 폭(칸): 환경 변수 PLATE_LIP가 먼저(0이면 끔), 없으면 게임 안 설정(plate_lip, 판 휨 켜면 기본 켬)이면 6칸
-    fn lip_w(&self) -> f32 { std::env::var("PLATE_LIP").ok().and_then(|v| v.parse::<f32>().ok()).map(|v| v.max(0.0)).unwrap_or(if self.plate_lip { 6.0 } else { 0.0 }) }
-    /// 두꺼운 판 중간안 문턱(두께/탄 폭): 환경 변수 PLATE_MID(0이면 끔)가 먼저, 없으면 게임 안 실험 설정(plate_mid)이면 0.3
-    fn mid_td(&self) -> Option<f32> {
-        match std::env::var("PLATE_MID").ok().and_then(|v| v.parse::<f32>().ok()) { Some(v) if v > 0.0 => Some(v), Some(_) => None, None => if self.plate_mid { Some(0.3) } else { None } }
-    }
-    /// 중간안 마개(강체 마개 + 둘레 닻): PLATE_MID_PLUG가 먼저(0이면 끔), 없으면 중간안이 켜져 있으면 켬
-    fn mid_plug_on(&self) -> bool {
-        match std::env::var("PLATE_MID_PLUG") { Ok(v) => v != "0", Err(_) => self.plate_mid && std::env::var("PLATE_MID").is_err() }
-    }
-    /// 중간안 마개 반지름(탄 길 가운데 줄에서 옆 거리, 칸) = 탄 폭의 반 × PLATE_MID_R(1.0) + PLATE_MID_M(1.5칸).
-    /// 덤 1.5칸이 없으면 탄 옆 끝 줄이 굳힌 둘레 판 입자에 걸려 쓸리며 재생 속도마다 결과가 갈렸다: 강철막대 300 → 전차 3칸판이 슬로(0.05)는 뒤판까지
-    /// 관통 123 m/s, 0.1은 뒤판에 거의 멈춤, 실시간은 뒤판에 박힘. 덤 1.5칸이면 0.1·0.5·실시간 모두 앞판 뒤 약 234, 뒤판 뒤 120~137 m/s
-    fn mid_r0(wd: f32) -> f32 {
-        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
-        0.5 * wd * env("PLATE_MID_R").unwrap_or(1.0) + env("PLATE_MID_M").unwrap_or(1.5)
-    }
-    /// 맞은 자리의 판 두께 (칸): 그 자리를 지나는 직선 16방향 중 이어진 길이가 가장 짧은 것
-    fn local_thick(&self, mem: &[usize], hp: [f32; 2]) -> f32 {
-        let d = &self.rb.data; let cell: std::collections::HashSet<(i32, i32)> = mem.iter().map(|&s| (d[s * 8][0].floor() as i32, d[s * 8][1].floor() as i32)).collect();
-        let run = |c: f32, s: f32| { let mut k = 0.0f32; while k < 64.0 && cell.contains(&((hp[0] + c * k).floor() as i32, (hp[1] + s * k).floor() as i32)) { k += 0.25; } k };
-        (0..16).map(|a| { let t = a as f32 * std::f32::consts::PI / 16.0; run(t.cos(), t.sin()) + run(-t.cos(), -t.sin()) }).fold(f32::MAX, f32::min).max(1.0)
-    }
-    /// 입자 묶음의 판 두께 어림 (칸): 주축 분석의 짧은 쪽 폭과 입자 수 ÷ 긴 쪽 길이 중 작은 것
-    fn plate_thick(&self, mem: &[u32]) -> f32 {
-        let d = &self.rb.data; let mut m = [0.0f64; 5]; let k = mem.len().max(1) as f64;
-        for &s in mem { let p = d[s as usize * 8]; let (x, y) = (p[0] as f64, p[1] as f64); m[0] += x; m[1] += y; m[2] += x * x; m[3] += y * y; m[4] += x * y; }
-        let (mx, my) = (m[0] / k, m[1] / k); let (a, b, c) = (m[2] / k - mx * mx, m[3] / k - my * my, m[4] / k - mx * my);
-        let dt = ((a - b) * (a - b) / 4.0 + c * c).sqrt(); let (l1, l2) = ((a + b) / 2.0 + dt, ((a + b) / 2.0 - dt).max(0.0));
-        ((12.0 * l2).sqrt().max(1.0)).min(k / (12.0 * l1).sqrt().max(1.0)) as f32
+        let mut strike: Vec<u32> = Vec::new();
+        // 덩어리마다 (연성 금속 입자, 속도 합, 고정 있음)
+        let mut gs: std::collections::BTreeMap<i64, (Vec<u32>, [f32; 2], bool)> = Default::default();
+        let listed: std::collections::HashSet<u32> = self.mpm.items.iter().map(|it| it.0).collect();
+        for s in 0..lim { let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
+            if shot(s) { if self.strikers.insert(s as u32) { strike.push(s as u32); } continue; }
+            let r = d[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & (F_LSM | 32) != 0 || listed.contains(&(s as u32)) { continue; }
+            let g = r[0].round() as i64; if self.aimed.contains(&g) || self.joint_never.contains(&g) || self.lsm_done.contains_key(&g) { continue; }
+            let e = gs.entry(g).or_insert((Vec::new(), [0.0; 2], false)); if (r[1] as i32) & F_PIN != 0 { e.2 = true; }
+            if self.bends(q[0] as usize) { let p = d[s * 8]; e.0.push(s as u32); e.1[0] += p[2]; e.1[1] += p[3]; } }
+        let (mut n, mut k) = (0, 0);
+        for (g, (mem, v, pin)) in gs { let m = mem.len() as f32;
+            if mem.len() < 12 || cells_to_ms((v[0] * v[0] + v[1] * v[1]).sqrt() / m, self.db.sub) > 30.0 { continue; }
+            self.group_seq += 1.0; let ng = self.group_seq;
+            let th = thick_at(&self.rb.data, &mem);
+            if !self.mpm.add_waiting(&self.queue, &mem, ng as u32 | if pin { 0 } else { 0x1000_0000 }, &th) { eprintln!("판 휨: 금속이 너무 많아 덩어리 {g}부터 못 올림"); break; }
+            self.lsm_done.insert(ng as i64, Vec::new()); self.plate_parent.insert(ng as i64, g); n += mem.len(); k += 1; }
+        if self.mpm.live() { self.mpm.add_strikers(&self.queue, &strike); } else { self.strikers.clear(); }
+        if n > 0 && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨: 금속 덩어리 {k}개 {n}입자 대기"); }
     }
     /// 판 하나를 판 입자로 바꾸라고 적는다
     fn lsm_convert(&mut self, g: i64, lim: usize) -> bool {
         let d = &self.rb.data;
         let mem: Vec<u32> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - g as f32).abs() < 0.5).map(|s| s as u32).collect();
         if mem.is_empty() { return false; }
-        if self.plate_mpm { if self.sup_l <= 0.0 { let t = self.plate_thick(&mem); self.mpm.set_support(t, 4.0 * t); } self.sup_l = 0.0;
-            if !self.mpm.add(&self.queue, &mem, g as u32) { eprintln!("판 휨: 판 입자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; } self.lsm_done.insert(g, mem); return true; }
         let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for &s in &mem { let p = d[s as usize * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
         let Some(at) = self.lsm.alloc((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32) else { eprintln!("판 휨: 격자 자리가 없어 덩어리 {g}를 못 바꿈"); return false; };
@@ -2275,7 +2003,7 @@ impl Engine {
             // PLUG_NOAIM(시험, 기본 끔): 판 휨이 만든 마개(중간안 마개 덩어리, joint_never)는 날아가도 탄으로 다시 조준하지 않는다.
             // 예전엔 탄에 밀린 마개(폭 4~11칸)를 탄으로 보고 다음 판에서 또 '두꺼운 판 중간안'을 켜(탄 폭이 좁으니) 마개 안에 마개를 만들었고,
             // 큰 포탄 → 그린 전차 앞벽 4칸 + 판 휨에서는 그때 끝 열·운동 에너지가 처음 KE의 4~6배로 터졌다
-            if pin || n < 8 || n > 4000 || self.aimed.contains(&g) || self.lsm_done.contains_key(&g) || (plug_noaim() && self.joint_never.contains(&g)) || (aim_struck_off() && (self.struck.contains(&g) || self.joint_never.contains(&g))) { continue; }
+            if pin || n < 8 || n > 4000 || self.aimed.contains(&g) || self.lsm_done.contains_key(&g) || (aim_struck_off() && (self.struck.contains(&g) || self.joint_never.contains(&g))) { continue; }
             let vm = [v[0] / n as f32, v[1] / n as f32]; let sp = (vm[0] * vm[0] + vm[1] * vm[1]).sqrt();
             if sp < thr_c { continue; }
             if best.map(|b| sp > b.2).unwrap_or(true) { best = Some((g, vm, sp)); }
@@ -2293,7 +2021,7 @@ impl Engine {
         y > 0.0 && y < 4.0 && self.db.table.get(m * w + 5 * 4 + 3).copied().unwrap_or(0.0) >= 0.69
     }
     fn auto_cluster(&mut self, lim: usize) {
-        if !self.joint_auto || (!self.lsm_mode && !self.joint.on()) || !self.rigid || self.relab_on { return; }
+        if self.plate_mpm || !self.joint_auto || (!self.lsm_mode && !self.joint.on()) || !self.rigid || self.relab_on { return; }
         let d = &self.rb.data; let mtw = self.db.mtw * 4;
         let duct = |m: usize| self.bends(m);
         let csz = if self.lsm_mode { 2.0 } else { self.joint.csz.max(2.0) };
@@ -2505,72 +2233,6 @@ impl Engine {
     }
 
     /// 덩어리 번호 바꾸기(relab)를 더한다: 이미 올려 두고 아직 안 쓴 것과 합친다 (0인 칸은 그대로 둠, 붙이기가 나중에 넣은 칸이 이긴다)
-    /// 분화구 팽창(CRATER): 판 계산이 떼어 낸 조각(얇은 판이 찢겨 나간 것) 중 탄 쪽으로 빠르게 나가는 입자의 속도 방향을 탄 축에서 옆 거리에 비례해 바깥으로 돌린다
-    fn crater_det(&mut self, det: &[usize]) {
-        let th = crater_deg().to_radians(); let (v0, v1) = (envf("CRATER_SV0", 300.0), envf("CRATER_SV1", 1200.0)); let sub = self.db.sub;
-        let d = &self.rb.data; let mut by: std::collections::HashMap<i64, Vec<usize>> = Default::default();
-        for &k in det { let s = self.mpm.items[k].0 as usize; let g = (self.mpm.items[k].1 & 0x07ff_ffff) as i64; if self.crater_ax.contains_key(&g) { by.entry(g).or_default().push(s); } }
-        let mut n_all = 0;
-        for (g, ss) in by {
-            let (dir, c, r) = self.crater_ax[&g]; let n = [-dir[1], dir[0]];
-            let mut out: Vec<(usize, [f32; 2])> = Vec::new(); let mut dl = 0.0f32;
-            for s in ss { let v = [d[s * 8][2], d[s * 8][3]]; let sp = (v[0] * v[0] + v[1] * v[1]).sqrt(); if sp < 1e-6 || (v[0] * dir[0] + v[1] * dir[1]) < 0.5 * sp { continue; }
-                let t = th * ((cells_to_ms(sp, sub) - v0) / (v1 - v0).max(1.0)).clamp(0.0, 1.0); if t <= 0.0 { continue; }
-                let p = d[s * 8]; let b = ((p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1]) / r.max(1.0);
-                let a = t * b.clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); let w = [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs];
-                dl += (w[0] - v[0]) * n[0] + (w[1] - v[1]) * n[1]; out.push((s, w)); }
-            if out.len() < 2 { continue; }
-            dl /= out.len() as f32;
-            for (s, w) in &out { let w = [w[0] - dl * n[0], w[1] - dl * n[1]]; self.queue.write_buffer(&self.st[0], (*s * 128 + 8) as u64, bytemuck::cast_slice(&w)); }
-            n_all += out.len();
-        }
-        if n_all > 0 && std::env::var("PLATE_DBG").is_ok() { eprintln!("분화구: 판이 떼어 낸 조각 {n_all}입자 바깥으로 (f{})", self.frame_no); }
-    }
-    fn crater_add(&mut self, ps: Vec<u32>, dir: [f32; 2], r0: f32) {
-        if ps.is_empty() { return; }
-        let d = &self.rb.data; let n = [-dir[1], dir[0]];
-        let back = ps.iter().map(|&s| { let p = d[s as usize * 8]; p[0] * dir[0] + p[1] * dir[1] }).fold(f32::MIN, f32::max);
-        let lc = ps.iter().map(|&s| { let p = d[s as usize * 8]; p[0] * n[0] + p[1] * n[1] }).sum::<f32>() / ps.len() as f32;
-        self.crater.push((ps, dir, back, r0, lc, self.frame_no));
-    }
-    /// 분화구 팽창(CRATER): 마개였던 입자가 판 뒷면(만들 때 마개 뒤끝 축 좌표)을 지나면(덩어리가 그새 갈라졌어도 입자마다) 낱개 조각으로 풀고
-    /// 속도 방향을 바깥으로 돌린다. 한 번 돌린 입자는 목록에서 뺀다
-    fn crater_check(&mut self, lim: usize) {
-        if self.crater.is_empty() { return; }
-        let th = crater_deg().to_radians(); let frame = self.frame_no;
-        let mut keep = Vec::new(); let mut rel: Vec<[f32; 4]> = Vec::new();
-        for (ps, dir, back, r0, lc, f0) in std::mem::take(&mut self.crater) {
-            if frame > f0 + 600 { continue; }
-            let d = &self.rb.data;
-            let alive = |s: usize| s < lim && d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_PIN == 0;
-            let ax = |s: usize| d[s * 8][0] * dir[0] + d[s * 8][1] * dir[1];
-            // 아직 판 입자(F_LSM, 판 계산이 휘는 중)면 기다린다: 판에서 떨어져 강체·낱개가 된 뒤에만 푼다
-            let lsm = |s: usize| (d[s * 8 + 2][1] as i32) & F_LSM != 0;
-            let (out, rest): (Vec<u32>, Vec<u32>) = ps.into_iter().filter(|&s| alive(s as usize)).partition(|&s| ax(s as usize) > back + 0.5 && !lsm(s as usize));
-            if !rest.is_empty() { keep.push((rest, dir, back, r0, lc, f0)); }
-            if out.is_empty() { continue; }
-            let n = [-dir[1], dir[0]]; let r = r0.max(1.0);
-            let lat = |s: usize| d[s * 8][0] * n[0] + d[s * 8][1] * n[1];
-            let (v0, v1) = (envf("CRATER_SV0", 300.0), envf("CRATER_SV1", 1200.0)); let sub = self.db.sub;
-            // 빠를수록 넓게: 느린 마개(막는 판을 밀어낸 덩어리)는 거의 안 퍼지고 CRATER_V1(1200 m/s) 넘으면 최대 각. 실제로 빠른 탄일수록 마개가 부서져 파편 구름이 넓다
-            let thv = |v: [f32; 2]| th * ((cells_to_ms((v[0] * v[0] + v[1] * v[1]).sqrt(), sub) - v0) / (v1 - v0).max(1.0)).clamp(0.0, 1.0);
-            let mut nv: Vec<[f32; 2]> = out.iter().map(|&s| { let s = s as usize; let v = [d[s * 8][2], d[s * 8][3]]; let a = thv(v) * ((lat(s) - lc) / r).clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs] }).collect();
-            // 옆 운동량 합 0 (이번에 푸는 입자끼리): 돌리며 생긴 옆 속도 평균을 뺀다
-            let k = out.len() as f32; let mut dl = 0.0f32;
-            for (j, &s) in out.iter().enumerate() { let s = s as usize; dl += (nv[j][0] - d[s * 8][2]) * n[0] + (nv[j][1] - d[s * 8][3]) * n[1]; }
-            dl /= k; if out.len() > 1 { for v in nv.iter_mut() { v[0] -= dl * n[0]; v[1] -= dl * n[1]; } } else { nv[0] = [d[out[0] as usize * 8][2], d[out[0] as usize * 8][3]]; let a = thv(nv[0]) * ((lat(out[0] as usize) - lc) / r).clamp(-1.0, 1.0); let (sn, cs) = a.sin_cos(); let v = nv[0]; nv[0] = [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs]; }
-            if rel.is_empty() { rel = vec![[0.0f32; 4]; lim]; }
-            // 푼 입자에 후면 파편 표시(F_SPALL 512)를 단다: 화면의 잔 파편 빛 줄(FINE_SPARK, 뜨겁고 빠른 금속만)이 여기서도 나온다. 물리에서 F_SPALL을 읽는 곳은
-            // armor.wgsl PLUG(F_BROKEN과 함께일 때)뿐이라 동작은 그대로. CRATER_SPALL=0이면 안 담
-            let fsp = if std::env::var("CRATER_SPALL").map(|v| v == "0").unwrap_or(false) { 0.0 } else { 512.0 };
-            for (j, &s) in out.iter().enumerate() { let s = s as usize; self.queue.write_buffer(&self.st[0], (s * 128 + 8) as u64, bytemuck::cast_slice(&nv[j])); let r = d[s * 8 + 2];
-                if r[0] > 0.5 { rel[s] = [r[0], 0.25, fsp, 0.0]; } else if fsp > 0.0 && (r[1] as i32) & 512 == 0 { let w = [r[0], ((r[1] as i32) | 512) as f32]; self.queue.write_buffer(&self.st[0], (s * 128 + 32) as u64, bytemuck::cast_slice(&w)); } }
-            if std::env::var("PLATE_DBG").is_ok() { let vm = out.iter().map(|&s| { let s = s as usize; (d[s * 8][2].powi(2) + d[s * 8][3].powi(2)).sqrt() }).sum::<f32>() / k; let tm = out.iter().map(|&s| d[s as usize * 8 + 1][1]).sum::<f32>() / k; let th450 = out.iter().filter(|&&s| d[s as usize * 8 + 1][1] >= 450.0).count();
-                eprintln!("분화구: 마개 입자 {}개를 낱개로 풀고 바깥으로 최대 {:.0}° (f{frame}, 평균 속도 {:.0} m/s, 평균 {tm:.0}°C, 450°C 넘음 {th450})", out.len(), th.to_degrees(), cells_to_ms(vm, self.db.sub)); }
-        }
-        self.crater = keep;
-        if !rel.is_empty() { self.relab_put(&rel); }
-    }
     fn relab_put(&mut self, rel: &[[f32; 4]]) {
         if !self.relab_on { self.relab_cpu.clear(); }
         if self.relab_cpu.len() < rel.len() { self.relab_cpu.resize(rel.len(), [0.0; 4]); }
@@ -2751,7 +2413,7 @@ impl Engine {
     /// 강체 맞춤도 안 받아 흐물거린다. UNDO_PLATE_OLD=1이면 예전(장부·표시 그대로)
     fn drop_plate_state(&mut self) {
         if std::env::var("UNDO_PLATE_OLD").is_ok() { return; }
-        self.lsm.reset(); self.mpm.reset(); self.lsm_done.clear(); self.struck.clear(); self.mpm_part.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear(); self.crater.clear(); self.crater_ax.clear();
+        self.lsm.reset(); self.mpm.reset(); self.strikers.clear(); self.lsm_done.clear(); self.struck.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); self.plate_rest_pend = None; self.aimed.clear();
         let mut n = 0; self.lsm_was.clear();
         for s in 0..self.rb.n {
             let r = self.rb.data[s * 8 + 2]; let fl = r[1] as i32;
