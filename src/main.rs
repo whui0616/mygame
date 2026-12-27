@@ -13,6 +13,7 @@ mod airwave;
 mod armor;
 mod bounce;
 mod cannon;
+mod cookoff;
 mod capture;
 mod propgas;
 mod circuit;
@@ -874,6 +875,7 @@ fn probe() {
     }
     if std::env::var("PROBE_SAVE").is_ok() { demo(&mut e); snapshot::probe(&mut e); return; }
     if let Ok(sc) = std::env::var("PROBE_SCENE") { if sc == "airbox" { airwall::probe(&mut e); return; } if sc == "airwave" { airwave::probe(&mut e); return; } if sc == "undoair" { snapshot::probe_air(&mut e); return; } if sc == "det" { detspread::probe(&mut e); return; } if sc == "cannon" { cannon::probe(&mut e); return; }
+        if sc == "cook" { cookoff::probe(&mut e); return; }
         if sc == "slide" { cannon::slide(&mut e); return; }
         if sc == "climb" { cannon::climb(&mut e); return; }
         if sc == "dance" { cannon::dance(&mut e); return; }
