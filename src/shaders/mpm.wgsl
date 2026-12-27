@@ -204,7 +204,7 @@ fn p2g(k: u32, sv: u32) {
   let U = rotm(ph);
   let tau = mm(mm(U, vec4<f32>(t1, 0.0, 0.0, t2)), vec4<f32>(U.x, U.z, U.y, U.w));
   var mp = pmass(mat); var aff = C - tau * (4.0 * u.dti);
-  if (pin) { aff = vec4<f32>(0.0); }
+  if (pin) { aff = vec4<f32>(0.0); mp *= PINW; }   // 빠른 길과 같은 규칙
   let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
   let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
   for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) {
@@ -213,22 +213,20 @@ fn p2g(k: u32, sv: u32) {
     let dp = vec2<f32>(n) - x;
     let mv = w * mp * (v + vec2<f32>(aff.x * dp.x + aff.y * dp.y, aff.z * dp.x + aff.w * dp.y));
     let g4 = u32(gi) * 4u;
-    atomicAdd(&gr[g4], i32(round(w * mp * MSC)));
+    atomicAdd(&gr[g4], select(i32(round(w * mp * MSC)), i32(round(w * mp * MSC / f32(KQ))) * KQ, pin));
     atomicAdd(&gr[g4 + 1u], i32(round(mv.x * PSC))); atomicAdd(&gr[g4 + 2u], i32(round(mv.y * PSC)));
-    if (pin) { atomicAdd(&gr[g4 + 3u], i32(round(w * MSC))); }
     if (atomicExchange(&stp[gi], sv) != sv) { let c = atomicAdd(&ctr[0], 1u); nl[c] = u32(gi); }
   } }
 }
 
 fn gupd(c: u32) {
   let gi = nl[c]; let g4 = gi * 4u;
-  let m = f32(atomicLoad(&gr[g4])) / MSC;
+  let mi = atomicLoad(&gr[g4]); let m = f32(mi) / MSC;
   var v = vec2<f32>(0.0);
   if (m > 1e-6) { v = vec2<f32>(f32(atomicLoad(&gr[g4 + 1u])), f32(atomicLoad(&gr[g4 + 2u]))) / PSC / m; }
-  // 고정 입자가 많이 걸친 마디는 멈춘다 (닻)
-  // 고정 마디: 걸친 움직이는 입자들의 운동을 멈춘다. 그 운동 에너지 ½|p|²/m(고정 입자 몫 빼고)는 열로: 질량당 몫을 gr[3]에 두면 g2p가 가져간다
-  let mpin = f32(atomicLoad(&gr[g4 + 3u])) / MSC; var eN = 0.0;
-  if (mpin > u.pinf * max(m, 1e-6)) { let mf = m - mpin; let dv = v * m / max(mf, 1e-3) - ancR; eN = select(0.0, 0.5 * dot(dv, dv) * (1.0 - mf / max(m, 1e-6)), pinHeat() && mf > 1e-3 && dot(dv, dv) > PH_V2); v = ancV; }
+  // 고정 입자가 걸친 마디: 빠른 길과 같은 식
+  var eN = 0.0; let mf = f32(mi % KQ) / MSC;
+  if (mi >= KQ && mf > 1e-3 && pinHeat()) { let dv = v * m / mf - ancR; eN = select(0.0, 0.5 * dot(dv, dv) * max(1.0 - mf / m, 0.0), dot(dv, dv) > PH_V2); }
   atomicStore(&gr[g4 + 3u], bitcast<i32>(eN));
   atomicStore(&gr[g4 + 1u], bitcast<i32>(v.x)); atomicStore(&gr[g4 + 2u], bitcast<i32>(v.y));
 }
@@ -237,7 +235,14 @@ fn g2p(k: u32) {
   if (!alive(k)) { return; }
   let i = lst[k].x; let o = i * 8u; let mat = ri(st[o + 1u].x);
   let xv = ms[k * 7u + 2u]; let x = xv.xy;
-  if (pinned(k)) { ms[k * 7u + 2u] = vec4<f32>(x + xv.zw * u.dti, xv.zw); ms[k * 7u + 1u] = vec4<f32>(0.0); return; }
+  if (pinned(k)) {
+    if (anch(k)) {   // 닻이 받은 운동량(ms[1].zw에 쌓고 anchY가 응력 ÷ 항복으로 바꿔 grow가 읽는다)
+      let pb = vec2<i32>(floor(x - 0.5)); let pf = x - vec2<f32>(pb); var gs = vec2<f32>(0.0);
+      for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) { let gi = gidx(pb + vec2<i32>(a, b)); if (gi < 0) { continue; } let g4 = u32(gi) * 4u;
+        gs += wt(pf, a, b) * vec2<f32>(bitcast<f32>(atomicLoad(&gr[g4 + 1u])), bitcast<f32>(atomicLoad(&gr[g4 + 2u]))); } }
+      let c1 = ms[k * 7u + 1u]; ms[k * 7u + 1u] = vec4<f32>(0.0, 0.0, c1.zw + PINW * (gs - xv.zw));
+    }
+    ms[k * 7u + 2u] = vec4<f32>(x + xv.zw * u.dti, xv.zw); return; }
   let base = vec2<i32>(floor(x - 0.5)); let fx = x - vec2<f32>(base);
   let w0 = 0.5 * (1.5 - fx) * (1.5 - fx); let w1 = 0.75 - (fx - 1.0) * (fx - 1.0); let w2 = 0.5 * (fx - 0.5) * (fx - 0.5);
   var v = vec2<f32>(0.0); var B = vec4<f32>(0.0); var eP = 0.0;
@@ -300,6 +305,12 @@ fn support(x: vec2<f32>, v: vec2<f32>, sp: ptr<function, vec4<f32>>, hw: ptr<fun
 
 fn gclr(c: u32) { let g4 = nl[c] * 4u; atomicStore(&gr[g4], 0); atomicStore(&gr[g4 + 1u], 0); atomicStore(&gr[g4 + 2u], 0); atomicStore(&gr[g4 + 3u], 0); }
 
+fn anchY(k: u32, start: bool) {
+  if (!anch(k) || !alive(k)) { return; }
+  if (!start) { let r6 = ms[k * 7u + 6u]; let ys = u.ys * MT(ri(st[lst[k].x * 8u + 1u].x), 1).x / 0.27;
+    ms[k * 7u + 6u] = vec4<f32>(r6.xy, length(ms[k * 7u + 1u].zw) * u.vs / max(u.sdt, 1e-9) / max(ys, 1e-6), r6.w); }
+  ms[k * 7u + 1u] = vec4<f32>(0.0);
+}
 // 세부 단계 끝: 옮긴 거리 ÷ 세부 단계 시간을 속도로 적는다. 찢어진 입자는 판에서 뗀다
 fn finish(k: u32, go: u32) {
   if (!alive(k) || anch(k)) { return; }
@@ -452,7 +463,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
     var ok = nAct <= NT * PPT && u.q3 < 0.5 && a.z > a.x && a.w > a.y;
     if (ok && u32((a.z - a.x) * (a.w - a.y)) > NW) {
       let pb = vec4<i32>(atomicLoad(&bbx[4]), atomicLoad(&bbx[5]), atomicLoad(&bbx[6]), atomicLoad(&bbx[7]));
-      ok = pb.z >= pb.x;
+      ok = LIMIT && pb.z >= pb.x;
       var m = 40;
       loop { let b = vec4<i32>(max(pb.x - m, a.x), max(pb.y - m, a.y), min(pb.z + m + 1, a.z), min(pb.w + m + 1, a.w));
         if (u32((b.z - b.x) * (b.w - b.y)) <= NW || m <= 3) { a = b; break; } m -= 1; }
@@ -460,7 +471,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
     }
     // 계산 창·입자 자리가 꽉 차면 더 번지지 않는다 (그 바깥은 강체로 남아 붙잡는다). 그래픽카드 공유 메모리 한계
     let ga = vec2<i32>(atomicLoad(&bbx[2]) - atomicLoad(&bbx[0]), atomicLoad(&bbx[3]) - atomicLoad(&bbx[1])) + 11;
-    atomicStore(&al[1], select(0u, 1u, nAct + 96u > NT * PPT || u32(ga.x * ga.y) > NW));
+    atomicStore(&al[1], select(0u, 1u, LIMIT && (nAct + 96u > NT * PPT || u32(ga.x * ga.y) > NW)));
     win = a; fit = select(0u, 1u, ok);
   }
   let fast = workgroupUniformLoad(&fit);
@@ -569,6 +580,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   let sb = atomicLoad(&ctr[1]);
   storageBarrier(); workgroupBarrier();
   if (t == 0u) { atomicStore(&ctr[1], sb + u.iters + 1u); }
+  if (iters > 0u) { for (var q = t; q < nAct; q += NT) { anchY(act(q), true); } storageBarrier(); workgroupBarrier(); }
   for (var it = 0u; it < iters; it++) {
     if (workgroupUniformLoad(&freeOn) != 0u) { if (t == 0u) { ancM += freeV * u.dti; } workgroupBarrier(); }
     for (var q = t; q < nAct; q += NT) { let k = act(q); p2g(k, sb + it + 1u); }
@@ -588,6 +600,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
     if (t == 0u) { atomicStore(&ctr[0], 0u); }
     storageBarrier(); workgroupBarrier();
   }
+  if (iters > 0u) { for (var q = t; q < nAct; q += NT) { anchY(act(q), false); } storageBarrier(); workgroupBarrier(); }
   if (go != 0u || !fuse) { for (var q = t; q < nAct; q += NT) { let k = act(q); finish(k, go); } }
   storageBarrier(); workgroupBarrier();
   for (var q = t; q < nAct; q += NT) { let k = act(q); dissip(k); if (fuse) { ancCnt(k); } }
