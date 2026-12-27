@@ -453,6 +453,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var awOld = vec2<f32>(0.0); var awV = vec2<f32>(0.0);   // 가장 센 얕은 접촉의 쌍 하중(-n·jn)과 그 쌍의 상대 속도만 들고 간다(레지스터 줄임)
   let ledPh = (u32(u.pad2) & 536870912u) == 0u;   // phys 빠른 충돌 장부 (끄기 비트)
   var hardNb = false;   // 아주 단단한 금속(HARD_Y, 아다만티움) 덩어리와 맞닿음: 아래 판 틈 막기
+  var lqWall = false;   // WALL_TISSUE: 보통 액체 곁에 조직 아닌 멀쩡한 고체가 있음 (있을 때만 아래 틈 막기 고리를 돈다)
   var wallN = vec2<f32>(0.0);   // 맞닿은 고정 입자(고정 판·벽) 쪽 방향 합: 여러 이웃 충격량을 평균해도 고정된 것 속으로는 들어가지 않게 (아래 이동)
   var oneP = vec2<f32>(0.0); var oneJ = -1; var oneM = 0.0;   // LSM_ONE: 판 입자가 강체 입자와 맞은 쌍 충격량 합과 장부로 받을 강체 입자
   var fricB = vec2<f32>(0.0); var fbM = 0.0; var fbJ = -1; var gImp = vec2<f32>(0.0); var gImpN = 0.0; var fQ = 0.0; var sepD = vec2<f32>(0.0); var gD = vec2<f32>(0.0); var gW = 0.0; var gM = 0.0; var k3c = 0u; var dHd = 0.0;   // COLL_EX: 금속 빠른 충돌 중 정확히 열로 셀 몫의 속도 충격량 합(gD)과 상대 속도 일(gW)   // 빠른 낱알 충돌: 속도 단계 충격량 (스프링만으로는 빠른 입자를 못 세운다)
@@ -551,6 +552,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 낱개가 판을 정말 뚫으면 armor가 판 입자를 깨고(F_BROKEN), 깨진 입자와는 예전처럼 건너뛴다
           let intI = kind == 1 && grp > 0.5 && !broken && (fl0 & F_JET) == 0;
           let intJ = kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_JET) == 0;
+          if (WALL_TISSUE && kind == 3 && kj == 1 && r < 0.95 && (flj & F_BROKEN) == 0 && !isBio(mj)) { lqWall = true; }
           let looseHit = LOOSE_HIT && ((intJ && !intI && (fl0 & F_JET) == 0 && (flj & F_PEN) == 0) || (intI && !intJ && (flj & F_JET) == 0 && (fl0 & F_PEN) == 0));
           let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)
             && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite && !stopT && !looseHit;
@@ -1815,9 +1817,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 고정 벽은 그대로(LOOSE_WALL 열 겹침 문제는 고정 판에서 났다)
     var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
     let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && !ductM(mat);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
+    // WALL_TISSUE(common.wgsl): 조직 조각·금속 아닌 깨진 조각(돌·유리·나무 등)·보통 액체. 벽은 덩어리·고정 입자·덩어리에서 풀렸지만 안 깨진 연성 금속(휜 장갑)
+    let lwT = WALL_TISSUE && ((kind <= 2 && (bio || ((fl0 & F_BROKEN) != 0 && !ductM(mat)))) || (kind == 3 && mat != M_MOLTEN && lqWall)); var wtC = 0.0;
     // HARD_Y: 항복이 이보다 큰 금속 덩어리(아다만티움)는 뚫을 수 없는 속도(½ρv² < 저항 R)로 온 모든 낱개 고체를 막는다 (포탄 800 m/s가 짓눌려 3칸 판 틈으로 새어 나갔다)
-    let hardOnly = hardNb && !(mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)));
-    if (MOLTEN_WALL && !frozen && !inBody && ((hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
+    let hardOnly = hardNb && !(lwT || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)));
+    if (MOLTEN_WALL && !frozen && !inBody && (lwT || (hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
       for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
         let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
@@ -1828,13 +1832,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let Rj = ld(j, 2); let flj = ri(Rj.y); if ((flj & F_BROKEN) != 0 || sameGrp(grp, Rj.x)) { continue; }
           let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5; let jBody = !pinj && Rj.x > 0.5;
           if (hardOnly) { let vh = length(P.zw - Pj.zw) * CELL_M * 60.0 * u.sub; if (MT(mj, 1).x < HARD_Y || 0.5 * m0.y * vh * vh * 1e-6 >= MT(mj, 5).x) { continue; } }
-          let n = dd / r; if (!(jBody || pinj) || (lwB && (!jBody || (flj & F_PEN) != 0 || dot(Pj.zw, Pj.zw) >= ms2c(LB_V) * ms2c(LB_V) || dot(P.zw - Pj.zw, n) >= ms2c(LB_VR))) || dot(Pj.zw, -n) >= ms2c(5.0)) { continue; }
+          let n = dd / r;
+          if (lwT && !isBio(mj) && (flj & F_PEN) == 0 && (jBody || pinj || ductM(mj)) && (pinj || dot(Pj.zw, Pj.zw) < ms2c(WT_V) * ms2c(WT_V))) {
+            let vr = length(P.zw - select(Pj.zw, vec2<f32>(0.0), pinj)) * CELL_M * 60.0 * u.sub;
+            if (0.5 * m0.y * vr * vr * 1e-6 < MT(mj, 5).x) { mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; wtC += 1.0; if (!pinj && r < mwR) { mwR = r; mwJ = j; } continue; }
+          }
+          if (lwT && !lwB) { continue; }   // 액체와 안 깨진 조직 낱개는 위 규칙만
+          if (!(jBody || pinj) || (lwB && (!jBody || (flj & F_PEN) != 0 || dot(Pj.zw, Pj.zw) >= ms2c(LB_V) * ms2c(LB_V) || dot(P.zw - Pj.zw, n) >= ms2c(LB_VR))) || dot(Pj.zw, -n) >= ms2c(5.0)) { continue; }
           mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; if (jBody && r < mwR) { mwR = r; mwJ = j; }
         }
       } }
     }
-    if (MOLTEN_WALL && !frozen && mwC > 0.0 && length(mwN) > 0.3) { let wn = normalize(mwN); let vb = mwV / mwC; let vw = dot(vel - vb, wn);
-      if (MW_POS && u.edge != 2 && (hardNb || length(P.zw - vb) < ms2c(MW_POSV))) { let dw = dot(pos - P.xy - vb * dt, wn); if (dw > 0.0) { pos -= wn * dw; } }   // 이번 단계에 판 쪽으로 옮긴 몫도 되돌림 (속도만 지우면 자리가 판 틈을 기어 지나감). 느린 것만(MW_POSV): 빠른 탄 앞 녹은 조각까지 막으면 텅스텐 1500 몸이 1150→955 m/s로 더 느려짐
+    if (MOLTEN_WALL && !frozen && mwC > 0.0 && length(mwN) > 0.3 && !(kind == 3 && lwT && dot(vel - mwV / mwC, normalize(mwN)) < ms2c(WT_LV))) { let wn = normalize(mwN); let vb = mwV / mwC; let vw = dot(vel - vb, wn);
+      if (MW_POS && u.edge != 2 && (hardNb || wtC > 0.0 || length(P.zw - vb) < ms2c(MW_POSV))) { let dw = dot(pos - P.xy - vb * dt, wn); if (dw > 0.0) { pos -= wn * dw; } }   // 이번 단계에 판 쪽으로 옮긴 몫도 되돌림 (속도만 지우면 자리가 판 틈을 기어 지나감). 느린 것만(MW_POSV): 빠른 탄 앞 녹은 조각까지 막으면 텅스텐 1500 몸이 1150→955 m/s로 더 느려짐
       if (vw > 0.0) { let dvw = -wn * vw; vel += dvw; let vm = vw * CELL_M * 60.0 * u.sub; if (LWALL_HEAT) { T += 0.5 * mass * 1e-3 * vm * vm / max(Ci, 0.1); }
         // MW_ROUTE: 이미 다른 덩어리(나를 미는 탄 몸)에 장부를 보내면 판 틈 막기 반작용은 둘째 칸으로 판(mwJ)에 보낸다.
         // 예전엔 판이 받을 반작용을 탄 몸 장부에 더해 탄 몸이 판에 밀려 도로 빨라지고, 다시 낀 납을 밀며 장부 쌍 열(LED_PHEAT)을 단계마다 셌다(전차 납 350 슬로 열 1.47배)
