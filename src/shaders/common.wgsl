@@ -67,6 +67,10 @@ const WALL_TISSUE: bool = true;
 const WT_V: f32 = 200.0;
 // 액체는 이 속도(m/s) 넘게 벽으로 다가올 때만: 고인 물·피는 예전대로 겹침 용수철이 받친다
 const WT_LV: f32 = 2.0;
+// 켜면 아주 빠른 조직·액체도 벽 저항과 상관없이 막는다(구멍은 armor.wgsl이 벽 입자를 깨서만 난다)
+const WT_ALL: bool = true;
+const WT_PENOK: bool = true;
+const WT_FAST: bool = true;
 const CELL_M: f32 = 0.0109;
 
 // 잠자기 버퍼(phys.wgsl) 배치: [0, NB) 4×4칸 구역의 마지막 활동 단계, [NB] 잠든 수, [SLP_Q0+i] 입자 i의 조용한 단계 수,

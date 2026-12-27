@@ -552,7 +552,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           // 낱개가 판을 정말 뚫으면 armor가 판 입자를 깨고(F_BROKEN), 깨진 입자와는 예전처럼 건너뛴다
           let intI = kind == 1 && grp > 0.5 && !broken && (fl0 & F_JET) == 0;
           let intJ = kj == 1 && Rj.x > 0.5 && (flj & F_BROKEN) == 0 && (flj & F_JET) == 0;
-          if (WALL_TISSUE && kind == 3 && kj == 1 && r < 0.95 && (flj & F_BROKEN) == 0 && !isBio(mj)) { lqWall = true; }
+          if (WALL_TISSUE && (kind == 3 || kind == 2) && kj == 1 && r < 0.95 && (flj & F_BROKEN) == 0 && !isBio(mj)) { lqWall = true; }
           let looseHit = LOOSE_HIT && ((intJ && !intI && (fl0 & F_JET) == 0 && (flj & F_PEN) == 0) || (intI && !intJ && (flj & F_JET) == 0 && (fl0 & F_PEN) == 0));
           let penI = ((fl0 | flj) & F_PEN) != 0 && kj <= 4 && kind <= 4 && !(grp > 0.5 && abs(Rj.x - grp) < 0.5)
             && !(pinj0 && !projI) && !(pinned && !projJ) && !unbrkJ && !fixedMat && !infinite && !stopT && !looseHit;
@@ -1818,7 +1818,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
     let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && !ductM(mat);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
     // WALL_TISSUE(common.wgsl): 조직 조각·금속 아닌 깨진 조각(돌·유리·나무 등)·보통 액체. 벽은 덩어리·고정 입자·덩어리에서 풀렸지만 안 깨진 연성 금속(휜 장갑)
-    let lwT = WALL_TISSUE && ((kind <= 2 && (bio || ((fl0 & F_BROKEN) != 0 && !ductM(mat)))) || (kind == 3 && mat != M_MOLTEN && lqWall)); var wtC = 0.0;
+    let lwT = WALL_TISSUE && mat != M_MOLTEN && ((kind <= 2 && (bio || ((fl0 & F_BROKEN) != 0 && !ductM(mat)))) || ((kind == 3 || (kind == 2 && !ductM(mat))) && (lqWall || (WT_FAST && dot(P.zw, P.zw) > ms2c(50.0) * ms2c(50.0))))); var wtC = 0.0;   // 가루(뼛조각·모래)는 F_BROKEN이 지워지므로 종류로 본다
     // HARD_Y: 항복이 이보다 큰 금속 덩어리(아다만티움)는 뚫을 수 없는 속도(½ρv² < 저항 R)로 온 모든 낱개 고체를 막는다 (포탄 800 m/s가 짓눌려 3칸 판 틈으로 새어 나갔다)
     let hardOnly = hardNb && !(lwT || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)));
     if (MOLTEN_WALL && !frozen && !inBody && (lwT || (hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
@@ -1833,9 +1833,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           let pinj = (flj & F_PIN) != 0 || n0.z > 1e5 || MT(mj, 7).y > 0.5; let jBody = !pinj && Rj.x > 0.5;
           if (hardOnly) { let vh = length(P.zw - Pj.zw) * CELL_M * 60.0 * u.sub; if (MT(mj, 1).x < HARD_Y || 0.5 * m0.y * vh * vh * 1e-6 >= MT(mj, 5).x) { continue; } }
           let n = dd / r;
-          if (lwT && !isBio(mj) && (flj & F_PEN) == 0 && (jBody || pinj || ductM(mj)) && (pinj || dot(Pj.zw, Pj.zw) < ms2c(WT_V) * ms2c(WT_V))) {
+          if (lwT && !isBio(mj) && (WT_PENOK || (flj & F_PEN) == 0) && (jBody || pinj || ductM(mj)) && (pinj || dot(Pj.zw, Pj.zw) < ms2c(WT_V) * ms2c(WT_V))) {
             let vr = length(P.zw - select(Pj.zw, vec2<f32>(0.0), pinj)) * CELL_M * 60.0 * u.sub;
-            if (0.5 * m0.y * vr * vr * 1e-6 < MT(mj, 5).x) { mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; wtC += 1.0; if (!pinj && r < mwR) { mwR = r; mwJ = j; } continue; }
+            if (WT_ALL || 0.5 * m0.y * vr * vr * 1e-6 < MT(mj, 5).x) { mwN += n; mwV += select(Pj.zw, vec2<f32>(0.0), pinj); mwC += 1.0; wtC += 1.0; if (!pinj && r < mwR) { mwR = r; mwJ = j; } continue; }
           }
           if (lwT && !lwB) { continue; }   // 액체와 안 깨진 조직 낱개는 위 규칙만
           if (!(jBody || pinj) || (lwB && (!jBody || (flj & F_PEN) != 0 || dot(Pj.zw, Pj.zw) >= ms2c(LB_V) * ms2c(LB_V) || dot(P.zw - Pj.zw, n) >= ms2c(LB_VR))) || dot(Pj.zw, -n) >= ms2c(5.0)) { continue; }
