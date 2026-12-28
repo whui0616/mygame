@@ -3,6 +3,7 @@
 use crate::engine::{cells_to_ms, Engine, SpawnOpt};
 const TISSUE: [&str; 6] = ["SKIN", "FAT", "MUSCLE", "BONE", "BONEFRAG", "BLOOD"];
 fn env(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+fn mx0(w: i32) -> f32 { w as f32 / 2.0 }
 pub fn probe(e: &mut Engine) {
     e.reset();
     let (w, h) = (e.w as i32, e.h as i32);
@@ -19,16 +20,23 @@ pub fn probe(e: &mut Engine) {
             let m = match a { 7 => ids[0], 6 => ids[1], 1 | 2 => ids[5], 0 => ids[3], _ => ids[2] };
             e.spawn((cx + dx) as f32 + 0.5, y as f32 + 0.5, m, SpawnOpt { group: g, ..Default::default() }); } } }
     let ey = y1 - t - n;
-    for x in 0..n { for y in 0..n { let hot = x == 0 && y == 0; e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, ex, SpawnOpt { temp: if hot { Some(3000.0) } else { None }, ..Default::default() }); } }
+    // COOK_WAIT(기본 8): 폭약을 놓고 이만큼 프레임이 지나 불씨 한 알을 넣는다 (게임처럼 놓인 폭약이 나중에 터진다). 0이면 예전처럼 첫 프레임에
+    let wait = env("COOK_WAIT", 8.0) as usize;
+    for x in 0..n { for y in 0..n { let hot = x == 0 && y == 0; if hot && wait > 0 { continue; } e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, ex, SpawnOpt { temp: if hot { Some(3000.0) } else { None }, ..Default::default() }); } }
     if let Some(m) = frag { for x in -2..n + 2 { for y in -2..n { if x < 0 || x >= n || y < 0 { e.spawn((w / 2 - n / 2 + x) as f32 + 0.5, (ey + 1 + y) as f32 + 0.5, m, SpawnOpt { flags: crate::engine::F_BROKEN, ..Default::default() }); } } } }
     let rr = env("COOK_R", 0.9);   // 강철 중심에서 이 안은 막힘. 1.0이면 한 줄이 빠진 틈(중심 사이 2칸)도 막혔다고 세고, 0.8이면 기울어진 멀쩡한 차체를 구멍 났다고 센다
     let mut worst = 0usize; let mut opened = None;
     let speed = env("COOK_DT", 0.0);
     let who = std::env::var("COOK_WHO").is_ok(); let mut prev: Vec<([f32; 4], bool)> = Vec::new();
+    for _ in 0..wait { e.frame(true, false); e.read_sync(); }
+    if wait > 0 { e.spawn((w / 2 - n / 2) as f32 + 0.5, (ey + 1) as f32 + 0.5, ex, SpawnOpt { temp: Some(3000.0), ..Default::default() }); }
     for k in 0..nf {
         crate::capture::tick(e, k);
         if speed > 0.0 { e.dt = speed; }
+        // BS_TRACE=번호 COOK_TF=첫,끝: 그 프레임들 동안 입자 하나를 세부 단계·패스마다 찍는다 (engine trace)
+        if let Ok(v) = std::env::var("COOK_TF") { let b: Vec<usize> = v.split(',').filter_map(|x| x.parse().ok()).collect(); e.trace_on = b.len() == 2 && k >= b[0] && k <= b[1]; }
         e.frame(true, false);
+        for l in e.trace_out.drain(..) { println!("{l}"); }
         if !(k < 12 || k % 4 == 3) { continue; }
         e.read_sync();
         let (wu, hu) = (w as usize, h as usize);
@@ -38,6 +46,14 @@ pub fn probe(e: &mut Engine) {
             if m == st { let r = e.rb.data[s * 8 + 2]; sm += 1.0; sx += p[0] as f64; sy += p[1] as f64; sv[0] += p[2] as f64; sv[1] += p[3] as f64; if (r[0] - hull).abs() < 0.5 { nh += 1; } }
             for dy in -1..=1 { for dx in -1..=1 { let (cx, cy) = (p[0] as i32 + dx, p[1] as i32 + dy); if cx < 0 || cy < 0 || cx >= w || cy >= h { continue; }
                 if (cx as f32 + 0.5 - p[0]).hypot(cy as f32 + 0.5 - p[1]) < rr { solid[cy as usize * wu + cx as usize] = true; } } } }
+        // COOK_COL=x: 그 세로줄(±1.5칸)에서 처음 바닥판에 있던 강철과, 가운데 40칸 바닥판의 겹침(1칸 안에 0.6칸보다 가까운 강철 쌍)을 찍는다
+        if let Ok(v) = std::env::var("COOK_COL") { let cx: f32 = v.parse().unwrap_or(w as f32 / 2.0); let mut all: Vec<(usize, [f32; 4], [f32; 4])> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == st).map(|s| (s, e.rb.data[s * 8], e.rb.data[s * 8 + 2])).collect();
+            let mid: Vec<_> = all.iter().filter(|a| (a.1[0] - mx0(w)).abs() < 25.0 && a.1[1] > (sy / sm.max(1.0)) as f32).cloned().collect(); let mut ov = 0; let mut kinds = [0; 3]; let mut md = 9.0f32;
+            for i in 0..mid.len() { for j in i + 1..mid.len() { let d = (mid[i].1[0] - mid[j].1[0]).hypot(mid[i].1[1] - mid[j].1[1]); if d < 0.6 { ov += 1; let b = |q: usize| (mid[q].2[1] as i32 & crate::engine::F_BROKEN != 0 || mid[q].2[0] < 0.5) as usize; kinds[b(i) + b(j)] += 1; } md = md.min(d); } }
+            let br = mid.iter().filter(|a| a.2[1] as i32 & crate::engine::F_BROKEN != 0).count(); let ls = mid.iter().filter(|a| a.2[1] as i32 & crate::engine::F_LSM != 0).count();
+            println!("줄 f{k}: 바닥판 가운데 {}입자, 겹친 쌍 {ov} [몸끼리, 몸-조각, 조각끼리] {kinds:?}, 가장 가까운 {md:.2}칸, 깨짐 {br}, 휨 {ls}", mid.len());
+            all.retain(|a| (a.1[0] - cx).abs() < 1.5 && a.1[1] > (sy / sm.max(1.0)) as f32); all.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+            for a in all { println!("   #{} ({:.2},{:.2}) v({:.1},{:.1}) 깃발 {:x} 덩어리 {}", a.0, a.1[0], a.1[1], cells_to_ms(a.1[2], e.db.sub), cells_to_ms(a.1[3], e.db.sub), a.2[1] as i32, a.2[0]); } }
         let mut out = vec![false; wu * hu]; let mut q = vec![0usize]; out[0] = true;
         while let Some(c) = q.pop() { let (x, y) = (c % wu, c / wu);
             for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] { if nx < wu && ny < hu { let d = ny * wu + nx; if !out[d] && !solid[d] { out[d] = true; q.push(d); } } } }
@@ -61,7 +77,7 @@ pub fn probe(e: &mut Engine) {
         if who { let bad: Vec<[f32; 2]> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] as usize == st && (e.rb.data[s * 8 + 2][1] as i32 & crate::engine::F_BROKEN) != 0).map(|s| [e.rb.data[s * 8][0], e.rb.data[s * 8][1]]).collect();
             let mut now = Vec::new(); let mut shown = 0;
             for s in 0..e.rb.n { let p = e.rb.data[s * 8]; let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; let (cx, cy) = ((p[0] as i32).clamp(0, w - 1), (p[1] as i32).clamp(0, h - 1)); let o = q[0] > 0.5 && out[(cy * w + cx) as usize]; now.push((p, o));
-                if o && q[0] as usize != st && q[0] as usize != wall && prev.get(s).is_some_and(|v| !v.1) && shown < 14 { shown += 1; let v = prev[s].0; let db = bad.iter().map(|b| (b[0] - p[0]).hypot(b[1] - p[1])).fold(999.0f32, f32::min);
+                if o && ids.contains(&(q[0] as usize)) && prev.get(s).is_some_and(|v| !v.1) && shown < 14 { shown += 1; let v = prev[s].0; let db = bad.iter().map(|b| (b[0] - p[0]).hypot(b[1] - p[1])).fold(999.0f32, f32::min);
                     println!("   샘 f{k} #{s} {} 앞 ({:.1},{:.1}) v {:.0} → ({:.1},{:.1}) v {:.0} m/s T{:.0} 깃발 {:x} 덩어리 {} · 깨진 강철까지 {db:.1}칸", e.db.mats[q[0] as usize].name, v[0], v[1], cells_to_ms(v[2].hypot(v[3]), e.db.sub), p[0], p[1], cells_to_ms(p[2].hypot(p[3]), e.db.sub), q[1], r[1] as i32, r[0]); } }
             prev = now; }
         if !open && opened.is_none() { worst = worst.max(nout); }
