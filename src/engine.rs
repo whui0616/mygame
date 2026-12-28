@@ -50,10 +50,10 @@ pub fn arm_out() -> bool { static V: std::sync::OnceLock<bool> = std::sync::Once
 /// ADAPT_SPLIT(기본 켬, 0이면 예전, all이면 모든 속도): 평소 상한(VCAP, 약 5,300 m/s)보다 빠른 탄을 쏜 뒤 HYPER_FRAMES 프레임 동안, 쪼갬이 ADAPT_MIN 넘는 프레임을
 /// ADAPT_K 묶음으로 나눠 묶음 끝 GPU 최고 속도로 다음 묶음 쪼갬을 다시 정함 (초고속 탄 렉)
 const HYPER_FRAMES: u32 = 30;
-fn adapt_all() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_SPLIT").map(|v| v == "all").unwrap_or(false)) }
+fn adapt_all() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_SPLIT").map(|v| v == "all").unwrap_or(true)) }
 fn adapt_split() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_SPLIT").map(|v| v != "0").unwrap_or(true)) }
 fn adapt_min() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) }
-fn adapt_k() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(4)) }
+fn adapt_k() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("ADAPT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) }
 fn ev(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 fn gs_every() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("GSPLIT_EVERY").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1)) }
 fn duct_dbg() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("DUCT_DBG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)) }
@@ -777,8 +777,9 @@ impl Engine {
         // 12-08 claude/adapt-split-main 34df4dc를 지금 main에 옮김(그때 보류 원인 바닥 미끄러짐·dance 걸림은 끔에서도 나와 FRIC_LED 쪽이었음)
         // 보통 탄(VCAP 아래)은 예전 그대로 둔다: 거기까지 켜려면 실제 GPU에서 pen_suite·s:range 비교가 먼저다
         if self.vfast > VCAP { self.hyper_left = HYPER_FRAMES; } else { self.hyper_left = self.hyper_left.saturating_sub(1); }
-        if adapt_split() && need >= adapt_min() && (self.hyper_left > 0 || adapt_all()) {
-            let k = adapt_k().clamp(2, base.max(2)); let bsz = base.div_ceil(k); let cap = (budget / base).max(1);
+        // 폭약이 있는 장면(need.he)은 5,300 m/s 넘을 때만, 묶음도 4개로(8이면 묶음 사이에 갑자기 빨라지는 가스·파편을 못 따라가 닫힌 전차 밖으로 조직이 1알 샜다)
+        if adapt_split() && need >= adapt_min() && (self.hyper_left > 0 || (adapt_all() && !self.need.he)) {
+            let k = (if self.hyper_left > 0 { adapt_k().min(4) } else { adapt_k() }).clamp(2, base.max(2)); let bsz = base.div_ceil(k); let cap = (budget / base).max(1);
             // 기본 세부 단계 하나가 흘리는 게임 시간 tau는 예전 식(total·sdt/base)과 같게: 켬·끔이 프레임마다 같은 게임 시간을 흘려야 한다
             let tau = total as f32 * sdt / base as f32;
             let (mut bleft, mut cur) = (base, need); let mut cov = 0.0f32;
@@ -1132,11 +1133,12 @@ impl Engine {
             if run { if self.air_due { self.air_step(&mut enc, nv); self.world.after_air(&mut enc); } mk!("air"); self.fx.frame_end(&mut enc, subs); mk!("fx_end"); }
         }
         if run && nv > 0 && self.awake_rb.is_none() {
-            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 16, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let st = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("awake_rb"), size: 20, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             enc.copy_buffer_to_buffer(&self.lst, 0, &st, 0, 4);
             enc.copy_buffer_to_buffer(&self.lst, (1 + NP as u64) * 4, &st, 4, 4);
             enc.copy_buffer_to_buffer(&self._sol, 16, &st, 8, 4);
             if touch_split() { enc.copy_buffer_to_buffer(&self.lst, (88 + NP as u64) * 4, &st, 12, 4); }
+            { let (b, o) = self.mpm.want_src(); enc.copy_buffer_to_buffer(b, o, &st, 16, 4); }
             self.awake_rb = Some((st, self.frame_no, Arc::new(Mutex::new(None))));
         }
         let cb = enc.finish();
@@ -1156,6 +1158,7 @@ impl Engine {
         let Some(ok) = done else { return };
         let (st, fr, _) = self.awake_rb.take().unwrap();
         if ok {
+            self.mpm.multi = if self.mpm.live() { let m = st.slice(16..20).get_mapped_range().expect("map"); u32::from_le_bytes([m[0], m[1], m[2], m[3]]) } else { 0 };
             let (v, vf, ns, tv) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]])), u32::from_le_bytes([m[8], m[9], m[10], m[11]]), f32::from_bits(u32::from_le_bytes([m[12], m[13], m[14], m[15]]))) };
             if touch_split() && tv.is_finite() && tv > 0.0 { self.touch_frame = fr; if std::env::var("SPLIT_DBG").is_ok() { eprintln!("맞닿음 f{fr} 탄 속도 {tv:.3}"); } }
             // 홀로 나기 후보가 있던 묶음 뒤에만 solo 패스를 기록한다 (낱개가 없는 평소 장면은 디스패치·장벽 하나도 안 늘게)
