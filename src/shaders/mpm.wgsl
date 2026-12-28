@@ -195,6 +195,8 @@ fn begin(k: u32) {
 
 fn gidx(n: vec2<i32>) -> i32 { if (n.x < 0 || n.y < 0 || n.x >= W || n.y >= H) { return -1; } return n.y * W + n.x; }
 
+// 여러 묶음 길(아래 mP·mG·mGP·mE)이 같은 함수를 쓰게: 마디 목록 센 자리(ctr)와 시작, 속도 칸 시작 (0이면 한 묶음 전역 길)
+var<private> nlC: u32 = 0u; var<private> nlO: u32 = 0u; var<private> gO: u32 = 0u;
 fn p2g(k: u32, sv: u32) {
   if (!alive(k)) { return; }
   let i = lst[k].x; let mat = ri(st[i * 8u + 1u].x); let pin = pinned(k);
@@ -221,7 +223,7 @@ fn p2g(k: u32, sv: u32) {
     let g4 = u32(gi) * 4u;
     atomicAdd(&gr[g4], select(i32(round(w * mp * MSC)), i32(round(w * mp * MSC / f32(KQ))) * KQ, pin));
     atomicAdd(&gr[g4 + 1u], i32(round(mv.x * PSC))); atomicAdd(&gr[g4 + 2u], i32(round(mv.y * PSC)));
-    if (atomicExchange(&stp[gi], sv) != sv) { let c = atomicAdd(&ctr[0], 1u); nl[c] = u32(gi); }
+    if (atomicExchange(&stp[gi], sv) != sv) { let c = atomicAdd(&ctr[nlC], 1u); nl[nlO + c] = u32(gi); }
   } }
 }
 
@@ -244,7 +246,7 @@ fn g2p(k: u32) {
   if (pinned(k)) {
     if (anch(k)) {   // 닻이 받은 운동량(ms[1].zw에 쌓고 anchY가 응력 ÷ 항복으로 바꿔 grow가 읽는다)
       let pb = vec2<i32>(floor(x - 0.5)); let pf = x - vec2<f32>(pb); var gs = vec2<f32>(0.0);
-      for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) { let gi = gidx(pb + vec2<i32>(a, b)); if (gi < 0) { continue; } let g4 = u32(gi) * 4u;
+      for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) { let gi = gidx(pb + vec2<i32>(a, b)); if (gi < 0) { continue; } let g4 = gO + u32(gi) * 4u;
         gs += wt(pf, a, b) * vec2<f32>(bitcast<f32>(atomicLoad(&gr[g4 + 1u])), bitcast<f32>(atomicLoad(&gr[g4 + 2u]))); } }
       let c1 = ms[k * 7u + 1u]; ms[k * 7u + 1u] = vec4<f32>(0.0, 0.0, c1.zw + PINW * (gs - xv.zw));
     }
@@ -255,7 +257,7 @@ fn g2p(k: u32) {
   for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) {
     let n = base + vec2<i32>(a, b); let gi = gidx(n); if (gi < 0) { continue; }
     let wa = select(select(w2.x, w1.x, a == 1), w0.x, a == 0); let wb = select(select(w2.y, w1.y, b == 1), w0.y, b == 0); let w = wa * wb;
-    let g4 = u32(gi) * 4u;
+    let g4 = gO + u32(gi) * 4u;
     let gv = vec2<f32>(bitcast<f32>(atomicLoad(&gr[g4 + 1u])), bitcast<f32>(atomicLoad(&gr[g4 + 2u])));
     let dp = vec2<f32>(n) - x;
     v += w * gv; B += w * vec4<f32>(gv.x * dp.x, gv.x * dp.y, gv.y * dp.x, gv.y * dp.y);
@@ -388,7 +390,7 @@ fn ancSum(k: u32) {
     let vr = st[lst[k].x * 8u].zw * u.vs; atomicAdd(&ancS[5], i32(round(vr.x * 1024.0))); atomicAdd(&ancS[6], i32(round(vr.y * 1024.0))); } }
 @compute @workgroup_size(256)
 fn step(@builtin(local_invocation_index) t: u32) {
-  if (t == 0u) { nActW = atomicLoad(&al[0]); }
+  if (t == 0u) { nActW = atomicLoad(&al[0]); atomicStore(&ctr[MS], 0u); atomicStore(&ctr[MW], 0u); }
   let nAct = workgroupUniformLoad(&nActW); if (nAct == 0u) { return; }
   if (t == 0u) { awake = 0u; strongW = 0u; atomicStore(&mvd, 0u); atomicStore(&yldW, 0u); dmpW = 0.0; }
   workgroupBarrier();
@@ -470,7 +472,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (t == 0u && !needWin) { fit = 0u; }
   if (t == 0u && needWin) {
     var a = vec4<i32>(atomicLoad(&bbx[0]) - 3, atomicLoad(&bbx[1]) - 3, atomicLoad(&bbx[2]) + 4, atomicLoad(&bbx[3]) + 4);
-    var ok = nAct <= NT * PPT && u.q3 < 0.5 && a.z > a.x && a.w > a.y;
+    var ok = nAct <= NT * PPT && (u32(u.q3) & 1u) == 0u && a.z > a.x && a.w > a.y;
     if (ok && u32((a.z - a.x) * (a.w - a.y)) > NW) {
       let pb = vec4<i32>(atomicLoad(&bbx[4]), atomicLoad(&bbx[5]), atomicLoad(&bbx[6]), atomicLoad(&bbx[7]));
       ok = LIMIT && pb.z >= pb.x;
@@ -592,6 +594,14 @@ fn step(@builtin(local_invocation_index) t: u32) {
   storageBarrier(); workgroupBarrier();
   if (t == 0u) { atomicStore(&ctr[1], sb + u.iters + 1u); }
   if (iters > 0u) { for (var q = t; q < nAct; q += NT) { anchY(act(q), true); let kq = act(q); if (alive(kq)) { ms[kq * 7u + 3u].w = 1.0; } } storageBarrier(); workgroupBarrier(); }
+  // 창이 커서 전역 길이면 묶음 하나로는 그래픽카드 대부분이 논다(1100개에 작은 단계당 약 0.12 ms). 엔진이 여러 묶음 패스를 기록해 뒀으면(q3 비트 2) 상태만 적고 넘긴다
+  if (iters > 0u && workgroupUniformLoad(&freeOn) == 0u) {
+    if (t == 0u) { atomicStore(&ctr[MW], nAct); }
+    if ((u32(u.q3) & 2u) != 0u) {
+      if (t == 0u) { msave(); atomicStore(&ctr[MS], nAct); }
+      return;
+    }
+  }
   for (var it = 0u; it < iters; it++) {
     if (workgroupUniformLoad(&freeOn) != 0u) { if (t == 0u) { ancM += freeV * u.dti; } workgroupBarrier(); }
     for (var q = t; q < nAct; q += NT) { let k = act(q); p2g(k, sb + it + 1u); }
@@ -616,6 +626,60 @@ fn step(@builtin(local_invocation_index) t: u32) {
   storageBarrier(); workgroupBarrier();
   for (var q = t; q < nAct; q += NT) { let k = act(q); dissip(k); if (fuse) { ancCnt(k); } }
   quiet(t, go, fuse, nAct);
+}
+// ---- 여러 묶음 길: step(준비) → mP0 → [mG, mGP]… → mG → mE → stepB(끝내기). 식은 한 묶음 전역 길과 같고 나눠 도는 것만 다르다.
+// 옮긴 마디 속도는 gr 뒤쪽 절반에 두고 앞쪽은 그 자리에서 비운다: 한 패스에서 지난 속도를 읽으며(g2p) 다음 질량을 쌓을(p2g) 수 있어 작은 단계마다 패스 2번
+const MS: u32 = 41u;   // ctr: 여러 묶음으로 돌 입자 수 (0이면 패스들이 바로 끝남)
+const ML: u32 = 48u;   // ctr: 마디 목록 둘(짝·홀 작은 단계)의 수
+const MY: u32 = 50u;   // ctr: 이번 세부 단계에 영구 변형이 있었나
+const MW: u32 = 57u;   // ctr: 전역 길로 깨어 있는 입자 수 (엔진이 읽어 패스를 기록할지 정한다)
+const MSV: u32 = 0xffffffffu;
+fn cf(i: u32, v: f32) { atomicStore(&ctr[i], bitcast<u32>(v)); }
+fn cg(i: u32) -> f32 { return bitcast<f32>(atomicLoad(&ctr[i])); }
+fn msave() {
+  cf(42u, ancR.x); cf(43u, ancR.y); cf(44u, ancM.x); cf(45u, ancM.y); cf(46u, dmpW); atomicStore(&ctr[47], atomicLoad(&jbF));
+  atomicStore(&ctr[ML], 0u); atomicStore(&ctr[ML + 1u], 0u); atomicStore(&ctr[MY], atomicLoad(&yldW));
+  for (var j = 0u; j < 3u; j++) { atomicStore(&ctr[51u + j], bitcast<u32>(atomicLoad(&ancJ[j]))); }
+}
+fn mload(t: u32) { if (t == 0u) { ancR = vec2<f32>(cg(42u), cg(43u)); ancM = vec2<f32>(cg(44u), cg(45u)); dmpW = cg(46u); atomicStore(&jbF, atomicLoad(&ctr[47])); } workgroupBarrier(); }
+fn myld(t: u32) { workgroupBarrier(); if (t == 0u && atomicLoad(&yldW) != 0u) { atomicStore(&ctr[MY], 1u); } }
+fn mpart(t: u32, g: u32, tot: u32, par: u32, doG: bool, doP: bool) {
+  mload(t); let n = atomicLoad(&ctr[MS]); gO = u32(W * H) * 4u; nlC = ML + par; nlO = par * (arrayLength(&nl) / 2u);
+  for (var q = g; q < n; q += tot) { let k = act(q); if (doG) { g2p(k); } if (doP) { p2g(k, MSV); } }
+  myld(t);
+}
+fn mnode(t: u32, g: u32, tot: u32, par: u32) {
+  mload(t); if (atomicLoad(&ctr[MS]) == 0u) { return; }
+  let nn = atomicLoad(&ctr[ML + par]); let lo = par * (arrayLength(&nl) / 2u); let vo = u32(W * H) * 4u;
+  for (var c = g; c < nn; c += tot) {
+    let gi = nl[lo + c]; let g4 = gi * 4u; let mi = atomicLoad(&gr[g4]); let m = f32(mi) / MSC;
+    var v = vec2<f32>(0.0); if (m > 1e-6) { v = vec2<f32>(f32(atomicLoad(&gr[g4 + 1u])), f32(atomicLoad(&gr[g4 + 2u]))) / PSC / m; }
+    var eN = 0.0; let mf = f32(mi % KQ) / MSC;
+    if (mi >= KQ && mf > 1e-3 && pinHeat()) { let dv = v * m / mf - ancR; eN = select(0.0, 0.5 * dot(dv, dv) * max(1.0 - mf / m, 0.0), dot(dv, dv) > PH_V2); }
+    atomicStore(&gr[vo + g4 + 1u], bitcast<i32>(v.x)); atomicStore(&gr[vo + g4 + 2u], bitcast<i32>(v.y)); atomicStore(&gr[vo + g4 + 3u], bitcast<i32>(eN));
+    atomicStore(&gr[g4], 0); atomicStore(&gr[g4 + 1u], 0); atomicStore(&gr[g4 + 2u], 0); atomicStore(&stp[gi], 0u);
+  }
+  if (g == 0u) { atomicStore(&ctr[ML + 1u - par], 0u); }   // 지난 작은 단계 목록은 다 썼다
+}
+@compute @workgroup_size(64) fn mP0(@builtin(local_invocation_index) t: u32, @builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) w: vec3<u32>) { mpart(t, g.x, w.x * 64u, 0u, false, true); }
+@compute @workgroup_size(64) fn mGP0(@builtin(local_invocation_index) t: u32, @builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) w: vec3<u32>) { mpart(t, g.x, w.x * 64u, 0u, true, true); }
+@compute @workgroup_size(64) fn mGP1(@builtin(local_invocation_index) t: u32, @builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) w: vec3<u32>) { mpart(t, g.x, w.x * 64u, 1u, true, true); }
+@compute @workgroup_size(64) fn mE(@builtin(local_invocation_index) t: u32, @builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) w: vec3<u32>) { mpart(t, g.x, w.x * 64u, 0u, true, false); }
+@compute @workgroup_size(64) fn mG0(@builtin(local_invocation_index) t: u32, @builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) w: vec3<u32>) { mnode(t, g.x, w.x * 64u, 0u); }
+@compute @workgroup_size(64) fn mG1(@builtin(local_invocation_index) t: u32, @builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) w: vec3<u32>) { mnode(t, g.x, w.x * 64u, 1u); }
+@compute @workgroup_size(256)
+fn stepB(@builtin(local_invocation_index) t: u32) {
+  if (t == 0u) { nActW = atomicLoad(&ctr[MS]); }
+  let nAct = workgroupUniformLoad(&nActW); if (nAct == 0u) { return; }
+  mload(t);
+  if (t == 0u) { awake = 1u; alocF = 0u; atomicStore(&yldW, atomicLoad(&ctr[MY])); for (var j = 0u; j < 3u; j++) { atomicStore(&ancJ[j], bitcast<i32>(atomicLoad(&ctr[51u + j]))); atomicStore(&ancD[j], 0); } atomicStore(&mvd, 0u); }
+  workgroupBarrier();
+  for (var q = t; q < nAct; q += NT) { anchY(act(q), false); }
+  storageBarrier(); workgroupBarrier();
+  for (var q = t; q < nAct; q += NT) { finish(act(q), 1u); }
+  storageBarrier(); workgroupBarrier();
+  for (var q = t; q < nAct; q += NT) { let k = act(q); dissip(k); ancCnt(k); }
+  quiet(t, 1u, true, nAct);
 }
 fn ancCnt(k: u32) { if (anch(k) && alive(k) && !pinned_i(lst[k].x) && ancJon(k)) { atomicAdd(&ancJ[2], 1); } }
 fn quiet(t: u32, go: u32, fuse: bool, nAct: u32) {

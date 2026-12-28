@@ -23,6 +23,10 @@ pub struct Mpm {
     pub c: f64, pub nu: f64, pub ystr: f64, pub wake: f64, pub fail: f32, pub maxit: u32, pub cfl: f64, pub heat: f32, pub pinf: f32,
     /// 이번 세부 단계 MPM 작은 단계 수 (확인용)
     pub last_iters: std::cell::Cell<u32>,
+    /// 여러 묶음 길 (창이 커서 전역 길로 도는 큰 휨): [mP0, mGP0, mGP1, mE, mG0, mG1] 와 끝내기 stepB. multi = GPU가 알려 온 전역 길 입자 수, 0이면 기록 안 함
+    mp: Vec<wgpu::ComputePipeline>, mg: wgpu::BindGroup, pb: (wgpu::ComputePipeline, wgpu::BindGroup), pub multi: u32, mon: bool,
+    /// 빠른 탄이 있어 세부 단계를 잘게 쪼갠 프레임: 읽기를 기다리면 맞는 프레임이 다 지나가므로 여러 묶음 패스를 미리 기록해 둔다 (안 쓰면 셰이더가 바로 끝남)
+    spec: bool,
 }
 
 impl Mpm {
@@ -41,9 +45,9 @@ impl Mpm {
         let nodes = w as u64 * h as u64;
         let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::empty());
         let ms = sb("mpm_ms", MAXP as u64 * 112, wgpu::BufferUsages::COPY_SRC);
-        let gr = sb("mpm_gr", nodes * 16, wgpu::BufferUsages::empty());
+        let gr = sb("mpm_gr", nodes * 32, wgpu::BufferUsages::empty());
         let stp = sb("mpm_stp", nodes * 4, wgpu::BufferUsages::empty());
-        let nl = sb("mpm_nl", MAXP as u64 * 9 * 4, wgpu::BufferUsages::empty());
+        let nl = sb("mpm_nl", MAXP as u64 * 9 * 4 * 2, wgpu::BufferUsages::empty());
         let ctr = sb("mpm_ctr", 256, wgpu::BufferUsages::COPY_SRC);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("mpm_u"), size: std::mem::size_of::<MU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("mpm"), layout: None, module: &m, entry_point: Some("step"), compilation_options: Default::default(), cache: None });
@@ -54,10 +58,17 @@ impl Mpm {
         let pre = |n: &str, es: &[wgpu::BindGroupEntry<'_>]| { let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(n), layout: None, module: &m, entry_point: Some(n), compilation_options: Default::default(), cache: None });
             let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(n), layout: &p.get_bind_group_layout(0), entries: es }); (p, g) };
         let pg = [pre("near", &[ent(1, st), ent(2, &lst), ent(3, &ms), ent(8, &ub), ent(11, &mk)]), pre("grow", &[ent(1, st), ent(2, &lst), ent(3, &ms), ent(8, &ub), ent(10, &al), ent(11, &mk)])];
+        let en = |b: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry { binding: b, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
+        let rw = wgpu::BufferBindingType::Storage { read_only: false };
+        let ml = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("mpm_multi"), entries: &[en(0, wgpu::BufferBindingType::Storage { read_only: true }), en(1, rw), en(2, rw), en(3, rw), en(4, rw), en(5, rw), en(6, rw), en(7, rw), en(8, wgpu::BufferBindingType::Uniform), en(10, rw)] });
+        let mg = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mpm_multi"), layout: &ml, entries: &[ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(4, &gr), ent(5, &stp), ent(6, &nl), ent(7, &ctr), ent(8, &ub), ent(10, &al)] });
+        let mpl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("mpm_multi"), bind_group_layouts: &[Some(&ml)], immediate_size: 0 });
+        let mp = ["mP0", "mGP0", "mGP1", "mE", "mG0", "mG1"].iter().map(|n| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(n), layout: Some(&mpl), module: &m, entry_point: Some(n), compilation_options: Default::default(), cache: None })).collect();
+        let pb = pre("stepB", &[ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(7, &ctr), ent(8, &ub), ent(9, xfer), ent(10, &al)]);
         let env = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
         Self { ctr, nw, pg, al, fresh: true, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 0.35) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
-            heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default() }
+            heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default(), mp, mg, pb, multi: 0, spec: false, mon: std::env::var("MPM_MULTI").map(|v| v != "0").unwrap_or(true) }
     }
     /// 확인용: 판 입자 몇 개의 상태 (F, C, x·v, 적은 속도·εp·상태)
     pub fn dump(&self, d: &wgpu::Device, q: &wgpu::Queue, ks: &[usize]) {
@@ -82,7 +93,10 @@ impl Mpm {
     }
     pub fn live(&self) -> bool { !self.items.is_empty() }
     /// 장면을 지울 때
-    pub fn reset(&mut self) { self.items.clear(); self.fresh = true; }
+    pub fn reset(&mut self) { self.items.clear(); self.fresh = true; self.multi = 0; }
+    /// 세는 칸 버퍼에서 전역 길 입자 수(ctr[57]) 자리
+    pub fn want_src(&self) -> (&wgpu::Buffer, u64) { (&self.ctr, 57 * 4) }
+    fn many(&self) -> bool { self.mon && (self.multi > 0 || self.spec) && self.prof == 0 }
     /// 표적의 연성 금속 입자를 '대기'로 올린다: 강체 그대로 있다가 날아온 것이 닿거나 이웃 판 입자가 준 응력이 항복에 가까워지면 셰이더(grow)가 판 입자로 바꾼다
     pub fn add_waiting(&mut self, q: &wgpu::Queue, mem: &[u32], g: u32, th: &[f32]) -> bool { self.add_state(q, mem, g | 0x4800_0000, th, 4.0) }
     /// 날아가는 것(탄)의 입자: 판 입자가 되지 않고, 다른 덩어리의 대기 입자를 닿는 자리에서 깨우기만 한다
@@ -127,7 +141,7 @@ impl Mpm {
         if !self.live() { return; }
         if self.fresh { self.fresh = false; q.write_buffer(&self.al, 0, &[0u8; 16]); }
         let sdt = if sub_dt <= 0.0 || sub_dt >= 1.0 { 1.0 } else { sub_dt } as f64;
-        let vs = 60.0 * sub as f64;
+        let vs = 60.0 * sub as f64; self.spec = sdt < 0.3;
         let t = sdt / vs;   // 세부 단계 하나의 실제 시간 (초)
         // 탄성은 늘 같게: 세부 단계마다 탄성을 바꾸면 쌓인 탄성 변형이 갑자기 단단해질 때 에너지가 튀어 판이 터졌다.
         // 탄성파 속도 MPM_C(m/s)로 E = ρc² (실제 강철 약 5000 m/s보다 무르게 둬 작은 단계 수를 줄인다), 항복 = E × MPM_YSTRAIN
@@ -140,7 +154,7 @@ impl Mpm {
         let c2 = 1.0 / (CELL_M * CELL_M);   // (m/s)² → (칸/초)²
         self.last_iters.set(k);
         let u = MU { n: self.items.len() as u32, iters: if self.prof == 2 { 0 } else { k }, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
-            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 } | if std::env::var("ANC_JB_ONLY").is_ok() { 0 } else { 8192 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } };
+            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 } | if std::env::var("ANC_JB_ONLY").is_ok() { 0 } else { 8192 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } + if self.many() { 2.0 } else { 0.0 } };
         self.stamp = self.stamp.wrapping_add(k + 1).max(1);
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&u));
     }
@@ -152,6 +166,17 @@ impl Mpm {
         if self.prof == 1 { return; }
         for (p, g) in &self.pg { cp.set_pipeline(p); cp.set_bind_group(0, g, &[]); cp.dispatch_workgroups((self.items.len() as u32).div_ceil(64), 1, 1); }
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(1, 1, 1);
+        let n = self.last_iters.get();
+        if self.many() && n > 0 {
+            // 묶음 수는 지난 읽기 값으로 어림 (늘었어도 셰이더가 건너뛰며 다 돈다)
+            let m = if self.multi > 0 { self.multi } else { 768 }; let np = (m + m / 8).div_ceil(64).clamp(1, 128); let nn = (m * 3 / 2).div_ceil(64).clamp(1, 192);
+            cp.set_bind_group(0, &self.mg, &[]); cp.set_pipeline(&self.mp[0]); cp.dispatch_workgroups(np, 1, 1);
+            for i in 0..n {
+                cp.set_pipeline(&self.mp[4 + (i & 1) as usize]); cp.dispatch_workgroups(nn, 1, 1);
+                cp.set_pipeline(&self.mp[if i + 1 == n { 3 } else { 1 + ((i + 1) & 1) as usize }]); cp.dispatch_workgroups(np, 1, 1);
+            }
+            cp.set_pipeline(&self.pb.0); cp.set_bind_group(0, &self.pb.1, &[]); cp.dispatch_workgroups(1, 1, 1);
+        }
     }
 }
 
