@@ -266,7 +266,7 @@ pub struct Engine {
     /// 판 휨: 발사 도구 말고 빠르게 날아가는 덩어리(대포 포탄·던진 물체)도 한 번씩 조준해 둔 덩어리 번호 (auto_aim)
     aimed: std::collections::HashSet<i64>,
     /// PLATE_REST: 판 입자 덩어리(맞을 자리 둘레) → 원래 덩어리, 잠잠한 시간(초), 되돌리는 중(그때 프레임, (판 덩어리, 원래 덩어리)들)
-    plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_ref: std::collections::HashMap<usize, [f32; 2]>, lsm_was: std::collections::HashSet<usize>, plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>,
+    plate_parent: std::collections::HashMap<i64, i64>, plate_quiet: (u64, f32), plate_rest_ref: std::collections::HashMap<usize, [f32; 2]>, lsm_was: std::collections::HashSet<usize>, plate_rest_pend: Option<(u64, Vec<(i64, i64)>)>, plate_rest_mem: std::collections::HashMap<u32, i64>, plate_hold: u64,
     /// 판 휨이 맞힌 표적 덩어리와 거기서 나온 덩어리(판 입자 덩어리·나눠진 조각). 자동 조준은 이것들을 탄으로 보지 않는다 (AIM_STRUCK=1이면 예전)
     struck: std::collections::HashSet<i64>,
     /// 판 휨에 알린 날아가는 입자 (mpm.rs add_strikers)
@@ -624,7 +624,7 @@ impl Engine {
             op: Op { grab_idx: -1, ..Default::default() }, tool_q: Default::default(), launch: None, rel: None, booms: Vec::new(), air_tools: Vec::new(),
             grav_dir: 1.0, edge_mode: 0, sub_steps: db.sub, group_seq: 10.0, relab_on: false, relab_quiet: false, relab_cpu: Vec::new(), merged: Default::default(),
             rb: Readback { data: vec![[0.0; 4]; n * 8], n: 0, frame: 0, alive: 0, moving: 0, nuc: Vec::new(), air: Vec::new(), air_heat_j: 0.0, hum: Vec::new(), air_vapor_g: 0.0 }, pending_rb: None, pending_nuc: None, pending_air: None, prof: None, pace: Default::default(), awake_rb: None, awake_seen: (0, u32::MAX), ev_frame: 0, ev_all: 0, devs_live: false, blast_dirty: true, nosleep: std::env::var("NO_SLEEP").is_ok(), idle: false, need: Need::default(), 
-            heavy, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, struck: Default::default(), strikers: Default::default(), gsplit, gs_live: false, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, vf_gpu: f32::NAN, vlast: usize::MAX, hyper_left: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, vcap: VCAP, vcap_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
+            heavy, rigid: true, trace: std::env::var("BS_TRACE").ok().and_then(|v| v.parse::<u32>().ok()).map(|i| (d.create_buffer(&wgpu::BufferDescriptor { label: Some("trace"), size: (MAX_SUB * 5 * 128) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), i)), trace_out: Vec::new(), trace_on: false, joint_auto: std::env::var("JOINT_AUTO").map(|v| v != "0").unwrap_or(true), joint_done: Default::default(), joint_seen: Default::default(), joint_never: Default::default(), aimed: Default::default(), plate_parent: Default::default(), plate_quiet: (0, 0.0), plate_rest_ref: Default::default(), lsm_was: Default::default(), plate_rest_pend: None, plate_rest_mem: Default::default(), plate_hold: 0, struck: Default::default(), strikers: Default::default(), gsplit, gs_live: false, launch_hold: false, t_enc: 0.0, t_submit: 0.0, lsm, mpm, plate_mpm, lsm_mode: std::env::var("PLATE_MODE").map(|v| v != "joint").unwrap_or(true), lsm_done: Default::default(), glow_age: 0.0, fx, view: 1, show_grid: true, air_due: true, dt: 1.0, vfast: 0.0, vfast_frame: 0, vf_gpu: f32::NAN, vlast: usize::MAX, hyper_left: 0, touch_frame: 0, gmax: 0.0, sub_dt: 1.0, split: 1, sub_budget: std::env::var("SUB_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(48 * 32), time_scale: 1.0, pg_clears: 0, det_w: (u64::MAX, Vec::new(), 0), det_pf: 0, det_ev: 0, sim_t: 0.0, vbump: 0.0, vbump_frame: 0, vcap: VCAP, vcap_frame: 0, rng: 0x9E3779B97F4A7C15, shoot, armor, xfer_buf: xfer.clone(), dbg_st: if std::env::var("LED_DBG").is_ok() { let mk = |l| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: NP as u64 * 128, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); Some((mk("dbg_pre"), mk("dbg_post"), mk("dbg_phys"), mk("dbg_shape"))) } else { None }, bondfix, joint,
             db,
         };
         let _ = (e.aw, e.ah, e.bw, e.bh, K_SOLID);
@@ -1711,7 +1711,7 @@ impl Engine {
     /// 조각 나누기는 다음 읽기에 find_splits가 결합으로 한다
     /// PLATE_REST(초, 기본 0.5, 0이면 끔): 맞은 판이 그만큼 잠잠하면(판 입자 0.3 m/s 아래, 둘레 12칸 안에 30 m/s 넘는 것 없음) 판 입자를 강체로 되돌리고
     /// 판 계산을 끈다. 예전엔 한 번 맞은 판이 끝까지 판 계산(세부 단계마다 작업 그룹 하나)에 남아 맞은 뒤 프레임마다 GPU가 약 0.6 ms 더 들었다(노트북).
-    /// 큰 구조의 둘레만 바꾼 판은 원래 덩어리로 번호를 되돌리는데, 원래 덩어리가 쉼 자세에서 움직였으면(쉼 자세가 어긋나 끌려감) 되돌리지 않는다
+    /// 큰 구조의 둘레만 바꾼 판은 가장 가까운 닻의 덩어리로 번호를 되돌리고, 그 몸이 쉼 자세에서 움직였으면 몸 전체의 쉼 자세를 지금 자리로 다시 잡는다
     fn plate_rest(&mut self, lim: usize) {
         let thr = std::env::var("PLATE_REST").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
         if thr <= 0.0 || !self.plate_mpm { return; }
@@ -1722,16 +1722,35 @@ impl Engine {
             let mut nl = 0;
             for &(ng, _) in &gs { for it in &self.mpm.items { if (it.1 & 0x07ff_ffff) as i64 == ng && it.1 & 0x8000_0000 == 0 { let s2 = it.0 as usize; if s2 < lim && d[s2 * 8 + 1][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM != 0 { nl += 1; } } } }
             if nl > 0 { if dbg { eprintln!("판 휨: 되돌릴 판 입자 {nl}개가 아직 판 입자라 한 번 더 기다림"); } return; }
+            let mut cnt: std::collections::HashMap<i64, usize> = Default::default(); for s in 0..lim { if d[s * 8 + 1][0] > 0.5 { *cnt.entry(d[s * 8 + 2][0].round() as i64).or_default() += 1; } }
+            let mut into: std::collections::HashSet<i64> = Default::default();
             // 둘레만 바꾼 판: 입자마다 가장 가까운 닻(둘레 강체 입자)의 지금 덩어리로 (구멍으로 판이 위아래 조각으로 나뉘었으면 각자 가까운 쪽으로)
             for &(ng, p) in &gs { if ng == p { continue; }
-                let anc: Vec<([f32; 2], f32)> = self.mpm.items.iter().filter(|it| it.1 & 0x0800_0000 != 0 && (it.1 & 0x07ff_ffff) as i64 == ng).filter_map(|it| { let s2 = it.0 as usize; (s2 < lim && d[s2 * 8 + 1][0] > 0.5 && d[s2 * 8 + 2][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM == 0 && (d[s2 * 8 + 2][0] - ng as f32).abs() > 0.25).then(|| ([d[s2 * 8][0], d[s2 * 8][1]], d[s2 * 8 + 2][0])) }).collect();
+                let anc: Vec<([f32; 2], f32)> = self.mpm.items.iter().filter(|it| it.1 & 0x0800_0000 != 0 && (it.1 & 0x07ff_ffff) as i64 == ng).filter_map(|it| { let s2 = it.0 as usize; (s2 < lim && d[s2 * 8 + 1][0] > 0.5 && d[s2 * 8 + 2][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM == 0 && (d[s2 * 8 + 2][0] - ng as f32).abs() > 0.25 && { let g = d[s2 * 8 + 2][0].round() as i64; g == p || cnt.get(&g).copied().unwrap_or(0) >= 40 }).then(|| ([d[s2 * 8][0], d[s2 * 8][1]], d[s2 * 8 + 2][0])) }).collect();
                 let has_p = (0..lim).any(|s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][0] - p as f32).abs() < 0.25);
-                for s in 0..lim { if d[s * 8 + 1][0] < 0.5 || (d[s * 8 + 2][0] - ng as f32).abs() > 0.25 { continue; } let q = d[s * 8];
+                let mine: Vec<usize> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && d[s * 8 + 2][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_BROKEN == 0 && ((d[s * 8 + 2][0] - ng as f32).abs() < 0.25 || self.plate_rest_mem.get(&(s as u32)) == Some(&ng))).collect();
+                for s in mine { let q = d[s * 8]; let own = d[s * 8 + 2][0];
                     let near = anc.iter().map(|(a, g)| ((a[0] - q[0]).powi(2) + (a[1] - q[1]).powi(2), *g)).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-                    let to = match near { Some((r2, g)) if r2 < 36.0 => g, _ if has_p => p as f32, _ => continue };
-                    rel[s] = [ng as f32, to, 4.0, 0.0]; nr += 1; } }   // F_FRESH(4): 붙을 덩어리 이웃과 첫 단계에 결합을 다시 맺는다 (판 입자로 있는 동안 둘레와 결합이 없어 붙여도 find_splits가 떼어 냈다)
+                    let to = match near { Some((r2, g)) if r2 < 36.0 => g, _ if has_p && (own - ng as f32).abs() < 0.25 => p as f32, _ => continue }; if (own - to).abs() < 0.25 { continue; }
+                    rel[s] = [own, to, 4.0, 0.0]; into.insert(to.round() as i64); nr += 1; } }   // F_FRESH(4): 붙을 덩어리 이웃과 첫 단계에 결합을 다시 맺는다 (판 입자로 있는 동안 둘레와 결합이 없어 붙여도 find_splits가 떼어 냈다)
+            // 휘는 동안 휜 부분 양쪽의 강체는 서로 다른 덩어리로 나뉘어 따로 움직인다(한 덩어리로 묶어 두면 쉼 자세로 끌려가 가짜 열이 났다: 비스듬한 포탄 시험 1.7배).
+            // 굳을 때는 휜 부분에 맞닿은(1.6칸, 3쌍 이상) 것끼리 다시 한 덩어리로 잇는다. 이게 없으면 포신 중간만 휘어도 끝이 딴 조각으로 남아 경첩처럼 처졌다
+            { let key = |p: [f32; 4]| ((p[0] * 0.5).floor() as i32, (p[1] * 0.5).floor() as i32); let mut pairs: std::collections::HashMap<(i64, i64), u32> = Default::default();
+              for &(ng, _) in &gs { let mut cell: std::collections::HashMap<(i32, i32), Vec<(usize, i64)>> = Default::default(); let mut pl: Vec<(usize, i64)> = Vec::new();
+                for it in self.mpm.items.iter().filter(|it| (it.1 & 0x07ff_ffff) as i64 == ng) { let s = it.0 as usize; if s >= lim || d[s * 8 + 1][0] < 0.5 || d[s * 8 + 2][0] < 0.5 || (d[s * 8 + 2][1] as i32) & (F_BROKEN | F_LSM) != 0 { continue; }
+                    let g = if rel[s][0] > 0.5 { rel[s][1] } else { d[s * 8 + 2][0] }.round() as i64; cell.entry(key(d[s * 8])).or_default().push((s, g)); if self.plate_rest_mem.contains_key(&(s as u32)) { pl.push((s, g)); } }
+                for &(s, g) in &pl { let p = d[s * 8]; let k = key(p); for dy in -1..=1 { for dx in -1..=1 { if let Some(v) = cell.get(&(k.0 + dx, k.1 + dy)) { for &(j, h) in v { let q = d[j * 8];
+                    if h != g && (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) < 2.56 { *pairs.entry((g.min(h), g.max(h))).or_default() += 1; } } } } } } }
+              let mut up: std::collections::HashMap<i64, i64> = Default::default(); fn top(up: &std::collections::HashMap<i64, i64>, mut g: i64) -> i64 { while let Some(&n) = up.get(&g) { g = n; } g }
+              // 큰 쪽 번호로 (같으면 작은 번호)
+              for (&(a, b), &n) in &pairs { if n < 3 { continue; } let (a, b) = (top(&up, a), top(&up, b)); if a == b { continue; } let sz = |g: i64| (cnt.get(&g).copied().unwrap_or(0), -g); if sz(a) >= sz(b) { up.insert(b, a); } else { up.insert(a, b); } }
+              if !up.is_empty() { if dbg { eprintln!("판 휨: 굳으며 다시 이은 덩어리 {up:?}"); }
+                for s in 0..lim { let r = d[s * 8 + 2]; if d[s * 8 + 1][0] < 0.5 || r[0] < 0.5 || (r[1] as i32) & (F_LSM | F_BROKEN) != 0 { continue; } let g = if rel[s][0] > 0.5 { rel[s][1] } else { r[0] }; let t = top(&up, g.round() as i64); if t == g.round() as i64 { continue; }
+                    rel[s] = [r[0], t as f32, 4.0, 0.0]; into.insert(t); nr += 1; } } }
+            // 붙을 몸이 쉼 자세에서 움직였으면(밀린 전차) 그 몸 전체의 쉼 자세도 지금 자리로 다시 잡는다(relab이 S.xy를 지금 자리로 적음). 예전엔 0.05칸만 움직여도 못 되돌려 판 계산이 끝없이 돌았다
+            for s in 0..lim { let r = d[s * 8 + 2]; if rel[s][0] < 0.5 && d[s * 8 + 1][0] > 0.5 && r[0] > 0.5 && (r[1] as i32) & (F_LSM | F_BROKEN) == 0 && into.contains(&(r[0].round() as i64)) { rel[s] = [r[0], r[0], 0.0, 0.0]; } }
             let more = (0..lim).any(|s| d[s * 8 + 1][0] > 0.5 && (d[s * 8 + 2][1] as i32) & F_LSM != 0);
-            if nr > 0 { let was = self.relab_on; self.relab_put(&rel); if !was { self.relab_quiet = true; } }
+            if nr > 0 { let was = self.relab_on; self.relab_put(&rel); if !was { self.relab_quiet = true; } self.plate_hold = self.frame_no + 2; }
             for &(ng, _) in &gs { self.lsm_done.remove(&ng); self.plate_parent.remove(&ng); }
             if !more { self.lsm_done.clear(); self.plate_parent.clear(); }
             if self.lsm_done.is_empty() { self.mpm.reset(); self.strikers.clear(); }
@@ -1767,15 +1786,10 @@ impl Engine {
         if bent.is_empty() { self.mpm.reset(); self.strikers.clear(); self.lsm_done.clear(); self.plate_parent.clear(); self.plate_quiet = (0, 0.0); self.plate_rest_ref.clear(); return; }
         let mut gs = Vec::new();
         for &ng in self.lsm_done.keys() { if !bent.contains(&ng) { continue; } let p = self.plate_parent.get(&ng).copied().unwrap_or(ng);
-            // 붙을 덩어리(닻들의 지금 덩어리, 없으면 원래 덩어리)가 쉼 자세에서 움직였으면 안 함 (지금 자리를 쉼 자세로 붙이면 어긋나 끌려감)
-            if p != ng { let mut tg: std::collections::HashSet<i64> = self.mpm.items.iter().filter(|it| it.1 & 0x0800_0000 != 0 && (it.1 & 0x07ff_ffff) as i64 == ng).filter_map(|it| { let s2 = it.0 as usize; (s2 < lim && d[s2 * 8 + 1][0] > 0.5 && d[s2 * 8 + 2][0] > 0.5 && (d[s2 * 8 + 2][1] as i32) & F_LSM == 0 && (d[s2 * 8 + 2][0] - ng as f32).abs() > 0.25).then(|| d[s2 * 8 + 2][0].round() as i64) }).collect();
-                if tg.is_empty() { tg.insert(p); }
-                let mut mv = 0.0f32; for s in 0..lim { if d[s * 8 + 1][0] > 0.5 && tg.contains(&(d[s * 8 + 2][0].round() as i64)) && (d[s * 8 + 2][0] - d[s * 8 + 2][0].round()).abs() < 0.25 { let (a, b) = (d[s * 8], d[s * 8 + 7]); mv = mv.max((a[0] - b[0]).abs().max((a[1] - b[1]).abs())); } }
-                if dbg { eprintln!("판 휨: 잠잠한 판 {ng} 붙을 덩어리 {tg:?} 쉼 자세 어긋남 {mv:.3}칸"); }
-                if mv > 0.05 { if dbg { eprintln!("판 휨: 잠잠한 판 {ng}의 붙을 덩어리 {tg:?}가 쉼 자세에서 {mv:.2}칸 움직여 안 되돌림"); } continue; } }
             gs.push((ng, p)); }
         self.plate_quiet = (fr, 0.0); self.plate_rest_ref.clear();
         if gs.is_empty() { return; }
+        self.plate_rest_mem = self.mpm.items.iter().filter(|it| { let s = it.0 as usize; s < lim && self.rb.data[s * 8 + 1][0] > 0.5 && (self.rb.data[s * 8 + 2][1] as i32) & F_LSM != 0 }).map(|it| (it.0, (it.1 & 0x07ff_ffff) as i64)).collect();
         for &(ng, _) in &gs { self.mpm.remove(&self.queue, Some(ng as u32)); }
         self.plate_rest_pend = Some((self.rb.frame, gs));
     }
@@ -2014,6 +2028,8 @@ impl Engine {
 
     /// 부서진 덩어리: 본드로 이어진 부분을 찾아 부분마다 새 덩어리 번호를 준다.
     fn find_splits(&mut self, lim: usize) {
+        // 잠잠한 판을 강체로 되돌리는 몇 프레임: 휘던 입자는 표시가 풀렸는데 번호·결합은 아직이라 이어진 몸이 끊겨 보인다. 그동안은 나누지 않는다
+        if (self.plate_mpm && self.plate_rest_pend.is_some()) || self.rb.frame <= self.plate_hold { return; }
         if !self.rigid { return; }
         let d = &self.rb.data;
         let frame = self.rb.frame;

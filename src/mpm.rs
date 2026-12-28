@@ -36,7 +36,7 @@ impl Mpm {
         // 번지기: YV = 닿은 금속이 항복하는 충돌 속도(항복 변형률 × 탄성파 속도, 기본 25 m/s, 칸/초로). YK = 가장자리 강체 입자가 받은 응력이 항복의 이 배수를 넘으면 그 입자도 휜다
         let ev = |k: &str, v: f64| std::env::var(k).ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(v);
         let (yv, yk) = (ev("MPM_YSTRAIN", 0.005) * ev("MPM_C", 5000.0) / CELL_M, ev("PLATE_YK", 0.5));
-        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\nconst NW: u32 = {nw}u;\nconst YV: f32 = {:.1};\nconst YK: f32 = {:.4};\nconst SUP_ZETA: f32 = {:.4};\nconst SUP_HARD: f32 = {:.4};\nconst SUP_TEAR: f32 = {:.4};\n{}", yv, yk, std::env::var("PLATE_ZETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("PLATE_HARD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(10.0), std::env::var("PLATE_TEAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9), include_str!("shaders/mpm.wgsl")).into()) });
+        let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\nconst LIMIT: bool = {};\nconst GEP: f32 = {:.5};\nconst DAMP: f32 = {:.3};\nconst NW: u32 = {nw}u;\nconst YV: f32 = {:.1};\nconst YK: f32 = {:.4};\nconst SUP_ZETA: f32 = {:.4};\nconst SUP_HARD: f32 = {:.4};\nconst SUP_TEAR: f32 = {:.4};\n{}", std::env::var("MPM_LIMIT").is_ok_and(|v| v == "1"), ev("PLATE_EP", 0.03), ev("PLATE_DAMP", 1000.0), yv, yk, std::env::var("PLATE_ZETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("PLATE_HARD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(10.0), std::env::var("PLATE_TEAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9), include_str!("shaders/mpm.wgsl")).into()) });
         let sb = |l: &str, n: u64, extra: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: n.max(16), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra, mapped_at_creation: false });
         let nodes = w as u64 * h as u64;
         let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::empty());
@@ -47,7 +47,7 @@ impl Mpm {
         let ctr = sb("mpm_ctr", 256, wgpu::BufferUsages::COPY_SRC);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("mpm_u"), size: std::mem::size_of::<MU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("mpm"), layout: None, module: &m, entry_point: Some("step"), compilation_options: Default::default(), cache: None });
-        let al = sb("mpm_al", MAXP as u64 * 4 + 64, wgpu::BufferUsages::COPY_SRC); let mk = sb("mpm_mk", nodes * 8, wgpu::BufferUsages::empty());
+        let al = sb("mpm_al", MAXP as u64 * 4 + 64, wgpu::BufferUsages::COPY_SRC); let mk = sb("mpm_mk", nodes * 12, wgpu::BufferUsages::empty());
         let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mpm"), layout: &p.get_bind_group_layout(0), entries: &[
             ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(4, &gr), ent(5, &stp), ent(6, &nl), ent(7, &ctr), ent(8, &ub), ent(9, xfer), ent(10, &al),
         ] });

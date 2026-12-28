@@ -37,6 +37,10 @@ fn glowCol(tc: f32, eps: f32) -> vec3<f32> {
   let I = pow(clamp(x, 0.0, 1.6), 1.5) * 1.6;
   return c * I;
 }
+// 달궈지거나 녹은 금속의 불빛 세기 (2026-12-29 사용자: 구멍 둘레가 하얗게 번져 너무 강하다). HOT_HALO: 둘레로 번지는 빛, HOT_BODY: 입자 자체의 빛. 1이면 예전
+const HOT_HALO: f32 = 0.15;
+const HOT_BODY: f32 = 0.4;
+fn hotMetal(mat: i32, ax: f32) -> bool { var m = mat; if (mat == M_MOLTEN) { m = ri(ax); if (m <= 0) { return false; } } return MT(m, 0).x < 3.5 && MT(m, 3).w > 0.5; }   // 녹은 것은 원래 재질로 (용암은 그대로)
 fn emissivity(mat: i32) -> f32 {
   let kind = ri(MT(mat, 0).x);
   if (kind >= 4) { return 0.03; }                 // 맑은 기체는 거의 빛나지 않는다
@@ -138,7 +142,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   if ((fl & F_PIN) != 0 && kind == 1 && MT(mat, 7).y < 0.5 && MT(mat, 0).z < 1e5) { col *= 0.88; }
   // 열복사: 바탕색 위에 빛을 더한다 (뜨거운 물체는 제 색보다 빛이 앞선다)
   if (u.view == 1 && mat != M_FIRE) {
-    let e = vec3<f32>(1.0) - exp(-max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 2.0); let em = max(e.x, max(e.y, e.z));
+    let e = vec3<f32>(1.0) - exp(-max(glowCol(Q.y, emissivity(mat)), bandGlow(mat, Q.y, R.w, emissivity(mat))) * 2.0 * select(1.0, HOT_BODY, hotMetal(mat, Q.w))); let em = max(e.x, max(e.y, e.z));
     col = col * (1.0 - clamp(em * 1.5, 0.0, 1.0)) + e; if (kind >= 4) { a = max(a, min(em, 0.8)); }
   }
   if (u.view == 9) {
@@ -197,7 +201,8 @@ fn glowV(vi: u32, ii: u32, mode: i32) -> VO {
     if (ri(MT(mat, 0).x) <= 2) { g *= 2.5; rad = 2.6; }
     if (R.z >= 16.5 && MT(mat, 0).x < 3.5) { g += vec3<f32>(0.04, 0.06, 0.1); rad = 1.6; } // 불꽃 튀는 전류
   }
-  if (dot(g, g) < 1e-4) { return o; }
+  if (mat != M_FIRE && mat != M_SMOKE && mat != M_PGAS && hotMetal(mat, Q.w)) { g *= HOT_HALO; }
+  if (dot(g, g) < 1e-5) { return o; }
   if ((mode == 1 && !keep) || (mode == 2 && keep)) { return o; }
   if (mode == 2) { g *= 1.0 / (1.0 - 0.86); }   // 잔광 버퍼에서는 멈춘 빛이 프레임마다 쌓여 1/(1−0.86)배가 됐다: 멈춘 달궈진 쇠 밝기는 예전과 같게
   let c = corner(vi);
