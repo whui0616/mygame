@@ -29,6 +29,12 @@ var<workgroup> awake: u32; var<workgroup> nActW: u32;
 // 잠들기: 판이 세부 단계 QN번 내리 DQ칸 넘게 안 옮겨 갔으면(맞닿은 채 제자리 떨림 등) 잠든 자리에 붙들어 두고,
 // 시작 속도가 깨움 기준의 SLEEP_K배를 넘는 큰 충격(새 탄 등)이나 새 판 입자가 올 때만 다시 깨운다. ctr[5] = 내리 조용한 세부 단계 수
 var<workgroup> strongW: u32;
+// 떨림 줄이기: 마지막 영구 변형 뒤 DMPN 세부 단계가 지나면 남은 건 탄성 떨림뿐이다. 실제로는 구조 전체로 퍼지고 마찰로 사라지지만 여기엔 그 길이 없어
+// 휜 벽 끝이 영원히 흔들려 판이 잠들지 못했다. 남은 몸(닻) 속도 기준으로 초당 PLATE_DAMP 비율로 줄인다. ctr[40] = 마지막 영구 변형 뒤 세부 단계 수
+var<workgroup> yldW: atomic<u32>; var<workgroup> dmpW: f32;
+const DMPN: u32 = 16u;
+const DMPZ: u32 = 96u;   // 이만큼 영구 변형이 없으면 천천히 밀리는 입자가 몇 개 있어도 재운다 (구멍에 낀 탄이 가장자리 9개를 0.4 m/s로 밀어 1100개를 계속 풀었다). 큰 충격은 다시 깨운다
+const YMIN: f32 = 1e-4;  // 세부 단계 하나에 이보다 적게 늘어난 소성 변형률은 안 센다
 var<workgroup> mvd: atomic<u32>;
 const QN: u32 = 48u;
 const SLEEP_K: f32 = 40.0;
@@ -272,14 +278,15 @@ fn g2p(k: u32) {
     let dg = dn - lim; let k2 = lim / dn; let mean = (l1 + l2) * 0.5;
     l1 = mean + hm * k2; l2 = mean - hm * k2;
     F = mm(mm(rotm(ph), vec4<f32>(exp(l1), 0.0, 0.0, exp(l2))), rotm(th));
-    s3.z += dg * 0.81649658;
+    if (dg > YMIN * 0.01) { atomicStore(&yldW, 1u); }
+    s3.z += dg * 0.81649658; if (s3.z > GEP) { s3.w = 1.25; }
     // 소성 일 → 열 (J): τ_y × Δγ × 부피. 강철 한 칸 열용량 3.9 J/K (질량 비례)
     let W = ysl * dg * 0.81649658 * MT(mat, 0).y * 1e-3 * u.vol;
     let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * W / (3.9 * pmass(mat)), Q.zw); bandAdd(o, u.heat * W / (3.9 * pmass(mat)));
   }
   var sp = ms[k * 7u + 5u]; let s4 = ms[k * 7u + 4u]; var hw = s4.zw; let su = support(x, v, &sp, &hw); ms[k * 7u + 5u] = sp; ms[k * 7u + 4u] = vec4<f32>(s4.xy, hw);
   if (freeOn != 0u) { let dj = (su.xy - v) * pmass(mat) * 64.0; atomicAdd(&fsS[0], i32(round(dj.x))); atomicAdd(&fsS[1], i32(round(dj.y))); }
-  v = su.xy;
+  v = su.xy - (su.xy - ancR) * dmpW;
   if (su.z > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * su.z * 7.85e-3 * u.vol / 3.9, Q.zw); }
   ms[k * 7u] = F; ms[k * 7u + 1u] = C; ms[k * 7u + 3u] = s3;
   ms[k * 7u + 2u] = vec4<f32>(x + v * u.dti, v);
@@ -383,7 +390,7 @@ fn ancSum(k: u32) {
 fn step(@builtin(local_invocation_index) t: u32) {
   if (t == 0u) { nActW = atomicLoad(&al[0]); }
   let nAct = workgroupUniformLoad(&nActW); if (nAct == 0u) { return; }
-  if (t == 0u) { awake = 0u; strongW = 0u; atomicStore(&mvd, 0u); }
+  if (t == 0u) { awake = 0u; strongW = 0u; atomicStore(&mvd, 0u); atomicStore(&yldW, 0u); dmpW = 0.0; }
   workgroupBarrier();
   if (t < 3u) { atomicStore(&ancJ[t], 0); }
   if (t == 0u) { alocF = 0u; }
@@ -430,6 +437,9 @@ fn step(@builtin(local_invocation_index) t: u32) {
   if (t == 0u && strongW == 1u) { atomicStore(&ctr[15], 1u); }
   if (t == 0u && strongW > 1u) { atomicStore(&ctr[15], 0u); }
   if (t == 0u) { let q = atomicLoad(&ctr[5]); if (strongW > 1u || (strongW != 0u && q >= QN)) { atomicStore(&ctr[5], 0u); } else if (q >= QN && !(freeOn != 0u && length(freeV) > u.q1 && (u32(u.q2) & 16777216u) != 0u)) { awake = 0u; } }
+  if (t == 0u && (strongW == 2u || (strongW != 0u && atomicLoad(&ctr[40]) >= DMPZ))) { atomicStore(&ctr[40], 0u); }
+  if (t == 0u && freeOn == 0u && atomicLoad(&ctr[40]) >= DMPZ) { awake = 0u; }
+  if (t == 0u && freeOn == 0u && atomicLoad(&ctr[40]) >= DMPN) { dmpW = min(DAMP * u.dti, 0.5); }
   let go = workgroupUniformLoad(&awake);
   if (t == 0u && go == 0u && (u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[6], 1u); }
   let iters = select(0u, u.iters, go != 0u);
@@ -548,7 +558,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
         if (pf.dg > 0.0) { rE[j] += pf.dg; rH[j] += rY[j] * pf.dg * rM[j] * 7.85e-3 * u.vol; F = pf.F; }
         var sp = rS[j]; var hw = rW[j]; let su = support(x, v, &sp, &hw); rS[j] = sp; rW[j] = hw;
         if (freeOn != 0u) { let dj = (su.xy - v) * rM[j] * 64.0; atomicAdd(&fsS[0], i32(round(dj.x))); atomicAdd(&fsS[1], i32(round(dj.y))); }
-        v = su.xy; rH[j] += su.z * rM[j] * 7.85e-3 * u.vol; rHs[j] += su.z * rM[j] * 7.85e-3 * u.vol;
+        v = su.xy - (su.xy - ancR) * dmpW; rH[j] += su.z * rM[j] * 7.85e-3 * u.vol; rHs[j] += su.z * rM[j] * 7.85e-3 * u.vol;
         rF[j] = F; rC[j] = C; rX[j] = vec4<f32>(x + v * u.dti, v);
       } }
       workgroupBarrier();
@@ -564,7 +574,8 @@ fn step(@builtin(local_invocation_index) t: u32) {
       let k = rK[j]; let i = lst[k].x; let o = i * 8u;
       // 닻이 이번 세부 단계에 받은 평균 응력 ÷ 항복 응력 (한 칸 면으로 당기거나 미는 가속 = 응력 ÷ 밀도). grow가 읽는다
       if (rP[j] && anch(k)) { let r6 = ms[k * 7u + 6u]; ms[k * 7u + 6u] = vec4<f32>(r6.xy, length(rL[j]) * u.vs / max(u.sdt, 1e-9) / max(rY[j], 1e-6), r6.w); }
-      ms[k * 7u] = rF[j]; ms[k * 7u + 5u] = rS[j]; let s4 = ms[k * 7u + 4u]; ms[k * 7u + 4u] = vec4<f32>(s4.xy, rW[j]); ms[k * 7u + 1u] = select(rC[j], vec4<f32>(rJ[j], 0.0, 0.0), rP[j] && aloc()); ms[k * 7u + 2u] = rX[j]; let s3 = ms[k * 7u + 3u]; ms[k * 7u + 3u] = vec4<f32>(s3.xy, rE[j], s3.w);
+      if (!rP[j] && rE[j] > ms[k * 7u + 3u].z + YMIN) { atomicStore(&yldW, 1u); }
+      ms[k * 7u] = rF[j]; ms[k * 7u + 5u] = rS[j]; let s4 = ms[k * 7u + 4u]; ms[k * 7u + 4u] = vec4<f32>(s4.xy, rW[j]); ms[k * 7u + 1u] = select(rC[j], vec4<f32>(rJ[j], 0.0, 0.0), rP[j] && aloc()); ms[k * 7u + 2u] = rX[j]; let s3 = ms[k * 7u + 3u]; ms[k * 7u + 3u] = vec4<f32>(s3.xy, rE[j], select(1.0, 1.25, !rP[j] && rE[j] > s3.z && rE[j] > GEP));
       if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[13], u32(rHs[j] * 1000.0 + 0.5)); atomicAdd(&ctr[14], u32((rH[j] - rHs[j]) * 1000.0 + 0.5)); }
       if (rH[j] > 0.0) { let Q = st[o + 1u]; st[o + 1u] = vec4<f32>(Q.x, Q.y + u.heat * rH[j] / (3.9 * rM[j]), Q.zw); bandAdd(o, u.heat * rH[j] / (3.9 * rM[j])); }
     } }
@@ -580,7 +591,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
   let sb = atomicLoad(&ctr[1]);
   storageBarrier(); workgroupBarrier();
   if (t == 0u) { atomicStore(&ctr[1], sb + u.iters + 1u); }
-  if (iters > 0u) { for (var q = t; q < nAct; q += NT) { anchY(act(q), true); } storageBarrier(); workgroupBarrier(); }
+  if (iters > 0u) { for (var q = t; q < nAct; q += NT) { anchY(act(q), true); let kq = act(q); if (alive(kq)) { ms[kq * 7u + 3u].w = 1.0; } } storageBarrier(); workgroupBarrier(); }
   for (var it = 0u; it < iters; it++) {
     if (workgroupUniformLoad(&freeOn) != 0u) { if (t == 0u) { ancM += freeV * u.dti; } workgroupBarrier(); }
     for (var q = t; q < nAct; q += NT) { let k = act(q); p2g(k, sb + it + 1u); }
@@ -638,6 +649,7 @@ fn quiet(t: u32, go: u32, fuse: bool, nAct: u32) {
     } }
   }
   workgroupBarrier();
+  if (t == 0u && go != 0u) { if (atomicLoad(&yldW) != 0u) { atomicStore(&ctr[40], 0u); } else { atomicAdd(&ctr[40], 1u); } }
   if (t == 0u && go != 0u) { if (atomicLoad(&mvd) != 0u) { atomicStore(&ctr[5], 0u); if ((u32(u.q2) & 16u) != 0u) { atomicAdd(&ctr[7], 1u); } } else { atomicAdd(&ctr[5], 1u); } }
 }
 
@@ -653,8 +665,10 @@ fn near(@builtin(global_invocation_id) id: vec3<u32>) {
   let v = u.stamp * 16384u + (lst[k].y & GM & 16383u); let hv = u.stamp * 16384u + (u32(max(st[o + 2u].x, 0.0)) & 16383u);
   // 날아온 것(상태 5): 항복 충돌 속도(항복 변형률 × 탄성파 속도)보다 빠르면 닿는 금속이 항복한다
   if (w > 4.5) { if (length(P.zw) * u.vs > YV) { mark(vec2<i32>(floor(P.xy)), HITR, 0u, hv); } return; }
-  if (w > 0.5 && w < 1.5 && (lst[k].y & (AB | DYN)) == DYN) { mark(vec2<i32>(floor(P.xy)), 2, u32(W * H), v); }
+  if (w > 0.5 && w < 1.5 && (lst[k].y & (AB | DYN)) == DYN) { mark(vec2<i32>(floor(P.xy)), 2, u32(W * H), v); if (w > 1.1) { mark(vec2<i32>(floor(P.xy)), 2, u32(2 * W * H), v); } }
 }
+// 번지기: 강체 입자는 이웃(2칸)한 판 입자가 이번 세부 단계에 실제로 영구 변형됐을 때(쌓인 소성 변형률 > GEP) 들어온다.
+// 힘이 지나가기만 한 곳은 강체로 남는다. 예전(GEP 0)엔 닻이 받은 응력이 항복의 YK배면 들어와 충격파가 지나간 차체 전체가 들어왔다
 fn enlist(k: u32) { let c = atomicAdd(&al[0], 1u); atomicStore(&al[AH + c], k); }
 @compute @workgroup_size(64)
 fn grow(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -669,7 +683,7 @@ fn grow(@builtin(global_invocation_id) id: vec3<u32>) {
   let v = u.stamp * 16384u + (e.y & GM & 16383u); let full = atomicLoad(&al[1]) != 0u;
   // 닿은 것: 이번 묶음에 '다른' 덩어리의 날아온 입자가 표시한 칸. 나도 빠르게 날아가는 중이면 아직 강체로 둔다 (닻이 멈춘 점이라)
   let hm = atomicLoad(&mk[gi]); let hit = hm / 16384u == (u.stamp & 262143u) && (hm & 16383u) != (u32(R.x) & 16383u) && length(st[o].zw) * u.vs < 1.2 * YV;
-  if (!full && (hit || (anc && ms[k * 7u + 6u].z > YK))) {
+  if (!full && (hit || (anc && select(ms[k * 7u + 6u].z > YK, atomicLoad(&mk[2 * W * H + gi]) == v, GEP > 0.0)))) {
     lst[k].y = e.y & ~AB; ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 0.25); if (dorm) { enlist(k); } return;
   }
   if (dorm && atomicLoad(&mk[W * H + gi]) == v) { lst[k].y = e.y | AB; ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 0.25); enlist(k); }

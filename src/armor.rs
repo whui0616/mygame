@@ -447,7 +447,13 @@ pub fn probe(e: &mut Engine) {
             shot_start(e, g2, [v, 0.0]); shot2 = Some(g2); println!("둘째 탄: f{f} 덩어리 {g2} 높이 {y2}");
         }
         if save_at == Some(f) { e.read_sync(); let b = crate::snapshot::encode(e, 1.0); match crate::snapshot::decode(e, &b) { Ok(_) => println!("저장·불러오기: f{f} {} 바이트", b.len()), Err(er) => println!("저장·불러오기 실패: {er}") } }
-        e.frame(true, false);
+        let ft0 = std::time::Instant::now(); e.frame(true, false); if std::env::var("PROBE_FT").is_ok() { e.read_sync(); println!("프레임시간 f{f} {:.0}", ft0.elapsed().as_secs_f64() * 1e3);
+            // PROBE_BOX=x0,y0,x1,y1: 그 자리 표적 재질 입자를 처음에 골라 덩어리별(판=휘는 입자) 수·평균 자리·속도를 찍는다
+            if let Ok(v) = std::env::var("PROBE_BOX") { let b: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); static SEL: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+                let sel = SEL.get_or_init(|| (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= b[0] && p[1] >= b[1] && p[0] < b[2] && p[1] < b[3] }).collect());
+                let mut by: std::collections::BTreeMap<(i64, i32), (usize, [f32; 4])> = Default::default();
+                for &s in sel { let p = e.rb.data[s * 8]; let r = e.rb.data[s * 8 + 2]; let k = by.entry((r[0].round() as i64, (r[1] as i32) & (crate::engine::F_LSM | 32))).or_default(); k.0 += 1; for a in 0..4 { k.1[a] += p[a]; } }
+                println!("  상자 {}", by.iter().map(|(k, v)| { let n = v.0 as f32; format!("{}{}:{}@({:.1},{:.2}) v({:.3},{:.3})", k.0, if k.1 & 32 != 0 { "깨짐" } else if k.1 != 0 { "판" } else { "" }, v.0, v.1[0] / n, v.1[1] / n, v.1[2] / n, v.1[3] / n) }).collect::<Vec<_>>().join(" ")); } }
         if !e.trace_out.is_empty() { e.read_sync(); println!("  trace f{f}:"); for l in e.trace_out.drain(..) { println!("{l}"); } }
         if let Ok(dp) = std::env::var("DET_DUMP") { e.read_sync(); let mut out: Vec<u8> = vec![]; for k in 0..3 { let a = e.read_dbg(k); out.extend_from_slice(bytemuck::cast_slice(&a[..(e.rb.n * 8).min(a.len())])); } out.extend_from_slice(bytemuck::cast_slice(&e.rb.data[..e.rb.n * 8])); let _ = std::fs::write(format!("{dp}_{f}.bin"), out); }
         if std::env::var("PROBE_FTIME").is_ok() { let enc = t0.elapsed().as_secs_f64() * 1e3; let _ = e.device.poll(wgpu::PollType::wait_indefinitely()); println!("  ftime f{f} 쪼갬 {} 세부 {} · 기록·제출 {enc:.1} ms (기록 {:.1} · 제출 {:.1}) · GPU 끝까지 {:.1} ms", e.split, e.split * e.sub_steps, e.t_enc * 1e3, e.t_submit * 1e3, t0.elapsed().as_secs_f64() * 1e3); e.t_enc = 0.0; e.t_submit = 0.0; }
