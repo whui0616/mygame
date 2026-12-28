@@ -447,7 +447,8 @@ pub fn probe(e: &mut Engine) {
             shot_start(e, g2, [v, 0.0]); shot2 = Some(g2); println!("둘째 탄: f{f} 덩어리 {g2} 높이 {y2}");
         }
         if save_at == Some(f) { e.read_sync(); let b = crate::snapshot::encode(e, 1.0); match crate::snapshot::decode(e, &b) { Ok(_) => println!("저장·불러오기: f{f} {} 바이트", b.len()), Err(er) => println!("저장·불러오기 실패: {er}") } }
-        let ft0 = std::time::Instant::now(); e.frame(true, false); if std::env::var("PROBE_FT").is_ok() { e.read_sync(); println!("프레임시간 f{f} {:.0}", ft0.elapsed().as_secs_f64() * 1e3);
+        let ft0 = std::time::Instant::now(); e.frame(true, false); if std::env::var("PROBE_FT").is_ok() { e.read_sync(); println!("프레임시간 f{f} {:.0}", ft0.elapsed().as_secs_f64() * 1e3); }
+            {
             // PROBE_BOX=x0,y0,x1,y1: 그 자리 표적 재질 입자를 처음에 골라 덩어리별(판=휘는 입자) 수·평균 자리·속도를 찍는다
             if let Ok(v) = std::env::var("PROBE_BOX") { let b: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); static SEL: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
                 let sel = SEL.get_or_init(|| (0..e.rb.n).filter(|&s| { let p = e.rb.data[s * 8]; e.rb.data[s * 8 + 1][0] > 0.5 && p[0] >= b[0] && p[1] >= b[1] && p[0] < b[2] && p[1] < b[3] }).collect());

@@ -134,7 +134,9 @@ const UB: u32 = 0x40000000u;
 // 핀·닻에 안 이어진 판(통째로 바꾼 자유 판, 엔진 mpm_detach가 표시): 맞은 뒤 잠들면 지금 모양 그대로 강체로 되돌린다
 // (잠든 판은 잠든 자리에 붙들기 때문에 자유 판이 그대로면 공중에 멈춘다)
 const FB: u32 = 0x20000000u;
-const GM: u32 = 0x07ffffffu;
+const GM: u32 = 0x03ffffffu;
+// 엔진이 켜는 표시: 이 입자를 휨 계산에 넣어라 (휜 자리 너머로 끊겨 나온 작은 조각, engine.rs find_splits)
+const JN: u32 = 0x04000000u;
 // 대기 입자(DYN): 표적의 연성 금속 전부. 강체로 있다가 날아온 것이 닿거나, 이웃한 판 입자가 준 응력이 항복에 가까워지면 스스로 판 입자가 된다
 const DYN: u32 = 0x08000000u;
 // 닻 입자 표시: 이 판 자리가 떨어져 나온 덩어리가 어디에도 고정되지 않았다 → 닻 하중(판이 잃은 운동량을 남은 덩어리로)을 기본으로 켠다
@@ -740,6 +742,11 @@ fn grow(@builtin(global_invocation_id) id: vec3<u32>) {
   let w = ms[k * 7u + 3u].w; let e = lst[k];
   if (w == 0.0) { ms[k * 7u + 3u].w = 0.25; enlist(k); return; }   // 통째로 바꾸는 판
   if ((e.y & DYN) == 0u) { return; }
+  if ((e.y & JN) != 0u) {
+    lst[k].y = e.y & ~JN; let oj = e.x * 8u; let Rj = st[oj + 2u]; let wt4 = w > 3.5 && w < 4.5;
+    if ((!wt4 && !(w > 0.5 && w < 1.5)) || st[oj + 1u].x < 0.5 || Rj.x < 0.5 || (ri(Rj.y) & (F_BROKEN | F_LSM)) != 0) { return; }
+    ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 0.25); if (wt4) { enlist(k); } return;
+  }
   let dorm = w > 3.5 && w < 4.5; let anc = w > 0.5 && w < 1.5 && (e.y & AB) != 0u; if (!dorm && !anc) { return; }
   let o = e.x * 8u; let R = st[o + 2u];
   if (st[o + 1u].x < 0.5 || R.x < 0.5 || (ri(R.y) & (F_BROKEN | F_LSM)) != 0) { return; }
