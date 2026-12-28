@@ -127,6 +127,8 @@ impl Mpm {
             if g.is_none_or(|x| x == it.1 & 0x07ff_ffff) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 3.0])); }
         }
     }
+    /// 목록 자리 ks의 강체 입자를 다음 세부 단계에 휨 계산에 넣는다 (닻이었으면 닻에서 뺀다)
+    pub fn join(&self, q: &wgpu::Queue, ks: &[usize]) { for &k in ks { q.write_buffer(&self.lst, k as u64 * 8 + 4, bytemuck::bytes_of(&((self.items[k].1 & 0x7fff_ffff) | 0x0400_0000))); } }
     /// 목록 자리 ks를 자유 판으로 표시한다 (맞은 뒤 잠들면 셰이더가 강체로 되돌림)
     pub fn mark_free(&mut self, q: &wgpu::Queue, ks: &[usize]) {
         for &k in ks { if k >= self.items.len() || self.items[k].1 & 0x2000_0000 != 0 { continue; } self.items[k].1 |= 0x2000_0000;
