@@ -1912,19 +1912,25 @@ impl Engine {
         let mut strike: Vec<u32> = Vec::new();
         // 덩어리마다 (연성 금속 입자, 속도 합, 고정 있음)
         let mut gs: std::collections::BTreeMap<i64, (Vec<u32>, [f32; 2], bool)> = Default::default();
-        let listed: std::collections::HashSet<u32> = self.mpm.items.iter().map(|it| it.0).collect();
+        // 쏜 것이 전에 표적으로 올라 있었으면(휜 데 없는 통짜) 표적 목록에서 뺀다
+        if !PLATE_AIMED_OLD.with(|o| *o) && self.mpm.live() { let sh: std::collections::HashSet<u32> = (0..lim).filter(|&s| d[s * 8 + 1][0] > 0.5 && shot(s)).map(|s| s as u32).collect();
+            if !sh.iter().any(|&s| (d[s as usize * 8 + 2][1] as i32) & F_LSM != 0) { for g in self.mpm.retire_waiting(&self.queue, &sh) { self.lsm_done.remove(&(g as i64)); self.plate_parent.remove(&(g as i64)); } for s in &sh { self.strikers.remove(s); } } }
+        let listed: std::collections::HashSet<u32> = self.mpm.items.iter().filter(|it| it.1 != 0 || PLATE_AIMED_OLD.with(|o| *o)).map(|it| it.0).collect();   // 번호 0 = 날아온 것
         for s in 0..lim { let q = d[s * 8 + 1]; if q[0] < 0.5 { continue; }
             if shot(s) { if self.strikers.insert(s as u32) { strike.push(s as u32); } continue; }
             let r = d[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & (F_LSM | 32) != 0 || listed.contains(&(s as u32)) { continue; }
-            let g = r[0].round() as i64; if self.aimed.contains(&g) || self.joint_never.contains(&g) || self.lsm_done.contains_key(&g) { continue; }
+            let g = r[0].round() as i64; let was = self.aimed.contains(&g); if (PLATE_AIMED_OLD.with(|o| *o) && was) || (self.joint_never.contains(&g) && !was) || self.lsm_done.contains_key(&g) { continue; }
             let e = gs.entry(g).or_insert((Vec::new(), [0.0; 2], false)); if (r[1] as i32) & F_PIN != 0 { e.2 = true; }
             if self.bends(q[0] as usize) { let p = d[s * 8]; e.0.push(s as u32); e.1[0] += p[2]; e.1[1] += p[3]; } }
-        let (mut n, mut k) = (0, 0);
+        let (mut n, mut k) = (0, 0); if std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨 조준: 쏜 덩어리 {} 후보 {:?} 안됨 {:?}", l.group, gs.iter().map(|(g, v)| (*g, v.0.len(), v.1)).collect::<Vec<_>>(), self.joint_never); }
         for (g, (mem, v, pin)) in gs { let m = mem.len() as f32;
-            if mem.len() < 12 || cells_to_ms((v[0] * v[0] + v[1] * v[1]).sqrt() / m, self.db.sub) > 30.0 { continue; }
+            // 지금 쏜 것만 빼고 모든 금속은 맞으면 휜다: 던졌다가 멈춘 것도, 빠르게 날아가는 중인 것도. 예전엔 한 번 던진 전차가 장면을 지울 때까지 강체였고,
+            // 30 m/s 넘게 움직이는 금속은 아예 안 휘었다 (PLATE_AIMED_OLD=1이면 예전)
+            if mem.len() < 12 || (PLATE_AIMED_OLD.with(|o| *o) && cells_to_ms((v[0] * v[0] + v[1] * v[1]).sqrt() / m, self.db.sub) > 30.0) { continue; }
             self.group_seq += 1.0; let ng = self.group_seq;
             let th = thick_at(&self.rb.data, &mem);
             if !self.mpm.add_waiting(&self.queue, &mem, ng as u32 | if pin { 0 } else { 0x1000_0000 }, &th) { eprintln!("판 휨: 금속이 너무 많아 덩어리 {g}부터 못 올림"); break; }
+            if mem.iter().any(|s| self.strikers.contains(s)) { self.mpm.retire_strikers(&self.queue, &mem.iter().copied().collect()); for s in &mem { self.strikers.remove(s); } }
             self.lsm_done.insert(ng as i64, Vec::new()); self.plate_parent.insert(ng as i64, g); self.heavy.plate_of(&self.queue, ng, g as f32); n += mem.len(); k += 1; }
         if self.mpm.live() { self.mpm.add_strikers(&self.queue, &strike); } else { self.strikers.clear(); }
         if n > 0 && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨: 금속 덩어리 {k}개 {n}입자 대기"); }
@@ -2513,3 +2519,5 @@ pub fn he_gasv() -> bool { static V: std::sync::OnceLock<bool> = std::sync::Once
 pub fn psmoke_nosplit() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PSMOKE_SPLIT").is_err()) }
 /// HE_BUDGET: 고폭약이 터지는 동안 한 프레임 세부 단계 예산(기본 세부 단계의 배수, 기본 8. 32면 예전과 같음)
 pub fn he_budget() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("HE_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) }
+
+thread_local! { static PLATE_AIMED_OLD: bool = std::env::var("PLATE_AIMED_OLD").is_ok(); }

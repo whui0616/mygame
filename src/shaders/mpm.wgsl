@@ -158,7 +158,8 @@ fn begin(k: u32) {
     ms[k * 7u] = vec4<f32>(1.0, 0.0, 0.0, 1.0); ms[k * 7u + 1u] = vec4<f32>(0.0);
     ms[k * 7u + 2u] = vec4<f32>(P.xy, P.zw * u.vs);
     ms[k * 7u + 3u] = vec4<f32>(P.zw, 0.0, 1.0); ms[k * 7u + 4u] = vec4<f32>(P.xy, ms[k * 7u + 4u].zw);
-    let sp = ms[k * 7u + 5u]; ms[k * 7u + 5u] = vec4<f32>(P.xy, sp.zw); ms[k * 7u + 6u] = vec4<f32>(P.xy, 0.0, 0.0); if ((e.y & AB) == 0u || (e.y & DYN) == 0u) { strongW = 2u; }
+    let sp = ms[k * 7u + 5u]; let pr = P.xy - vec2<f32>(bitcast<f32>(atomicLoad(&ctr[60])), bitcast<f32>(atomicLoad(&ctr[61])));   // 쉼 자리는 차체와 같이 가는 기준으로 적는다: 그냥 적으면 움직이는 차체에 늦게 들어온 닻이 옮김 평균(ancM)을 깎아, 받침이 판을 엉뚱한 자리로 당겨 휨이 끝없이 번졌다
+    ms[k * 7u + 5u] = vec4<f32>(pr, sp.zw); ms[k * 7u + 6u] = vec4<f32>(pr, 0.0, 0.0); if ((e.y & AB) == 0u || (e.y & DYN) == 0u) { strongW = 2u; }
     if ((e.y & AB) == 0u && ((ri(R.y) & F_PIN) == 0 || (e.y & UB) != 0u)) { jadd(MT(ri(Q.x), 0).y * P.zw); }
     return;
   }
@@ -429,6 +430,8 @@ fn step(@builtin(local_invocation_index) t: u32) {
     if (t == 0u) { let c = atomicLoad(&ancS[2]); if (c > 0 && atomicLoad(&fsS[2]) > 0) { let cf = f32(c); ancM = vec2<f32>(f32(atomicLoad(&ancS[0])), f32(atomicLoad(&ancS[1]))) / 1024.0 / cf; freeV = vec2<f32>(f32(atomicLoad(&ancS[3])), f32(atomicLoad(&ancS[4]))) / 64.0 / cf; } else { freeOn = 0u; } }
   }
   workgroupBarrier();
+  // 다음 세부 단계에 들어올 입자가 쓸 차체 옮김 (한 단계 앞으로 내다본 값)
+  if (t == 0u) { let vb = select(ancR, freeV, freeOn != 0u); let mb = ancM + vb / u.vs * u.sdt; atomicStore(&ctr[60], bitcast<u32>(mb.x)); atomicStore(&ctr[61], bitcast<u32>(mb.y)); }
   if ((u32(u.q2) & 2048u) != 0u) {
     for (var q = t; q < nAct; q += NT) { let k = act(q); if (anch(k) && ms[k * 7u + 3u].w > 0.5 && ms[k * 7u + 3u].w < 1.5 && !pinned_i(lst[k].x)) {
       if (length(ms[k * 7u + 2u].zw - ancV) > 0.2 * length(ancV) + 2.0 * u.q1) { atomicAdd(&ancO, 1u); } } }
@@ -726,13 +729,27 @@ const HITR: i32 = 3;   // 날아온 입자에서 이 칸 안 = 이번 세부 단
 fn mark(c: vec2<i32>, r: i32, off: u32, v: u32) {
   for (var y = -r; y <= r; y++) { for (var x = -r; x <= r; x++) { let gi = gidx(c + vec2<i32>(x, y)); if (gi >= 0) { atomicStore(&mk[off + u32(gi)], v); } } }
 }
+// 날아온 것 표시: 칸마다 서로 다른 물체 번호 둘까지 (첫째 칸 = 먼저 온 것, 넷째 구역 = 그와 다른 것). 하나만 두면 빠르게 움직이는 표적이 제 번호로 덮어써 탄이 닿은 걸 놓친다
+fn markHit(c: vec2<i32>, v: u32) {
+  for (var y = -HITR; y <= HITR; y++) { for (var x = -HITR; x <= HITR; x++) { let gi = gidx(c + vec2<i32>(x, y)); if (gi < 0) { continue; }
+    var a = atomicLoad(&mk[gi]);
+    for (var t = 0; t < 8 && a / 16384u != v / 16384u; t++) { let r = atomicCompareExchangeWeak(&mk[gi], a, v); if (r.exchanged) { a = v; } else { a = r.old_value; } }
+    if (a != v) { atomicStore(&mk[3 * W * H + gi], v); }
+  } }
+}
+fn hitBy(gi: i32, g1: u32, g2: u32) -> bool {
+  for (var s = 0; s < 2; s++) { let h = atomicLoad(&mk[s * 3 * W * H + gi]); let q = h & 16383u; if (h / 16384u == (u.stamp & 262143u) && q != (g1 & 16383u) && q != (g2 & 16383u)) { return true; } }
+  return false;
+}
 @compute @workgroup_size(64)
 fn near(@builtin(global_invocation_id) id: vec3<u32>) {
   let k = id.x; if (k >= u.n) { return; }
   let w = ms[k * 7u + 3u].w; let o = lst[k].x * 8u; let P = st[o]; if (st[o + 1u].x < 0.5) { return; }
   let v = u.stamp * 16384u + (lst[k].y & GM & 16383u); let hv = u.stamp * 16384u + (u32(max(st[o + 2u].x, 0.0)) & 16383u);
   // 날아온 것(상태 5): 항복 충돌 속도(항복 변형률 × 탄성파 속도)보다 빠르면 닿는 금속이 항복한다
-  if (w > 4.5) { if (length(P.zw) * u.vs > YV) { mark(vec2<i32>(floor(P.xy)), HITR, 0u, hv); } return; }
+  if (w > 4.5) { if (length(P.zw) * u.vs > YV) { markHit(vec2<i32>(floor(P.xy)), hv); } return; }
+  // 대기 금속도 빠르게 움직이면 남에게는 날아온 것이다 (자기 몸은 번호로 뺀다)
+  if (w > 3.5 && length(P.zw) * u.vs > YV) { markHit(vec2<i32>(floor(P.xy)), v); return; }
   if (w > 0.5 && w < 1.5 && (lst[k].y & (AB | DYN)) == DYN) { mark(vec2<i32>(floor(P.xy)), 2, u32(W * H), v); if (w > 1.1) { mark(vec2<i32>(floor(P.xy)), 2, u32(2 * W * H), v); } }
 }
 // 번지기: 강체 입자는 이웃(2칸)한 판 입자가 이번 세부 단계에 실제로 영구 변형됐을 때(쌓인 소성 변형률 > GEP) 들어온다.
@@ -754,8 +771,8 @@ fn grow(@builtin(global_invocation_id) id: vec3<u32>) {
   if (st[o + 1u].x < 0.5 || R.x < 0.5 || (ri(R.y) & (F_BROKEN | F_LSM)) != 0) { return; }
   let gi = gidx(vec2<i32>(floor(st[o].xy))); if (gi < 0) { return; }
   let v = u.stamp * 16384u + (e.y & GM & 16383u); let full = atomicLoad(&al[1]) != 0u;
-  // 닿은 것: 이번 묶음에 '다른' 덩어리의 날아온 입자가 표시한 칸. 나도 빠르게 날아가는 중이면 아직 강체로 둔다 (닻이 멈춘 점이라)
-  let hm = atomicLoad(&mk[gi]); let hit = hm / 16384u == (u.stamp & 262143u) && (hm & 16383u) != (u32(R.x) & 16383u) && length(st[o].zw) * u.vs < 1.2 * YV;
+  // 닿은 것: 이번 묶음에 '다른' 덩어리의 날아온 입자가 표시한 칸. 나도 움직이는 중이어도 휜다 (닻이 차체 속도로 움직인다. 예전엔 멈춘 점이라 30 m/s 넘게 움직이는 금속은 강체로 뒀다)
+  let hit = hitBy(gi, u32(R.x), e.y & GM);
   if (!full && (hit || (anc && select(ms[k * 7u + 6u].z > YK, atomicLoad(&mk[2 * W * H + gi]) == v, GEP > 0.0)))) {
     lst[k].y = e.y & ~AB; ms[k * 7u + 3u] = vec4<f32>(0.0, 0.0, 0.0, 0.25); if (dorm) { enlist(k); } return;
   }
