@@ -18,13 +18,20 @@ fn stat(e: &Engine, g: f32) -> (f64, [f64; 2], [f64; 2], f64) {
     let (a, b, x) = (q[0] / m - c[0] * c[0], q[1] / m - c[1] * c[1], q[2] / m - c[0] * c[1]);
     (m, c, v, (12.0 * (0.5 * (a + b) - (0.25 * (a - b) * (a - b) + x * x).sqrt()).max(0.0) + 1.0).sqrt())
 }
-/// 처음 표적 입자 전부의 운동량: 큰 덩어리(40칸 이상, 휘는 판 포함)는 표적 깊이 d2, 갈라져 나온 나머지는 뜯어낸 탄의 깊이 d1로 센다. (큰 덩어리 몫, 나머지 몫) kg칸·m/s
-fn mom(e: &Engine, sl: &[usize], d1: f64, d2: f64) -> (f64, f64) {
-    let mut by: std::collections::HashMap<i64, (usize, f64)> = Default::default();
-    for &s in sl { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let g = if (r[1] as i32) & crate::engine::F_BROKEN != 0 { 0 } else { r[0].round() as i64 };
-        let v = by.entry(g).or_default(); v.0 += 1; v.1 += e.db.table_mass(q[0] as usize) as f64 * cells_to_ms(e.rb.data[s * 8][2], e.db.sub) as f64; }
-    let big = by.iter().filter(|(g, _)| **g > 0).max_by_key(|(_, v)| v.0).map(|(g, _)| *g).unwrap_or(-1);
-    by.iter().fold((0.0, 0.0), |a, (g, v)| if *g == big || (*g > 0 && v.0 >= 40) { (a.0 + v.1 * d2, a.1) } else { (a.0, a.1 + v.1 * d1) })
+/// 처음 표적 입자 전부의 운동량과 운동 에너지. 깊이는 게임이 쓰는 것과 같게 센다: 가장 큰 강체 덩어리(원래 몸)는 표적 깊이 d2, 휘는 판과 낱개는 때린 탄의 깊이 d1,
+/// 떨어져 나온 덩어리는 자기 모양 깊이(d1보다 얇으면 d1: 탄 깊이만큼 뜯긴 것의 한 조각). (원래 몸 몫, 나머지 몫, 에너지) kg칸·m/s
+fn mom(e: &Engine, sl: &[usize], d1: f64, d2: f64) -> (f64, f64, f64) {
+    let mut by: std::collections::HashMap<(i64, bool), (usize, f64, f64)> = Default::default();
+    for &s in sl { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let r = e.rb.data[s * 8 + 2]; let fl = r[1] as i32; let g = if fl & crate::engine::F_BROKEN != 0 { 0 } else { r[0].round() as i64 };
+        let (w, p) = (e.db.table_mass(q[0] as usize) as f64, e.rb.data[s * 8]); let v = by.entry((g, fl & crate::engine::F_LSM != 0)).or_default();
+        v.0 += 1; v.1 += w * cells_to_ms(p[2], e.db.sub) as f64; v.2 += w * (cells_to_ms(p[2], e.db.sub).powi(2) + cells_to_ms(p[3], e.db.sub).powi(2)) as f64; }
+    let big = by.iter().filter(|(k, _)| k.0 > 0 && !k.1).max_by_key(|(_, v)| v.0).map(|(k, _)| k.0).unwrap_or(-1);
+    let lo = d1.min(d2);
+    // 휘는 판 뒤쪽 깊이(d2 - d1)는 원래 몸에 붙은 채 같이 움직인다
+    let vm = by.get(&(big, false)).map(|v| v.1 / v.0 as f64).unwrap_or(0.0); let back: f64 = by.iter().filter(|(k, _)| k.1 && big >= 0).map(|(_, v)| v.0 as f64 * vm * (d2 - lo)).sum();
+    by.iter().fold((back, 0.0, 0.0), |a, (k, v)| { let main = k.0 == big && !k.1;
+        let d = if main { d2 } else if k.0 == 0 || k.1 { lo } else { stat(e, k.0 as f32).3.clamp(lo, d2) };
+        if main { (a.0 + v.1 * d, a.1, a.2 + v.2 * d) } else { (a.0, a.1 + v.1 * d, a.2 + v.2 * d) } })
 }
 pub fn probe(e: &mut Engine) {
     let (st, wd, wall) = (e.db.id("STEEL"), e.db.id("WOOD"), e.db.id("WALL"));
@@ -37,20 +44,21 @@ pub fn probe(e: &mut Engine) {
             e.reset(); let g1 = rect(e, 150 - a[0], 80 - a[1] / 2, a[0], a[1], 0, m); let g2 = rect(e, 156, 80 - b[1] / 2, b[0], b[1], b[2], m);
             e.dt = 0.1; e.frame(true, false); e.read_sync(); shoot(e, g1, v);
             let (m1, _, _, d1) = stat(e, g1); let (m2, _, _, d2) = stat(e, g2);
+            let sb: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g1).abs() < 0.5).collect();
             let sl: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g2).abs() < 0.5).collect();
             let n = ((12.0 / ms_to_cells(v, e.db.sub)) / (e.sub_steps as f32 * 0.1)).ceil().clamp(6.0, 60.0) as usize * env("DT_K", 1.0) as usize;
             for f in 0..n { e.frame(true, false);
                 // DT_TR=1: 프레임마다 운동량이 어디 있는지 (덩어리별 입자 수@평균 속도, 판 = 휘는 입자)
-                if std::env::var("DT_TR").is_ok() { e.read_sync(); let (pb, pf) = mom(e, &sl, d1, d2); let q0 = m1 * d1 * v as f64;
+                if std::env::var("DT_TR").is_ok() { e.read_sync(); let (pb, pf, ek) = mom(e, &sl, d1, d2); let q0 = m1 * d1 * v as f64;
                     let mut by: std::collections::BTreeMap<(i64, bool), (usize, f64)> = Default::default();
                     for &s in &sl { let r = e.rb.data[s * 8 + 2]; let k = by.entry((r[0].round() as i64, (r[1] as i32) & crate::engine::F_LSM != 0)).or_default(); k.0 += 1; k.1 += cells_to_ms(e.rb.data[s * 8][2], e.db.sub) as f64; }
                     let l: Vec<String> = by.iter().filter(|(_, v)| v.0 > 15).map(|(k, v)| format!("{}{}:{}@{:.2}", k.0, if k.1 { "판" } else { "" }, v.0, v.1 / v.0 as f64)).collect();
-                    println!("  f{f} 탄 {:.3} 몸 {:.3} 조각 {:.3} | {}", m1 * d1 * stat(e, g1).2[0] / q0, pb / q0, pf / q0, l.join(" ")); } }
+                    let bt = mom(e, &sb, d1, d1); let pt = bt.0 + bt.1; println!("  f{f} 합 {:.3} 표적 에너지 {:.3} | 탄 {:.3} 몸 {:.3} 조각 {:.3} | {}", (pt + pb + pf) / q0, ek / (q0 * v as f64), pt / q0, pb / q0, pf / q0, l.join(" ")); } }
             e.read_sync();
 
             let (n1, _, v1, _) = stat(e, g1); let (n2, _, v2, _) = stat(e, g2);
-            let (pb, pf) = mom(e, &sl, d1, d2); let (p0, p1, p2) = (m1 * d1 * v as f64, m1 * d1 * v1[0], pb + pf);
-            if std::env::var("DT_SHORT").is_ok() { println!("충돌 {name} {v} m/s: 탄 {:.3} + 표적 {:.3} + 조각 {:.3} = {:.3}", p1 / p0, pb / p0, pf / p0, (p1 + p2) / p0); continue; }
+            let (pb, pf, ek) = mom(e, &sl, d1, d2); let (p0, p1, p2) = (m1 * d1 * v as f64, { let t = mom(e, &sb, d1, d1); t.0 + t.1 }, pb + pf);
+            if std::env::var("DT_SHORT").is_ok() { println!("충돌 {name} {v} m/s: 탄 {:.3} + 표적 {:.3} + 조각 {:.3} · 표적 에너지 {:.3} = {:.3}", p1 / p0, pb / p0, pf / p0, ek / (p0 * v as f64), (p1 + p2) / p0); continue; }
             println!("충돌 {name} {v} m/s: 깊이 {d1:.1}/{d2:.1} · 속도 {:.2} / {:.2} m/s · 진짜 운동량 합 ÷ 처음 {:.3} (조각만 {:.3}) · 덩어리 질량 남음 {:.2}/{:.2}", v1[0], v2[0], (p1 + p2) / p0, (m1 * v1[0] + m2 * v2[0]) / (m1 * v as f64), n1 / m1, n2 / m2);
         }
     }
