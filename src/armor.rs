@@ -872,7 +872,7 @@ struct Impact { at: [f32; 2], ang: f32, los: f32, mat: usize, dir: [f32; 2], nrm
 /// (예전엔 탄 길 방향만 봐서, 얕은 각에서 판 겉면을 따라 미끄러져 튕겨 나간 탄도 '관통'으로 셌다)
 fn behind(h: &Impact, p: [f32; 4], m: f32) -> bool { let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]); rx * h.dir[0] + ry * h.dir[1] > h.los + m && (std::env::var("PASS_OLD").is_ok() || -(rx * h.nrm[0] + ry * h.nrm[1]) > (h.los * h.ang.to_radians().cos()).max(1.0) + m && (rx * h.nrm[1] - ry * h.nrm[0]).abs() < h.los + 40.0) }   // 판 겉면을 따라 멀리 미끄러진 뒤 판 끝을 돌아 넘은 것도 관통이 아님
 #[derive(Default)]
-struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize, rico: f32, cracked: bool }
+struct ShotNote { v0: f32, aim: Option<Impact>, hit: Option<Impact>, exit: Option<f32>, spall0: usize, spall: usize, stuck: bool, carried: bool, settled: bool, ahead_n: u8, seep: usize, rico: f32, cracked: bool, plate: std::collections::HashSet<usize> }
 #[derive(Default)]
 struct Notes { shots: HashMap<u32, ShotNote>, marks: Vec<([f32; 2], u8, std::time::Instant)>, cracks: Vec<Crack> }
 /// 취성 재질(유리)에 처음 맞은 자리: 엔진이 다음 읽기에 금(덩어리 나누기)을 낸다
@@ -923,6 +923,13 @@ fn aim(e: &Engine, g: &[u16], from: [f32; 2], dir: [f32; 2]) -> Option<Impact> {
     None
 }
 
+/// 맞을 판의 입자 번호들: 겉면에서 수직 두께 안, 옆으로 60칸 안 (한 몸인 차체의 뒤 벽·바닥은 빠진다)
+fn plate_of_hit(e: &Engine, a: &Impact, group: f32) -> std::collections::HashSet<usize> {
+    let th = (a.los * a.ang.to_radians().cos()).max(1.0);
+    (0..e.rb.n).filter(|&s| { if e.rb.data[s * 8 + 1][0] as usize != a.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { return false; } let p = e.rb.data[s * 8]; let (rx, ry) = (p[0] - a.at[0], p[1] - a.at[1]);
+        let d = -(rx * a.nrm[0] + ry * a.nrm[1]); d > -12.0 && d < th + 2.0 && (rx * a.nrm[1] - ry * a.nrm[0]).abs() < 60.0 }).collect()
+}
+
 pub fn shot_start(e: &Engine, group: f32, v0: [f32; 2]) {
     let mut n = e.armor.notes.borrow_mut();
     if n.shots.len() > 16 { n.shots.clear(); }
@@ -933,7 +940,7 @@ pub fn shot_start(e: &Engine, group: f32, v0: [f32; 2]) {
         let dir = [v0[0] / sp, v0[1] / sp];
         let front = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5)
             .max_by(|&a, &b| { let (pa, pb) = (e.rb.data[a * 8], e.rb.data[b * 8]); (pa[0] * dir[0] + pa[1] * dir[1]).partial_cmp(&(pb[0] * dir[0] + pb[1] * dir[1])).unwrap() });
-        if let Some(f) = front { let p = e.rb.data[f * 8]; let g = solid_grid(e, group); note.aim = aim(e, &g, [p[0], p[1]], dir); }
+        if let Some(f) = front { let p = e.rb.data[f * 8]; let g = solid_grid(e, group); note.aim = aim(e, &g, [p[0], p[1]], dir); if let Some(a) = note.aim { note.plate = plate_of_hit(e, &a, group); } }
     }
     n.shots.insert(group.to_bits(), note);
 }
@@ -958,7 +965,9 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             let g = solid_grid(e, group);
             if let Some(a) = aim(e, &g, [f[0], f[1]], dir) {
                 let d = ((a.at[0] - f[0]).powi(2) + (a.at[1] - f[1]).powi(2)).sqrt();
-                if d > 3.0 || sh.aim.is_none() { sh.aim = Some(a); }
+                if d > 3.0 || sh.aim.is_none() { sh.aim = Some(a);
+                    // 맞을 판의 입자를 기억한다: 차체처럼 앞판과 뒤 벽이 한 몸이면, 앞판을 뚫고 뒤 벽 앞에 선 탄을 '판을 밀고 가는 중'으로 잘못 봐 '관통 못 함'으로 적었다
+                    sh.plate = plate_of_hit(e, &a, group); }
                 // 유리 금: 탄이 곧(다음 두 읽기 안에) 닿을 만큼 다가오면 미리 낸다. 맞은 뒤에 내면 탄이 이미 지나가 원뿔 파편을 밀지 못한다
                 if !sh.cracked && d < 2.0 + 2.5 * sp && std::env::var("GLASS_CRACK").map(|v| v != "0").unwrap_or(true) && brittle_mat(e, a.mat) { sh.cracked = true; crk = Some(Crack { at: a.at, dir: a.dir, nrm: a.nrm, los: a.los, mat: a.mat, v: sp }); }
             } else { sh.aim = None; }
@@ -1018,7 +1027,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         // 마개·꽃잎 같은 작은 조각(입자 30개 이하 덩어리)은 탄과 같이 날아가므로 빼고, 표적 몸통에 붙은 것만 본다
         let mut tg: HashMap<i64, usize> = HashMap::new();
         for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize == h.mat && r[0] > 0.5 && (r[0] - group).abs() >= 0.5 { *tg.entry(r[0] as i64).or_default() += 1; } }
-        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize != h.mat || r[0] < 0.5 || (r[0] - group).abs() < 0.5 || tg.get(&(r[0] as i64)).copied().unwrap_or(0) <= 30 { continue; } let p = e.rb.data[s * 8]; tgt.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+        for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] as usize != h.mat || r[0] < 0.5 || (r[0] - group).abs() < 0.5 || tg.get(&(r[0] as i64)).copied().unwrap_or(0) <= 30 || !sh.plate.contains(&s) { continue; } let p = e.rb.data[s * 8]; tgt.insert((p[0].floor() as i32, p[1].floor() as i32)); }
         let touch = |p: [f32; 4]| { let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| tgt.contains(&(x + a, y + b)))) };
         for &s in slots {
             let p = e.rb.data[s * 8];
@@ -1040,13 +1049,13 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
             let big = 30usize.max(gn.values().sum::<usize>() / 2);
             for s in 0..e.rb.n {
                 let q = e.rb.data[s * 8 + 1]; if q[0] as usize != h.mat || (e.rb.data[s * 8 + 2][0] - group).abs() < 0.5 { continue; }
-                let r = e.rb.data[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & 32 != 0 || gn.get(&(r[0] as i64)).copied().unwrap_or(0) <= big { continue; }
+                let r = e.rb.data[s * 8 + 2]; if r[0] < 0.5 || (r[1] as i32) & 32 != 0 || gn.get(&(r[0] as i64)).copied().unwrap_or(0) <= big || !sh.plate.contains(&s) { continue; }
                 let p = e.rb.data[s * 8]; let (rx, ry) = (p[0] - h.at[0], p[1] - h.at[1]);
                 let d = rx * h.dir[0] + ry * h.dir[1]; let lat = (rx * h.dir[1] - ry * h.dir[0]).abs();
                 if d > fd && d < fd + 3.0 && lat < 3.0 { ahead += 1; }
             }
         }
-        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? k={k} kf={kf} n={} at={:?} los={} ahead={ahead}", slots.len(), h.at, h.los); }
+        if std::env::var("PROBE_XDBG").is_ok() { println!("    exit? 판 {} k={k} kf={kf} n={} at={:?} los={} ahead={ahead}", sh.plate.len(), slots.len(), h.at, h.los); }
         // 한 번 통째로 밀고 간 탄은 나중에 표적이 벽에 부딪혀 떨어져도 관통으로 치지 않는다
         // 뚫고 나가는 순간에는 아직 안 떨어진 마개·꽃잎이 한 프레임쯤 탄 앞에 붙어 있다: 3프레임 내리 앞에 있어야 통째로 밀고 가는 것
         if ahead >= 3 { sh.ahead_n = sh.ahead_n.saturating_add(1); if sh.ahead_n >= 3 { sh.carried = true; } } else { sh.ahead_n = 0; }
@@ -1054,7 +1063,7 @@ pub fn shot_observe(e: &Engine, group: f32, slots: &[usize], v: [f32; 2], front:
         else if !sh.carried && k >= 3 && k * 5 >= slots.len() {
             // 실시간은 한 프레임에 판을 지나 뒤 벽까지 갈 수 있다: 처음 잡힐 때 표적 아닌 다른 물체(벽·바닥)에 닿아 있으면 그 뒤 속도라 못 잼으로 둔다
             let mut other: std::collections::HashSet<(i32, i32)> = Default::default();
-            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] < 0.5 || q[0] as usize == h.mat || (r[0] - group).abs() < 0.5 || e.db.table_kind(q[0] as usize) != 1 { continue; } let p = e.rb.data[s * 8]; other.insert((p[0].floor() as i32, p[1].floor() as i32)); }
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; let r = e.rb.data[s * 8 + 2]; if q[0] < 0.5 || (q[0] as usize == h.mat && (r[0] < 0.5 || sh.plate.contains(&s))) || (r[0] - group).abs() < 0.5 || e.db.table_kind(q[0] as usize) != 1 { continue; } let p = e.rb.data[s * 8]; other.insert((p[0].floor() as i32, p[1].floor() as i32)); }
             let hit_other = slots.iter().any(|&s| { let p = e.rb.data[s * 8]; let (x, y) = (p[0].floor() as i32, p[1].floor() as i32); (-2..=2).any(|a| (-2..=2).any(|b| other.contains(&(x + a, y + b)))) });
             // 탄 길의 표적이 그대로(구멍 없음)인데 탄 입자가 판 뒤에 있으면 뚫은 게 아니라 스며 지난 것(물리 버그): 관통으로 치지 않고 따로 적는다.
             // 탄 길 가운데 옆 ±2칸 × 판 속 깊이를 훑어 표적 몸통 칸이 80% 넘게 남았으면 구멍 없음 (PROBE_SEEP_OFF=1이면 예전)
