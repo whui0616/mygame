@@ -599,7 +599,7 @@ impl Engine {
         let circuit = crate::circuit::Circuit::new(d, queue, &db, GSW, NP, MAX_SUB, crate::circuit::Bufs { mats: &mat_buf, st_a: &st[0], st_b: &st[1], grid: &grid, air: &air[0].view });
         let bondfix = crate::bondfix::BondFix::new(d, &consts, &mat_buf, &st[0], NP);
         let joint = crate::joint::Joint::new(d, &consts, &mat_buf, &st[0], [&gs[0].view, &gs[1].view, &gs[2].view, &gs[4].view], &joint_jd, GSW);
-        let heavy = crate::heavy::Heavy::new(d, &consts, [&gs[0].view, &gs[1].view, &gs[2].view, &gs[3].view, &gs[4].view, &gs[5].view, &gs[6].view], &joint_jd, &st[1], &grid, GSW);
+        let heavy = crate::heavy::Heavy::new(d, &consts, [&gs[0].view, &gs[1].view, &gs[2].view, &gs[3].view, &gs[4].view, &gs[5].view, &gs[6].view], &joint_jd, &st[1], &grid, &mat_buf, GSW);
         let gsplit = crate::gsplit::Gsplit::new(d, &consts, &mat_buf, &st[1], &relab, NP);
         let lsm = crate::lsm::Lsm::new(d, &consts, &mat_buf, &st[0], NP);
         let mpm = crate::mpm::Mpm::new(d, &consts, &mat_buf, &st[0], &xfer, w, h);
@@ -1922,7 +1922,7 @@ impl Engine {
             self.group_seq += 1.0; let ng = self.group_seq;
             let th = thick_at(&self.rb.data, &mem);
             if !self.mpm.add_waiting(&self.queue, &mem, ng as u32 | if pin { 0 } else { 0x1000_0000 }, &th) { eprintln!("판 휨: 금속이 너무 많아 덩어리 {g}부터 못 올림"); break; }
-            self.lsm_done.insert(ng as i64, Vec::new()); self.plate_parent.insert(ng as i64, g); n += mem.len(); k += 1; }
+            self.lsm_done.insert(ng as i64, Vec::new()); self.plate_parent.insert(ng as i64, g); self.heavy.plate_of(&self.queue, ng, g as f32); n += mem.len(); k += 1; }
         if self.mpm.live() { self.mpm.add_strikers(&self.queue, &strike); } else { self.strikers.clear(); }
         if n > 0 && std::env::var("PLATE_DBG").is_ok() { eprintln!("판 휨: 금속 덩어리 {k}개 {n}입자 대기"); }
     }
