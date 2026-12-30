@@ -47,7 +47,10 @@ pub fn probe(e: &mut Engine) {
             let sb: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g1).abs() < 0.5).collect();
             let sl: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g2).abs() < 0.5).collect();
             let n = ((12.0 / ms_to_cells(v, e.db.sub)) / (e.sub_steps as f32 * 0.1)).ceil().clamp(6.0, 60.0) as usize * env("DT_K", 1.0) as usize;
-            for f in 0..n { e.frame(true, false);
+            for f in 0..n { if let Ok(v) = std::env::var("DT_TF") { let b: Vec<usize> = v.split(',').filter_map(|x| x.parse().ok()).collect(); e.trace_on = b.len() == 2 && f >= b[0] && f <= b[1]; } e.frame(true, false); for l in e.trace_out.drain(..) { println!("{l}"); }
+                // DT_DUMP=프레임,x0,x1,y0,y1: 그 자리 판 입자의 안쪽 상태 (J = 부피 비, 100 넘는 소성 = 방금 뺀 입자)
+                if let Ok(v) = std::env::var("DT_DUMP") { let b: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); if b.len() == 5 && f == b[0] as usize { let mut l = e.mpm_all(); l.retain(|q| q.4[0] > b[1] && q.4[0] < b[2] && q.4[1] > b[3] && q.4[1] < b[4]); l.sort_by(|a, b| a.4[0].total_cmp(&b.4[0]));
+                    for q in l { let (fm, x) = (q.3, q.4); println!("  판 #{} {} ({:.2},{:.2}) v({:.0},{:.0}) F[{:.3} {:.3} {:.3} {:.3}] J {:.3} 소성 {:.3}", q.1, if q.2 { "닻" } else { "휨" }, x[0], x[1], x[2] * crate::engine::CELL_M, x[3] * crate::engine::CELL_M, fm[0], fm[1], fm[2], fm[3], fm[0] * fm[3] - fm[1] * fm[2], q.5); } } }   // BS_TRACE=번호 DT_TF=첫,끝: 입자 하나 추적
                 // DT_TR=1: 프레임마다 운동량이 어디 있는지 (덩어리별 입자 수@평균 속도, 판 = 휘는 입자)
                 if std::env::var("DT_TR").is_ok() { e.read_sync(); let (pb, pf, ek) = mom(e, &sl, d1, d2); let q0 = m1 * d1 * v as f64;
                     let mut by: std::collections::BTreeMap<(i64, bool), (usize, f64)> = Default::default();

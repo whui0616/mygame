@@ -378,7 +378,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
       // 판 입자끼리의 결합도 힘을 주지 않는다: 모양과 소성은 lsm.wgsl이 맡는다 (결합 길이가 따로 흘러 서로 다른 모양으로 당기면
       // 둘이 끝없이 싸우며 운동 에너지를 만들어 열이 잃은 운동 에너지의 몇 배가 됐다). 찢어짐(위 DUCT_TEAR)은 그대로 본다
-      if ((fl & F_LSM) != 0 && (ri(Rj.y) & F_LSM) != 0) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
+      // LSM_SEAM: 휘는 판과 그 옆 강체(판이 떨어져 나온 원래 몸) 사이 결합도 마찬가지: 둘 사이 힘은 판 계산의 닻이 이미 푼다. 결합 용수철까지 당기면
+      // 닻 하중이 옆 강체 입자를 밀고 → 늘어난 결합이 판을 당기고 → 닻 하중이 더 커지는 되먹임으로, 맞은 데서 먼 천장판이 1000 m/s로 튀었다
+      let lsI = (fl & F_LSM) != 0; let lsJ = (ri(Rj.y) & F_LSM) != 0;
+      if ((lsI && lsJ) || (LSM_SEAM && PLATE_MPM && lsI != lsJ && grp > 0.5 && Rj.x > 0.5 && ductM(mat) && ductM(mj))) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
       // 관절 이음매는 결합 힘을 여기서 주지 않는다 (관절이 덩어리 사이 충격량으로 푼다). 결합은 그대로 둔다
       if (seamJ) { if (k < 4) { nB0[k] = jf2; nL0[k] = rest; } else { nB1[k - 4] = jf2; nL1[k - 4] = rest; } continue; }
       let dPair = ductM(mat) && ductM(mj) && u.pad1 < 0.5;
