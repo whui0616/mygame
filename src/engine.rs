@@ -345,6 +345,7 @@ fn bge(b: u32, r: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> { wgpu:
 
 impl Engine {
     /// 시험용: GPU가 낸 일을 다 끝낼 때까지 기다린다 (프레임 시간 재기)
+    pub fn mpm_wake_why(&self) -> [u32; 7] { self.mpm.wake_why(&self.device, &self.queue) }
     pub fn gpu_wait(&self) { let _ = self.device.poll(wgpu::PollType::wait_indefinitely()); }
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut db = MatDb::load();
@@ -1161,7 +1162,7 @@ impl Engine {
         let Some(ok) = done else { return };
         let (st, fr, _) = self.awake_rb.take().unwrap();
         if ok {
-            self.mpm.multi = if self.mpm.live() { let m = st.slice(16..20).get_mapped_range().expect("map"); u32::from_le_bytes([m[0], m[1], m[2], m[3]]) } else { 0 };
+            let w = if self.mpm.live() { let m = st.slice(16..20).get_mapped_range().expect("map"); u32::from_le_bytes([m[0], m[1], m[2], m[3]]) } else { 0 }; self.mpm.seen(w);
             let (v, vf, ns, tv) = { let m = st.slice(..).get_mapped_range().expect("map"); (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), f32::from_bits(u32::from_le_bytes([m[4], m[5], m[6], m[7]])), u32::from_le_bytes([m[8], m[9], m[10], m[11]]), f32::from_bits(u32::from_le_bytes([m[12], m[13], m[14], m[15]]))) };
             if touch_split() && tv.is_finite() && tv > 0.0 { self.touch_frame = fr; if std::env::var("SPLIT_DBG").is_ok() { eprintln!("맞닿음 f{fr} 탄 속도 {tv:.3}"); } }
             // 홀로 나기 후보가 있던 묶음 뒤에만 solo 패스를 기록한다 (낱개가 없는 평소 장면은 디스패치·장벽 하나도 안 늘게)
