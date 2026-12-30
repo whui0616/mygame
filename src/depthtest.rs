@@ -33,7 +33,41 @@ fn mom(e: &Engine, sl: &[usize], d1: f64, d2: f64) -> (f64, f64, f64) {
         let d = if main { d2 } else if k.0 == 0 || k.1 { lo } else { stat(e, k.0 as f32).3.clamp(lo, d2) };
         if main { (a.0 + v.1 * d, a.1, a.2 + v.2 * d) } else { (a.0, a.1 + v.1 * d, a.2 + v.2 * d) } })
 }
+/// GT_V=속도들: 닫힌 빈 차체(강철 3칸)를 던져 안의 연기가 새는지, 앞에 놓인 연기 속을 지나며 연기가 차체 안으로 들어오는지 센다 (둘 다 0이어야 맞다)
+fn gas_probe(e: &mut Engine) {
+    let (st, sm) = (e.db.id("STEEL"), e.db.id(&std::env::var("GT_M").unwrap_or("SMOKE".into())));
+    let vs: Vec<f32> = std::env::var("GT_V").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect(); let t = env("GT_T", 3.0) as i32;
+    for case in ["안에 담음", "앞에 둠"] { for &v in &vs {
+        e.reset(); let (x0, y0, w, h) = (60, 80, 60, 40); let g = rect(e, x0, y0, w, h, t, st); let mut sl = vec![];
+        let (xa, xb) = if case == "앞에 둠" { (x0 + w + 6, x0 + w + 46) } else { (x0 + t + 2, x0 + w - t - 2) };
+        for y in (y0 + t + 2..y0 + h - t - 2).step_by(2) { for x in (xa..xb).step_by(2) { e.spawn(x as f32 + 0.5, y as f32 + 0.5, sm, SpawnOpt::default()); } }
+        e.dt = 0.1; e.frame(true, false); e.read_sync();
+        for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0].round() as usize == sm { sl.push(s); } }
+        // 차체 네 모서리 입자: 구르는 차체를 따라가는 자
+        let at = |e: &Engine, x: i32, y: i32| (0..e.rb.n).find(|&s| e.rb.data[s * 8 + 1][0].round() as usize == st && (e.rb.data[s * 8][0] - x as f32 - 0.5).abs() < 0.4 && (e.rb.data[s * 8][1] - y as f32 - 0.5).abs() < 0.4).unwrap_or(0);
+        let cr = [at(e, x0, y0), at(e, x0 + w - 1, y0), at(e, x0, y0 + h - 1)];
+        e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [ms_to_cells(v, e.db.sub), 0.0] });
+        // 차체가 200칸 갈 때까지
+        e.dt = env("GT_DT", 1.0); let per = ms_to_cells(v, e.db.sub) * e.sub_steps as f32 * e.dt; let nf = (200.0 / per).ceil().clamp(1.0, 200.0) as usize; if per > 200.0 { e.dt *= 200.0 / per; }
+        let mut worst = 0; let mut last = String::new();
+        for _ in 0..nf { e.frame(true, false); e.read_sync();
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN]; let mut n = 0; let mut vx = 0.0;
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0].round() as usize != st { continue; } let p = e.rb.data[s * 8]; n += 1; vx += p[2]; b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]); b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]); }
+            let (mut i, mut o, mut wl) = (0, 0, 0); let th = t as f32;
+            let (c0, c1, c2) = (e.rb.data[cr[0] * 8], e.rb.data[cr[1] * 8], e.rb.data[cr[2] * 8]); let (wf, hf) = (w as f32 - 1.0, h as f32 - 1.0);
+            let (ux, uy) = ([(c1[0] - c0[0]) / wf, (c1[1] - c0[1]) / wf], [(c2[0] - c0[0]) / hf, (c2[1] - c0[1]) / hf]);
+            for &s in &sl { if e.rb.data[s * 8 + 1][0].round() as usize != sm { continue; } let p = e.rb.data[s * 8]; let (dx, dy) = (p[0] - c0[0], p[1] - c0[1]); let (a, b) = (dx * ux[0] + dy * ux[1], dx * uy[0] + dy * uy[1]);
+                if a < -0.4 || a > wf + 0.4 || b < -0.4 || b > hf + 0.4 { o += 1; } else if a > th - 0.6 && a < wf - th + 0.6 && b > th - 0.6 && b < hf - th + 0.6 { i += 1; } else { wl += 1;
+                    if std::env::var("GT_DBG").is_ok() && wl <= 6 { let mut n: Vec<f32> = (0..e.rb.n).filter(|&k| e.rb.data[k * 8 + 1][0].round() as usize == st).map(|k| ((e.rb.data[k * 8][0] - p[0]).powi(2) + (e.rb.data[k * 8][1] - p[1]).powi(2)).sqrt()).collect(); n.sort_by(|a, b| a.total_cmp(b));
+                        println!("  벽 속 #{s} 차체 자리 ({a:.2},{b:.2}) 가까운 강철 {:.2} {:.2} {:.2} {:.2} 속도 ({:.0},{:.0}) 온도 {:.0} 깃발 {} 덩어리 {}", n[0], n[1], n[2], n[3], cells_to_ms(p[2], e.db.sub), cells_to_ms(p[3], e.db.sub), e.rb.data[s * 8 + 1][1], e.rb.data[s * 8 + 2][1], e.rb.data[s * 8 + 2][0]); } } }
+            if std::env::var("GT_DBG").is_ok() { println!("  안 {i} 벽 속 {wl} 밖 {o}"); }
+            let bad = if case == "앞에 둠" { i } else { o }; worst = worst.max(bad);
+            last = format!("안 {i} 벽 속 {wl} 밖 {o} · 차체 {n}입자 x {:.0}~{:.0} {:.0} m/s", b[0], b[2], cells_to_ms(vx / n.max(1) as f32, e.db.sub)); }
+        println!("연기 {case} {v} m/s: 잘못 지나간 것 최대 {worst}/{} · 끝 {last}", sl.len());
+    } }
+}
 pub fn probe(e: &mut Engine) {
+    if std::env::var("GT_V").is_ok() { return gas_probe(e); }
     let (st, wd, wall) = (e.db.id("STEEL"), e.db.id("WOOD"), e.db.id("WALL"));
     let shoot = |e: &mut Engine, g: f32, v: f32| { let v = ms_to_cells(v, e.db.sub); e.launch = Some(Launch { kind: 1, rect: [0.0; 4], group: g, new_group: 0.0, vel: [v, 0.0] }); };
     // 1. 충돌: (이름, 재질, 탄 가로·세로, 표적 가로·세로·속 빔 두께)

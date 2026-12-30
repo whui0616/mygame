@@ -23,10 +23,28 @@ fn save(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= cnt.x) { return; }
   let o = i32(gid.x) * 8;
   let mat = ri(cur[o + 1].x);
-  if (mat <= 0 || mat >= NM || !gasLike(mat)) { prev[gid.x] = vec4<f32>(0.0); return; }
+  if (mat <= 0 || mat >= NM || !gasLike(mat)) { prev[gid.x] = vec4<f32>(cur[o].xy, 0.0, 0.0); if (GAS_MOVE && mat > 0 && mat < NM) { wput(gid.x, ri(MT(mat, 0).x)); } return; }   // 고체도 처음 자리를 적는다: 움직이는 벽(wallHit)
   prev[gid.x] = vec4<f32>(cur[o].xy, f32(mat), 1.0);
 }
 
+// 고체·가루만 담는 칸 표 (칸마다 WSL개). 입자 격자(grid)는 칸마다 7개라, 불꽃이 벽에 몰리면 벽 입자가 밀려나 안 보였다.
+// 지우지 않는다: 그 칸을 떠난 입자의 자리는 새 입자가 덮어쓰고, 읽을 때 그 입자가 아직 그 칸에 있는지 본다
+const WSL: i32 = 4;
+@group(0) @binding(7) var<storage, read_write> wgr: array<atomic<u32>>;
+fn inCell(p: vec2<f32>, q: vec2<i32>) -> bool { return all(vec2<i32>(floor(p)) == q); }
+fn wput(i: u32, kind: i32) {
+  if (kind != 1 && kind != 2) { return; }
+  let q = vec2<i32>(floor(cur[i * 8u].xy)); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return; }
+  let cell = (q.y * W + q.x) * WSL;
+  for (var L = 0; L < WSL; L++) { if (atomicLoad(&wgr[cell + L]) == i + 1u) { return; } }
+  for (var L = 0; L < WSL; L++) {
+    var e = atomicLoad(&wgr[cell + L]);
+    for (var t = 0; t < 8; t++) {
+      if (e != 0u) { let m = ri(cur[(e - 1u) * 8u + 1u].x); let k = select(0, ri(MT(clamp(m, 0, NM - 1), 0).x), m > 0 && m < NM); if ((k == 1 || k == 2) && inCell(cur[(e - 1u) * 8u].xy, q)) { break; } }
+      let r = atomicCompareExchangeWeak(&wgr[cell + L], e, i + 1u); if (r.exchanged) { return; } e = r.old_value;
+    }
+  }
+}
 fn px(q: vec2<i32>) -> u32 {
   if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return 0u; }
   return amask[q.y * W + q.x];
@@ -38,7 +56,42 @@ fn px(q: vec2<i32>) -> u32 {
 var<private> pgMode: bool;
 fn shut(q: vec2<i32>, salt: u32) -> bool {
   if (pgMode) { if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return false; } return pgpix[(q.y * W + q.x) * 4 + 1] != 0u; }
-  return (px(q) & 24u) != 0u;
+  if ((px(q) & 24u) == 0u) { return false; }
+  if (!GAS_MOVE) { return true; }
+  // 지도는 프레임에 한 번 그린다: 벽이 그새 떠난 화소는 막지 않고, 움직이는 멀쩡한 고체는 wallHit이 맡는다
+  let cell = (q.y * W + q.x) * WSL;
+  for (var L = 0; L < WSL; L++) { let j = i32(atomicLoad(&wgr[cell + L])) - 1; if (j < 0) { break; } if (!inCell(prev[j].xy, q)) { continue; }
+    let k = ri(MT(ri(cur[j * 8 + 1].x), 0).x); if (k != 1 && k != 2) { continue; }
+    if (k == 1 && (ri(cur[j * 8 + 2].y) & F_BROKEN) == 0 && movedW(j)) { continue; }
+    return true; }
+  return false;
+}
+fn movedW(j: i32) -> bool { let d = cur[j * 8].xy - prev[j].xy; return dot(d, d) > 1e-8; }
+// 움직이는 벽: 기체가 이번 세부 단계에 간 길을 벽 입자마다 그 입자가 간 만큼 빼고(벽에서 본 길) 반지름 GWR 원과 부딪히는지 본다. 가장 먼저 닿은 곳에서 벽과 같이 간다.
+// 예전엔 프레임에 한 번 그린 화소 지도만 봐서, 닫힌 차체가 5 m/s로만 움직여도 안의 연기가 모두 벽을 지나 나갔다
+const GWR: f32 = 0.72;   // 입자 사이 대각선 틈(0.707)까지 막힌다
+fn wallHit(a: vec2<f32>, p1: vec2<f32>, v1: vec2<f32>, rb: f32) -> vec4<f32> {
+  let c0 = vec2<i32>(floor(a)); let d = p1 - a;
+  var tb = 2.0; var nb = vec2<f32>(0.0); var jb = -1; var inN = vec2<f32>(0.0); var inC = 0.0; var ti = -1; var dn = 0.0; var ni = vec2<f32>(0.0);
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
+    let q = c0 + vec2<i32>(x, y); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { continue; }
+    let cell = (q.y * W + q.x) * WSL;
+    for (var L = 0; L < WSL; L++) { let j = i32(atomicLoad(&wgr[cell + L])) - 1; if (j < 0) { break; } if (!inCell(prev[j].xy, q)) { continue; }
+      if (ri(MT(ri(cur[j * 8 + 1].x), 0).x) != 1 || (ri(cur[j * 8 + 2].y) & F_BROKEN) != 0) { continue; }
+      let D = cur[j * 8].xy - prev[j].xy; let D2 = dot(D, D); if (D2 <= 1e-8 || D2 > 16.0) { continue; }
+      let r = a - prev[j].xy; let m = d - D; let rr = dot(r, r);
+      if (rr < GWR * GWR) {   // 이미 닿아 있다: 더 파고드는 쪽만 막는다
+        let nn = r / max(sqrt(rr), 1e-4); inN += nn; inC += 1.0; let q1 = dot(m, nn); if (q1 < dn) { dn = q1; ni = nn; ti = j; }
+      } else { let B = dot(r, m); let A = dot(m, m); let K = B * B - A * (rr - GWR * GWR);
+        if (B < 0.0 && K > 0.0) { let t = (-B - sqrt(K)) / A; if (t < tb && t <= 1.0) { tb = t; jb = j; nb = (r + m * t) / GWR; } } }
+    }
+  } }
+  // 사방이 고체인 곳(타는 나무 속)에서 생긴 기체는 빠져나올 수 있게 둔다
+  if (ti >= 0 && length(inN) > 0.3 * inC) { jb = ti; nb = ni; tb = 0.0; }
+  if (jb < 0) { return vec4<f32>(p1, v1); }
+  let D = cur[jb * 8].xy - prev[jb].xy; let vw = cur[jb * 8].zw;
+  let vn = dot(v1 - vw, nb); let v = v1 - nb * min(vn, 0.0) * (1.0 - rb);
+  return vec4<f32>(a + D + (d - D) * tb + nb * 0.01, v);
 }
 
 // 세부 단계 끝(강체 맞춤 뒤): 지나온 길 검사
@@ -50,7 +103,9 @@ fn block(@builtin(global_invocation_id) gid: vec3<u32>) {
   let mat = ri(cur[o + 1].x); if (mat <= 0 || mat >= NM || !gasLike(mat)) { return; }
   if ((ri(cur[o + 2].y) & F_PIN) != 0) { return; }
   pgMode = mat == M_PGAS;
-  let P = cur[o]; let a = pv.xy; let d = P.xy - a; let len = length(d);
+  var P = cur[o]; let a = pv.xy;
+  if (GAS_MOVE && !pgMode) { let ob0 = ri(cur[o + 1].w); let stk = VAPOR_STICK && (mat == M_VAPOR || (mat == M_PLASMA && ob0 > 0 && ob0 < NM && ri(MT(ob0, 0).x) <= 3)); let w = wallHit(a, P.xy, P.zw, select(-0.2, 0.0, stk)); if (any(w != P)) { P = w; cur[o] = w; } }
+  let d = P.xy - a; let len = length(d);
   if (len < 1e-5 || len > 4.0) { return; }   // 멀리 뛴 것(가장자리 이어짐, 순간 이동)은 건너뛴다
   var c = vec2<i32>(floor(a));
   if (all(c == vec2<i32>(floor(P.xy)))) { return; }
