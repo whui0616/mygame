@@ -1648,6 +1648,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         else if (m3.y > 0.0) { hp = 0.01; }
         else if (kind == 1 && !broken) {
           fl |= F_BROKEN; fl &= ~F_PIN; pinned = false;
+          // BRK_FREE: 덩어리에서 빠졌으니 번호도 지운다 (armor와 같음). 번호가 남으면 빠른 충돌·벽 막기가 '같은 몸'이라며 건너뛰어, 폭압에 깨진 겉면 강철이
+          // 565 m/s로 제 몸의 멀쩡한 강철을 지나 맨 아랫줄에 겹쳐 박혔다(간격 0.02칸): 3칸 바닥판이 한 줄만 남아 찢어졌다.
+          // 조직도 같다: 뼛조각(가루)에 번호가 남아 큰 몸의 일부로 보이면 벽 막기가 빠져 294 m/s로 멀쩡한 3칸 옆벽을 지나갔다
+          if (BRK_FREE) { grp = 0.0; }
           let deb = ri(m5.z); if (deb > 0 && (deb != M_BLOOD || h1(fi + 57.0) < 0.35)) { newMat = deb; } hp = 0.0;
         }
       }
@@ -1816,12 +1820,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // LOOSE_BODY(기본 켬, LOOSE_BODY=0이면 예전): 깨진 조직 조각·폭약 파편 같은 낱개 고체가 안 고정된 덩어리(그린 전차·상자) 입자 사이 틈을 기어 지나가 밖으로 새던 것(파편 폭약 → 핀 없는 강철 상자 안 인체: 조각 약 270개가 상자 밖으로).
     // 고정 벽은 그대로(LOOSE_WALL 열 겹침 문제는 고정 판에서 났다)
     var mwN = vec2<f32>(0.0); var mwV = vec2<f32>(0.0); var mwC = 0.0; var mwJ = -1; var mwR = 9.0;
-    let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && !ductM(mat);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
+    // BRK_WALL: 폭압에 깨진 금속 조각(탄이 깎은 부스러기 F_SPALL·탄 조각 F_PEN·분류가 아닌 것)도 막는다. 생성 가스가 조각을 계속 누르면 접촉 스프링만으로는 못 버텨 제 판을 지나 내려갔다
+    let lwH = BRK_WALL && BRK_FREE && kind == 1 && (fl0 & F_BROKEN) != 0 && (fl0 & (F_SPALL | F_PEN | F_JET)) == 0 && grp < 0.5 && ductM(mat);
+    let lwB = LOOSE_BODY && !LOOSE_WALL && kind <= 2 && (fl0 & F_BROKEN) != 0 && mat != M_MOLTEN && (!ductM(mat) || lwH);   // LOOSE_BODY: 금속 아닌 낱개 고체·가루(조직·뼈·돌 조각)만, 안 고정된 느린 덩어리 벽에. 금속 부스러기까지 막으면 포탄 800 → 양끝고정 8칸에서 탄 앞 부스러기가 판에 걸려 관통 못 함(잔여 107 → 11 m/s)
     // WALL_TISSUE(common.wgsl): 조직 조각·금속 아닌 깨진 조각(돌·유리·나무 등)·보통 액체. 벽은 덩어리·고정 입자·덩어리에서 풀렸지만 안 깨진 연성 금속(휜 장갑)
     let lwT = WALL_TISSUE && ((WT_ALLMAT && kind >= 1 && kind <= 3 && lqWall) || (mat != M_MOLTEN && ((kind <= 2 && (bio || ((fl0 & F_BROKEN) != 0 && !ductM(mat)))) || ((kind == 3 || (kind == 2 && !ductM(mat))) && (lqWall || (WT_FAST && dot(P.zw, P.zw) > ms2c(50.0) * ms2c(50.0))))))); var wtC = 0.0;   // 가루(뼛조각·모래)는 F_BROKEN이 지워지므로 종류로 본다
     // HARD_Y: 항복이 이보다 큰 금속 덩어리(아다만티움)는 뚫을 수 없는 속도(½ρv² < 저항 R)로 온 모든 낱개 고체를 막는다 (포탄 800 m/s가 짓눌려 3칸 판 틈으로 새어 나갔다)
     let hardOnly = hardNb && !(lwT || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)));
-    if (MOLTEN_WALL && !frozen && (!inBody || (lwT && broken)) && (lwT || (hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
+    // WT_BODY: 아직 안 깨져 몸에 붙은 조직도 빠르게(50 m/s 넘게) 멀쩡한 벽에 부딪히면 막는다. 예전엔 낱개만 막아서, 터진 몸의 뼈가 180 m/s로 강철 3칸 속까지 들어가 거기서 깨져 밖으로 나갔다
+    let lwBody = WT_BODY && bio && inBody && !pinned && dot(P.zw, P.zw) > ms2c(50.0) * ms2c(50.0);
+    if (MOLTEN_WALL && !frozen && (!inBody || (lwT && (broken || lwBody))) && (lwT || (hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
       for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
         let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
