@@ -43,7 +43,7 @@ impl Mpm {
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mpm"), source: wgpu::ShaderSource::Wgsl(format!("{consts}\nconst LIMIT: bool = {};\nconst GEP: f32 = {:.5};\nconst DAMP: f32 = {:.3};\nconst NW: u32 = {nw}u;\nconst YV: f32 = {:.1};\nconst YK: f32 = {:.4};\nconst SUP_ZETA: f32 = {:.4};\nconst SUP_HARD: f32 = {:.4};\nconst SUP_TEAR: f32 = {:.4};\n{}", std::env::var("MPM_LIMIT").is_ok_and(|v| v == "1"), ev("PLATE_EP", 0.03), ev("PLATE_DAMP", 1000.0), yv, yk, std::env::var("PLATE_ZETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), std::env::var("PLATE_HARD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(10.0), std::env::var("PLATE_TEAR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1e9), include_str!("shaders/mpm.wgsl")).into()) });
         let sb = |l: &str, n: u64, extra: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: n.max(16), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra, mapped_at_creation: false });
         let nodes = w as u64 * h as u64;
-        let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::empty());
+        let lst = sb("mpm_lst", MAXP as u64 * 8, wgpu::BufferUsages::COPY_SRC);
         let ms = sb("mpm_ms", MAXP as u64 * 112, wgpu::BufferUsages::COPY_SRC);
         let gr = sb("mpm_gr", nodes * 32, wgpu::BufferUsages::empty());
         let stp = sb("mpm_stp", nodes * 4, wgpu::BufferUsages::empty());
@@ -69,6 +69,17 @@ impl Mpm {
         Self { ctr, nw, pg, al, fresh: true, p, g, ub, lst, ms, items: Vec::new(), stamp: 1, prof: std::env::var("MPM_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             c: env("MPM_C", 5000.0), nu: env("MPM_NU", 0.3), ystr: env("MPM_YSTRAIN", 0.005), wake: env("MPM_WAKE", 0.3), fail: env("MPM_FAIL", 0.35) as f32, maxit: env("MPM_MAXIT", 400.0) as u32, cfl: env("MPM_CFL", 0.7),
             heat: env("MPM_HEAT", 1.0) as f32, pinf: env("MPM_PINF", 0.25) as f32, last_iters: Default::default(), mp, mg, pb, multi: 0, spec: false, mon: std::env::var("MPM_MULTI").map(|v| v != "0").unwrap_or(true) }
+    }
+    /// 확인용: 살아 있는 판 입자·닻 전부의 (목록 번호, 입자, 닻인지, F, x·v, 쌓인 소성, 받침 쉼 자리)
+    pub fn dump_all(&self, d: &wgpu::Device, q: &wgpu::Queue) -> Vec<(usize, u32, bool, [f32; 4], [f32; 4], f32, [f32; 4])> {
+        let n = self.items.len().max(1) as u64 * 112;
+        let rb = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: n, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let lb = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: n / 14, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = d.create_command_encoder(&Default::default()); enc.copy_buffer_to_buffer(&self.ms, 0, &rb, 0, n); enc.copy_buffer_to_buffer(&self.lst, 0, &lb, 0, n / 14); q.submit([enc.finish()]);
+        rb.slice(..).map_async(wgpu::MapMode::Read, |_| {}); lb.slice(..).map_async(wgpu::MapMode::Read, |_| {}); let _ = d.poll(wgpu::PollType::wait_indefinitely());
+        let (mr, ml) = (rb.slice(..).get_mapped_range().unwrap(), lb.slice(..).get_mapped_range().unwrap());
+        let v: Vec<[f32; 4]> = bytemuck::cast_slice::<u8, [f32; 4]>(&mr).to_vec(); let l: Vec<[u32; 2]> = bytemuck::cast_slice::<u8, [u32; 2]>(&ml).to_vec();
+        (0..self.items.len()).filter(|&k| v[k * 7 + 3][3] > 0.5).map(|k| (k, self.items[k].0, l[k][1] & 0x8000_0000 != 0, v[k * 7], v[k * 7 + 2], v[k * 7 + 3][2] + if v[k * 7 + 3][3] > 1.5 { 100.0 } else { 0.0 }, v[k * 7 + 5])).collect()
     }
     /// 확인용: 판 입자 몇 개의 상태 (F, C, x·v, 적은 속도·εp·상태)
     pub fn dump(&self, d: &wgpu::Device, q: &wgpu::Queue, ks: &[usize]) {
@@ -156,7 +167,7 @@ impl Mpm {
         let c2 = 1.0 / (CELL_M * CELL_M);   // (m/s)² → (칸/초)²
         self.last_iters.set(k);
         let u = MU { n: self.items.len() as u32, iters: if self.prof == 2 { 0 } else { k }, dti: dti as f32, vs: vs as f32, mu: (mu * soft * c2) as f32, la: (la * soft * c2) as f32,
-            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: (std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 } | if std::env::var("ANC_JB_ONLY").is_ok() { 0 } else { 8192 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } + if self.many() { 2.0 } else { 0.0 } };
+            ys: (e * self.ystr / RHO * c2) as f32, fail: self.fail, sdt: sdt as f32, stamp: self.stamp, heat: self.heat, pinf: self.pinf, vol: (CELL_M * CELL_M) as f32, q1: (self.wake / CELL_M) as f32, q2: ((std::env::var("MPM_DBGB").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) as u32 ^ 2048) | if std::env::var("PIN_HEAT").is_ok() { 0 } else { 262144 } | if std::env::var("ANC_JB_ONLY").is_ok() { 0 } else { 8192 }) as f32, q3: if std::env::var("MPM_SLOW").is_ok() { 1.0 } else { 0.0 } + if self.many() { 2.0 } else { 0.0 } };
         self.stamp = self.stamp.wrapping_add(k + 1).max(1);
         q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&u));
     }

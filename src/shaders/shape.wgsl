@@ -124,7 +124,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dJ = jv.xy + jv.z * vec2<f32>(-Rq.y, Rq.x);
   let vr = V + w * vec2<f32>(-Rq.y, Rq.x);
   // 닿아 있을 때는 속도를 강체 속도로 바로 맞춘다: 충돌 충격량(dpSum)이 몸 전체에 한 단계 안에 걸리게 (빠른 탄이 벽을 지나가지 않게)
-  let av = select(a, 1.0, hit && length(Dp) / M > 0.05);
+  // 휘는 판을 붙드는 닻(F_ANCF)은 늘 강체 속도 그대로: 판 계산이 이 속도로 움직이는 벽으로 본다
+  let av = select(a, 1.0, (hit && length(Dp) / M > 0.05) || (fl & F_ANCF) != 0);
   // 접촉 충격량으로 덩어리 속도가 바뀐 몫(dV)은 입자 쪽에도 다 더한 뒤 섞는다: 그냥 섞으면 그 몫의 α만 들어가서 (무른 몸일수록) 충격량이 새어 운동량이 사라졌다
   let dVc = Dp / M;
   var nv = mix(P.zw + dVc + dJ, vr, av * plast); let vc = select(0.5, u.vcap, u.vcap > 0.0); let sp = length(nv); if (sp > vc) { nv *= vc / sp; }

@@ -122,6 +122,8 @@ fn mm(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {   // 2×2 행렬 곱 (행 우�
   return vec4<f32>(a.x * b.x + a.y * b.z, a.x * b.y + a.y * b.w, a.z * b.x + a.w * b.z, a.z * b.y + a.w * b.w);
 }
 fn rotm(t: f32) -> vec4<f32> { let c = cos(t); let s = sin(t); return vec4<f32>(c, -s, s, c); }
+// 닻 질량은 KQ 단위로 묶어 더하니 운동량도 묶은 질량으로 (안 맞으면 움직이는 닻이 걸친 마디 속도가 몇 배로 틀렸다)
+fn pinMv(w: f32, mp: f32, v: vec2<f32>) -> vec2<f32> { return round(w * mp * MSC / f32(KQ)) * f32(KQ) / MSC * v; }
 fn pmass(m: i32) -> f32 { return MT(m, 0).y / 7.85; }
 fn alive(k: u32) -> bool { return ms[k * 7u + 3u].w > 0.5 && ms[k * 7u + 3u].w < 1.5; }
 fn pinned_i(i: u32) -> bool { return (ri(st[i * 8u + 2u].y) & F_PIN) != 0; }
@@ -167,7 +169,7 @@ fn begin(k: u32) {
   if (s3.w > 1.5) { return; }
   if (anch(k)) {   // 닻: 강체 입자가 지금 있는 자리에 멈춘 고정점으로 (덩어리 번호가 바뀌었거나 사라지면 뺀다)
     if (Q.x < 0.5 || (ri(R.y) & F_LSM) != 0) { ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
-    let va = select(vec2<f32>(0.0), P.zw * u.vs, (u32(u.q2) & 2048u) != 0u && !pinned_i(lst[k].x));   // 닻 속도로 판 끌기: 실험(2048), 켜면 운동량이 조금씩 생겨 기본 끔
+    let va = select(vec2<f32>(0.0), P.zw * u.vs, (u32(u.q2) & 2048u) != 0u && !pinned_i(lst[k].x));   // 닻은 차체 속도로 움직인다 (기본 켬, MPM_DBGB=2048이면 예전처럼 멈춘 닻). 멈춘 닻은 차체가 밀려날 때마다 판을 거꾸로 당겨, 맞은 데서 먼 천장판이 튀었다
     ms[k * 7u + 2u] = vec4<f32>(P.xy, va); ms[k * 7u + 4u] = vec4<f32>(P.xy, ms[k * 7u + 4u].zw); return;
   }
   if (Q.x < 0.5 || (ri(R.y) & F_LSM) == 0 || (ri(R.y) & F_BROKEN) != 0) { ms[k * 7u + 3u] = vec4<f32>(s3.xyz, 2.0); return; }
@@ -221,7 +223,7 @@ fn p2g(k: u32, sv: u32) {
     let n = base + vec2<i32>(a, b); let gi = gidx(n); if (gi < 0) { continue; }
     let wa = select(select(w2.x, w1.x, a == 1), w0.x, a == 0); let wb = select(select(w2.y, w1.y, b == 1), w0.y, b == 0); let w = wa * wb;
     let dp = vec2<f32>(n) - x;
-    let mv = w * mp * (v + vec2<f32>(aff.x * dp.x + aff.y * dp.y, aff.z * dp.x + aff.w * dp.y));
+    var mv = w * mp * (v + vec2<f32>(aff.x * dp.x + aff.y * dp.y, aff.z * dp.x + aff.w * dp.y)); if (pin) { mv = pinMv(w, mp, v); }
     let g4 = u32(gi) * 4u;
     atomicAdd(&gr[g4], select(i32(round(w * mp * MSC)), i32(round(w * mp * MSC / f32(KQ))) * KQ, pin));
     atomicAdd(&gr[g4 + 1u], i32(round(mv.x * PSC))); atomicAdd(&gr[g4 + 2u], i32(round(mv.y * PSC)));
@@ -518,7 +520,7 @@ fn step(@builtin(local_invocation_index) t: u32) {
         for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) {
           let l = base + vec2<i32>(a, b) - org; if (l.x < 0 || l.y < 0 || l.x >= ww || l.y >= wh) { continue; }
           let w = wt(fx, a, b); let dp = vec2<f32>(base + vec2<i32>(a, b)) - x; let li = u32(l.y * ww + l.x);
-          let mv = w * mp * (vv + vec2<f32>(aff.x * dp.x + aff.y * dp.y, aff.z * dp.x + aff.w * dp.y));
+          var mv = w * mp * (vv + vec2<f32>(aff.x * dp.x + aff.y * dp.y, aff.z * dp.x + aff.w * dp.y)); if (pin) { mv = pinMv(w, mp, vv); }
           atomicAdd(&sgm[li], select(i32(round(w * mp * MSC)), i32(round(w * mp * MSC / f32(KQ))) * KQ, pin));
           atomicAdd(&sgx[li], i32(round(mv.x * PSC))); atomicAdd(&sgy[li], i32(round(mv.y * PSC)));
         } }
