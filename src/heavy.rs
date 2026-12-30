@@ -3,7 +3,7 @@
 use eframe::wgpu;
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct HU { ngroups: u32, on: u32, k: f32, gdt: f32, jon: u32, count: u32, dv0: f32, tis: f32, keep: f32, z: [f32; 3] }
+struct HU { ngroups: u32, on: u32, k: f32, gdt: f32, jon: u32, count: u32, dv0: f32, tis: f32, keep: f32, dv1: f32, z: [f32; 2] }
 
 pub struct Heavy { p: wgpu::ComputePipeline, pm: wgpu::ComputePipeline, gm: wgpu::BindGroup, g: wgpu::BindGroup, ub: wgpu::Buffer, hv: wgpu::Buffer, ld: wgpu::Buffer, n: usize, k: f32, on: bool }
 impl Heavy {
@@ -25,13 +25,21 @@ impl Heavy {
             be(7, hv.as_entire_binding()), be(8, ub.as_entire_binding()), be(9, st.as_entire_binding()), be(10, grid.as_entire_binding()), be(11, hf.as_entire_binding()), be(13, ld.as_entire_binding()), be(14, mats.as_entire_binding()) ] });
         Self { p, pm, gm, g, ub, hv, ld, n, k, on: std::env::var("DEPTH_MASS").map(|v| v != "0").unwrap_or(true) }
     }
-    /// dv0: 접촉 충격량 없이도 맞은 것으로 볼 입자 속도 차이 (칸/세부 단계)
-    pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32, dv0: f32) {
-        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, on: self.on as u32, k: self.k, gdt, jon: jon as u32, count, dv0, tis: if tissue_on() { 1.0 } else { 0.0 }, keep: if std::env::var("DEPTH_KEEP").is_ok_and(|v| v == "0") { 0.0 } else { 1.0 }, z: [0.0; 3] }));
+    /// 접촉 충격량 없이도 맞은 것으로 볼 입자 속도 차이 (칸/세부 단계): dv0는 공중에 뜬 몸, dv1은 바닥·고정 입자에 닿은 몸
+    pub fn prepare(&self, q: &wgpu::Queue, count: u32, ngroups: u32, jon: bool, gdt: f32, dv0: f32, dv1: f32) {
+        q.write_buffer(&self.ub, 0, bytemuck::bytes_of(&HU { ngroups, on: self.on as u32, k: self.k, gdt, jon: jon as u32, count, dv0, dv1, tis: if tissue_on() { 1.0 } else { 0.0 }, keep: if std::env::var("DEPTH_KEEP").is_ok_and(|v| v == "0") { 0.0 } else { 1.0 }, z: [0.0; 2] }));
     }
     pub fn dispatch(&self, cp: &mut wgpu::ComputePass<'_>, wg: u32, wgg: u32) {
         cp.set_pipeline(&self.pm); cp.set_bind_group(0, &self.gm, &[]); cp.dispatch_workgroups(wg.max(1), 1, 1);
         cp.set_pipeline(&self.p); cp.set_bind_group(0, &self.g, &[]); cp.dispatch_workgroups(wgg.max(1), 1, 1);
+    }
+    /// 확인용: 덩어리 g의 (속도 xy, 각속도, 깊이, 마지막으로 부딪힌 깊이, 지난 질량, 판 뒤쪽 질량)
+    pub fn peek(&self, d: &wgpu::Device, q: &wgpu::Queue, g: f32) -> [f32; 7] {
+        let rb = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 28, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }); let i = g.round() as u64 % self.n as u64;
+        let mut enc = d.create_command_encoder(&Default::default()); enc.copy_buffer_to_buffer(&self.hv, i * 16, &rb, 0, 16); enc.copy_buffer_to_buffer(&self.ld, i * 4, &rb, 16, 4);
+        enc.copy_buffer_to_buffer(&self.ld, (self.n as u64 * 2 + crate::engine::NP as u64 + i * 2) * 4, &rb, 20, 8); q.submit([enc.finish()]);
+        let sl = rb.slice(..); sl.map_async(wgpu::MapMode::Read, |_| {}); let _ = d.poll(wgpu::PollType::wait_indefinitely());
+        let r = { let m = sl.get_mapped_range().unwrap(); let v: &[f32] = bytemuck::cast_slice(&m); [v[0], v[1], v[2], v[3], v[4], v[5], v[6]] }; rb.unmap(); r
     }
     /// 휘는 판 덩어리 ng의 원래 몸은 g (판 뒤쪽 깊이의 무게는 g에 남는다). HEAVY_BACK=0이면 끔(비교용)
     pub fn plate_of(&self, q: &wgpu::Queue, ng: f32, g: f32) { if std::env::var("HEAVY_BACK").is_ok_and(|v| v == "0") { return; }
