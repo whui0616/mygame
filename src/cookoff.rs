@@ -81,6 +81,11 @@ pub fn probe(e: &mut Engine) {
                     println!("   샘 f{k} #{s} {} 앞 ({:.1},{:.1}) v {:.0} → ({:.1},{:.1}) v {:.0} m/s T{:.0} 깃발 {:x} 덩어리 {} · 깨진 강철까지 {db:.1}칸", e.db.mats[q[0] as usize].name, v[0], v[1], cells_to_ms(v[2].hypot(v[3]), e.db.sub), p[0], p[1], cells_to_ms(p[2].hypot(p[3]), e.db.sub), q[1], r[1] as i32, r[0]); } }
             prev = now; }
         if !open && opened.is_none() { worst = worst.max(nout); }
+        // COOK_GAS=1: 닫힌 차체 밖에 있는 기체를 재질별로 (밖/전체)
+        if std::env::var("COOK_GAS").is_ok() { let mut g: std::collections::BTreeMap<String, [usize; 2]> = Default::default();
+            for s in 0..e.rb.n { let q = e.rb.data[s * 8 + 1]; if q[0] < 0.5 { continue; } let m = q[0] as usize; if e.db.mats[m].kind < 4 { continue; } let p = e.rb.data[s * 8]; let o = out[((p[1] as i32).clamp(0, h - 1) * w + (p[0] as i32).clamp(0, w - 1)) as usize];
+                let base = if q[3] > 1000.0 { "/폭약" } else { "" }; let v = g.entry(format!("{}{base}", e.db.mats[m].name)).or_default(); v[1] += 1; if o { v[0] += 1; } }
+            println!("기체 f{k} {}: {g:?}", if open { "구멍" } else { "닫힘" }); }
         println!("cook f{k}: {} · 조직 밖 {nout}/{ntis} {leak:?} · 조직 최고 {fast:.0} m/s · 폭약 {exl} · 강철 {sm:.0}(차체 {nh}) 중심 ({mx:.1},{my:.1}) 속도 ({:.2},{:.2}) m/s", if open { "구멍 남" } else { "닫힘" }, cells_to_ms((sv[0] / sm.max(1.0)) as f32, e.db.sub), cells_to_ms((sv[1] / sm.max(1.0)) as f32, e.db.sub));
     }
     println!("기록: 두께 {t}칸 폭약 {n}x{n} · 닫힌 동안 밖으로 샌 조직 최대 {worst} · 구멍 {opened:?}");

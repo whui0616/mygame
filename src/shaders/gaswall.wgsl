@@ -58,11 +58,11 @@ fn shut(q: vec2<i32>, salt: u32) -> bool {
   if (pgMode) { if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { return false; } return pgpix[(q.y * W + q.x) * 4 + 1] != 0u; }
   if ((px(q) & 24u) == 0u) { return false; }
   if (!GAS_MOVE) { return true; }
-  // 지도는 프레임에 한 번 그린다: 벽이 그새 떠난 화소는 막지 않고, 움직이는 멀쩡한 고체는 wallHit이 맡는다
+  // 지도는 프레임에 한 번 그린다: 벽이 그새 떠난 화소는 막지 않고, 움직이는 고체는 wallHit이 맡는다
   let cell = (q.y * W + q.x) * WSL;
   for (var L = 0; L < WSL; L++) { let j = i32(atomicLoad(&wgr[cell + L])) - 1; if (j < 0) { break; } if (!inCell(prev[j].xy, q)) { continue; }
     let k = ri(MT(ri(cur[j * 8 + 1].x), 0).x); if (k != 1 && k != 2) { continue; }
-    if (k == 1 && (ri(cur[j * 8 + 2].y) & F_BROKEN) == 0 && movedW(j)) { continue; }
+    if (k == 1 && movedW(j)) { continue; }
     return true; }
   return false;
 }
@@ -77,7 +77,7 @@ fn wallHit(a: vec2<f32>, p1: vec2<f32>, v1: vec2<f32>, rb: f32) -> vec4<f32> {
     let q = c0 + vec2<i32>(x, y); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { continue; }
     let cell = (q.y * W + q.x) * WSL;
     for (var L = 0; L < WSL; L++) { let j = i32(atomicLoad(&wgr[cell + L])) - 1; if (j < 0) { break; } if (!inCell(prev[j].xy, q)) { continue; }
-      if (ri(MT(ri(cur[j * 8 + 1].x), 0).x) != 1 || (ri(cur[j * 8 + 2].y) & F_BROKEN) != 0) { continue; }
+      if (ri(MT(ri(cur[j * 8 + 1].x), 0).x) != 1) { continue; }   // 깨진 조각도 고체라 막는다
       let D = cur[j * 8].xy - prev[j].xy; let D2 = dot(D, D); if (D2 <= 1e-8 || D2 > 16.0) { continue; }
       let r = a - prev[j].xy; let m = d - D; let rr = dot(r, r);
       if (rr < GWR * GWR) {   // 이미 닿아 있다: 더 파고드는 쪽만 막는다
