@@ -51,7 +51,7 @@ impl Mpm {
         let ctr = sb("mpm_ctr", 256, wgpu::BufferUsages::COPY_SRC);
         let ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("mpm_u"), size: std::mem::size_of::<MU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("mpm"), layout: None, module: &m, entry_point: Some("step"), compilation_options: Default::default(), cache: None });
-        let al = sb("mpm_al", MAXP as u64 * 4 + 64, wgpu::BufferUsages::COPY_SRC); let mk = sb("mpm_mk", nodes * 12, wgpu::BufferUsages::empty());
+        let al = sb("mpm_al", MAXP as u64 * 4 + 64, wgpu::BufferUsages::COPY_SRC); let mk = sb("mpm_mk", nodes * 16, wgpu::BufferUsages::empty());
         let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("mpm"), layout: &p.get_bind_group_layout(0), entries: &[
             ent(0, mat), ent(1, st), ent(2, &lst), ent(3, &ms), ent(4, &gr), ent(5, &stp), ent(6, &nl), ent(7, &ctr), ent(8, &ub), ent(9, xfer), ent(10, &al),
         ] });
@@ -131,6 +131,16 @@ impl Mpm {
         q.write_buffer(&self.ms, k0 as u64 * 112, bytemuck::cast_slice(&z));
         self.items.extend(mem.iter().map(|&s| (s, g)));
         true
+    }
+    /// 쏜 것의 입자를 대기 목록에서도 뺀다 (휜 데가 하나도 없는 통짜일 때만 부른다): 던질 때마다 '날아온 것'으로만 두어, 처음 쏜 탄과 다시 쏜 탄이 똑같이 굴게
+    pub fn retire_waiting(&mut self, q: &wgpu::Queue, mem: &std::collections::HashSet<u32>) -> Vec<u32> {
+        let mut gs = Vec::new();
+        for (k, it) in self.items.iter_mut().enumerate() { if it.1 != 0 && mem.contains(&it.0) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 2.0])); let g = it.1 & 0x03ff_ffff; if !gs.contains(&g) { gs.push(g); } it.1 = 0; } }
+        gs
+    }
+    /// 날아온 것이던 입자들을 그 목록에서 뺀다 (멈춰서 이제 맞을 수 있는 것으로 올릴 때)
+    pub fn retire_strikers(&mut self, q: &wgpu::Queue, mem: &std::collections::HashSet<u32>) {
+        for (k, it) in self.items.iter().enumerate() { if it.1 == 0 && mem.contains(&it.0) { q.write_buffer(&self.ms, k as u64 * 112 + 48, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 2.0])); } }
     }
     /// 덩어리 g(None이면 모두)를 다시 강체로
     pub fn remove(&mut self, q: &wgpu::Queue, g: Option<u32>) {

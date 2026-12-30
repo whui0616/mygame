@@ -42,7 +42,10 @@ pub fn probe(e: &mut Engine) {
         if std::env::var("DT_ONLY").is_ok_and(|v| !name.contains(&v)) { continue; }
         for &v in &vs {
             e.reset(); let g1 = rect(e, 150 - a[0], 80 - a[1] / 2, a[0], a[1], 0, m); let g2 = rect(e, 156, 80 - b[1] / 2, b[0], b[1], b[2], m);
-            e.dt = 0.1; e.frame(true, false); e.read_sync(); shoot(e, g1, v); e.dt = env("DT_DT", 0.1) as f32;
+            e.dt = 0.1; e.frame(true, false); e.read_sync();
+            // DT_PRE=m/s: 표적을 먼저 이 속도로 던져 둔다 (한 번 날아간 물체도 맞으면 휘는지, 날아가는 물체도 휘는지)
+            let pre = env("DT_PRE", 0.0); if pre != 0.0 { shoot(e, g2, pre); e.dt = 0.02; e.frame(true, false); e.read_sync(); }
+            shoot(e, g1, v); e.dt = env("DT_DT", 0.1) as f32;
             let (m1, _, _, d1) = stat(e, g1); let (m2, _, _, d2) = stat(e, g2);
             let sb: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g1).abs() < 0.5).collect();
             let sl: Vec<usize> = (0..e.rb.n).filter(|&s| e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g2).abs() < 0.5).collect();
