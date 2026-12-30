@@ -1078,7 +1078,7 @@ impl Engine {
             self.circuit.prepare(subs, nv, &self.op, self.sub_steps, freeze, self.sub_dt);
             if !freeze { let sd = self.rand() * 100.0; self.armor.prepare(&self.queue, subs, nv, sd, pdt); self.bondfix.prepare(&self.queue, nv, pdt, self.db.sub as f32, duct_off());
                 let rows = ((self.gmax.max(self.group_seq).max(0.0) as u32 / GSW) + 1).min(GSW); self.joint.prepare(&self.queue, nv, rows * GSW, pdt, self.db.sub as f32, duct_off());
-                self.heavy.prepare(&self.queue, nv, rows * GSW, self.rigid && self.joint_live(), self.phys.g0 * self.grav_dir * pdt, ms_to_cells(2.0, self.db.sub));
+                self.heavy.prepare(&self.queue, nv, rows * GSW, self.rigid && self.joint_live(), self.phys.g0 * self.grav_dir * pdt, ms_to_cells(std::env::var("HEAVY_DV").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02), self.db.sub), ms_to_cells(2.0, self.db.sub));
                 self.lsm.prepare(&self.queue, nv, pdt, self.db.sub as f32); self.mpm.prepare(&self.queue, pdt, self.db.sub as f32); }
             self.detspread.prepare(&self.queue, nv, pdt, self.db.sub);
             if let Some(sh) = &self.shock { sh.prepare(&self.queue, nv); }
@@ -1378,6 +1378,8 @@ impl Engine {
                 last = Some(p); lq = q; }
             self.trace_out.push(line); }
     }
+    pub fn heavy_peek(&self, g: f32) -> [f32; 7] { self.heavy.peek(&self.device, &self.queue, g) }
+    pub fn mpm_ledger(&self) { self.mpm.paths(&self.device, &self.queue); }
     pub fn mpm_all(&self) -> Vec<(usize, u32, bool, [f32; 4], [f32; 4], f32, [f32; 4])> { self.mpm.dump_all(&self.device, &self.queue) }
     pub fn read_xfer(&self) -> Vec<[f32; 4]> {
         let sz = self.xfer_buf.size();
