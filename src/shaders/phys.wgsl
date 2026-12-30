@@ -1827,7 +1827,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let lwT = WALL_TISSUE && ((WT_ALLMAT && kind >= 1 && kind <= 3 && lqWall) || (mat != M_MOLTEN && ((kind <= 2 && (bio || ((fl0 & F_BROKEN) != 0 && !ductM(mat)))) || ((kind == 3 || (kind == 2 && !ductM(mat))) && (lqWall || (WT_FAST && dot(P.zw, P.zw) > ms2c(50.0) * ms2c(50.0))))))); var wtC = 0.0;   // 가루(뼛조각·모래)는 F_BROKEN이 지워지므로 종류로 본다
     // HARD_Y: 항복이 이보다 큰 금속 덩어리(아다만티움)는 뚫을 수 없는 속도(½ρv² < 저항 R)로 온 모든 낱개 고체를 막는다 (포탄 800 m/s가 짓눌려 3칸 판 틈으로 새어 나갔다)
     let hardOnly = hardNb && !(lwT || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)));
-    if (MOLTEN_WALL && !frozen && (!inBody || (lwT && broken)) && (lwT || (hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
+    // WT_BODY: 아직 안 깨져 몸에 붙은 조직도 빠르게(50 m/s 넘게) 멀쩡한 벽에 부딪히면 막는다. 예전엔 낱개만 막아서, 터진 몸의 뼈가 180 m/s로 강철 3칸 속까지 들어가 거기서 깨져 밖으로 나갔다
+    let lwBody = WT_BODY && bio && inBody && !pinned && dot(P.zw, P.zw) > ms2c(50.0) * ms2c(50.0);
+    if (MOLTEN_WALL && !frozen && (!inBody || (lwT && (broken || lwBody))) && (lwT || (hardNb && kind <= 2) || mat == M_MOLTEN || (LOOSE_WALL && kind <= 2) || lwB || (SOFT_WALL && kind <= 2 && metalLike(mat, aux)))) {
       for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
         let cc = c + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
         let cell = (cc.y * W + cc.x) * GSTR; let cnt = min(grid[cell], GCAP);
