@@ -12,7 +12,7 @@ struct CU { ncell: u32, nvec: u32, lst2: u32, pad: u32 };
 @compute @workgroup_size(256) fn clr(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x + gid.y * 65535u * 256u;
   if (i < cu.ncell) { grid[i] = 0u; }
-  if (i == 0u) { lstw[0] = 0u; lstw[cu.lst2] = 0u; solw[0] = 0u; solw[1] = 0u; }
+  if (i == 0u) { lstw[0] = 0u; lstw[cu.lst2] = 0u; lstw[cu.lst2 + 91u] = 0u; lstw[cu.lst2 + 92u] = 0u; solw[0] = 0u; solw[1] = 0u; }
 }
 // 입자 상태 B → A (입자마다 vec4 여덟)
 @compute @workgroup_size(256) fn cpy(@builtin(global_invocation_id) gid: vec3<u32>) {

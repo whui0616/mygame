@@ -68,26 +68,34 @@ fn decide(i: i32) -> bool {
 }
 var<workgroup> wn: atomic<u32>;
 var<workgroup> wbase: u32;
+var<workgroup> wh: atomic<u32>;   // AWAKE_SORT: 이 워크그룹의 어려운 입자 수
+var<workgroup> whb: u32;
+var<workgroup> wpt: atomic<u32>; var<workgroup> wpo: atomic<u32>; var<workgroup> wpv: atomic<u32>;   // 화약 가스 수, 그중 PG_VCAP을 넘는 수와 최고 (엔진이 비율로 한도를 정한다: propgas.rs vsig_cap)
+// AWAKE_SORT: phys에서 오래 걸리는 입자(덩어리에서 풀린 것, 판, 깨진 것, 고체 아닌 것)인지. 덩어리 속 입자는 같은 덩어리 이웃을 건너뛰어 금방 끝난다.
+// 그래픽카드는 스레드 수십 개가 발맞춰 돌아, 둘이 섞이면 쉬운 입자도 어려운 입자를 기다린다. 목록 앞에 어려운 것, 뒤에서부터 쉬운 것을 채운다
+fn hardP(i: i32) -> bool { let R = cur[i * 8 + 2]; return R.x < 0.5 || (ri(R.y) & (F_BROKEN | F_LSM)) != 0 || ri(MT(ri(cur[i * 8 + 1].x), 0).x) != 1; }
 var<workgroup> wv: atomic<u32>;
 var<workgroup> wk: array<u32, 128>;
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-  if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wv, 0u); }
+  if (li == 0u) { atomicStore(&wn, 0u); atomicStore(&wh, 0u); atomicStore(&wpt, 0u); atomicStore(&wpo, 0u); atomicStore(&wpv, 0u); atomicStore(&wv, 0u); }
   workgroupBarrier();
   var awake = false;
   if (gid.x < u.count) { awake = decide(i32(gid.x)); }
   // 가장 빠른 속도 (양수 f32 비트는 u32 크기 순서와 같다). 빛 입자는 fx가 움직이니 뺀다. 화약·폭약 연기(F_PSMOKE)도 뺀다: 고체는 gas_block이 막아 주고 부딪쳐 줄 일이 없다
   if (gid.x < u.count) { let o = i32(gid.x) * 8; let m = ri(cur[o + 1].x); if (m != 0 && m != M_PHOTON && (!SOLO_MARCH || (ri(cur[o + 2].y) & F_SOLO) == 0) && !(PSMOKE_NOSPLIT && m == M_SMOKE && (ri(cur[o + 2].y) & F_PSMOKE) != 0) && !(GAS_NOSPLIT && m != M_PGAS && ri(MT(m, 0).x) >= 4)) { var v = length(cur[o].zw);
     // 화약 가스: 압력이 큰 가스가 한 단계에 0.3칸 넘게 밀리지 않을 만큼 세부 단계를 쪼개게 '가상 속도'를 낸다 (propgas.wgsl 상한과 같은 식)
-    if (m == M_PGAS) { v = select(0.0, v, (u32(u.pad3) & 2u) != 0u || cur[o + 1].w > 1000.5);   // 고폭약 생성 가스는 제 빠르기(수 km/s)로도 쪼갠다
-      let pb = cur[o + 5].w * 1e5; if (pb > 0.0) { let s = 1.0 / (60.0 * u.sub); let a1 = 3.0 * PG_A * pb / (pgMassA(cur[o + 1].w) * 1e-3) * s * s / CELL_M; v = max(v, 0.5 * sqrt(a1 / 0.3)); } } if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
+    if (m == M_PGAS) { v = select(0.0, v, (u32(u.pad3) & 2u) != 0u || (HE_GASV && cur[o + 1].w > 1000.5));   // 고폭약 생성 가스는 제 빠르기(수 km/s)로도 쪼갠다
+      let pb = cur[o + 5].w * 1e5; if (pb > 0.0) { let s = 1.0 / (60.0 * u.sub); let a1 = 3.0 * PG_A * pb / (pgMassA(cur[o + 1].w) * 1e-3) * s * s / CELL_M; let vp = 0.5 * sqrt(a1 / 0.3); atomicAdd(&wpt, 1u); if (vp > PG_VCAP) { atomicAdd(&wpo, 1u); atomicMax(&wpv, bitcast<u32>(vp)); } v = max(v, min(vp, PG_VCAP)); } } if (v > 0.0) { atomicMax(&wv, bitcast<u32>(v)); } } }
   if (gid.x == 0u) { slp[SLP_STEP] = u32(u.step); }
   wk[li] = select(0u, 1u, awake || gid.x >= u.count);
-  var k = 0u; if (awake) { k = atomicAdd(&wn, 1u); }
+  let hard = AWAKE_SORT && awake && hardP(i32(gid.x));
+  var k = 0u; if (hard) { k = atomicAdd(&wh, 1u); } else if (awake) { k = atomicAdd(&wn, 1u); }
   workgroupBarrier();
-  if (li == 0u) { wbase = atomicAdd(&lst[0], atomicLoad(&wn)); let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); } }
+  if (li == 0u) { let nh = atomicLoad(&wh); let ne = atomicLoad(&wn); if (AWAKE_SORT) { atomicAdd(&lst[0], nh + ne); whb = atomicAdd(&lst[LST_H], nh); wbase = atomicAdd(&lst[LST_H + 1u], ne); } else { wbase = atomicAdd(&lst[0], ne); } let v = atomicLoad(&wv); if (v > 0u) { atomicMax(&lst[LST_V], v); }
+    let pt = atomicLoad(&wpt); if (pt > 0u) { atomicAdd(&lst[LST_V + 89u], pt); let po = atomicLoad(&wpo); if (po > 0u) { atomicAdd(&lst[LST_V + 88u], po); atomicMax(&lst[LST_V + 90u], atomicLoad(&wpv)); } } }
   workgroupBarrier();
-  if (awake) { atomicStore(&lst[1u + wbase + k], gid.x); }
+  if (hard) { atomicStore(&lst[1u + whb + k], gid.x); } else if (awake) { atomicStore(&lst[select(1u + wbase + k, 262144u - wbase - k, AWAKE_SORT)], gid.x); }
   // 잠든 입자 A→B: 워크그룹 128개 입자(vec4 1024개)를 스레드들이 나란히 이어서 옮긴다 (한 스레드가 자기 입자 8개를 옮기면 메모리 접근이 흩어져 느림)
   let base = (gid.x - li) * 8u;
   for (var c = 0u; c < 8u; c++) { let idx = c * 128u + li; if (wk[idx / 8u] == 0u) { nxt[base + idx] = cur[base + idx]; } }
