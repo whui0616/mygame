@@ -464,6 +464,7 @@ pub fn probe(e: &mut Engine) {
             let g = e.prof.as_mut().map(|p| { p.frames = 1; p.report() }).unwrap_or_default();
             println!("  시간 f{f}: 쪼갬 {} 세부 {} · CPU {tc:.1} ms · 전체 {tt:.1} ms {g}", e.split, (e.split as usize * e.sub_steps.max(1) as usize).min((e.sub_budget as usize).max(e.sub_steps.max(1) as usize)));
         }
+        crate::cookoff::late(e, f as usize);
         if !sub1 && std::env::var("PROBE_SUB1_AFTER").is_err() && std::env::var("PROBE_MID").is_err() && f > 12 && f % 4 != 3 { continue; }
         e.read_sync();
         if let Some(g2) = shot2 { let (mut n2, mut vx, mut fx) = (0, 0.0f32, f32::MIN); for s in 0..e.rb.n { if e.rb.data[s * 8 + 1][0] > 0.5 && (e.rb.data[s * 8 + 2][0] - g2).abs() < 0.5 { n2 += 1; vx += e.rb.data[s * 8][2]; fx = fx.max(e.rb.data[s * 8][0]); } }
