@@ -9,7 +9,10 @@
 @group(0) @binding(1) var<storage, read> grid: array<u32>;
 @group(0) @binding(2) var<uniform> u: PU;
 @group(0) @binding(3) var<storage, read> sol: array<u32>;
-fn foe(i: i32, q: vec2<f32>, vel: vec2<f32>, dt: f32) -> bool {
+// SOLO_SOFT: 맞설 이웃이 낱알(덩어리도 고정도 아님)뿐이면 2를 준다: 그 앞에서 멈춰 보통 충돌을 받되, 화면 전체의 쪼갬은 부르지 않는다.
+// 예전엔 유폭 파편 구름에서 낱알 둘이 스치기만 해도 화면 전체를 100배 넘게 쪼개 게임 시간이 느려졌다. 덩어리·고정 입자(장갑·벽)가 있으면 1: 예전처럼 잘게
+fn foe(i: i32, q: vec2<f32>, vel: vec2<f32>, dt: f32) -> i32 {
+  var res = 0;
   let cq = vec2<i32>(floor(q));
   for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
     let cc = cq + vec2<i32>(dx, dy); if (cc.x < 0 || cc.y < 0 || cc.x >= W || cc.y >= H) { continue; }
@@ -20,9 +23,9 @@ fn foe(i: i32, q: vec2<f32>, vel: vec2<f32>, dt: f32) -> bool {
       let Pq = nxt[j * 8]; let Rq = nxt[j * 8 + 2];
       // 같이 나는 조각(덩어리 아님, 고정 아님, 상대 속도 작음)은 맞설 이웃이 아니다: 빠른 파편은 둘셋씩 붙어 난다
       if (Rq.x < 0.5 && (ri(Rq.y) & F_PIN) == 0 && length(Pq.zw - vel) * dt <= 0.05) { continue; }
-      if (length(Pq.xy - q) < 1.3) { return true; }
+      if (length(Pq.xy - q) < 1.3) { if (!SOLO_SOFT || Rq.x >= 0.5 || (ri(Rq.y) & F_PIN) != 0) { return 1; } res = 2; }
     } } }
-  return false;
+  return res;
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let n = min(sol[0], arrayLength(&sol) - 5u);
@@ -31,8 +34,10 @@ fn foe(i: i32, q: vec2<f32>, vel: vec2<f32>, dt: f32) -> bool {
   let e = sol[k + 5u]; let i = i32(e & 0x7fffffffu); let o = i * 8;
   var P = nxt[o]; var R = nxt[o + 2]; if (ri(nxt[o + 1].x) == 0) { return; }
   let vel = P.zw; let ml = length(vel) * dt;
-  if (foe(i, P.xy, vel, dt)) {
+  let f0 = foe(i, P.xy, vel, dt);
+  if (f0 != 0) {
     if ((e & 0x80000000u) != 0u && ml > 0.5) { nxt[o] = vec4<f32>(P.xy, vel * (0.5 / ml)); }
+    else if (f0 == 2) { R.y = f32(ri(R.y) | F_SOLO); nxt[o + 2] = R; }
     return;
   }
   var fl = ri(R.y) | F_SOLO;
@@ -42,7 +47,7 @@ fn foe(i: i32, q: vec2<f32>, vel: vec2<f32>, dt: f32) -> bool {
       let st = min(0.5, ml - went); if (st <= 1e-4) { break; }
       let qn = q + dir * st;
       if (qn.x < 0.5 || qn.y < 0.5 || qn.x > f32(W) - 0.5 || qn.y > f32(H) - 0.5) { break; }
-      if (foe(i, qn, vel, dt)) { hit = true; break; }
+      let f1 = foe(i, qn, vel, dt); if (f1 != 0) { hit = f1 == 1; break; }
       q = qn; went += st;
     }
     if (hit) { fl = fl & ~F_SOLO; }
