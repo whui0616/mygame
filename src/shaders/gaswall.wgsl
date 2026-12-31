@@ -69,10 +69,11 @@ fn shut(q: vec2<i32>, salt: u32) -> bool {
 fn movedW(j: i32) -> bool { let d = cur[j * 8].xy - prev[j].xy; return dot(d, d) > 1e-8; }
 // 움직이는 벽: 기체가 이번 세부 단계에 간 길을 벽 입자마다 그 입자가 간 만큼 빼고(벽에서 본 길) 반지름 GWR 원과 부딪히는지 본다. 가장 먼저 닿은 곳에서 벽과 같이 간다.
 // 예전엔 프레임에 한 번 그린 화소 지도만 봐서, 닫힌 차체가 5 m/s로만 움직여도 안의 연기가 모두 벽을 지나 나갔다
-const GWR: f32 = 0.72;   // 입자 사이 대각선 틈(0.707)까지 막힌다
+const GWR: f32 = 0.9;   // 휘어서 벌어진 판(중심 사이 1.8칸까지)도 막힌다. 한 줄이 빠진 틈(2칸)은 지나간다. 0.72에서는 우그러진 바닥판 사이로 연기가 기어 나갔다
+fn ductG(m: i32) -> bool { return MT(m, 1).x > 0.0 && MT(m, 5).w >= 0.69; }   // 연성 금속 (phys ductM과 같음)
 fn wallHit(a: vec2<f32>, p1: vec2<f32>, v1: vec2<f32>, rb: f32) -> vec4<f32> {
   let c0 = vec2<i32>(floor(a)); let d = p1 - a;
-  var tb = 2.0; var nb = vec2<f32>(0.0); var jb = -1; var inN = vec2<f32>(0.0); var inC = 0.0; var ti = -1; var dn = 0.0; var ni = vec2<f32>(0.0);
+  var tb = 2.0; var nb = vec2<f32>(0.0); var jb = -1; var inN = vec2<f32>(0.0); var inC = 0.0; var inM = 0.0; var inR = GWR; var ti = -1; var dn = 0.0; var ni = vec2<f32>(0.0);
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
     let q = c0 + vec2<i32>(x, y); if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { continue; }
     let cell = (q.y * W + q.x) * WSL;
@@ -81,17 +82,20 @@ fn wallHit(a: vec2<f32>, p1: vec2<f32>, v1: vec2<f32>, rb: f32) -> vec4<f32> {
       let D = cur[j * 8].xy - prev[j].xy; let D2 = dot(D, D); if (D2 <= 1e-8 || D2 > 16.0) { continue; }
       let r = a - prev[j].xy; let m = d - D; let rr = dot(r, r);
       if (rr < GWR * GWR) {   // 이미 닿아 있다: 더 파고드는 쪽만 막는다
-        let nn = r / max(sqrt(rr), 1e-4); inN += nn; inC += 1.0; let q1 = dot(m, nn); if (q1 < dn) { dn = q1; ni = nn; ti = j; }
+        let nn = r / max(sqrt(rr), 1e-4); inN += nn; inC += 1.0; inR = min(inR, sqrt(rr)); if (ductG(ri(cur[j * 8 + 1].x))) { inM += 1.0; } let q1 = dot(m, nn); if (q1 < dn) { dn = q1; ni = nn; ti = j; }
       } else { let B = dot(r, m); let A = dot(m, m); let K = B * B - A * (rr - GWR * GWR);
         if (B < 0.0 && K > 0.0) { let t = (-B - sqrt(K)) / A; if (t < tb && t <= 1.0) { tb = t; jb = j; nb = (r + m * t) / GWR; } } }
     }
   } }
   // 사방이 고체인 곳(타는 나무 속)에서 생긴 기체는 빠져나올 수 있게 둔다
-  if (ti >= 0 && length(inN) > 0.3 * inC) { jb = ti; nb = ni; tb = 0.0; }
-  if (jb < 0) { return vec4<f32>(p1, v1); }
+  // 금속 속에서는 기체가 생기지 않으니 끼면 벽과 같이 간다 (놔주면 판 속을 기어 반대쪽으로 나갔다)
+  if (ti >= 0 && (length(inN) > 0.3 * inC || inM > 0.5 * inC)) { jb = ti; nb = ni; tb = 0.0; }
+  // 벽이 찌그러지며 다가와 파묻힌 만큼은 겉 쪽으로 조금씩 밀어낸다 (막기만 하면 판이 휠수록 가라앉아 반대쪽으로 나갔다)
+  let li = length(inN); var push = vec2<f32>(0.0); if (li > 0.3 * inC && inC > 0.0) { push = inN / li * min(0.15, GWR - inR); }
+  if (jb < 0) { return vec4<f32>(p1 + push, v1); }
   let D = cur[jb * 8].xy - prev[jb].xy; let vw = cur[jb * 8].zw;
   let vn = dot(v1 - vw, nb); let v = v1 - nb * min(vn, 0.0) * (1.0 - rb);
-  return vec4<f32>(a + D + (d - D) * tb + nb * 0.01, v);
+  return vec4<f32>(a + D + (d - D) * tb + nb * 0.01 + push, v);
 }
 
 // 세부 단계 끝(강체 맞춤 뒤): 지나온 길 검사
