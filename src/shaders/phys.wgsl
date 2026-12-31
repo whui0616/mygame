@@ -278,8 +278,12 @@ fn pmass(m: i32, aux: f32) -> f32 {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 화약·화약 가스가 있는 장면만 (엔진이 읽어 온 상태로 정함, pad3 4 = 없음): 없으면 화약 가스 갈래를 통째로 건너뛴다
   let pgScene = (u32(u.pad3) & 4u) == 0u;
-  if (gid.x >= atomicLoad(&lst[0])) { return; }
-  let i = i32(atomicLoad(&lst[1u + gid.x])); let fi = f32(i);
+  var li = 1u + gid.x;
+  if (AWAKE_SORT) {
+    let nh = atomicLoad(&lst[LST_H]); let hp = (nh + 63u) & ~63u;   // 어려운 것과 쉬운 것이 한 워크그룹에 안 섞이게
+    if (gid.x >= nh) { if (gid.x < hp || gid.x - hp >= atomicLoad(&lst[LST_H + 1u])) { return; } li = 262144u - (gid.x - hp); }
+  } else if (gid.x >= atomicLoad(&lst[0])) { return; }
+  let i = i32(atomicLoad(&lst[li])); let fi = f32(i);
   // 세부 단계 시간 간격: 빠른 입자 때문에 단계를 쪼개면 1보다 작다. 확률로 일어나는 일(붕괴, 핵분열, 방사화, 화학 반응)도 여기에 비례해야
   // 단계를 쪼갤수록 더 자주 일어나지 않는다 (핵분열 파편이 빨라 단계가 쪼개지면 분열이 늘어 폭주하던 문제)
   let dt = select(1.0, u.dt, u.dt > 0.0 && u.dt < 1.0);

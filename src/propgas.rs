@@ -28,7 +28,7 @@ impl PropGas {
         let sb = |i: u32, ro: bool| E { binding: i, visibility: SS::COMPUTE, ty: BT::Buffer { ty: BB::Storage { read_only: ro }, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("propgas"), entries: &[
             sb(0, true), sb(1, true), E { binding: 2, visibility: SS::COMPUTE, ty: BT::Buffer { ty: BB::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-            sb(3, false), sb(4, false), sb(5, false), sb(7, false), sb(8, false)] });
+            sb(3, false), sb(4, false), sb(5, false), sb(7, false), sb(8, false), sb(9, false)] });
         // 인자 버퍼는 간접 디스패치에 쓰이니 다른 패스의 바인드 그룹에 넣지 않는다 (한 디스패치 안에서 저장소·간접 동시 사용 금지)
         let bgla = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("propgas_a"), entries: &[
             E { binding: 2, visibility: SS::COMPUTE, ty: BT::Buffer { ty: BB::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }, sb(4, false), sb(6, false)] });
@@ -45,10 +45,11 @@ impl PropGas {
         let pgp = buf("pg_p", np as u64 * 4, st);
         let pown = buf("pg_own", w as u64 * h as u64 * 4, st);
         let wall = buf("pg_wall", w as u64 * h as u64 * 8, st);
+        let pvs = buf("pg_pvs", w as u64 * h as u64 * 8, st);
         let u = buf("pg_u", 16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let args = buf("pg_args", 21 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         fn en(i: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: i, resource: b.as_entire_binding() } }
-        let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("propgas"), layout: &bgl, entries: &[en(0, mats), en(1, cur), en(2, &u), en(3, &pix), en(4, &pg), en(5, &pgp), en(7, &pown), en(8, &wall)] });
+        let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("propgas"), layout: &bgl, entries: &[en(0, mats), en(1, cur), en(2, &u), en(3, &pix), en(4, &pg), en(5, &pgp), en(7, &pown), en(8, &wall), en(9, &pvs)] });
         let ga = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("propgas_a"), layout: &bgla, entries: &[en(2, &u), en(4, &pg), en(6, &args)] });
         PropGas { p_args, p_unmask, ps, g, ga, u, args, _pown: pown, pix, pg, wall, np, off: std::env::var("PG_OFF").is_ok() }
     }
@@ -92,6 +93,11 @@ pub fn vsig(p_bar: f32, mass_g: f32, sub: u32) -> f32 {
     let a1 = 3.0 * 1e-4 * p_bar * 1e5 / (mass_g.max(0.01) * 1e-3) * s * s / crate::engine::CELL_M;
     0.5 * (a1 / 0.3).sqrt()
 }
+/// 한도를 넘는 가스 알이 드문지 (PG_FEW, 기본 3%). 많으면 한도를 안 쓴다: 약실에서는 대부분이 고압이라 한도까지만 쪼개면 포구 속도가 476 → 290 m/s로 떨어졌다
+pub fn few_over(over: u32, total: u32) -> bool { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); over as f32 <= total as f32 * *V.get_or_init(|| std::env::var("PG_FEW").ok().and_then(|v| v.parse().ok()).unwrap_or(0.03)) }
+/// PG_VCAP(기본 16칸/세부 단계 = 32배 쪼갬): 가스 압력이 부르는 쪼갬의 한도. 넘으면 게임 시간이 느려지는데, 갓 탄 가스 한두 알이 1만 기압이라
+/// 유폭 내내 게임 시간이 0.3배였다. 넘는 알은 propgas의 압력 상한(한 단계 0.3칸)이 안정시킨다. 0이면 한도 없음(예전)
+pub fn vsig_cap() -> f32 { static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PG_VCAP").ok().and_then(|v| v.parse::<f32>().ok()).map(|v| if v > 0.0 { v } else { 1e9 }).unwrap_or(16.0)) }
 
 /// PGAS_V=1: 화약 가스 알갱이 속도도 세부 단계 쪼개기에 넣는다 (예전 동작, 비교용)
 pub fn count_vel() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("PGAS_V").is_ok()) }

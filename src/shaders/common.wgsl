@@ -79,6 +79,7 @@ const CELL_M: f32 = 0.0109;
 // [SLP_G0+g] 덩어리 g에 깨어 있는 고체가 있던 마지막 단계, [SLP_STEP] 지금 단계
 const SB: i32 = 4; const BW: i32 = (W + SB - 1) / SB; const BH: i32 = (H + SB - 1) / SB; const NB: i32 = BW * BH;
 const LST_V: u32 = 1u + 262144u;
+const LST_H: u32 = 94u + 262144u;   // lst[LST_H]: AWAKE_SORT 깨어 있는 어려운 입자 수(목록 앞에서부터), [+1] 쉬운 입자 수(목록 끝에서부터)
 const LST_WQ: u32 = 6u + 262144u;
 const LST_HNEG: u32 = 96u + 2u * 262144u;   // lst[LST_HNEG + i]: LED_LAG 장부 열 중 덩어리가 실제로 덜 잃어 되돌릴 몫 (0.01 J, 받는 덩어리 입자가 더하고 보낸 낱개가 다음 단계에 뺌)
 const LST_HACC: u32 = 96u + 262144u;   // lst[LST_HACC + i]: HEAT_RING 입자 i가 받을 열 (0.01 J, armor가 더하고 phys가 비움)
