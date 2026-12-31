@@ -1414,6 +1414,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
       } }
       let bl = length(sepB); if (bl > 1e-4) { let bn = sepB / bl; let tw = dot(sepD, bn); if (tw > 0.0) { sepD -= bn * tw; } } } let sl = length(sepD); if (sl > 1e-6) { pos += sepD * min(PSEP_K, PSEP_MAX / sl); } }
+    // CROWD: 한 칸에 GCAP(7)알 넘게 모이면 넘친 알은 이웃 고리에 안 보여 서로 밀지 않고, 유폭 뒤 피·녹은 금속이 한 칸에 100알 넘게 겹쳐 쌓였다.
+    // CROWD_N알을 넘는 칸의 낱개는 덜 붐비는 옆 칸(멀쩡한 덩어리·고정 입자가 없는 칸)으로 자리만 조금씩 옮긴다. 방향은 알마다 달리 골라 무더기째 옮겨 가지 않게
+    if (CROWD && !inBody && kind >= 1 && kind <= 3 && c.x >= 0 && c.y >= 0 && c.x < W && c.y < H) {
+      let nHere = grid[(c.y * W + c.x) * GSTR];
+      if (nHere > CROWD_N) {
+        let k0 = i32(hq(i, 53) * 4.0);
+        for (var t = 0; t < 4; t++) {
+          let b = (k0 + t) % 4; let dv = select(vec2<f32>(0.0, f32(b * 2 - 5)), vec2<f32>(f32(b * 2 - 1), 0.0), b < 2); let q = c + vec2<i32>(dv);   // 상하좌우만: 대각선은 얇은 벽 모서리를 넘을 수 있다
+          if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) { continue; }
+          let cell = (q.y * W + q.x) * GSTR; let cn = grid[cell]; if (cn * 4u > nHere * 3u) { continue; }
+          var ok = true;
+          for (var L = 0u; L < min(cn, GCAP); L++) { let j = i32(grid[gE(cell, L)]) - 1; if (j < 0) { continue; } let Rj = ld(j, 2); let fj = ri(Rj.y); if ((fj & F_PIN) != 0 || (Rj.x > 0.5 && (fj & F_BROKEN) == 0)) { ok = false; break; } }
+          if (ok) { pos += dv * 0.2; break; }
+        }
+      }
+    }
     if (u.edge == 2) { pos = vec2<f32>(fmod(pos.x, f32(W)), fmod(pos.y, f32(H))); } // 가장자리 이어짐 (world.rs)
     else if (pos.x < 0.5 || pos.x > f32(W) - 0.5 || pos.y < 0.5 || pos.y > f32(H) - 0.5) {
       let edV = dot(vel, vel);
